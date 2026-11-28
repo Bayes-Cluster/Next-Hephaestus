@@ -114,9 +114,35 @@ type JuiceFS struct {
 }
 
 type Image struct {
-	Name        string `yaml:"name"`
-	Image       string `yaml:"image"`
-	Description string `yaml:"description"`
+	Name          string   `yaml:"name"`
+	Image         string   `yaml:"image"`
+	Description   string   `yaml:"description"`
+	DevPodCommand []string `yaml:"devpod_command,omitempty"`
+	DefaultPorts  []int    `yaml:"default_ports,omitempty"`
+}
+
+func (i *Image) UnmarshalYAML(node *yaml.Node) error {
+	var fields map[string]any
+	if err := node.Decode(&fields); err != nil {
+		return err
+	}
+	for field := range fields {
+		switch field {
+		case "name", "image", "description", "devpod_command", "default_ports":
+		default:
+			return fmt.Errorf("unknown image field %q", field)
+		}
+	}
+	// YAML decoding into []int would silently truncate fractional values.
+	if ports, ok := fields["default_ports"].([]any); ok {
+		for _, port := range ports {
+			if _, ok := port.(int); !ok {
+				return fmt.Errorf("image %q default_ports must contain integers", fields["name"])
+			}
+		}
+	}
+	type plainImage Image
+	return node.Decode((*plainImage)(i))
 }
 
 type Dataset struct {
@@ -245,6 +271,13 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid or duplicate image %q", image.Name)
 		}
 		seen[image.Name] = true
+		ports := map[int]bool{}
+		for _, port := range image.DefaultPorts {
+			if port < 1024 || port > 65535 || ports[port] {
+				return fmt.Errorf("image %q default_ports must be unique integers between 1024 and 65535", image.Name)
+			}
+			ports[port] = true
+		}
 	}
 	if len(c.Flavors) == 0 {
 		return errors.New("at least one flavor is required")

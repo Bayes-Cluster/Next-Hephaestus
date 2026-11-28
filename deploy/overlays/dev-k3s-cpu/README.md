@@ -18,7 +18,7 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    ```
 
-2. Point `gitea.dev.test` and `heph.dev.test` at the k3s Traefik endpoint. Configure DNS so workstations and cluster Pods can reach Gitea. If the hostnames change, update the Ingress, Gitea `ROOT_URL`, server `issuer_url`, Git allowlist, `web.public_url` and `HEPH_BROWSER_CALLBACK`. Set the server image in `kustomization.yaml` to the registry and tag you build for your node architecture.
+2. Point `gitea.dev.test`, `heph.dev.test`, and the DevPod wildcard `*.apps.heph.dev.test` at the k3s Traefik endpoint. Configure DNS so workstations and cluster Pods can reach Gitea. If the hostnames change, update the Ingress, Gitea `ROOT_URL`, server `issuer_url`, Git allowlist, `web.public_url`, `web.proxy_wildcard_domain`, and `HEPH_BROWSER_CALLBACK`. Set the server image in `kustomization.yaml` to the registry and tag you build for your node architecture.
 
    ```sh
    docker buildx build --platform linux/amd64 --push \

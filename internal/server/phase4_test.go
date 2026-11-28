@@ -24,6 +24,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -39,6 +40,13 @@ func phase4Store(t *testing.T) *store.Store {
 }
 
 func TestWildcardAppGrant(t *testing.T) {
+	for _, scheme := range []string{"https", "http"} {
+		t.Run(scheme, func(t *testing.T) { testWildcardAppGrant(t, scheme) })
+	}
+}
+
+func testWildcardAppGrant(t *testing.T, scheme string) {
+	t.Helper()
 	db := phase4Store(t)
 	identity, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "issuer", Subject: "user", Username: "alice"}, true, false, nil)
 	if err != nil {
@@ -48,18 +56,20 @@ func TestWildcardAppGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Web: config.Web{PublicURL: "https://console.example.com", ProxyWildcardDomain: "*.apps.example.com"}}
+	consoleOrigin := scheme + "://console.example.com"
+	cfg := &config.Config{Web: config.Web{PublicURL: consoleOrigin, ProxyWildcardDomain: "*.apps.example.com"}}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: identity.Namespace, Labels: map[string]string{
 		"next-hephaestus.io/managed-by": "next-hephaestus", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/devpod": "studio",
 	}}}
+	d.Spec.Template.Spec.Containers = []core.Container{{Ports: []core.ContainerPort{{ContainerPort: 8888}}}}
 	h := New(cfg, nil, nil, k8s.New(fake.NewSimpleClientset(d), nil, cfg), nil, nil, Options{Store: db})
 	session := &http.Cookie{Name: auth.SessionCookie, Value: value}
-	open := httptest.NewRequest("GET", "https://console.example.com/auth/app-redirect?devpod=studio&port=8888&path=%2Flab", nil)
+	open := httptest.NewRequest("GET", consoleOrigin+"/auth/app-redirect?devpod=studio&port=8888&path=%2Flab", nil)
 	open.AddCookie(session)
 	// An unstarted DevPod still has a valid isolated app origin.
 	w := checkRequest(t, h, open, 302, "")
 	target, err := url.Parse(w.Header().Get("Location"))
-	if err != nil || target.Host != "8888--studio--alice.apps.example.com" {
+	if err != nil || target.Scheme != scheme || target.Host != "8888--studio--alice.apps.example.com" {
 		t.Fatal(target, err)
 	}
 	other := *target
@@ -67,11 +77,21 @@ func TestWildcardAppGrant(t *testing.T) {
 	checkRequest(t, h, httptest.NewRequest("GET", other.String(), nil), 401, "invalid app session")
 	w = checkRequest(t, h, httptest.NewRequest("GET", target.String(), nil), 302, "")
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != auth.AppCookie || !cookies[0].Secure || !cookies[0].HttpOnly ||
+	if len(cookies) != 1 || cookies[0].Name != auth.AppCookie || cookies[0].Secure != (scheme == "https") ||
+		!cookies[0].HttpOnly || cookies[0].MaxAge != 3600 ||
 		w.Header().Get("Location") != "/lab" {
-		t.Fatal("missing scoped app cookie or app redirect")
+		t.Fatalf("unexpected app cookie %v or redirect %q", cookies, w.Header().Get("Location"))
 	}
-	pathProxy := httptest.NewRequest("GET", "https://console.example.com/api/v1/devpods/studio/proxy/8888/lab", nil)
+	appOrigin := scheme + "://" + target.Host
+	post := func(origin string) *http.Request {
+		r := httptest.NewRequest("POST", appOrigin+"/api/kernels", nil)
+		r.Header.Set("Origin", origin)
+		r.AddCookie(cookies[0])
+		return r
+	}
+	checkRequest(t, h, post(appOrigin), 409, "NOT_READY")
+	checkRequest(t, h, post(consoleOrigin), 403, "cross-origin app request denied")
+	pathProxy := httptest.NewRequest("GET", consoleOrigin+"/api/v1/devpods/studio/proxy/8888/lab", nil)
 	pathProxy.AddCookie(session)
 	checkRequest(t, h, pathProxy, 403, "app-redirect")
 }

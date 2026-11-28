@@ -116,8 +116,9 @@ func (c *Config) validatePhase4() error {
 			return errors.New("web.proxy_wildcard_domain requires a DNS domain and web.public_url")
 		}
 		u, _ := url.Parse(c.Web.PublicURL)
-		if u.Scheme != "https" || u.Hostname() == d || strings.HasSuffix(u.Hostname(), "."+d) {
-			return errors.New("wildcard proxy requires an HTTPS control-plane origin outside the app cookie domain")
+		host := strings.ToLower(u.Hostname())
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return errors.New("wildcard proxy requires a control-plane origin outside the app cookie domain")
 		}
 	}
 	if c.Web.SigningKey != "" && len(c.Web.SigningKey) < 32 {

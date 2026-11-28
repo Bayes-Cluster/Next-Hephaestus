@@ -6,6 +6,7 @@ storage:
   dsn: /var/lib/hephaestus/hephaestus.db
 web:
   public_url: http://heph.dev.test
+  proxy_wildcard_domain: "*.apps.heph.dev.test"
 directory:
   gitea:
     url: http://gitea.dev.test
@@ -41,6 +42,17 @@ images:
   - name: jupyter-minimal
     image: quay.io/jupyter/minimal-notebook:python-3.12
     description: JupyterLab + Python 3.12 notebook image
+    default_ports: [8888]
+    devpod_command:
+      - jupyter
+      - lab
+      - --ip=0.0.0.0
+      - --port=8888
+      - --no-browser
+      - --ServerApp.token=
+      - --ServerApp.password=
+      - --ServerApp.root_dir=/workspace
+      - --ServerApp.allow_remote_access=true
 flavors:
   - name: cpu-small
     description: 2 vCPU and 4 GiB RAM

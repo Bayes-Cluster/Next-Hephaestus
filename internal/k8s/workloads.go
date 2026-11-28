@@ -210,15 +210,20 @@ func (m *Manager) flavor(ctx context.Context, name, kind string) (api.FlavorInfo
 }
 
 func (m *Manager) image(name string, allowReference bool) (string, error) {
+	img, err := m.resolveImage(name, allowReference)
+	return img.Image, err
+}
+
+func (m *Manager) resolveImage(name string, allowReference bool) (config.Image, error) {
 	for _, i := range m.cfg.Images {
 		if i.Name == name || (allowReference && i.Image == name) {
-			return i.Image, nil
+			return i, nil
 		}
 	}
 	if !allowReference && len(m.cfg.Images) == 0 && name != "" && !strings.ContainsAny(name, " \t\n\r") {
-		return name, nil
+		return config.Image{Image: name}, nil
 	}
-	return "", invalid("invalid or unavailable image %q", name)
+	return config.Image{}, invalid("invalid or unavailable image %q", name)
 }
 
 func (m *Manager) datasets(ctx context.Context, groups, names []string, env map[string]string) ([]config.Dataset, error) {

@@ -60,13 +60,13 @@ test("members can navigate workspace views", async () => {
   expect(within(navigation).queryByText("Users & Tenants")).toBeNull()
 })
 
-test("Create DevPod lists configured images and submits the selected image name", async () => {
+test("Create DevPod fills and submits the selected image's default ports", async () => {
   history.replaceState({}, "", "/devpods")
   const fetch = mockAPI(member, {
     "/api/v1/flavors": [{ name: "cpu-small", local_queue: "default", cpu: "2", memory: "4Gi", supported_kinds: ["devpod"] }],
     "/api/v1/images": [
-      { name: "pytorch-cpu", image: "python:3.12-slim", description: "Python development" },
-      { name: "ubuntu-dev", image: "ubuntu:24.04", description: "General-purpose development" },
+      { name: "pytorch-cpu", image: "python:3.12-slim", description: "Python development", default_ports: [6006, 8080] },
+      { name: "jupyter-minimal", image: "quay.io/jupyter/minimal-notebook:python-3.12", description: "JupyterLab", default_ports: [8888] },
     ],
   })
   render(<App />)
@@ -74,16 +74,21 @@ test("Create DevPod lists configured images and submits the selected image name"
   const dialog = within(screen.getByRole("dialog", { name: "Create DevPod" }))
   const image = await dialog.findByRole("combobox", { name: "Container image" })
   expect(image).toHaveTextContent("pytorch-cpu — python:3.12-slim")
+  const ports = dialog.getByRole("textbox", { name: "Ports (optional)" })
+  expect(ports).toHaveValue("6006, 8080")
+  fireEvent.change(ports, { target: { value: "9000" } })
+  expect(ports).toHaveValue("9000")
 
   fireEvent.keyDown(image, { key: "Enter" })
   const options = within(await screen.findByRole("listbox"))
   expect(options.getByRole("option", { name: "pytorch-cpu — python:3.12-slim" })).toBeVisible()
-  fireEvent.click(options.getByRole("option", { name: "ubuntu-dev — ubuntu:24.04" }))
-  expect(image).toHaveTextContent("ubuntu-dev — ubuntu:24.04")
+  fireEvent.click(options.getByRole("option", { name: /jupyter-minimal/ }))
+  expect(image).toHaveTextContent("jupyter-minimal")
+  expect(ports).toHaveValue("8888")
 
   fireEvent.click(dialog.getByRole("button", { name: "Create DevPod" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/devpods", expect.objectContaining({
-    method: "POST", credentials: "include", body: JSON.stringify({ flavor: "cpu-small", image: "ubuntu-dev" }),
+    method: "POST", credentials: "include", body: JSON.stringify({ flavor: "cpu-small", image: "jupyter-minimal", ports: [8888] }),
   })))
 })
 

@@ -72,9 +72,10 @@ type Toleration struct {
 }
 
 type ImageInfo struct {
-	Name        string `json:"name"`
-	Image       string `json:"image"`
-	Description string `json:"description"`
+	Name         string `json:"name"`
+	Image        string `json:"image"`
+	Description  string `json:"description"`
+	DefaultPorts []int  `json:"default_ports,omitempty"`
 }
 
 type DatasetInfo struct {

@@ -253,6 +253,13 @@ type appGrant struct {
 
 func (s server) appDomain() string { return strings.TrimPrefix(s.cfg.Web.ProxyWildcardDomain, "*.") }
 
+func (s server) appScheme(r *http.Request) string {
+	if strings.HasPrefix(auth.Origin(r, s.cfg.Web.PublicURL), "http://") {
+		return "http"
+	}
+	return "https"
+}
+
 func (s server) appHost(host string) bool {
 	host = hostName(host)
 	domain := s.appDomain()
@@ -308,8 +315,9 @@ func (s server) appRedirect(w http.ResponseWriter, r *http.Request) error {
 		label = portString + "--" + hex.EncodeToString(key[:16])
 	}
 	host := label + "." + s.appDomain()
+	scheme := s.appScheme(r)
 	grant := appGrant{TenantID: t.ID, Host: host, Name: name, Port: portString, Next: next, Expires: time.Now().Add(30 * time.Second).Unix()}
-	http.Redirect(w, r, "https://"+host+"/.heph/app-login?token="+url.QueryEscape(s.signer.Seal("app-login", grant)), http.StatusFound)
+	http.Redirect(w, r, scheme+"://"+host+"/.heph/app-login?token="+url.QueryEscape(s.signer.Seal("app-login", grant)), http.StatusFound)
 	return nil
 }
 
@@ -345,20 +353,21 @@ func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	if err := tenantActive(t.Status); err != nil {
 		return err
 	}
+	scheme := s.appScheme(r)
 	if login {
 		next, ok := auth.RelativePath(grant.Next)
 		if !ok {
 			return invalid("invalid app path")
 		}
 		grant.Next = ""
-		grant.Expires = time.Now().Add(5 * time.Minute).Unix()
+		grant.Expires = time.Now().Add(time.Hour).Unix()
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		auth.Cookie(w, auth.AppCookie, s.signer.Seal("app-session", grant), "/", "", true, 300)
+		auth.Cookie(w, auth.AppCookie, s.signer.Seal("app-session", grant), "/", "", scheme == "https", 3600)
 		http.Redirect(w, r, next, http.StatusFound)
 		return nil
 	}
-	if mutation(r.Method) && !auth.SameOrigin(r, "https://"+grant.Host) {
+	if mutation(r.Method) && !auth.SameOrigin(r, scheme+"://"+grant.Host) {
 		return denied("FORBIDDEN", "cross-origin app request denied")
 	}
 	r.SetPathValue("name", grant.Name)

@@ -46,7 +46,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	image, err := m.image(req.Image, true)
+	img, err := m.resolveImage(req.Image, true)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -63,12 +63,20 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	default:
 		minutes = min(minutes, m.cfg.Server.DevPodMaxIdleTimeoutMinutes)
 	}
-	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: []string{"/bin/sh", "-c", "exec sleep infinity"}}, f, image, "", false, datasets)
+	command := []string{"/bin/sh", "-c", "exec sleep infinity"}
+	if len(img.DevPodCommand) > 0 {
+		command = slices.Clone(img.DevPodCommand)
+	}
+	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command}, f, img.Image, "", false, datasets)
 	t.Spec.RestartPolicy = core.RestartPolicyAlways
 	t.Spec.EnableServiceLinks = ptr.To(false)
 	t.Spec.TerminationGracePeriodSeconds = ptr.To(int64(5))
+	ports := req.Ports
+	if len(ports) == 0 {
+		ports = img.DefaultPorts
+	}
 	seen := map[int]bool{}
-	for _, p := range req.Ports {
+	for _, p := range ports {
 		if p < 1024 || p > 65535 || seen[p] {
 			return api.DevPodInfo{}, invalid("ports must be unique integers between 1024 and 65535")
 		}

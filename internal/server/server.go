@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
@@ -111,7 +112,7 @@ func (s server) flavors(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, 
 func (s server) images(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, _ string) error {
 	values := make([]api.ImageInfo, len(s.cfg.Images))
 	for i, image := range s.cfg.Images {
-		values[i] = api.ImageInfo{Name: image.Name, Image: image.Image, Description: image.Description}
+		values[i] = api.ImageInfo{Name: image.Name, Image: image.Image, Description: image.Description, DefaultPorts: slices.Clone(image.DefaultPorts)}
 	}
 	write(w, http.StatusOK, values)
 	return nil

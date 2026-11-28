@@ -41,10 +41,10 @@ func TestListImages(t *testing.T) {
 		{
 			name: "configured", token: "alice-token", status: http.StatusOK,
 			images: []config.Image{
-				{Name: "python", Image: "python:3.12-slim", Description: "Python development"},
+				{Name: "python", Image: "python:3.12-slim", Description: "Python development", DefaultPorts: []int{8888}},
 				{Name: "ubuntu", Image: "ubuntu:24.04"},
 			},
-			body: `[{"name":"python","image":"python:3.12-slim","description":"Python development"},{"name":"ubuntu","image":"ubuntu:24.04","description":""}]`,
+			body: `[{"name":"python","image":"python:3.12-slim","description":"Python development","default_ports":[8888]},{"name":"ubuntu","image":"ubuntu:24.04","description":""}]`,
 		},
 		{name: "empty", token: "alice-token", status: http.StatusOK, body: `[]`},
 		{name: "unauthenticated", status: http.StatusUnauthorized, body: `"code":"UNAUTHENTICATED"`},

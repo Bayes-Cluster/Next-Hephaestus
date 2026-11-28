@@ -57,8 +57,11 @@ function CreateDevPod({ onClose, refresh, revision }: PageProps & { onClose: () 
   const imageOptions = images.data ?? []
   const [selected, setSelected] = useState("")
   const [selectedImage, setSelectedImage] = useState("")
+  const [portsOverride, setPortsOverride] = useState<string>()
   const flavor = selected || options[0]?.name || ""
-  const image = imageOptions.find((item) => item.name === selectedImage)?.name ?? imageOptions[0]?.name ?? ""
+  const imageConfig = imageOptions.find((item) => item.name === selectedImage) ?? imageOptions[0]
+  const image = imageConfig?.name ?? ""
+  const portsValue = portsOverride ?? imageConfig?.default_ports?.join(", ") ?? ""
 
   return <FormDialog title="Create DevPod" description="Container settings" submit="Create DevPod" onClose={onClose} onSubmit={async (form) => {
     const name = formText(form, "name")
@@ -75,9 +78,12 @@ function CreateDevPod({ onClose, refresh, revision }: PageProps & { onClose: () 
       ? <Choice label="Flavor" options={options.map((item) => ({ value: item.name, label: item.name }))} value={flavor} onChange={setSelected} />
       : <p className="text-sm text-muted-foreground">No DevPod flavors</p>}</QueryState>
     <QueryState query={images}>{imageOptions.length > 0
-      ? <Choice label="Container image" options={imageOptions.map((item) => ({ value: item.name, label: `${item.name} — ${item.image}` }))} value={image} onChange={setSelectedImage} />
+      ? <Choice label="Container image" options={imageOptions.map((item) => ({ value: item.name, label: `${item.name} — ${item.image}` }))} value={image} onChange={(value) => {
+        setSelectedImage(value)
+        setPortsOverride(undefined)
+      }} />
       : <p className="text-sm text-muted-foreground">No images configured</p>}</QueryState>
-    <TextField label="Ports (optional)" name="ports" placeholder="8888, 6006" />
+    <TextField label="Ports (optional)" name="ports" placeholder="8888, 6006" value={portsValue} onChange={(event) => setPortsOverride(event.target.value)} />
     <TextField label="Idle timeout in minutes (optional)" name="idle" type="number" min={1} step={1} />
   </FormDialog>
 }
