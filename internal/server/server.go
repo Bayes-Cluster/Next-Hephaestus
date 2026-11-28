@@ -4,15 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/webui"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -24,12 +28,26 @@ type server struct {
 	jobs        *k8s.Manager
 	logs        proxy.Source
 	interactive proxy.Interactive
+	db          *store.Store
+	directory   directory.Directory
+	signer      *auth.Signer
 }
 
 type handler func(http.ResponseWriter, *http.Request, api.UserInfo, string) error
 
-func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Manager, logs proxy.Source, interactive proxy.Interactive) http.Handler {
-	s := server{cfg: cfg, auth: auth, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive}
+type Options struct {
+	Store     *store.Store
+	Directory directory.Directory
+	WebFS     fs.FS
+}
+
+func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Manager, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
+		db: opts.Store, directory: opts.Directory, signer: auth.NewSigner(cfg.Web.SigningKey)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -47,9 +65,10 @@ func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jo
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
 	s.registerPhases(mux)
+	s.registerPhase4(mux)
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		// Recognize method errors while preserving the API error envelope.
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch} {
 			copy := r.Clone(r.Context())
 			copy.Method = method
 			_, pattern := mux.Handler(copy)
@@ -60,24 +79,19 @@ func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jo
 		}
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found")
 	})
-	return mux
+	mux.Handle("/", webui.NewHandler(opts.WebFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.appHost(r.Host) {
+			s.serveApp(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s server) protected(next handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, token, err := s.auth.Authenticate(r)
-		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="next-hephaestus"`)
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "valid bearer token required")
-			return
-		}
-		user.Namespace, err = s.tenants.EnsureTenant(r.Context(), user.Username, user.Groups)
-		if err != nil {
-			slog.Error("tenant onboarding failed", "user", user.Username, "error", err)
-			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "tenant is unavailable")
-			return
-		}
-		if err := next(w, r, user, token); err != nil {
+		if err := s.authorize(w, r, next); err != nil {
 			respondError(w, r, err)
 		}
 	}
@@ -93,9 +107,9 @@ func (s server) flavors(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, 
 	return nil
 }
 
-func (s server) datasets(w http.ResponseWriter, _ *http.Request, user api.UserInfo, _ string) error {
+func (s server) datasets(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
 	values := []api.DatasetInfo{}
-	for _, d := range s.cfg.AuthorizedDatasets(user.Groups) {
+	for _, d := range s.cfg.TenantDatasets(r.Context(), user.Groups) {
 		values = append(values, d.DatasetInfo)
 	}
 	write(w, http.StatusOK, values)
@@ -225,11 +239,17 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &detail):
 		status := http.StatusBadRequest
 		switch detail.Code {
-		case "FORBIDDEN":
+		case "FORBIDDEN", "TENANT_PENDING_APPROVAL", "TENANT_SUSPENDED":
 			status = http.StatusForbidden
+		case "UNAUTHENTICATED":
+			status = http.StatusUnauthorized
+		case "PAYMENT_REQUIRED":
+			status = http.StatusPaymentRequired
+		case "UNAVAILABLE":
+			status = http.StatusServiceUnavailable
 		case "NOT_FOUND":
 			status = http.StatusNotFound
-		case "ALREADY_EXISTS", "NOT_READY":
+		case "ALREADY_EXISTS", "NOT_READY", "CONFLICT":
 			status = http.StatusConflict
 		case "BAD_GATEWAY":
 			status = http.StatusBadGateway

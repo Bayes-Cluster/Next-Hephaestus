@@ -1,0 +1,56 @@
+package directory
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestGiteaLocalAndSSO(t *testing.T) {
+	requests := make(chan string, 12)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.Path
+		if r.Header.Get("Authorization") != "token fixture" {
+			t.Error("missing admin authentication")
+			w.WriteHeader(401)
+			return
+		}
+		switch r.Method {
+		case "GET":
+			users := []User{}
+			if r.URL.Query().Get("page") == "1" {
+				users = append(users, User{Username: "local", ID: 1}, User{Username: "sso", ID: 2, SourceID: 7})
+			}
+			_ = json.NewEncoder(w).Encode(users)
+		case "POST":
+			var user CreateUser
+			if err := json.NewDecoder(r.Body).Decode(&user); err != nil || user.Username != "new-user" || user.Password == "" {
+				t.Error("invalid create body")
+			}
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(User{Username: user.Username, ID: 3})
+		case "DELETE":
+			if r.URL.Path != "/api/v1/admin/users/local" {
+				t.Error("unexpected user deletion")
+			}
+			w.WriteHeader(204)
+		}
+	}))
+	defer endpoint.Close()
+	g := NewGitea(endpoint.URL, "fixture")
+	user, err := g.Create(t.Context(), CreateUser{Username: "new-user", Password: "fixture"})
+	if err != nil || user.ID != 3 {
+		t.Fatal(user, err)
+	}
+	if err := g.Delete(t.Context(), "sso"); !errors.Is(err, ErrExternalUser) {
+		t.Fatalf("delete SSO: %v", err)
+	}
+	if err := g.Delete(t.Context(), "local"); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 6 {
+		t.Fatalf("directory calls: %d", len(requests))
+	}
+}

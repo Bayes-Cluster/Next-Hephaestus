@@ -1,0 +1,296 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite"
+)
+
+type Store struct {
+	db       *sql.DB
+	postgres bool
+}
+
+func Open(ctx context.Context, driver, dsn string) (*Store, error) {
+	postgres := driver == "postgres"
+	switch driver {
+	case "postgres":
+		driver = "pgx"
+	case "sqlite":
+	default:
+		return nil, errors.New("unsupported storage driver")
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, postgres: postgres}
+	if !postgres {
+		db.SetMaxOpenConns(1)
+		if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout = 5000"); err != nil {
+			db.Close()
+			return nil, err
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err := s.transaction(ctx, func(tx *sql.Tx) error {
+		if postgres {
+			if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(703046421)"); err != nil {
+				return err
+			}
+		}
+		for _, query := range migrations {
+			if _, err := tx.ExecContext(ctx, query); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate storage: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// bind translates placeholders in static queries that contain no '?' literals.
+func (s *Store) bind(query string) string {
+	if !s.postgres {
+		return query
+	}
+	parts := strings.Split(query, "?")
+	var out strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			fmt.Fprintf(&out, "$%d", i)
+		}
+		out.WriteString(part)
+	}
+	return out.String()
+}
+
+func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := run(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+const tenantFields = "id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at"
+
+type scanner interface{ Scan(...any) error }
+
+func scanTenant(row scanner) (api.AdminTenantInfo, error) {
+	var t api.AdminTenantInfo
+	var datasets string
+	var created int64
+	var last, warning sql.NullInt64
+	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last)
+	if err != nil {
+		return t, err
+	}
+	if err := json.Unmarshal([]byte(datasets), &t.AllowedDatasets); err != nil {
+		return t, err
+	}
+	t.DatasetsOverridden = t.AllowedDatasets != nil
+	if t.AllowedDatasets == nil {
+		t.AllowedDatasets = []string{}
+	}
+	t.CreatedAt = time.Unix(created, 0).UTC()
+	t.LastSeenAt, t.WarningSince = nullableTime(last), nullableTime(warning)
+	return t, nil
+}
+
+func nullableTime(v sql.NullInt64) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := time.Unix(v.Int64, 0).UTC()
+	return &t
+}
+
+func (s *Store) Tenant(ctx context.Context, id string) (api.AdminTenantInfo, error) {
+	return scanTenant(s.db.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+" FROM tenants WHERE id=?"), id))
+}
+
+func (s *Store) Tenants(ctx context.Context) ([]api.AdminTenantInfo, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+tenantFields+" FROM tenants ORDER BY username,id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.AdminTenantInfo{}
+	for rows.Next() {
+		t, err := scanTenant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertIdentity(ctx context.Context, u api.UserInfo, approve, admin bool, sourceID *int64) (result api.AdminTenantInfo, err error) {
+	status, role := "pending_approval", "member"
+	if approve || admin {
+		status = "active"
+	}
+	if admin {
+		role = "admin"
+	}
+	source := "external_sso"
+	var sourceNumber int64
+	if sourceID != nil {
+		sourceNumber = *sourceID
+		if sourceNumber == 0 {
+			source = "local"
+		}
+	}
+	now := time.Now().Unix()
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		// In generic OIDC mode a verified email can claim a matching pre-provisioned row.
+		if sourceID != nil && *sourceID == 0 || sourceID == nil && u.EmailVerified && u.Email != "" {
+			query := "UPDATE tenants SET subject=?,auth_source=? WHERE issuer=? AND username=? AND subject IS NULL AND auth_source='local' AND NOT EXISTS (SELECT 1 FROM tenants WHERE issuer=? AND subject=?)"
+			args := []any{u.Subject, source, u.Issuer, u.Username, u.Issuer, u.Subject}
+			if sourceID == nil {
+				query += " AND LOWER(email)=LOWER(?)"
+				args = append(args, u.Email)
+			}
+			if _, err := tx.ExecContext(ctx, s.bind(query), args...); err != nil {
+				return err
+			}
+		}
+		id := uuid.NewString()
+		selectIdentity := s.bind("SELECT " + tenantFields + " FROM tenants WHERE issuer=? AND subject=?")
+		for _, ns := range []string{"u-" + u.Username, "u-" + id} {
+			if _, err := tx.ExecContext(ctx, s.bind("INSERT INTO tenants (id,issuer,subject,username,email,namespace,auth_source,gitea_source_id,status,role,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING"), id, u.Issuer, u.Subject, u.Username, u.Email, ns, source, sourceNumber, status, role, now, now); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET username=?,email=?,last_seen_at=?,auth_source=CASE WHEN ? THEN ? ELSE auth_source END,gitea_source_id=CASE WHEN ? THEN ? ELSE gitea_source_id END WHERE issuer=? AND subject=?"), u.Username, u.Email, now, sourceID != nil, source, sourceID != nil, sourceNumber, u.Issuer, u.Subject); err != nil {
+				return err
+			}
+			result, err = scanTenant(tx.QueryRowContext(ctx, selectIdentity, u.Issuer, u.Subject))
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		return err
+	})
+	return
+}
+
+func (s *Store) Preprovision(ctx context.Context, t api.AdminTenantInfo, credit int64, actor string) (api.AdminTenantInfo, error) {
+	t.ID = uuid.NewString()
+	datasets, err := json.Marshal(t.AllowedDatasets)
+	if err != nil {
+		return t, err
+	}
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.bind("INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,cluster_queue,cohort,allowed_datasets,created_at) VALUES (?,?,?,?,?,'local','active',?,?,?,?,?)"), t.ID, t.Issuer, t.Username, t.Email, t.Namespace, t.Role, t.ClusterQueue, t.Cohort, string(datasets), time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if credit > 0 {
+			if _, err := s.appendCredit(ctx, tx, t.ID, "grant", credit, "", "Initial credit", actor, time.Now()); err != nil {
+				return err
+			}
+		}
+		return s.audit(ctx, tx, actor, "user.create", t.ID, "{}")
+	})
+	if err != nil {
+		return t, err
+	}
+	return s.Tenant(ctx, t.ID)
+}
+
+func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor string) (t api.AdminTenantInfo, err error) {
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		var datasets *string
+		if p.AllowedDatasets != nil {
+			data, err := json.Marshal(*p.AllowedDatasets)
+			if err != nil {
+				return err
+			}
+			value := string(data)
+			datasets = &value
+		}
+		_, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET status=COALESCE(?,status),role=COALESCE(?,role),cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),allowed_datasets=COALESCE(?,allowed_datasets),isolation_profile=COALESCE(?,isolation_profile) WHERE id=?"), p.Status, p.Role, p.ClusterQueue, p.Cohort, datasets, p.IsolationProfile, id)
+		if err != nil {
+			return err
+		}
+		t, err = scanTenant(tx.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+" FROM tenants WHERE id=?"), id))
+		if err != nil {
+			return err
+		}
+		detail, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, actor, "tenant.update", id, string(detail))
+	})
+	return
+}
+
+func (s *Store) audit(ctx context.Context, tx *sql.Tx, actor, action, target, detail string) error {
+	_, err := tx.ExecContext(ctx, s.bind("INSERT INTO audit_logs (id,actor,action,target,detail_json,created_at) VALUES (?,?,?,?,?,?)"), uuid.NewString(), actor, action, target, detail, time.Now().Unix())
+	return err
+}
+
+func (s *Store) Audit(ctx context.Context, actor, action, target, detail string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error { return s.audit(ctx, tx, actor, action, target, detail) })
+}
+
+func (s *Store) SuspendUsers(ctx context.Context, ids []string, actor, name string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET status='suspended' WHERE id=?"), id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM sessions WHERE tenant_id=?"), id); err != nil {
+				return err
+			}
+		}
+		return s.audit(ctx, tx, actor, "user.delete", name, "{}")
+	})
+}
+
+func (s *Store) AuditPage(ctx context.Context, limit, offset int) ([]api.AuditEntry, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_logs").Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,actor,action,target,detail_json,created_at FROM audit_logs ORDER BY created_at DESC,id LIMIT ? OFFSET ?"), limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	entries := []api.AuditEntry{}
+	for rows.Next() {
+		var a api.AuditEntry
+		var created int64
+		if err := rows.Scan(&a.ID, &a.Actor, &a.Action, &a.Target, &a.Detail, &created); err != nil {
+			return nil, 0, err
+		}
+		a.CreatedAt = time.Unix(created, 0).UTC()
+		entries = append(entries, a)
+	}
+	return entries, total, rows.Err()
+}

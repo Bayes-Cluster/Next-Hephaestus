@@ -246,7 +246,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			}
 		}
 	}
-	f, err := m.flavor(req.Flavor, api.KindWorkflow)
+	f, err := m.flavor(ctx, req.Flavor, api.KindWorkflow)
 	if err != nil {
 		return api.WorkflowInfo{}, err
 	}
@@ -292,7 +292,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 					return api.WorkflowInfo{}, invalid("ARGO_ environment variables are reserved")
 				}
 			}
-			datasets, err := m.datasets(groups, req.Datasets, env)
+			datasets, err := m.datasets(ctx, groups, req.Datasets, env)
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
@@ -330,7 +330,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	withInputs := req.Patch != "" || token != ""
 	spec := map[string]any{"entrypoint": manifest.Spec.Entrypoint, "templates": templates, "volumes": volumeList,
 		"suspend": withInputs, "archiveLogs": false, "serviceAccountName": tenant.WorkflowExecutor,
-		"podMetadata": map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue}}}
+		"podMetadata": map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: req.Name}}}
 	if manifest.Spec.Parallelism > 0 {
 		spec["parallelism"] = int64(manifest.Spec.Parallelism)
 	}

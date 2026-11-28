@@ -1,0 +1,240 @@
+package server
+
+import (
+	"context"
+	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func phase4Store(t *testing.T) *store.Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestWildcardAppGrant(t *testing.T) {
+	db := phase4Store(t)
+	identity, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "issuer", Subject: "user", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := db.NewSession(t.Context(), identity.ID, nil, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Web: config.Web{PublicURL: "https://console.example.com", ProxyWildcardDomain: "*.apps.example.com"}}
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: identity.Namespace, Labels: map[string]string{
+		"next-hephaestus.io/managed-by": "next-hephaestus", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/devpod": "studio",
+	}}}
+	h := New(cfg, nil, nil, k8s.New(fake.NewSimpleClientset(d), nil, cfg), nil, nil, Options{Store: db})
+	session := &http.Cookie{Name: auth.SessionCookie, Value: value}
+	open := httptest.NewRequest("GET", "https://console.example.com/auth/app-redirect?devpod=studio&port=8888&path=%2Flab", nil)
+	open.AddCookie(session)
+	// An unstarted DevPod still has a valid isolated app origin.
+	w := checkRequest(t, h, open, 302, "")
+	target, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || target.Host != "8888--studio--alice.apps.example.com" {
+		t.Fatal(target, err)
+	}
+	other := *target
+	other.Host = "8889--studio--alice.apps.example.com"
+	checkRequest(t, h, httptest.NewRequest("GET", other.String(), nil), 401, "invalid app session")
+	w = checkRequest(t, h, httptest.NewRequest("GET", target.String(), nil), 302, "")
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != auth.AppCookie || !cookies[0].Secure || !cookies[0].HttpOnly ||
+		w.Header().Get("Location") != "/lab" {
+		t.Fatal("missing scoped app cookie or app redirect")
+	}
+	pathProxy := httptest.NewRequest("GET", "https://console.example.com/api/v1/devpods/studio/proxy/8888/lab", nil)
+	pathProxy.AddCookie(session)
+	checkRequest(t, h, pathProxy, 403, "app-redirect")
+}
+
+func checkRequest(t *testing.T, h http.Handler, r *http.Request, status int, contains string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != status || !strings.Contains(w.Body.String(), contains) {
+		t.Fatalf("%s %s got %d %s, want %d with %q", r.Method, r.URL.Path, w.Code, w.Body, status, contains)
+	}
+	return w
+}
+
+func TestGovernanceRBACAndWebhook(t *testing.T) {
+	ctx := t.Context()
+	db := phase4Store(t)
+	cfg := &config.Config{Auth: config.Auth{AdminUsernames: []string{"admin"}, DevStaticTokens: map[string]string{"fixture-admin": "admin", "fixture-member": "alice"}},
+		Billing: config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}}
+	v, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, v, nil, nil, nil, nil, Options{Store: db})
+	bear := func(method, path, who, body string) *http.Request {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer fixture-"+who)
+		return r
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/me", "member", ""), 200, `"status":"pending_approval"`)
+	checkRequest(t, h, bear("GET", "/api/v1/jobs", "member", ""), 403, "TENANT_PENDING_APPROVAL")
+	checkRequest(t, h, bear("GET", "/api/v1/admin/tenants", "member", ""), 403, "FORBIDDEN")
+	w := checkRequest(t, h, bear("GET", "/api/v1/admin/tenants", "admin", ""), 200, `"directory_enabled":false`)
+	var listing struct{ Tenants []api.AdminTenantInfo }
+	if err := json.Unmarshal(w.Body.Bytes(), &listing); err != nil || len(listing.Tenants) != 2 {
+		t.Fatal(listing, err)
+	}
+	id := listing.Tenants[1].ID
+	url := "/api/v1/admin/tenants/" + id
+	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"suspended"}`), 200, `"status":"suspended"`)
+	checkRequest(t, h, bear("GET", "/api/v1/jobs", "member", ""), 403, "TENANT_SUSPENDED")
+	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"active"}`), 200, `"status":"active"`)
+	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "pod", BucketStart: time.Now(), CostMicros: 100}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdvanceArrears(ctx, time.Now(), 0); err != nil {
+		t.Fatal(err)
+	}
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "member", ""), 402, "PAYMENT_REQUIRED")
+	body := `{"tenant_id":"` + id + `","external_id":"payment-1","amount_micros":125}`
+	pay := func(signature string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/v1/billing/webhooks/fixture", strings.NewReader(body))
+		r.Header.Set("X-Heph-Signature", signature)
+		return r
+	}
+	checkRequest(t, h, pay("00"), 401, "signature")
+	mac := hmac.New(sha256.New, []byte(cfg.Billing.WebhookSecrets["fixture"]))
+	mac.Write([]byte(body))
+	signature := hex.EncodeToString(mac.Sum(nil))
+	for range 2 {
+		checkRequest(t, h, pay(signature), 204, "")
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"balance_micros":25`)
+	checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, `"total":2`)
+	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
+	checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"total":2`)
+}
+
+func TestBrowserOAuthAndCSRF(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issuer, challenge, nonce string
+	var exchange sync.Mutex
+	const origin = "https://console.example.com"
+	oidc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize",
+				"token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+		case "/keys":
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "fixture", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}})
+		case "/token":
+			exchange.Lock()
+			defer exchange.Unlock()
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			verifier := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+			if challenge != base64.RawURLEncoding.EncodeToString(verifier[:]) || r.Form.Get("redirect_uri") != origin+"/auth/callback" {
+				t.Error("unexpected OAuth redirect or verifier")
+				w.WriteHeader(400)
+				return
+			}
+			claims, _ := json.Marshal(map[string]any{"iss": issuer, "sub": "person-1", "aud": "browser", "nonce": nonce,
+				"exp": time.Now().Add(time.Minute).Unix(), "preferred_username": "alice", "email": "alice@example.com"})
+			raw := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"fixture"}`)) + "." + base64.RawURLEncoding.EncodeToString(claims)
+			hash := sha256.Sum256([]byte(raw))
+			signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, hash[:])
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "fixture-access", "token_type": "Bearer", "id_token": raw + "." + base64.RawURLEncoding.EncodeToString(signature)})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer oidc.Close()
+	issuer = oidc.URL
+	cfg := &config.Config{Auth: config.Auth{IssuerURL: issuer, ClientID: "browser", Audience: "cli", UsernameClaim: "preferred_username", GroupsClaim: "groups"},
+		Web: config.Web{PublicURL: origin}}
+	v, err := auth.NewVerifier(context.Background(), cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, v, nil, nil, nil, nil, Options{Store: phase4Store(t)})
+	checkRequest(t, h, httptest.NewRequest("GET", "/auth/login?next=%2F%2Foutside.example.com", nil), 400, "relative path")
+	w := checkRequest(t, h, httptest.NewRequest("GET", "/auth/login?next=%2Fjobs", nil), 302, "")
+	authURL, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || authURL.Path != "/authorize" {
+		t.Fatal(authURL, err)
+	}
+	query := authURL.Query()
+	exchange.Lock()
+	challenge, nonce = query.Get("code_challenge"), query.Get("nonce")
+	exchange.Unlock()
+	cookies := w.Result().Cookies()
+	if challenge == "" || nonce == "" || query.Get("code_challenge_method") != "S256" || len(cookies) != 1 || !cookies[0].HttpOnly {
+		t.Fatal("missing PKCE, nonce or login cookie")
+	}
+	callback := func(state string) *http.Request {
+		r := httptest.NewRequest("GET", "/auth/callback?code=fixture&state="+url.QueryEscape(state), nil)
+		r.AddCookie(cookies[0])
+		return r
+	}
+	checkRequest(t, h, callback("invalid"), 401, "invalid OAuth")
+	w = checkRequest(t, h, callback(query.Get("state")), 302, "")
+	var session *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == auth.SessionCookie {
+			session = c
+		}
+	}
+	if session == nil || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteLaxMode || w.Header().Get("Location") != "/jobs" {
+		t.Fatal("missing session attributes or redirect")
+	}
+	browser := func(method, path, from string) *http.Request {
+		r := httptest.NewRequest(method, path, nil)
+		r.AddCookie(session)
+		if from != "" {
+			r.Header.Set("Origin", from)
+		}
+		return r
+	}
+	checkRequest(t, h, browser("GET", "/api/v1/me", ""), 200, `"email":"alice@example.com"`)
+	checkRequest(t, h, browser("POST", "/auth/logout", "https://outside.example.com"), 403, "cross-origin")
+	checkRequest(t, h, browser("POST", "/auth/logout", ""), 403, "cross-origin")
+	checkRequest(t, h, browser("POST", "/auth/logout", origin), 204, "")
+	checkRequest(t, h, browser("GET", "/api/v1/me", ""), 401, "UNAUTHENTICATED")
+}

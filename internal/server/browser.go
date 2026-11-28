@@ -1,0 +1,368 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+func (s server) identify(r *http.Request, u api.UserInfo) (api.AdminTenantInfo, error) {
+	var source *int64
+	if u.Issuer == "heph:dev-static" {
+		source = new(int64)
+	} else if s.directory != nil {
+		account, err := s.directory.Find(r.Context(), u.Username)
+		if err != nil && !errors.Is(err, directory.ErrNotFound) {
+			return api.AdminTenantInfo{}, err
+		}
+		if err == nil && (account.ID == 0 || strconv.FormatInt(account.ID, 10) == u.Subject) {
+			source = &account.SourceID
+		}
+	}
+	admin := slices.Contains(s.cfg.Auth.AdminUsernames, u.Username)
+	for _, group := range u.Groups {
+		admin = admin || slices.Contains(s.cfg.Auth.AdminGroups, group)
+	}
+	return s.db.UpsertIdentity(r.Context(), u, s.cfg.Tenant.AutoApprove, admin, source)
+}
+
+func denied(code, message string) error { return api.Error{Code: code, Message: message} }
+
+func (s server) billingMode() string {
+	if s.cfg.Billing.Mode == "" {
+		return "showback"
+	}
+	return s.cfg.Billing.Mode
+}
+
+func (s server) authSourcesURL() string {
+	if s.directory == nil {
+		return ""
+	}
+	return s.directory.AuthSourcesURL()
+}
+
+func (s server) user(t api.AdminTenantInfo, groups []string) api.UserInfo {
+	if groups == nil {
+		groups = []string{}
+	}
+	return api.UserInfo{Username: t.Username, Namespace: t.Namespace, Groups: groups, Email: t.Email,
+		Role: t.Role, Status: t.Status, AuthSource: t.AuthSource, BillingState: t.BillingState, BalanceMicros: t.BalanceMicros,
+		BillingMode: s.billingMode(), GiteaAuthSourcesURL: s.authSourcesURL(), TenantID: t.ID, Issuer: t.Issuer, Subject: t.Subject}
+}
+
+func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) error {
+	var u api.UserInfo
+	var t api.AdminTenantInfo
+	var token string
+	var err error
+	if c, cookieErr := r.Cookie(auth.SessionCookie); s.db != nil && r.Header.Get("Authorization") == "" && cookieErr == nil {
+		if s.appDomain() != "" && r.PathValue("port") != "" {
+			return denied("FORBIDDEN", "open browser apps through /auth/app-redirect")
+		}
+		if mutation(r.Method) && !auth.SameOrigin(r, auth.Origin(r, s.cfg.Web.PublicURL)) {
+			return denied("FORBIDDEN", "cross-origin session request denied")
+		}
+		var groups []string
+		t, groups, err = s.db.Session(r.Context(), c.Value)
+		u = s.user(t, groups)
+	} else {
+		u, token, err = s.auth.Authenticate(r)
+		if err == nil && s.db != nil {
+			t, err = s.identify(r, u)
+			if err != nil {
+				return denied("UNAVAILABLE", "tenant is unavailable")
+			}
+			u = s.user(t, u.Groups)
+		}
+	}
+	if err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="next-hephaestus"`)
+		return denied("UNAUTHENTICATED", "valid session or bearer token required")
+	}
+	if s.db == nil {
+		u.Role, u.Status, u.BillingState, u.BillingMode, u.AuthSource = "member", "active", "normal", s.billingMode(), "local"
+	}
+	p := r.URL.Path
+	admin := strings.HasPrefix(p, "/api/v1/admin/")
+	if admin && u.Role != "admin" {
+		return denied("FORBIDDEN", "administrator role required")
+	}
+	compute := p != "/api/v1/me" && !admin && !strings.HasPrefix(p, "/api/v1/billing/")
+	if compute {
+		if err := tenantActive(u.Status); err != nil {
+			return err
+		}
+		if r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods") &&
+			s.billingMode() == "prepaid" && (u.BillingState == "suspended" || u.BillingState == "warning" && s.cfg.Billing.BlockDuringWarning) {
+			return denied("PAYMENT_REQUIRED", "tenant has an outstanding balance")
+		}
+	}
+	r = r.WithContext(config.WithGovernance(r.Context(), t))
+	if compute || s.db == nil && p == "/api/v1/me" {
+		name := u.Username
+		if t.ID != "" {
+			name = strings.TrimPrefix(t.Namespace, "u-")
+		}
+		u.Namespace, err = s.tenants.EnsureTenant(r.Context(), name, u.Groups)
+		if err != nil {
+			return denied("UNAVAILABLE", "tenant is unavailable")
+		}
+	}
+	if err := next(w, r, u, token); err != nil {
+		return err
+	}
+	if s.db != nil && compute && r.PathValue("port") == "" {
+		s.auditWorkload(r, u)
+	}
+	return nil
+}
+
+func (s server) auditWorkload(r *http.Request, u api.UserInfo) {
+	switch r.Method {
+	case http.MethodPost, http.MethodDelete:
+	default:
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+	kind, _, _ := strings.Cut(path, "/")
+	switch kind {
+	case "jobs", "devpods", "workflows":
+	default:
+		return
+	}
+	action := "workload.create"
+	if r.Method == http.MethodDelete {
+		action = "workload.delete"
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	defer cancel()
+	if err := s.db.Audit(ctx, u.Username, action, u.Namespace+"/"+path, "{}"); err != nil {
+		slog.Error("record workload audit event", "error", err)
+	}
+}
+
+func mutation(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func tenantActive(status string) error {
+	switch status {
+	case "active":
+		return nil
+	case "pending_approval":
+		return denied("TENANT_PENDING_APPROVAL", "tenant approval required")
+	default:
+		return denied("TENANT_SUSPENDED", "tenant is suspended")
+	}
+}
+
+func (s server) login(w http.ResponseWriter, r *http.Request) error {
+	next := "/"
+	if v := r.URL.Query().Get("next"); v != "" {
+		var ok bool
+		if next, ok = auth.RelativePath(v); !ok {
+			return invalid("next must be a relative path")
+		}
+	}
+	origin := auth.Origin(r, s.cfg.Web.PublicURL)
+	state, location, err := s.auth.Login(origin, next)
+	if err != nil {
+		return denied("UNAVAILABLE", "browser login is unavailable")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	auth.Cookie(w, auth.LoginCookie, s.signer.Seal("oidc-login", state), "/auth/callback", "", strings.HasPrefix(origin, "https://"), 300)
+	http.Redirect(w, r, location, http.StatusFound)
+	return nil
+}
+
+func (s server) callback(w http.ResponseWriter, r *http.Request) error {
+	origin := auth.Origin(r, s.cfg.Web.PublicURL)
+	secure := strings.HasPrefix(origin, "https://")
+	w.Header().Set("Cache-Control", "no-store")
+	cookie, err := r.Cookie(auth.LoginCookie)
+	auth.Cookie(w, auth.LoginCookie, "", "/auth/callback", "", secure, -1)
+	var state auth.LoginState
+	q := r.URL.Query()
+	if err != nil || !s.signer.Open("oidc-login", cookie.Value, &state) || state.Expires <= time.Now().Unix() ||
+		subtle.ConstantTimeCompare([]byte(state.State), []byte(q.Get("state"))) != 1 || q.Get("code") == "" {
+		return denied("UNAUTHENTICATED", "invalid OAuth callback")
+	}
+	next, ok := auth.RelativePath(state.Next)
+	if !ok {
+		return invalid("invalid redirect path")
+	}
+	exchangeCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	u, err := s.auth.Exchange(exchangeCtx, origin, q.Get("code"), state)
+	if err != nil {
+		return denied("UNAUTHENTICATED", "OIDC authentication failed")
+	}
+	t, err := s.identify(r, u)
+	if err != nil {
+		return denied("UNAVAILABLE", "tenant is unavailable")
+	}
+	const ttl = 12 * time.Hour
+	token, err := s.db.NewSession(r.Context(), t.ID, u.Groups, time.Now().Add(ttl))
+	if err != nil {
+		return err
+	}
+	auth.Cookie(w, auth.SessionCookie, token, "/", "", secure, int(ttl.Seconds()))
+	http.Redirect(w, r, next, http.StatusFound)
+	return nil
+}
+
+func (s server) logout(w http.ResponseWriter, r *http.Request) error {
+	origin := auth.Origin(r, s.cfg.Web.PublicURL)
+	if c, err := r.Cookie(auth.SessionCookie); err == nil {
+		if !auth.SameOrigin(r, origin) {
+			return denied("FORBIDDEN", "cross-origin session request denied")
+		}
+		if err := s.db.RevokeSession(r.Context(), c.Value); err != nil {
+			return err
+		}
+	}
+	auth.Cookie(w, auth.SessionCookie, "", "/", "", strings.HasPrefix(origin, "https://"), -1)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+type appGrant struct {
+	TenantID string
+	Host     string
+	Name     string
+	Port     string
+	Next     string
+	Expires  int64
+}
+
+func (s server) appDomain() string { return strings.TrimPrefix(s.cfg.Web.ProxyWildcardDomain, "*.") }
+
+func (s server) appHost(host string) bool {
+	host = hostName(host)
+	domain := s.appDomain()
+	return domain != "" && strings.HasSuffix(host, "."+domain)
+}
+
+func hostName(host string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	return strings.ToLower(host)
+}
+
+func (s server) appRedirect(w http.ResponseWriter, r *http.Request) error {
+	c, err := r.Cookie(auth.SessionCookie)
+	if err != nil {
+		return denied("UNAUTHENTICATED", "valid browser session required")
+	}
+	t, _, err := s.db.Session(r.Context(), c.Value)
+	if err != nil {
+		return denied("UNAUTHENTICATED", "valid browser session required")
+	}
+	if err := tenantActive(t.Status); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	name, portString := q.Get("devpod"), q.Get("port")
+	port, err := strconv.Atoi(portString)
+	if err != nil || port < 1024 || port > 65535 || strconv.Itoa(port) != portString || !config.IsLabel(name) {
+		return invalid("invalid DevPod or port")
+	}
+	next := q.Get("path")
+	if next == "" {
+		next = "/"
+	}
+	next, ok := auth.RelativePath(next)
+	if !ok {
+		return invalid("invalid app path")
+	}
+	if _, err := s.jobs.GetDevPod(r.Context(), t.Namespace, name); err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if s.appDomain() == "" {
+		http.Redirect(w, r, "/api/v1/devpods/"+name+"/proxy/"+portString+next, http.StatusFound)
+		return nil
+	}
+	namespaceSuffix := strings.TrimPrefix(t.Namespace, "u-")
+	label := portString + "--" + name + "--" + namespaceSuffix
+	if len(label) > 63 || strings.Contains(name, "--") || strings.Contains(namespaceSuffix, "--") {
+		key := sha256.Sum256([]byte(name + "\x00" + t.Namespace))
+		label = portString + "--" + hex.EncodeToString(key[:16])
+	}
+	host := label + "." + s.appDomain()
+	grant := appGrant{TenantID: t.ID, Host: host, Name: name, Port: portString, Next: next, Expires: time.Now().Add(30 * time.Second).Unix()}
+	http.Redirect(w, r, "https://"+host+"/.heph/app-login?token="+url.QueryEscape(s.signer.Seal("app-login", grant)), http.StatusFound)
+	return nil
+}
+
+func (s server) serveApp(w http.ResponseWriter, r *http.Request) {
+	if err := s.handleApp(w, r); err != nil {
+		respondError(w, r, err)
+	}
+}
+
+func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
+	var grant appGrant
+	if s.db == nil {
+		return denied("NOT_FOUND", "app proxy unavailable")
+	}
+	login := r.URL.Path == "/.heph/app-login"
+	if login {
+		if r.Method != http.MethodGet || !s.signer.Open("app-login", r.URL.Query().Get("token"), &grant) {
+			return denied("UNAUTHENTICATED", "valid app grant required")
+		}
+	} else {
+		cookie, err := r.Cookie(auth.AppCookie)
+		if err != nil || !s.signer.Open("app-session", cookie.Value, &grant) {
+			return denied("UNAUTHENTICATED", "valid app session required")
+		}
+	}
+	if grant.Expires <= time.Now().Unix() || grant.Host != hostName(r.Host) {
+		return denied("UNAUTHENTICATED", "invalid app session")
+	}
+	t, err := s.db.Tenant(r.Context(), grant.TenantID)
+	if err != nil {
+		return err
+	}
+	if err := tenantActive(t.Status); err != nil {
+		return err
+	}
+	if login {
+		next, ok := auth.RelativePath(grant.Next)
+		if !ok {
+			return invalid("invalid app path")
+		}
+		grant.Next = ""
+		grant.Expires = time.Now().Add(5 * time.Minute).Unix()
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		auth.Cookie(w, auth.AppCookie, s.signer.Seal("app-session", grant), "/", "", true, 300)
+		http.Redirect(w, r, next, http.StatusFound)
+		return nil
+	}
+	if mutation(r.Method) && !auth.SameOrigin(r, "https://"+grant.Host) {
+		return denied("FORBIDDEN", "cross-origin app request denied")
+	}
+	r.SetPathValue("name", grant.Name)
+	r.SetPathValue("port", grant.Port)
+	r.SetPathValue("rest", strings.TrimPrefix(r.URL.Path, "/"))
+	return s.proxyDevPod(w, r, s.user(t, nil), "")
+}

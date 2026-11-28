@@ -94,7 +94,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 4: Multi-IdP OAuth BFF, Embedded shadcn/ui Web Dashboard & HAMi-Aware Billing
 
 ### T12. Persistent Store, Multi-IdP Tenant Governance & Gitea Directory Adapter
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/store/`, `internal/directory/`, `internal/config/`, `pkg/api/`
 - **Scope**:
   - Implement `internal/store/` with pure-Go SQLite (`modernc.org/sqlite`) default and PostgreSQL (`pgx/v5`) support plus idempotent schema migrations (`tenants`, `sessions`, `usage_buckets`, `ledger_entries`, `billing_orders`, `audit_logs`).
@@ -103,7 +103,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Cover migrations, tenant approval/suspension, external-IdP governance, and directory adapter with unit tests.
 
 ### T13. Web BFF OAuth2 Sessions, Cookie-Isolated DevPod Proxy & Admin APIs
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/auth/`, `internal/proxy/`, `internal/server/`, `internal/k8s/`
 - **Scope**:
   - Implement `/auth/login`, `/auth/callback`, `/auth/logout` OAuth2 PKCE browser flow issuing `HttpOnly` hashed `heph_session` cookies, plus dual Bearer/Cookie auth middleware with CSRF Origin checks on cookie mutations and admin role enforcement.
@@ -112,7 +112,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Add `httptest` coverage for browser OAuth flow, CSRF checks, cookie stripping, RBAC isolation, and admin endpoints.
 
 ### T14. HAMi-Aware Metering & Credit Billing Engine
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/billing/`, `internal/server/`, `internal/mcp/`, `cmd/heph/`
 - **Scope**:
   - Implement 1-minute idempotent metering loop scanning running tenant Pods, computing HAMi fractional vGPU share `max(mem_fraction, core_fraction)`, and pricing in integer micro-credits (flavor hourly rate first, fallback to per-unit CPU/RAM/GPU/storage rates).
@@ -121,7 +121,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Expose `heph billing` CLI subcommand and `get_billing_summary` MCP tool; cover idempotent re-ticks, HAMi fractional math, arrears suspension/recovery, and webhook idempotency with unit tests.
 
 ### T15. Embedded Minimalist shadcn/ui Web Dashboard & Build/Deploy Integration
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Paths**: `web/`, `internal/webui/`, `Dockerfile`, `Makefile`, `deploy/`, `configs/`, `skills/`
 - **Scope**:
   - Scaffold `web/` with Vite + React 19 + TypeScript (strict) + Tailwind CSS v4 + **shadcn/ui** (`https://ui.shadcn.com/`, Radix UI + `lucide-react`) + `@xterm/xterm` (`xterm.js`).

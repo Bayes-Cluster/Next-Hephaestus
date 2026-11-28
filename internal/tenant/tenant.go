@@ -74,6 +74,13 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 		return "", err
 	}
 	cluster, cohort, matched := t.QueueForGroups(groups)
+	governance := config.Governance(ctx)
+	if governance.ClusterQueue != "" {
+		cluster, matched = governance.ClusterQueue, true
+	}
+	if governance.Cohort != "" {
+		cohort, matched = governance.Cohort, true
+	}
 	if cohort != "" {
 		cq, err := r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "clusterqueues")).Get(ctx, cluster, meta.GetOptions{})
 		if err != nil {
@@ -112,6 +119,15 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 			return "", err
 		}
 		target, _, _ := unstructured.NestedString(queue.Object, "spec", "clusterQueue")
+		if target != cluster && (governance.ClusterQueue != "" || governance.Cohort != "") && queue.GetDeletionTimestamp() == nil {
+			if err := unstructured.SetNestedField(queue.Object, cluster, "spec", "clusterQueue"); err != nil {
+				return "", err
+			}
+			if _, err := client.Update(ctx, queue, meta.UpdateOptions{}); err != nil {
+				return "", err
+			}
+			target = cluster
+		}
 		if target != cluster || queue.GetDeletionTimestamp() != nil {
 			return "", fmt.Errorf("LocalQueue %s/%s does not match configured ClusterQueue", ns, local)
 		}
@@ -124,7 +140,7 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 	if err := r.ensureClaim(ctx, ns, ws.Name, ws.StorageClass, ws.Size, core.PersistentVolumeAccessMode(ws.AccessMode), subdir, labels); err != nil {
 		return "", err
 	}
-	for _, d := range r.cfg.AuthorizedDatasets(groups) {
+	for _, d := range r.cfg.TenantDatasets(ctx, groups) {
 		size := d.Size
 		if size == "" {
 			size = "1Gi"

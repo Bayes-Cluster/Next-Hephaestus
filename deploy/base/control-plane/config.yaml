@@ -1,6 +1,11 @@
 server:
   listen_addr: ":8080"
   max_patch_bytes: 1048576
+storage:
+  driver: sqlite
+  dsn: /var/lib/hephaestus/hephaestus.db
+billing:
+  mode: showback
 auth:
   issuer_url: http://gitea.hephaestus-system.svc.cluster.local:3000
   client_id: next-hephaestus-cli

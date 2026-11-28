@@ -1,10 +1,14 @@
-.PHONY: build build-server build-heph test vet fmt clean
+.PHONY: build build-server build-web build-heph test vet fmt clean
 
 BIN_DIR := bin
 
 build: build-server build-heph
 
-build-server:
+build-web:
+	npm --prefix web ci
+	npm --prefix web run build
+
+build-server: build-web
 	mkdir -p $(BIN_DIR)
 	go build -o $(BIN_DIR)/hephaestus-server ./cmd/server
 

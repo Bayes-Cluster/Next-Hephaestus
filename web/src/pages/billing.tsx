@@ -1,0 +1,123 @@
+import { useState } from "react"
+import { Coins, Download, Wallet } from "lucide-react"
+import { Choice, FormDialog, formText, GridTable, Metric, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Button } from "@/components/ui/button"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { mutate, useQuery } from "@/lib/api"
+import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
+import type { AdminBilling, AdminTenants, BillingSummary, LedgerEntry, Page, TenantBilling } from "@/lib/types"
+import type { PageProps } from "./overview"
+
+function ExportCSV({ href }: { href: string }) {
+  return <Button asChild size="sm" variant="outline"><a href={href} download><Download />Export CSV</a></Button>
+}
+
+export function Billing({ revision }: PageProps) {
+  const summary = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
+  const [offset, setOffset] = useState(0)
+  const ledger = useQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`, revision)
+  const data = summary.data
+  const credits = (micros?: number) => formatCredits(micros, data?.currency)
+  return <>
+    <div className="flex items-center justify-between gap-2"><div className="flex gap-2"><Status value={data?.mode} /><Status value={data?.billing_state} /></div><ExportCSV href="/api/v1/billing/usage?format=csv" /></div>
+    <QueryState query={summary}>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <Metric label="Credit balance" value={credits(data?.balance_micros)} icon={<Wallet />} />
+        <Metric label="Monthly spend" value={credits(data?.month_spend_micros)} icon={<Coins />} />
+        <Metric label="Total spend" value={credits(data?.total_spend_micros)} />
+      </div>
+    </QueryState>
+    <Tabs defaultValue="usage" className="min-w-0">
+      <TabsList><TabsTrigger value="usage">Usage breakdown</TabsTrigger><TabsTrigger value="ledger">Ledger</TabsTrigger></TabsList>
+      <TabsContent value="usage" className="min-w-0">
+        <QueryState query={summary}><GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
+          {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
+            <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
+            <TableCell className={numeric}>{number(entry.cpu_core_hours)}</TableCell><TableCell className={numeric}>{number(entry.memory_gib_hours)}</TableCell>
+            <TableCell className={numeric}>{number(entry.gpu_hours)}</TableCell><TableCell className={numeric}>{credits(entry.cost_micros)}</TableCell>
+          </TableRow>) : null}
+        </GridTable></QueryState>
+      </TabsContent>
+      <TabsContent value="ledger" className="min-w-0 space-y-3">
+        <QueryState query={ledger}><GridTable columns={["Date", "Type", "Amount", "Balance after", "Note"]} empty="No ledger entries">
+          {ledger.data?.entries?.length ? ledger.data.entries.map((entry, index) => <TableRow key={entry.id ?? index}>
+            <TableCell>{date(entry.created_at)}</TableCell><TableCell>{humanize(entry.entry_type)}</TableCell>
+            <TableCell className={numeric}>{credits(entry.amount_micros)}</TableCell><TableCell className={numeric}>{credits(entry.balance_after_micros ?? entry.balance_micros)}</TableCell>
+            <TableCell className="max-w-96 whitespace-normal">{entry.note || "—"}</TableCell>
+          </TableRow>) : null}
+        </GridTable><Pagination offset={offset} total={ledger.data?.total ?? 0} onChange={setOffset} /></QueryState>
+      </TabsContent>
+    </Tabs>
+  </>
+}
+
+const entryTypes = ["grant", "topup", "adjustment", "refund"]
+const rateLabels = {
+  cpu_core_hour_micros: "CPU core-hour",
+  memory_gib_hour_micros: "Memory GiB-hour",
+  gpu_hour_micros: "GPU-hour",
+  storage_gib_day_micros: "Storage GiB-day",
+} as const
+
+function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
+  selected: string; tenants: { value: string; label: string }[]; currency?: string; onClose: () => void; refresh: () => void
+}) {
+  const [tenant, setTenant] = useState(selected)
+  const [type, setType] = useState("grant")
+  return <FormDialog title="Grant / Top Up Credits" description="Record a tenant ledger entry." submit="Apply credits" onClose={onClose}
+    onSubmit={async (form) => {
+      const amount = parseCredits(formText(form, "amount"))
+      if (!tenant) throw new Error("Select a tenant.")
+      if (amount === null || amount === 0 || (amount < 0 && type !== "adjustment")) throw new Error("Enter a valid amount with up to six decimal places. Only adjustments can be negative.")
+      await mutate("/api/v1/admin/billing/credits", "POST", { tenant_id: tenant, entry_type: type, amount_micros: amount, note: formText(form, "note") })
+      refresh()
+    }}>
+    <Choice label="Tenant" value={tenant} options={tenants} onChange={setTenant} />
+    <Choice label="Entry type" value={type} options={entryTypes.map((item) => ({ value: item, label: item === "topup" ? "Top up" : humanize(item) }))} onChange={setType} />
+    <TextField label={`Amount (${currency || "credits"})`} name="amount" inputMode="decimal" required />
+    <TextField label="Note" name="note" />
+  </FormDialog>
+}
+
+export function BillingAdmin({ revision, refresh }: PageProps) {
+  const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
+  const directory = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
+  const [selected, setSelected] = useState<string>()
+  const data = summary.data
+  const credits = (micros?: number) => formatCredits(micros, data?.currency)
+  const names = new Map((directory.data?.tenants ?? []).filter((tenant) => tenant.id).map((tenant) => [tenant.id, tenant.username]))
+  function tenantName(tenant: TenantBilling) {
+    return tenant.username || names.get(tenant.tenant_id) || tenant.namespace || tenant.tenant_id
+  }
+  const options = new Map(names)
+  for (const tenant of data?.tenants ?? []) options.set(tenant.tenant_id, tenantName(tenant))
+  const rateCard = data?.rate_card
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {data?.mode ? <Status value={data.mode} /> : <span />}
+      <div className="flex flex-wrap gap-2">
+        <ExportCSV href="/api/v1/admin/billing/summary?format=csv" />
+        <Button size="sm" disabled={!options.size} onClick={() => setSelected("")}><Coins />Grant / Top Up Credits</Button>
+      </div>
+    </div>
+    <QueryState query={summary}>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <Metric label="Total credit balance" value={credits(data?.total_balance_micros)} />
+        <Metric label="Monthly spend" value={credits(data?.month_spend_micros)} />
+        <Metric label="Total spend" value={credits(data?.total_spend_micros)} />
+      </div>
+      <Section title="Rate card"><GridTable columns={["Unit", "Rate"]} empty="No rates configured">
+        {rateCard && (Object.keys(rateLabels) as (keyof typeof rateLabels)[]).map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{credits(rateCard[key])}</TableCell></TableRow>)}
+      </GridTable></Section>
+      <Section title="Tenant balances"><GridTable columns={["Tenant", "Billing state", "Balance", "Monthly spend", "Total spend", "Actions"]} empty="No tenant balances">
+        {data?.tenants?.length ? data.tenants.map((tenant) => <TableRow key={tenant.tenant_id}>
+          <TableCell className="font-medium">{tenantName(tenant)}</TableCell><TableCell><Status value={tenant.billing_state} /></TableCell>
+          <TableCell className={numeric}>{credits(tenant.balance_micros)}</TableCell><TableCell className={numeric}>{credits(tenant.month_spend_micros)}</TableCell><TableCell className={numeric}>{credits(tenant.total_spend_micros)}</TableCell>
+          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${tenantName(tenant)}`} onClick={() => setSelected(tenant.tenant_id)}>Grant credits</Button></TableCell>
+        </TableRow>) : null}
+      </GridTable></Section>
+    </QueryState>
+    {selected !== undefined && <CreditDialog selected={selected} tenants={[...options].map(([value, label]) => ({ value, label }))} currency={data?.currency} onClose={() => setSelected(undefined)} refresh={refresh} />}
+  </>
+}

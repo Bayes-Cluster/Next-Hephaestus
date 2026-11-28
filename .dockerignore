@@ -1,0 +1,7 @@
+.git
+.aws
+.agents
+.codex
+bin
+web/node_modules
+web/dist

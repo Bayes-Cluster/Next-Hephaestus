@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
@@ -175,6 +176,9 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 		return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
 	}
 	prefix := "/api/v1/devpods/" + r.PathValue("name") + "/proxy/" + strconv.Itoa(port)
+	if s.appHost(r.Host) {
+		prefix = ""
+	}
 	refresh := activity(ctx, touch)
 	transport := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -196,9 +200,7 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			} else {
 				p.Out.URL.RawPath = ""
 			}
-			p.Out.Header.Del("Authorization")
-			p.Out.Header.Del("X-Heph-Git-Token")
-			p.Out.Header.Del("Proxy-Authorization")
+			proxy.StripAuthHeaders(p.Out)
 			p.Out.Header.Set("X-Forwarded-Prefix", prefix)
 		},
 		ModifyResponse: func(resp *http.Response) error {
@@ -208,6 +210,9 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			cookies := resp.Cookies()
 			resp.Header.Del("Set-Cookie")
 			for _, c := range cookies {
+				if c.Name == auth.SessionCookie || c.Name == auth.AppCookie || c.Name == auth.LoginCookie {
+					continue
+				}
 				c.Domain = ""
 				if !strings.HasPrefix(c.Path, "/") {
 					c.Path = "/"

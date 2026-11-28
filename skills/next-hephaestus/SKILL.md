@@ -52,3 +52,5 @@ For code in Git, supply an authorized `repo_url` and the full `commit` hash. The
 ## Tenant Usage
 
 Use `get_usage` or `heph usage` to check active jobs, DevPods, and workflows alongside the tenant's default ClusterQueue, Cohort, and quota. Use `list_flavors` to find workloads and node isolation supported by each flavor.
+
+Use `get_billing_summary` or `heph billing` to check the tenant's balance, spending, and usage breakdown. Amounts are integer micro-units, with 1,000,000 micro-units per currency unit. In prepaid mode, a suspended billing state blocks new workload submissions until the balance is restored.

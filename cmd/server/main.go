@@ -10,15 +10,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/server"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/web"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
@@ -80,9 +86,33 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	defer stopCleanup()
 	go k8s.RunGitCredentialCleanup(cleanupCtx, secretMetadata)
 	manager := k8s.New(client, dyn, cfg)
+	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
+		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
+			return fmt.Errorf("create SQLite directory: %w", err)
+		}
+	}
+	db, err := store.Open(ctx, cfg.Storage.Driver, cfg.Storage.DSN)
+	if err != nil {
+		return fmt.Errorf("initialize storage: %w", err)
+	}
+	defer db.Close()
+	var users directory.Directory
+	if cfg.Directory.Gitea.AdminToken != "" {
+		users = directory.NewGitea(cfg.Directory.Gitea.URL, cfg.Directory.Gitea.AdminToken)
+	}
+	billingDone := make(chan struct{})
+	go func() {
+		defer close(billingDone)
+		billing.Engine{Store: db, Source: manager, Config: cfg}.Run(cleanupCtx)
+	}()
+	defer func() { stopCleanup(); <-billingDone }()
 	go manager.RunDevPodReaper(cleanupCtx)
+	webFS, err := web.DistFS()
+	if err != nil {
+		return fmt.Errorf("load embedded web dashboard: %w", err)
+	}
 	handler := server.New(cfg, verifier, tenant.New(client, dyn, cfg), manager, proxy.KubernetesLogs{Client: client},
-		proxy.KubernetesInteractive{Client: client, Config: restCfg})
+		proxy.KubernetesInteractive{Client: client, Config: restCfg}, server.Options{Store: db, Directory: users, WebFS: webFS})
 	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return cleanupCtx }}
 	done := make(chan error, 1)

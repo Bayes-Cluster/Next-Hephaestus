@@ -4,6 +4,18 @@ resources:
   - ../../base/control-plane
   - ../../base/gitea
   - queues.yaml
+  - billing-storage.yaml
+patches:
+  - path: billing-storage-patch.yaml
+  - target:
+      kind: Job
+      name: gitea-oauth-bootstrap
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HEPH_BROWSER_CALLBACK
+          value: https://heph.example.com/auth/callback
 configMapGenerator:
   - name: gitea-config
     namespace: hephaestus-system
@@ -18,4 +30,4 @@ configMapGenerator:
 images:
   - name: hephaestus-server
     newName: registry.example.com/next-hephaestus/hephaestus-server
-    newTag: phase1
+    newTag: phase4

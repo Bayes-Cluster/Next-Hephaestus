@@ -1,0 +1,194 @@
+import { useRef, useState } from "react"
+import { ExternalLink, Plus } from "lucide-react"
+import { Choice, ErrorAlert, FormDialog, formText, GridTable, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { date, number, parseCredits } from "@/lib/format"
+import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, ClusterNode, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
+import { type PageProps, QueueBars } from "./overview"
+
+const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
+type TenantDialog = { type: "edit" | "delete"; tenant: AdminTenantInfo } | { type: "create" }
+
+function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {
+  const [role, setRole] = useState("member")
+  return <FormDialog title="Create Local User" description="Local account" submit="Create user" onClose={onClose} onSubmit={async (form) => {
+    const initial = formText(form, "credit")
+    const credit = initial ? parseCredits(initial) : 0
+    if (credit === null || credit < 0) throw new Error("Enter a non-negative credit amount with up to six decimal places.")
+    await mutate("/api/v1/admin/users", "POST", {
+      username: formText(form, "username"), email: formText(form, "email"), password: String(form.get("password") ?? ""),
+      role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), initial_credit_micros: credit,
+    })
+    refresh()
+  }}>
+    <TextField label="Username" name="username" autoComplete="off" required />
+    <TextField label="Email" name="email" type="email" autoComplete="off" required />
+    <TextField label="Password" name="password" type="password" autoComplete="new-password" required />
+    <Choice label="Role" value={role} options={roles} onChange={setRole} />
+    <TextField label="Cluster queue" name="queue" />
+    <TextField label="Cohort" name="cohort" />
+    <TextField label="Initial credit" name="credit" inputMode="decimal" />
+  </FormDialog>
+}
+
+function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onClose: () => void; refresh: () => void }) {
+  const [role, setRole] = useState<Role>(tenant.role)
+  const datasets = useQuery<DatasetInfo[] | null>("/api/v1/datasets")
+  const assigned = tenant.allowed_datasets?.join(", ") ?? ""
+  const [allowed, setAllowed] = useState(assigned)
+  const [restrict, setRestrict] = useState(tenant.allowed_datasets != null)
+  return <FormDialog title="Edit Governance" description={tenant.username} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
+    const patch: Record<string, unknown> = {}
+    const fields = { role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), isolation_profile: formText(form, "isolation") }
+    for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+      if (fields[key] !== (tenant[key] ?? "")) patch[key] = fields[key]
+    }
+    if (restrict && (allowed !== assigned || tenant.allowed_datasets == null)) {
+      patch.allowed_datasets = [...new Set(allowed.split(",").map((item) => item.trim()).filter(Boolean))]
+    }
+    if (Object.keys(patch).length) {
+      await mutate(resource("admin/tenants", tenant.id), "PATCH", patch)
+      refresh()
+    }
+  }}>
+    <Choice label="Role" value={role} options={roles} onChange={(value) => setRole(value as Role)} />
+    <TextField label="Cluster queue" name="queue" defaultValue={tenant.cluster_queue} />
+    <TextField label="Cohort" name="cohort" defaultValue={tenant.cohort} />
+    <TextField label="Isolation profile" name="isolation" defaultValue={tenant.isolation_profile} />
+    {tenant.allowed_datasets == null && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restrict} onChange={(event) => setRestrict(event.target.checked)} />Override allowed datasets</label>}
+    {restrict && <div className="grid gap-2">
+      <TextField label="Allowed datasets (comma-separated)" value={allowed} onChange={(event) => setAllowed(event.target.value)} />
+      {!!datasets.data?.length && <div className="flex flex-wrap gap-1">{datasets.data.filter((dataset) => !allowed.split(",").map((name) => name.trim()).includes(dataset.name)).map((dataset) =>
+        <Button key={dataset.name} type="button" size="xs" variant="outline" onClick={() => setAllowed((value) => [value.trim(), dataset.name].filter(Boolean).join(", "))}><Plus />{dataset.name}</Button>)}</div>}
+    </div>}
+  </FormDialog>
+}
+
+export function Users({ me, revision, refresh }: PageProps & { me: MeResponse }) {
+  const data = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
+  const [dialog, setDialog] = useState<TenantDialog>()
+  const [error, setError] = useState("")
+  const pending = useRef(new Set<string>())
+  const [busy, setBusy] = useState<string[]>([])
+  const url = data.data?.gitea_auth_sources_url || me.gitea_auth_sources_url
+
+  async function updateStatus(tenant: AdminTenantInfo, status: AccountStatus) {
+    if (pending.current.has(tenant.id)) return
+    pending.current.add(tenant.id)
+    setBusy([...pending.current])
+    setError("")
+    try {
+      await mutate(resource("admin/tenants", tenant.id), "PATCH", { status })
+      refresh()
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      pending.current.delete(tenant.id)
+      setBusy([...pending.current])
+    }
+  }
+
+  return <>
+    <div className="flex flex-wrap justify-end gap-2">
+      {url && /^https?:\/\//i.test(url) && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink />Gitea Auth Sources</a></Button>}
+      {data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>}
+    </div>
+    {error && <ErrorAlert>{error}</ErrorAlert>}
+    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Actions"]} empty="No tenants">
+      {data.data?.tenants?.length ? data.data.tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
+        <TableCell><div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div></TableCell>
+        <TableCell><Badge variant={tenant.auth_source === "external_sso" ? "secondary" : "outline"}>{tenant.auth_source === "external_sso" ? "External SSO" : "Local"}</Badge></TableCell>
+        <TableCell><Status value={tenant.role} /></TableCell><TableCell><Status value={tenant.status} />{!tenant.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</TableCell>
+        <TableCell className={numeric}>{tenant.cluster_queue || "—"}</TableCell><TableCell>{tenant.cohort || "—"}</TableCell>
+        <TableCell><div className="flex justify-end gap-1.5">
+          {tenant.status === "active"
+            ? <Button size="sm" variant="outline" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => void updateStatus(tenant, "suspended")}>Suspend</Button>
+            : <Button size="sm" variant="outline" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => void updateStatus(tenant, "active")}>Approve</Button>}
+          <Button size="sm" variant="ghost" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => setDialog({ type: "edit", tenant })}>Edit</Button>
+          {tenant.auth_source === "local" && <Button size="sm" variant="ghost" onClick={() => setDialog({ type: "delete", tenant })}>Delete user</Button>}
+        </div></TableCell>
+      </TableRow>) : null}
+    </GridTable></QueryState>
+    {dialog?.type === "create" && <CreateUser onClose={() => setDialog(undefined)} refresh={refresh} />}
+    {dialog?.type === "edit" && <EditTenant tenant={dialog.tenant} onClose={() => setDialog(undefined)} refresh={refresh} />}
+    {dialog?.type === "delete" && <FormDialog title="Delete user" description={dialog.tenant.username} submit="Delete user" destructive onClose={() => setDialog(undefined)}
+      onSubmit={async () => { await mutate(resource("admin/users", dialog.tenant.username), "DELETE"); refresh() }} />}
+  </>
+}
+
+function taintsOf(node: ClusterNode) {
+  return node.taints?.map((taint) => typeof taint === "string" ? taint : `${taint.key}${taint.value ? `=${taint.value}` : ""}${taint.effect ? `:${taint.effect}` : ""}`).join(", ") || "—"
+}
+
+function GPUBar({ label, value, detail }: { label: string; value?: number; detail?: string }) {
+  return <div className="grid gap-1.5">
+    <div className="flex flex-wrap justify-between gap-1.5 text-xs"><span>{label}</span><span className={numeric}>{detail ?? (value == null ? "—" : `${number(value)}%`)}</span></div>
+    {value != null && <Progress aria-label={label} value={Math.min(100, Math.max(0, value))} className="h-1.5" />}
+  </div>
+}
+
+export function Cluster({ revision }: PageProps) {
+  const query = useQuery<ClusterInfo>("/api/v1/admin/cluster", revision)
+  const data = query.data
+  return <QueryState query={query}>
+    <Section title="Nodes"><GridTable columns={["Node", "Status", "Roles", "Taints", "CPU", "RAM", "GPU"]} empty="No nodes">
+      {data?.nodes?.length ? data.nodes.map((node) => <TableRow key={node.name}>
+        <TableCell className="font-medium">{node.name}</TableCell><TableCell><Status value={node.ready ? "Ready" : "Not ready"} /></TableCell>
+        <TableCell>{node.roles?.join(", ") || "—"}</TableCell><TableCell className="max-w-64 whitespace-normal">{taintsOf(node)}</TableCell>
+        <TableCell className={numeric}>{node.cpu_allocatable ?? "—"}</TableCell>
+        <TableCell className={numeric}>{node.memory_allocatable ?? "—"}</TableCell>
+        <TableCell className={numeric}>{node.gpu_allocatable ?? "—"}</TableCell>
+      </TableRow>) : null}
+    </GridTable></Section>
+    <Section title="Kueue ClusterQueues"><GridTable columns={["Queue", "Cohort", "Pending", "Reserving", "Admitted"]} empty="No cluster queues">
+      {data?.queues?.length ? data.queues.map((queue) => <TableRow key={queue.name}>
+        <TableCell className="font-medium">{queue.name}</TableCell><TableCell>{queue.cohort || "—"}</TableCell>
+        <TableCell className={numeric}>{queue.pending_workloads}</TableCell><TableCell className={numeric}>{queue.reserving_workloads ?? "—"}</TableCell><TableCell className={numeric}>{queue.admitted_workloads}</TableCell>
+      </TableRow>) : null}
+    </GridTable>
+    {data?.queues?.filter((queue) => queue.nominal_quota && Object.keys(queue.nominal_quota).length > 0).map((queue) => <QueueBars key={queue.name} queue={queue} />)}
+    </Section>
+    {data?.hami?.enabled && <Section title="HAMi vGPUs"><GridTable columns={["GPU", "Node", "Allocation", "Real utilization"]} empty="No GPU metrics">
+      {data.hami.gpus?.length ? data.hami.gpus.map((gpu) => {
+        const { memory_allocated_bytes: allocated, memory_total_bytes: total, memory_used_bytes: used } = gpu
+        const memory = (value?: number) => value != null && total ? 100 * value / total : undefined
+        const mib = (bytes: number) => number(bytes / (1024 * 1024))
+        return <TableRow key={gpu.device_uuid}>
+          <TableCell><div className={numeric}>{gpu.device_uuid}</div>{gpu.model && <div className="text-xs text-muted-foreground">{gpu.model}</div>}</TableCell>
+          <TableCell>{gpu.node || "—"}</TableCell>
+          <TableCell className="min-w-48"><GPUBar label="Memory reserved" value={memory(allocated)} detail={allocated == null ? undefined : total ? `${mib(allocated)} / ${mib(total)} MiB` : `${mib(allocated)} MiB`} />
+            {gpu.core_allocated_ratio != null && <div className="mt-2"><GPUBar label="GPU cores reserved" value={100 * gpu.core_allocated_ratio} /></div>}</TableCell>
+          <TableCell className="min-w-48"><GPUBar label="GPU utilization" value={gpu.core_utilization_ratio == null ? undefined : 100 * gpu.core_utilization_ratio} />
+            {used != null && <div className="mt-2"><GPUBar label="Memory used" value={memory(used)} detail={total ? `${mib(used)} / ${mib(total)} MiB` : `${mib(used)} MiB`} /></div>}</TableCell>
+        </TableRow>
+      }) : null}
+    </GridTable></Section>}
+  </QueryState>
+}
+
+function auditDetail(entry: AuditEntry) {
+  const value = entry.detail ?? entry.detail_json
+  return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)
+}
+
+export function Audit({ revision }: PageProps) {
+  const [offset, setOffset] = useState(0)
+  const [filter, setFilter] = useState("")
+  const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?limit=${pageSize}&offset=${offset}`, revision)
+  const term = filter.trim().toLowerCase()
+  const entries = (logs.data?.entries ?? []).filter((entry) => [entry.actor, entry.action, entry.target, auditDetail(entry)].some((value) => value?.toLowerCase().includes(term)))
+  return <>
+    <div className="w-full max-w-sm"><TextField label="Filter this page" placeholder="Actor, action, target, or detail" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
+    <QueryState query={logs}><GridTable columns={["Date", "Actor", "Action", "Target", "Detail"]} empty={term ? "No matching entries on this page" : "No audit entries"}>
+      {entries.length ? entries.map((entry, index) => <TableRow key={entry.id ?? index}>
+        <TableCell>{date(entry.created_at)}</TableCell><TableCell>{entry.actor}</TableCell>
+        <TableCell className={numeric}>{entry.action}</TableCell><TableCell className={numeric}>{entry.target}</TableCell>
+        <TableCell className="max-w-md whitespace-normal [overflow-wrap:anywhere]">{auditDetail(entry) || "—"}</TableCell>
+      </TableRow>) : null}
+    </GridTable><Pagination offset={offset} total={logs.data?.total ?? 0} onChange={setOffset} /></QueryState>
+  </>
+}

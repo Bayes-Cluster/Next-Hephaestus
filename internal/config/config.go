@@ -23,13 +23,17 @@ import (
 const MaxConfigMapBytes = 1 << 20
 
 type Config struct {
-	Server   Server           `yaml:"server"`
-	Auth     Auth             `yaml:"auth"`
-	Git      Git              `yaml:"git"`
-	Tenant   Tenant           `yaml:"tenant"`
-	Images   []Image          `yaml:"images"`
-	Flavors  []api.FlavorInfo `yaml:"flavors"`
-	Datasets []Dataset        `yaml:"datasets"`
+	Storage   Storage          `yaml:"storage"`
+	Web       Web              `yaml:"web"`
+	Directory Directory        `yaml:"directory"`
+	Billing   Billing          `yaml:"billing"`
+	Server    Server           `yaml:"server"`
+	Auth      Auth             `yaml:"auth"`
+	Git       Git              `yaml:"git"`
+	Tenant    Tenant           `yaml:"tenant"`
+	Images    []Image          `yaml:"images"`
+	Flavors   []api.FlavorInfo `yaml:"flavors"`
+	Datasets  []Dataset        `yaml:"datasets"`
 }
 
 type Server struct {
@@ -42,6 +46,9 @@ type Server struct {
 }
 
 type Auth struct {
+	ClientSecret    string            `yaml:"client_secret"`
+	AdminUsernames  []string          `yaml:"admin_usernames"`
+	AdminGroups     []string          `yaml:"admin_groups"`
 	IssuerURL       string            `yaml:"issuer_url"`
 	ClientID        string            `yaml:"client_id"`
 	Audience        string            `yaml:"audience"`
@@ -57,6 +64,7 @@ type Git struct {
 }
 
 type Tenant struct {
+	AutoApprove         bool              `yaml:"auto_approve"`
 	NamespacePrefix     string            `yaml:"namespace_prefix"`
 	DefaultLocalQueue   string            `yaml:"default_local_queue"`
 	DefaultClusterQueue string            `yaml:"default_cluster_queue"`
@@ -130,10 +138,12 @@ func Load(file string) (*Config, error) {
 
 func Decode(r io.Reader) (*Config, error) {
 	cfg := Config{
+		Storage: Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
+		Billing: Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
 		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second,
 			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
 		Auth: Auth{GroupsClaim: "groups"},
-		Tenant: Tenant{NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
+		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
 			NetworkPolicy: NetworkPolicy{APIServerPort: 443}},
 	}
 	d := yaml.NewDecoder(r)
@@ -145,6 +155,7 @@ func Decode(r io.Reader) (*Config, error) {
 	if err := d.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.New("configuration must contain one YAML document")
 	}
+	cfg.phase4Env()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -152,6 +163,9 @@ func Decode(r io.Reader) (*Config, error) {
 }
 
 func (c *Config) Validate() error {
+	if err := c.validatePhase4(); err != nil {
+		return err
+	}
 	_, port, err := net.SplitHostPort(c.Server.ListenAddr)
 	portNumber, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || portNumber == 0 || c.Server.MaxPatchBytes <= 0 || c.Server.MaxPatchBytes > MaxConfigMapBytes || c.Server.ShutdownTimeout <= 0 {
@@ -237,6 +251,9 @@ func (c *Config) Validate() error {
 	}
 	seen = map[string]bool{}
 	for _, f := range c.Flavors {
+		if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
+			return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
+		}
 		if !IsLabel(f.Name) || seen[f.Name] || !IsName(f.LocalQueue) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||
 			f.GPU < 0 || f.GPUMemMiB < 0 || f.GPUCores < 0 || f.GPUCores > 100 || (f.GPU == 0 && (f.GPUMemMiB > 0 || f.GPUCores > 0)) || len(f.SupportedKinds) == 0 {
 			return fmt.Errorf("invalid or duplicate flavor %q", f.Name)

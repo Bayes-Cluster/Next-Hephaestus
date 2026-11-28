@@ -1,0 +1,188 @@
+export type Role = "admin" | "member"
+export type AccountStatus = "active" | "pending_approval" | "suspended"
+export type BillingState = "normal" | "warning" | "suspended"
+export type BillingMode = "showback" | "prepaid"
+export type AuthSource = "local" | "external_sso"
+
+export interface MeResponse {
+  username: string
+  groups: string[] | null
+  namespace: string
+  email?: string
+  role?: Role
+  status?: AccountStatus
+  auth_source?: AuthSource
+  billing_state?: BillingState
+  balance_micros?: number
+  billing_mode?: BillingMode
+  gitea_auth_sources_url?: string
+}
+
+export type ResourceGroups = Record<string, Record<string, string>>
+export interface QueueInfo {
+  name: string
+  cohort?: string
+  pending_workloads: number
+  reserving_workloads?: number
+  admitted_workloads: number
+  nominal_quota?: ResourceGroups
+  usage?: ResourceGroups
+  reservation?: ResourceGroups
+}
+export interface Quota { local_queue: QueueInfo; cluster_queue: QueueInfo }
+
+export interface FlavorInfo {
+  name: string
+  description?: string
+  local_queue: string
+  cpu: string
+  memory: string
+  gpu?: number
+  gpu_mem_mib?: number
+  gpu_cores?: number
+  supported_kinds: string[]
+  isolation_profile?: string
+}
+export interface DatasetInfo { name: string; description?: string; mount_path: string }
+export interface AdmissionInfo {
+  admitted: boolean
+  cluster_queue?: string
+  reason?: string
+  message?: string
+}
+export interface JobInfo {
+  name: string
+  kind: string
+  flavor?: string
+  queue?: string
+  status: string
+  created_at?: string
+  pods: { name: string; phase: string; replica?: string }[] | null
+  admission?: AdmissionInfo
+}
+export interface DevPodInfo {
+  name: string
+  flavor: string
+  image: string
+  queue: string
+  status: string
+  pod_name: string
+  ports: number[] | null
+  created_at: string
+  last_active_at: string
+  idle_timeout_minutes: number
+  admission?: AdmissionInfo
+}
+export interface WorkflowNode {
+  id: string
+  name: string
+  display_name: string
+  type: string
+  phase: string
+  pod_name?: string
+  message?: string
+}
+export interface WorkflowInfo {
+  name: string
+  status: string
+  created_at: string
+  finished_at?: string
+  nodes: WorkflowNode[] | null
+}
+export interface BillingSummary {
+  mode: BillingMode
+  currency: string
+  billing_state: BillingState
+  balance_micros: number
+  month_spend_micros: number
+  total_spend_micros: number
+  warning_since?: string
+  breakdown: {
+    flavor: string; kind: string; cpu_core_hours: number; memory_gib_hours: number
+    gpu_hours: number; cost_micros: number
+  }[] | null
+}
+export interface LedgerEntry {
+  id?: string | number
+  entry_type: string
+  amount_micros: number
+  balance_micros?: number
+  balance_after_micros?: number
+  note?: string
+  created_at: string
+}
+export interface Page<T> { entries: T[] | null; total: number }
+export interface AdminTenantInfo {
+  id: string
+  username: string
+  email?: string
+  namespace?: string
+  auth_source: AuthSource
+  role: Role
+  status: AccountStatus
+  cluster_queue?: string
+  cohort?: string
+  allowed_datasets?: string[] | null
+  isolation_profile?: string
+}
+export interface AdminTenants {
+  tenants: AdminTenantInfo[] | null
+  directory_enabled: boolean
+  gitea_auth_sources_url?: string
+}
+export interface ClusterNode {
+  name: string
+  ready: boolean
+  roles?: string[]
+  taints?: (string | { key: string; value?: string; effect?: string })[]
+  cpu_allocatable?: string
+  memory_allocatable?: string
+  gpu_allocatable?: string
+}
+export interface HamiGPU {
+  node?: string
+  device_uuid: string
+  model?: string
+  memory_allocated_bytes?: number
+  memory_total_bytes?: number
+  memory_used_bytes?: number
+  core_allocated_ratio?: number
+  core_utilization_ratio?: number
+}
+export interface ClusterInfo {
+  nodes: ClusterNode[] | null
+  queues: QueueInfo[] | null
+  hami: { enabled: boolean; gpus: HamiGPU[] | null }
+}
+export interface TenantBilling {
+  tenant_id: string
+  username?: string
+  namespace?: string
+  billing_state?: BillingState
+  balance_micros?: number
+  month_spend_micros?: number
+  total_spend_micros?: number
+}
+export interface AdminBilling {
+  mode: BillingMode
+  currency: string
+  total_spend_micros: number
+  month_spend_micros: number
+  total_balance_micros: number
+  rate_card?: {
+    cpu_core_hour_micros: number
+    memory_gib_hour_micros: number
+    gpu_hour_micros: number
+    storage_gib_day_micros: number
+  } | null
+  tenants?: TenantBilling[] | null
+}
+export interface AuditEntry {
+  id?: string | number
+  actor: string
+  action: string
+  target: string
+  detail_json?: unknown
+  detail?: string
+  created_at: string
+}

@@ -1,0 +1,127 @@
+import { useId, useState, type FormEvent, type ReactNode } from "react"
+import { AlertCircle, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react"
+import { Alert, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { messageOf } from "@/lib/api"
+import { humanize } from "@/lib/format"
+import { cn } from "@/lib/utils"
+
+export const numeric = "font-mono tabular-nums"
+export const pageSize = 50
+
+export function ErrorAlert({ children }: { children: ReactNode }) {
+  return <Alert variant="destructive"><AlertCircle /><AlertTitle className="whitespace-normal">{children}</AlertTitle></Alert>
+}
+
+export function QueryState({ query, children }: { query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode }) {
+  if (query.error) return <ErrorAlert>{query.error}</ErrorAlert>
+  if (query.loading && query.data === undefined) return <p role="status" className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading…</p>
+  return children
+}
+
+const statusColors: Record<string, string> = {
+  active: "positive", running: "positive", ready: "positive", admitted: "positive", succeeded: "positive", completed: "positive", normal: "positive",
+  warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning",
+  suspended: "danger", failed: "danger", error: "danger", not_ready: "danger",
+}
+
+export function Status({ value, title }: { value?: string; title?: string }) {
+  const color = value && statusColors[value.toLowerCase().replaceAll(" ", "_")]
+  return value ? <Badge title={title} variant="outline" className={cn(
+    "rounded-md",
+    color === "positive" && "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
+    color === "warning" && "border-amber-600/25 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+    color === "danger" && "border-red-600/25 bg-red-500/10 text-red-800 dark:text-red-300",
+  )}>{humanize(value)}</Badge> : <span className="text-muted-foreground">—</span>
+}
+
+export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+  return <section className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
+}
+
+export function Metric({ label, value, icon }: { label: string; value: ReactNode; icon?: ReactNode }) {
+  return <Card className="gap-2 py-4 shadow-none"><CardHeader className="flex items-center justify-between gap-2 px-4"><CardTitle className="text-xs font-medium text-muted-foreground">{label}</CardTitle>{icon && <span className="text-muted-foreground [&>svg]:size-4">{icon}</span>}</CardHeader><CardContent className={cn("min-w-0 truncate px-4 text-lg font-semibold", numeric)} title={typeof value === "string" ? value : undefined}>{value}</CardContent></Card>
+}
+
+export function GridTable({ columns, empty, children }: { columns: string[]; empty: string; children?: ReactNode }) {
+  return <div className="min-w-0 rounded-lg border bg-card">
+    <Table>
+      <TableHeader className="bg-muted/45"><TableRow>{columns.map((header) => <TableHead key={header} className={header === "Actions" ? "text-right" : undefined}>{header}</TableHead>)}</TableRow></TableHeader>
+      <TableBody>{children ?? <TableRow><TableCell colSpan={columns.length} className="h-16 text-center text-muted-foreground">{empty}</TableCell></TableRow>}</TableBody>
+    </Table>
+  </div>
+}
+
+export function Pagination({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
+  return <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+    <span className={numeric}>{total ? offset + 1 : 0}–{Math.min(offset + pageSize, total)} / {total}</span>
+    <Button size="icon-sm" variant="outline" aria-label="Previous page" disabled={offset === 0} onClick={() => onChange(Math.max(offset - pageSize, 0))}><ChevronLeft /></Button>
+    <Button size="icon-sm" variant="outline" aria-label="Next page" disabled={offset + pageSize >= total} onClick={() => onChange(offset + pageSize)}><ChevronRight /></Button>
+  </div>
+}
+
+export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+  const id = useId()
+  return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label>{children(id)}</div>
+}
+
+export function TextField({ label, ...props }: React.ComponentProps<typeof Input> & { label: string }) {
+  return <Field label={label}>{(id) => <Input {...props} id={id} />}</Field>
+}
+
+export function Choice({ label, options, value, onChange }: {
+  label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void
+}) {
+  return <Field label={label}>{(id) => <Select value={value} onValueChange={onChange}>
+    <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Select…" /></SelectTrigger>
+    <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+  </Select>}</Field>
+}
+
+export function FormDialog({ title, description, submit, destructive, onClose, onSubmit, children }: {
+  title: string; description: string; submit: string; destructive?: boolean
+  onClose: () => void; onSubmit: (form: FormData) => Promise<void>; children?: ReactNode
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+
+  async function submitForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError("")
+    try {
+      await onSubmit(form)
+      onClose()
+    } catch (err) {
+      setError(messageOf(err))
+      setBusy(false)
+    }
+  }
+
+  return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
+      <form className="grid gap-4" onSubmit={submitForm}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-4">{children}</fieldset>
+        {error && <ErrorAlert>{error}</ErrorAlert>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}{submit}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+}
+
+export function formText(form: FormData, field: string) {
+  return String(form.get(field) ?? "").trim()
+}

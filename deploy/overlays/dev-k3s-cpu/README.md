@@ -18,11 +18,11 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    ```
 
-2. Point `gitea.dev.test` at the k3s Traefik endpoint in DNS reachable from the workstation and cluster Pods. For a different hostname, update the Ingress, Gitea `ROOT_URL`, server `issuer_url` and Git allowlist together. Set the image in `kustomization.yaml` to the registry and tag you build for your node architecture.
+2. Point `gitea.dev.test` and `heph.dev.test` at the k3s Traefik endpoint. Configure DNS so workstations and cluster Pods can reach Gitea. If the hostnames change, update the Ingress, Gitea `ROOT_URL`, server `issuer_url`, Git allowlist, `web.public_url` and `HEPH_BROWSER_CALLBACK`. Set the server image in `kustomization.yaml` to the registry and tag you build for your node architecture.
 
    ```sh
    docker buildx build --platform linux/amd64 --push \
-     -t registry.example.com/next-hephaestus/hephaestus-server:phase1 .
+     -t registry.example.com/next-hephaestus/hephaestus-server:phase4 .
    ```
 
 3. Create the Gitea Secret once, apply the overlay, and wait for the OAuth bootstrap. Keep the Secret with the Gitea data when redeploying.

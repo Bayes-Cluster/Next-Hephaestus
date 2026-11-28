@@ -34,7 +34,9 @@ def register(path):
                FROM oauth2_application WHERE client_id = ?""",
             (CLIENT_ID,),
         ).fetchone()
-        desired = (0, CLIENT_ID, "", 0, 0, json.dumps(REDIRECT_URIS))
+        browser_callback = os.getenv("HEPH_BROWSER_CALLBACK")
+        redirects = REDIRECT_URIS + ([browser_callback] if browser_callback else [])
+        desired = (0, CLIENT_ID, "", 0, 0, json.dumps(redirects))
         if current is None:
             now = int(time.time())
             db.execute(
@@ -43,6 +45,11 @@ def register(path):
                     skip_secondary_authorization, redirect_uris, created_unix, updated_unix)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (CLIENT_ID, *desired, now, now),
+            )
+        elif current == (0, CLIENT_ID, "", 0, 0, json.dumps(REDIRECT_URIS)) and browser_callback:
+            db.execute(
+                "UPDATE oauth2_application SET redirect_uris = ?, updated_unix = ? WHERE client_id = ?",
+                (desired[-1], int(time.time()), CLIENT_ID),
             )
         elif current != desired:
             raise SystemExit(f"Existing OAuth application {CLIENT_ID} differs from the bootstrap configuration")

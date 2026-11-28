@@ -1,0 +1,44 @@
+const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 })
+
+export function number(value?: number | null) {
+  return value == null || !Number.isFinite(value) ? "—" : numberFormat.format(value)
+}
+
+export function formatCredits(micros?: number, currency = "credits") {
+  if (micros == null || !Number.isFinite(micros)) return "—"
+  const value = micros / 1_000_000
+  if (/^[A-Z]{3}$/.test(currency)) {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 6 }).format(value)
+  }
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value)} ${currency}`
+}
+
+export function parseCredits(input: string) {
+  const parts = /^(-?)(\d+)(?:\.(\d{1,6}))?$/.exec(input.trim())
+  if (!parts) return null
+  const amount = Number(parts[2]) * 1_000_000 + Number((parts[3] ?? "").padEnd(6, "0"))
+  return Number.isSafeInteger(amount) ? (parts[1] ? -amount : amount) : null
+}
+
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" })
+
+export function date(value?: string) {
+  if (!value || value.startsWith("0001-01-01")) return "—"
+  const time = new Date(value)
+  return Number.isNaN(time.getTime()) ? "—" : dateFormat.format(time)
+}
+
+export function humanize(value: string) {
+  return value.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase())
+}
+
+const units: Record<string, number> = {
+  n: 1e-9, u: 1e-6, m: 1e-3, "": 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+  Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60,
+}
+
+export function quantity(value: string) {
+  if (Number.isFinite(Number(value))) return Number(value)
+  const parts = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-zA-Z]+)$/.exec(value)
+  return parts ? Number(parts[1]) * (units[parts[2]] ?? NaN) : NaN
+}

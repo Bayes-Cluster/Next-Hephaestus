@@ -1,5 +1,9 @@
 # Production on Kubernetes 1.33
 
+Set the console's HTTPS origin in `web.public_url` and register that origin plus `/auth/callback` on the OIDC application. The bundled Gitea bootstrap Job uses `HEPH_BROWSER_CALLBACK` for this registration. Configure at least one `auth.admin_usernames` or `auth.admin_groups` entry before first sign-in.
+
+The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL, set `storage.driver` to `postgres` and supply `HEPH_STORAGE_DSN` and a shared `HEPH_WEB_SIGNING_KEY` through the optional `hephaestus-server-secrets` Secret before increasing replicas.
+
 1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, Argo Workflows 3.7 with the emissary executor, and JuiceFS CSI. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
 
 2. Merge the keys from [kueue-manager-config-patch.yaml](kueue-manager-config-patch.yaml) into `data.controller_manager_config.yaml` in `kueue-manager-config`. Keep the existing listener and leader-election settings. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue.

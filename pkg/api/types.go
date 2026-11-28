@@ -27,12 +27,26 @@ type AuthConfigResponse struct {
 }
 
 type UserInfo struct {
-	Username  string   `json:"username"`
-	Groups    []string `json:"groups"`
-	Namespace string   `json:"namespace"`
+	Username            string   `json:"username"`
+	Groups              []string `json:"groups"`
+	Namespace           string   `json:"namespace"`
+	Email               string   `json:"email"`
+	Role                string   `json:"role"`
+	Status              string   `json:"status"`
+	AuthSource          string   `json:"auth_source"`
+	BillingState        string   `json:"billing_state"`
+	BalanceMicros       int64    `json:"balance_micros"`
+	BillingMode         string   `json:"billing_mode"`
+	GiteaAuthSourcesURL string   `json:"gitea_auth_sources_url"`
+	Issuer              string   `json:"-"`
+	Subject             string   `json:"-"`
+	EmailVerified       bool     `json:"-"`
+	TenantID            string   `json:"-"`
 }
 
 type FlavorInfo struct {
+	HourlyRateMicros *int64            `json:"hourly_rate_micros,omitempty" yaml:"hourly_rate_micros"`
+	CardMemoryMiB    int64             `json:"card_memory_mib,omitempty" yaml:"card_memory_mib"`
 	Name             string            `json:"name" yaml:"name"`
 	Description      string            `json:"description,omitempty" yaml:"description"`
 	LocalQueue       string            `json:"local_queue" yaml:"local_queue"`

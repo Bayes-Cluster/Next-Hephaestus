@@ -10,11 +10,14 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
 )
 
 type Verifier struct {
-	cfg  config.Auth
-	oidc *oidc.IDTokenVerifier
+	cfg      config.Auth
+	oidc     *oidc.IDTokenVerifier
+	browser  *oidc.IDTokenVerifier
+	endpoint oauth2.Endpoint
 }
 
 func NewVerifier(ctx context.Context, cfg config.Auth) (*Verifier, error) {
@@ -22,7 +25,8 @@ func NewVerifier(ctx context.Context, cfg config.Auth) (*Verifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Verifier{cfg: cfg, oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience})}, nil
+	return &Verifier{cfg: cfg, oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
+		browser: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}), endpoint: provider.Endpoint()}, nil
 }
 
 // NewStaticVerifier is for explicitly configured offline development.
@@ -55,7 +59,7 @@ func (v *Verifier) Authenticate(r *http.Request) (api.UserInfo, string, error) {
 	for token, username := range v.cfg.DevStaticTokens {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(bearer)) == 1 {
 			name, err := SanitizeUsername(username)
-			return api.UserInfo{Username: name, Groups: []string{}}, bearer, err
+			return api.UserInfo{Username: name, Groups: []string{}, Issuer: "heph:dev-static", Subject: name}, bearer, err
 		}
 	}
 	if v.oidc == nil {
@@ -65,28 +69,38 @@ func (v *Verifier) Authenticate(r *http.Request) (api.UserInfo, string, error) {
 	if err != nil {
 		return api.UserInfo{}, "", err
 	}
+	u, err := v.identity(token)
+	return u, bearer, err
+}
+
+func (v *Verifier) identity(token *oidc.IDToken) (api.UserInfo, error) {
 	var claims map[string]any
 	if err := token.Claims(&claims); err != nil {
-		return api.UserInfo{}, "", err
+		return api.UserInfo{}, err
 	}
 	raw, _ := claims[v.cfg.UsernameClaim].(string)
 	name, err := SanitizeUsername(raw)
 	if err != nil {
-		return api.UserInfo{}, "", err
+		return api.UserInfo{}, err
 	}
 	groups := []string{}
 	if value, exists := claims[v.cfg.GroupsClaim]; exists && value != nil {
 		list, ok := value.([]any)
 		if !ok {
-			return api.UserInfo{}, "", errors.New("invalid groups claim")
+			return api.UserInfo{}, errors.New("invalid groups claim")
 		}
 		for _, value := range list {
 			group, ok := value.(string)
 			if !ok {
-				return api.UserInfo{}, "", errors.New("invalid group in groups claim")
+				return api.UserInfo{}, errors.New("invalid group in groups claim")
 			}
 			groups = append(groups, group)
 		}
 	}
-	return api.UserInfo{Username: name, Groups: groups}, bearer, nil
+	email, _ := claims["email"].(string)
+	verified, _ := claims["email_verified"].(bool)
+	if token.Subject == "" {
+		return api.UserInfo{}, errors.New("missing OIDC subject")
+	}
+	return api.UserInfo{Username: name, Groups: groups, Issuer: token.Issuer, Subject: token.Subject, Email: email, EmailVerified: verified}, nil
 }

@@ -1,17 +1,33 @@
 server:
   listen_addr: ":8080"
   max_patch_bytes: 1048576
+storage:
+  driver: sqlite
+  dsn: /var/lib/hephaestus/hephaestus.db
+web:
+  public_url: https://heph.example.com
+directory:
+  gitea:
+    url: https://gitea.example.com
+billing:
+  mode: showback
+  # Set the card memory from the deployed GPU inventory before metering slices.
+  card_memory_mib: 24576
 auth:
   issuer_url: https://gitea.example.com
   client_id: next-hephaestus-cli
   audience: next-hephaestus-cli
   username_claim: preferred_username
   groups_claim: groups
+  # Set an admin username or group before deploying with auto_approve disabled.
+  admin_usernames: []
+  admin_groups: []
   dev_static_tokens: {}
 git:
   init_image: alpine/git:2.47.2
   allowed_hosts: [gitea.example.com, github.com]
 tenant:
+  auto_approve: false
   namespace_prefix: u-
   default_local_queue: gpu-exclusive
   default_cluster_queue: gpu-exclusive-cq

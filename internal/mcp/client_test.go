@@ -107,6 +107,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, "node-output")
 		case "GET /api/v1/usage":
 			io.WriteString(w, `{"namespace":"u-alice","active_devpods":1}`)
+		case "GET /api/v1/billing/summary":
+			io.WriteString(w, `{"mode":"showback","currency":"USD","balance_micros":50,"breakdown":[]}`)
 		default:
 			w.WriteHeader(404)
 			io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"missing job"}}`)
@@ -133,7 +135,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	}
 	defer cs.Close()
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 18 {
+	if err != nil || len(list.Tools) != 19 {
 		t.Fatalf("tools = %v, %v", list, err)
 	}
 	for _, tc := range []struct {
@@ -156,6 +158,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"get_workflow_logs", "node-output", map[string]any{"name": "pipe", "node": "train", "tail_lines": 7}},
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_usage", "u-alice", nil},
+		{"get_billing_summary", `"balance_micros":50`, nil},
 	} {
 		result, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tc.name, Arguments: tc.args})
 		if err != nil || result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, tc.want) {

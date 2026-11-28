@@ -91,7 +91,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 			return api.JobInfo{}, invalid("invalid worker count for %s", req.Kind)
 		}
 	}
-	flavor, err := m.flavor(req.Flavor, req.Kind)
+	flavor, err := m.flavor(ctx, req.Flavor, req.Kind)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -106,7 +106,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	selected, err := m.datasets(groups, req.Datasets, req.Env)
+	selected, err := m.datasets(ctx, groups, req.Datasets, req.Env)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -129,6 +129,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		kind, version = "PyTorchJob", "kubeflow.org/v1"
 	}
 	labels := map[string]string{queueLabel: flavor.LocalQueue, flavorLabel: flavor.Name}
+	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels}
 	var object meta.Object
 	if req.Kind == api.KindJob {
@@ -193,8 +194,11 @@ func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, pat
 	return nil
 }
 
-func (m *Manager) flavor(name, kind string) (api.FlavorInfo, error) {
+func (m *Manager) flavor(ctx context.Context, name, kind string) (api.FlavorInfo, error) {
 	for _, f := range m.cfg.Flavors {
+		if profile := config.Governance(ctx).IsolationProfile; profile != "" && f.IsolationProfile != profile {
+			continue
+		}
 		if f.Name == name {
 			if !slices.Contains(f.SupportedKinds, kind) {
 				return api.FlavorInfo{}, invalid("flavor %q does not support %q", name, kind)
@@ -217,9 +221,9 @@ func (m *Manager) image(name string, allowReference bool) (string, error) {
 	return "", invalid("invalid or unavailable image %q", name)
 }
 
-func (m *Manager) datasets(groups, names []string, env map[string]string) ([]config.Dataset, error) {
+func (m *Manager) datasets(ctx context.Context, groups, names []string, env map[string]string) ([]config.Dataset, error) {
 	allowed := map[string]config.Dataset{}
-	for _, d := range m.cfg.AuthorizedDatasets(groups) {
+	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
 		allowed[d.Name] = d
 	}
 	selected := make([]config.Dataset, 0, len(names))

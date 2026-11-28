@@ -59,6 +59,7 @@ type logsInput struct {
 func NewServer(c *Client) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: "0.1.0"}, nil)
 	addTool(server, "get_quota", "Read the tenant's Kueue quota and usage", func(ctx context.Context, _ empty) (api.QuotaResponse, error) { return c.Quota(ctx) })
+	addTool(server, "get_billing_summary", "Read the tenant's billing balance and usage costs", func(ctx context.Context, _ empty) (api.BillingSummary, error) { return c.BillingSummary(ctx) })
 	addTool(server, "list_flavors", "List compute flavors and supported workload kinds", func(ctx context.Context, _ empty) ([]api.FlavorInfo, error) { return c.Flavors(ctx) })
 	addTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, _ empty) ([]api.DatasetInfo, error) { return c.Datasets(ctx) })
 	addTool(server, "submit_job", "Submit a workload using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {

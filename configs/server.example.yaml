@@ -12,8 +12,41 @@ auth:
   audience: "next-hephaestus-cli"
   username_claim: "preferred_username"
   groups_claim: "groups"
+  admin_usernames: []
+  admin_groups: []
+  # Set HEPH_OIDC_CLIENT_SECRET for a confidential client.
   # Local development/testing only; must remain empty in production
   dev_static_tokens: {}
+
+storage:
+  driver: sqlite # Use postgres and HEPH_STORAGE_DSN for multiple replicas.
+  dsn: /var/lib/hephaestus/hephaestus.db
+
+web:
+  # Register this origin plus /auth/callback in the OIDC client.
+  public_url: "https://heph.example.com"
+  proxy_wildcard_domain: "" # Example DNS pattern: "*.apps.heph.example.com"
+  # Set HEPH_WEB_SIGNING_KEY to a shared random value for multiple replicas.
+  hami_scheduler_metrics_url: ""
+  hami_device_metrics_url: ""
+
+directory:
+  gitea:
+    url: "https://gitea.example.com"
+    # Set HEPH_GITEA_ADMIN_TOKEN to enable directory administration.
+
+billing:
+  mode: showback
+  currency: USD
+  grace_period_minutes: 60
+  block_during_warning: false
+  card_memory_mib: 0 # Set this or the per-flavor value for HAMi memory slices.
+  rate_card:
+    cpu_core_hour_micros: 0
+    memory_gib_hour_micros: 0
+    gpu_hour_micros: 0
+    storage_gib_day_micros: 0
+  webhook_secrets: {} # Inject provider secrets through a mounted Secret.
 
 git:
   init_image: "alpine/git:2.47.2"
@@ -22,6 +55,7 @@ git:
     - "github.com"
 
 tenant:
+  auto_approve: true
   group_cluster_queues: {}
   group_cohorts: {}
   network_policy:
@@ -74,6 +108,8 @@ flavors:
   #   memory: "16Gi"
   #   gpu: 1
   #   gpu_mem_mib: 8192
+  #   card_memory_mib: 24576
+  #   hourly_rate_micros: 600000
   #   gpu_cores: 25
   #   isolation_profile: shared-vgpu
   #   supported_kinds: ["job"]

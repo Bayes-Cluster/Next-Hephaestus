@@ -1,6 +1,6 @@
 # Binaries & archives
 bin/
-dist/
+/dist/
 *.exe
 *.out
 *.test

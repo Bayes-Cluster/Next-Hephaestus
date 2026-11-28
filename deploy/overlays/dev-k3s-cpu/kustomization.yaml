@@ -4,6 +4,7 @@ resources:
   - ../../base/control-plane
   - ../../base/gitea
   - gitea-ingress.yaml
+  - server-ingress.yaml
   - queues.yaml
 configMapGenerator:
   - name: gitea-config
@@ -18,6 +19,15 @@ configMapGenerator:
       - server.yaml=config.yaml
 patches:
   - target:
+      kind: Job
+      name: gitea-oauth-bootstrap
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HEPH_BROWSER_CALLBACK
+          value: http://heph.dev.test/auth/callback
+  - target:
       kind: PersistentVolumeClaim
       name: gitea-data
     patch: |-
@@ -27,4 +37,4 @@ patches:
 images:
   - name: hephaestus-server
     newName: registry.example.com/next-hephaestus/hephaestus-server
-    newTag: phase1
+    newTag: phase4

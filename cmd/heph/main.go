@@ -128,6 +128,7 @@ func newRoot() *cobra.Command {
 		jsonCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
 		jsonCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
 		jsonCommand(client, "usage", "Show active workloads and tenant quota", (*heph.Client).Usage),
+		jsonCommand(client, "billing", "Show the current balance and usage costs", (*heph.Client).BillingSummary),
 		devCommand(client),
 		workflowCommand(client),
 		jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) { return c.Jobs(ctx, 0) }),

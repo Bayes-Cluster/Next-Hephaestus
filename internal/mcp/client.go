@@ -99,6 +99,11 @@ func (c *Client) WhoAmI(ctx context.Context) (out api.UserInfo, err error) {
 	return
 }
 
+func (c *Client) BillingSummary(ctx context.Context) (out api.BillingSummary, err error) {
+	err = c.json(ctx, http.MethodGet, "/billing/summary", nil, &out)
+	return out, err
+}
+
 func (c *Client) Flavors(ctx context.Context) (out []api.FlavorInfo, err error) {
 	err = c.json(ctx, http.MethodGet, "/flavors", nil, &out)
 	return

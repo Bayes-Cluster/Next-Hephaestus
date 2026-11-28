@@ -42,7 +42,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if !config.IsLabel(req.Name) {
 		return api.DevPodInfo{}, invalid("invalid DevPod name")
 	}
-	f, err := m.flavor(req.Flavor, api.KindDevPod)
+	f, err := m.flavor(ctx, req.Flavor, api.KindDevPod)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -50,7 +50,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	datasets, err := m.datasets(groups, req.Datasets, req.Env)
+	datasets, err := m.datasets(ctx, groups, req.Datasets, req.Env)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -76,7 +76,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 		t.Spec.Containers[0].Ports = append(t.Spec.Containers[0].Ports, core.ContainerPort{ContainerPort: int32(p)})
 	}
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
-	t.Labels = selector
+	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name})
 	d, err := m.client.AppsV1().Deployments(ns).Create(ctx, &apps.Deployment{
 		ObjectMeta: meta.ObjectMeta{Name: req.Name, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, queueLabel: f.LocalQueue}),
 			Annotations: map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleTimeout: strconv.Itoa(minutes)}},

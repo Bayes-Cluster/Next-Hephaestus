@@ -122,6 +122,14 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 			r.Header.Get("Authorization") != "" || r.Header.Get("X-Heph-Git-Token") != "" {
 			t.Errorf("unexpected proxied request %s with credential headers present = %v", r.URL, r.Header.Get("Authorization") != "")
 		}
+		for _, name := range []string{"heph_session", "heph_app_token", "heph_login"} {
+			if _, err := r.Cookie(name); err != http.ErrNoCookie {
+				t.Errorf("proxied control plane cookie %s", name)
+			}
+		}
+		if c, err := r.Cookie("app_session"); err != nil || c.Value != "fixture" {
+			t.Error("app cookie missing upstream")
+		}
 		if websocket.IsWebSocketUpgrade(r) {
 			upgrader := websocket.Upgrader{}
 			ws, err := upgrader.Upgrade(w, r, nil)
@@ -170,6 +178,7 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	h := httptest.NewServer(New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, backend))
 	defer h.Close()
 	headers := http.Header{"Authorization": {"Bearer alice-token"}, "X-Heph-Git-Token": {"test-git-token"}}
+	headers.Set("Cookie", "heph_session=fixture; heph_app_token=fixture; heph_login=fixture; app_session=fixture")
 	base := "/api/v1/devpods/studio"
 	address := "ws" + strings.TrimPrefix(h.URL, "http")
 	terminal, _, err := websocket.DefaultDialer.Dial(address+base+"/exec", headers)
