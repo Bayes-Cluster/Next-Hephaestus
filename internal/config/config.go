@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +33,12 @@ type Config struct {
 }
 
 type Server struct {
-	ListenAddr      string        `yaml:"listen_addr"`
-	MaxPatchBytes   int           `yaml:"max_patch_bytes"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	ListenAddr                  string        `yaml:"listen_addr"`
+	MaxPatchBytes               int           `yaml:"max_patch_bytes"`
+	ShutdownTimeout             time.Duration `yaml:"shutdown_timeout"`
+	DevPodIdleTimeoutMinutes    int           `yaml:"devpod_idle_timeout_minutes"`
+	DevPodMaxIdleTimeoutMinutes int           `yaml:"devpod_max_idle_timeout_minutes"`
+	DevPodReaperInterval        time.Duration `yaml:"devpod_reaper_interval"`
 }
 
 type Auth struct {
@@ -59,6 +64,32 @@ type Tenant struct {
 	Workspace           Workspace         `yaml:"workspace_pvc"`
 	JuiceFS             *JuiceFS          `yaml:"juicefs"`
 	LocalQueues         map[string]string `yaml:"local_queues"`
+	GroupClusterQueues  map[string]string `yaml:"group_cluster_queues"`
+	GroupCohorts        map[string]string `yaml:"group_cohorts"`
+	NetworkPolicy       NetworkPolicy     `yaml:"network_policy"`
+}
+
+type NetworkPolicy struct {
+	Enabled            bool     `yaml:"enabled"`
+	AllowedEgressCIDRs []string `yaml:"allowed_egress_cidrs"`
+	ClusterCIDRs       []string `yaml:"cluster_cidrs"`
+	APIServerCIDRs     []string `yaml:"api_server_cidrs"`
+	APIServerPort      int32    `yaml:"api_server_port"`
+}
+
+// QueueForGroups picks the first configured group in lexical order, independent
+// of the order of JWT claims. A cohort-only mapping validates the default queue.
+func (t Tenant) QueueForGroups(groups []string) (cluster, cohort string, matched bool) {
+	for _, group := range slices.Sorted(slices.Values(groups)) {
+		queue, cohort := t.GroupClusterQueues[group], t.GroupCohorts[group]
+		if queue != "" || cohort != "" {
+			if queue == "" {
+				queue = t.DefaultClusterQueue
+			}
+			return queue, cohort, true
+		}
+	}
+	return t.DefaultClusterQueue, "", false
 }
 
 type Workspace struct {
@@ -99,9 +130,11 @@ func Load(file string) (*Config, error) {
 
 func Decode(r io.Reader) (*Config, error) {
 	cfg := Config{
-		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second},
-		Auth:   Auth{GroupsClaim: "groups"},
-		Tenant: Tenant{NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1"},
+		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second,
+			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
+		Auth: Auth{GroupsClaim: "groups"},
+		Tenant: Tenant{NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
+			NetworkPolicy: NetworkPolicy{APIServerPort: 443}},
 	}
 	d := yaml.NewDecoder(r)
 	d.KnownFields(true)
@@ -123,6 +156,10 @@ func (c *Config) Validate() error {
 	portNumber, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || portNumber == 0 || c.Server.MaxPatchBytes <= 0 || c.Server.MaxPatchBytes > MaxConfigMapBytes || c.Server.ShutdownTimeout <= 0 {
 		return errors.New("invalid server listen_addr, max_patch_bytes, or shutdown_timeout")
+	}
+	if c.Server.DevPodIdleTimeoutMinutes < 1 || c.Server.DevPodMaxIdleTimeoutMinutes < c.Server.DevPodIdleTimeoutMinutes ||
+		c.Server.DevPodMaxIdleTimeoutMinutes > 525600 || c.Server.DevPodReaperInterval <= 0 {
+		return errors.New("invalid DevPod idle timeout or reaper interval")
 	}
 	issuer, err := url.Parse(c.Auth.IssuerURL)
 	if err != nil || issuer.Hostname() == "" || (issuer.Scheme != "http" && issuer.Scheme != "https") || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
@@ -147,7 +184,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	t := c.Tenant
-	if t.NamespacePrefix == "" || !strings.HasSuffix(t.NamespacePrefix, "-") || !IsLabel(t.NamespacePrefix+"a") ||
+	if t.NamespacePrefix != "u-" ||
 		!IsName(t.DefaultLocalQueue) || !IsName(t.DefaultClusterQueue) ||
 		(t.KueueAPIVersion != "kueue.x-k8s.io/v1beta1" && t.KueueAPIVersion != "kueue.x-k8s.io/v1beta2") {
 		return errors.New("invalid tenant namespace prefix, queues, or Kueue API version")
@@ -156,6 +193,30 @@ func (c *Config) Validate() error {
 		if !IsName(local) || !IsName(cluster) || local == t.DefaultLocalQueue {
 			return fmt.Errorf("invalid tenant.local_queues mapping %q", local)
 		}
+	}
+	for _, mappings := range []map[string]string{t.GroupClusterQueues, t.GroupCohorts} {
+		for group, target := range mappings {
+			if strings.TrimSpace(group) == "" || !IsName(target) {
+				return fmt.Errorf("invalid queue or cohort mapping for OIDC group %q", group)
+			}
+		}
+	}
+	for _, cidrs := range [][]string{t.NetworkPolicy.AllowedEgressCIDRs, t.NetworkPolicy.ClusterCIDRs, t.NetworkPolicy.APIServerCIDRs} {
+		for _, cidr := range cidrs {
+			prefix, err := netip.ParsePrefix(cidr)
+			if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() {
+				return fmt.Errorf("invalid network policy CIDR %q", cidr)
+			}
+		}
+	}
+	for _, cidr := range t.NetworkPolicy.APIServerCIDRs {
+		prefix, _ := netip.ParsePrefix(cidr)
+		if prefix.Bits() != prefix.Addr().BitLen() || prefix.Addr().IsLinkLocalUnicast() {
+			return fmt.Errorf("network policy API server CIDR %q must identify one IP address", cidr)
+		}
+	}
+	if t.NetworkPolicy.APIServerPort < 1 || t.NetworkPolicy.APIServerPort > 65535 {
+		return errors.New("invalid network policy API server port")
 	}
 	w := t.Workspace
 	if !IsName(w.Name) || !IsName(w.StorageClass) || !positiveQuantity(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") {
@@ -181,8 +242,35 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid or duplicate flavor %q", f.Name)
 		}
 		for _, k := range f.SupportedKinds {
-			if k != api.KindJob && k != api.KindPyTorch {
+			if k != api.KindJob && k != api.KindPyTorch && k != api.KindDevPod && k != api.KindWorkflow {
 				return fmt.Errorf("invalid workload kind %q in flavor %q", k, f.Name)
+			}
+		}
+		switch f.IsolationProfile {
+		case "", "shared-vgpu":
+		case "exclusive-gpu", "mig":
+			if f.GPU == 0 || f.GPUMemMiB != 0 || f.GPUCores != 0 || len(f.NodeSelector) == 0 {
+				return fmt.Errorf("flavor %q requires GPU units and a node selector without HAMi slicing", f.Name)
+			}
+		default:
+			return fmt.Errorf("invalid isolation profile in flavor %q", f.Name)
+		}
+		if (f.IsolationProfile == "mig" && (!strings.HasPrefix(f.MIGResource, "nvidia.com/mig-") || len(validation.IsQualifiedName(f.MIGResource)) != 0)) ||
+			(f.IsolationProfile != "mig" && f.MIGResource != "") || (f.RuntimeClass != "" && !IsName(f.RuntimeClass)) {
+			return fmt.Errorf("invalid MIG resource or runtime class in flavor %q", f.Name)
+		}
+		for key, value := range f.NodeSelector {
+			if len(validation.IsQualifiedName(key)) != 0 || len(validation.IsValidLabelValue(value)) != 0 {
+				return fmt.Errorf("invalid node selector in flavor %q", f.Name)
+			}
+		}
+		for _, tol := range f.Tolerations {
+			if (tol.Key != "" && len(validation.IsQualifiedName(tol.Key)) != 0) || (tol.Key == "" && tol.Operator != "Exists") ||
+				(tol.Operator != "" && tol.Operator != "Equal" && tol.Operator != "Exists") ||
+				(tol.Operator == "Exists" && tol.Value != "") || len(validation.IsValidLabelValue(tol.Value)) != 0 ||
+				(tol.Effect != "" && tol.Effect != "NoSchedule" && tol.Effect != "PreferNoSchedule" && tol.Effect != "NoExecute") ||
+				(tol.TolerationSeconds != nil && (tol.Effect != "NoExecute" || *tol.TolerationSeconds < 0)) {
+				return fmt.Errorf("invalid toleration in flavor %q", f.Name)
 			}
 		}
 		seen[f.Name] = true

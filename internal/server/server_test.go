@@ -58,7 +58,7 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		}
 		return io.NopCloser(strings.NewReader("training\n")), nil
 	})
-	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs)
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil)
 	for _, test := range []struct {
 		method, path, token, body string
 		status                    int

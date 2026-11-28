@@ -91,67 +91,24 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 			return api.JobInfo{}, invalid("invalid worker count for %s", req.Kind)
 		}
 	}
-	var flavor api.FlavorInfo
-	for _, f := range m.cfg.Flavors {
-		if f.Name == req.Flavor {
-			flavor = f
-			break
-		}
+	flavor, err := m.flavor(req.Flavor, req.Kind)
+	if err != nil {
+		return api.JobInfo{}, err
 	}
-	if flavor.Name == "" {
-		return api.JobInfo{}, invalid("flavor %q not found", req.Flavor)
-	}
-	if !slices.Contains(flavor.SupportedKinds, req.Kind) {
-		return api.JobInfo{}, invalid("flavor %q does not support %q", req.Flavor, req.Kind)
-	}
-	image := req.Image
-	if len(m.cfg.Images) != 0 {
-		image = ""
-		for _, i := range m.cfg.Images {
-			if i.Name == req.Image {
-				image = i.Image
-				break
-			}
-		}
-	}
-	if image == "" || strings.ContainsAny(image, " \t\n\r") {
-		return api.JobInfo{}, invalid("invalid or unavailable image %q", req.Image)
+	image, err := m.image(req.Image, false)
+	if err != nil {
+		return api.JobInfo{}, err
 	}
 	if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
 		return api.JobInfo{}, invalid("command is required")
 	}
-	repo, err := url.Parse(req.Git.RepoURL)
-	if err != nil || repo.Hostname() == "" || (repo.Scheme != "https" && repo.Scheme != "http") || repo.User != nil || repo.RawQuery != "" || repo.Fragment != "" || repo.Path == "" ||
-		!slices.Contains(m.cfg.Git.AllowedHosts, strings.ToLower(repo.Hostname())) {
-		return api.JobInfo{}, invalid("git.repo_url must use HTTP(S) and an allowed Git host")
+	token, err = m.gitToken(req.Git, token)
+	if err != nil {
+		return api.JobInfo{}, err
 	}
-	if !commitSHA.MatchString(req.Git.CommitSHA) {
-		return api.JobInfo{}, invalid("git.commit_sha must be a full hexadecimal Git commit ID")
-	}
-	if len(req.Git.Patch) > m.cfg.Server.MaxPatchBytes {
-		return api.JobInfo{}, invalid("git.patch exceeds %d bytes", m.cfg.Server.MaxPatchBytes)
-	}
-
-	allowed := map[string]config.Dataset{}
-	for _, d := range m.cfg.AuthorizedDatasets(groups) {
-		allowed[d.Name] = d
-	}
-	selected := make([]config.Dataset, 0, len(req.Datasets))
-	for _, name := range req.Datasets {
-		d, ok := allowed[name]
-		if !ok {
-			return api.JobInfo{}, api.Error{Code: "FORBIDDEN", Message: fmt.Sprintf("dataset %q is unavailable", name)}
-		}
-		selected = append(selected, d)
-		delete(allowed, name)
-	}
-	for name := range req.Env {
-		if len(validation.IsEnvVarName(name)) != 0 {
-			return api.JobInfo{}, invalid("invalid environment variable name %q", name)
-		}
-	}
-	if token != "" && !m.credentialHost(repo) {
-		token = ""
+	selected, err := m.datasets(groups, req.Datasets, req.Env)
+	if err != nil {
+		return api.JobInfo{}, err
 	}
 	inputName, err := randomName("heph-git-")
 	if err != nil {
@@ -204,28 +161,100 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		return api.JobInfo{}, err
 	}
 
-	owner := meta.OwnerReference{APIVersion: version, Kind: kind, Name: req.Name, UID: object.GetUID(), Controller: ptr.To(true)}
-	inputMeta := meta.ObjectMeta{Name: inputName, Namespace: namespace, OwnerReferences: []meta.OwnerReference{owner}}
-	if req.Git.Patch != "" {
-		_, err = m.client.CoreV1().ConfigMaps(namespace).Create(ctx, &core.ConfigMap{
-			ObjectMeta: inputMeta, Immutable: ptr.To(true), Data: map[string]string{"changes.patch": req.Git.Patch},
-		}, meta.CreateOptions{})
-	}
-	if err == nil && token != "" {
-		inputMeta.Labels = map[string]string{gitCredentialLabel: "true"}
-		inputMeta.Annotations = map[string]string{gitCredentialExpiry: time.Now().UTC().Add(gitCredentialLifetime).Format(time.RFC3339)}
-		_, err = m.client.CoreV1().Secrets(namespace).Create(ctx, &core.Secret{
-			ObjectMeta: inputMeta, Immutable: ptr.To(true), Type: core.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(token)},
-		}, meta.CreateOptions{})
-	}
+	err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object)
 	if err != nil {
-		// Use the created UID so cleanup cannot delete a replacement.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		rollback := m.deleteObject(cleanup, namespace, req.Name, req.Kind, object.GetUID())
 		return api.JobInfo{}, errors.Join(err, rollback)
 	}
 	return jobInfo(object, req.Kind, "Queued"), nil
+}
+
+func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object) error {
+	owner := meta.OwnerReference{APIVersion: version, Kind: kind, Name: object.GetName(), UID: object.GetUID(), Controller: ptr.To(true)}
+	inputMeta := meta.ObjectMeta{Name: inputName, Namespace: namespace, OwnerReferences: []meta.OwnerReference{owner}}
+	if patch != "" {
+		_, err := m.client.CoreV1().ConfigMaps(namespace).Create(ctx, &core.ConfigMap{
+			ObjectMeta: inputMeta, Immutable: ptr.To(true), Data: map[string]string{"changes.patch": patch},
+		}, meta.CreateOptions{})
+		if err != nil {
+			return err
+		}
+	}
+	if token != "" {
+		inputMeta.Labels = map[string]string{gitCredentialLabel: "true"}
+		inputMeta.Annotations = map[string]string{gitCredentialExpiry: time.Now().UTC().Add(gitCredentialLifetime).Format(time.RFC3339)}
+		_, err := m.client.CoreV1().Secrets(namespace).Create(ctx, &core.Secret{
+			ObjectMeta: inputMeta, Immutable: ptr.To(true), Type: core.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(token)},
+		}, meta.CreateOptions{})
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) flavor(name, kind string) (api.FlavorInfo, error) {
+	for _, f := range m.cfg.Flavors {
+		if f.Name == name {
+			if !slices.Contains(f.SupportedKinds, kind) {
+				return api.FlavorInfo{}, invalid("flavor %q does not support %q", name, kind)
+			}
+			return f, nil
+		}
+	}
+	return api.FlavorInfo{}, invalid("flavor %q not found", name)
+}
+
+func (m *Manager) image(name string, allowReference bool) (string, error) {
+	for _, i := range m.cfg.Images {
+		if i.Name == name || (allowReference && i.Image == name) {
+			return i.Image, nil
+		}
+	}
+	if !allowReference && len(m.cfg.Images) == 0 && name != "" && !strings.ContainsAny(name, " \t\n\r") {
+		return name, nil
+	}
+	return "", invalid("invalid or unavailable image %q", name)
+}
+
+func (m *Manager) datasets(groups, names []string, env map[string]string) ([]config.Dataset, error) {
+	allowed := map[string]config.Dataset{}
+	for _, d := range m.cfg.AuthorizedDatasets(groups) {
+		allowed[d.Name] = d
+	}
+	selected := make([]config.Dataset, 0, len(names))
+	for _, name := range names {
+		d, ok := allowed[name]
+		if !ok {
+			return nil, api.Error{Code: "FORBIDDEN", Message: fmt.Sprintf("dataset %q is unavailable", name)}
+		}
+		selected = append(selected, d)
+		delete(allowed, name)
+	}
+	for name := range env {
+		if len(validation.IsEnvVarName(name)) != 0 {
+			return nil, invalid("invalid environment variable name %q", name)
+		}
+	}
+	return selected, nil
+}
+
+func (m *Manager) gitToken(git api.GitContext, token string) (string, error) {
+	repo, err := url.Parse(git.RepoURL)
+	if err != nil || repo.Hostname() == "" || (repo.Scheme != "https" && repo.Scheme != "http") || repo.User != nil || repo.RawQuery != "" || repo.Fragment != "" || repo.Path == "" ||
+		!slices.Contains(m.cfg.Git.AllowedHosts, strings.ToLower(repo.Hostname())) {
+		return "", invalid("git.repo_url must use HTTP(S) and an allowed Git host")
+	}
+	if !commitSHA.MatchString(git.CommitSHA) {
+		return "", invalid("git.commit must be a full hexadecimal Git commit ID")
+	}
+	if len(git.Patch) > m.cfg.Server.MaxPatchBytes {
+		return "", invalid("git.patch exceeds %d bytes", m.cfg.Server.MaxPatchBytes)
+	}
+	if !m.credentialHost(repo) {
+		token = ""
+	}
+	return token, nil
 }
 
 func (m *Manager) credentialHost(repo *url.URL) bool {
@@ -261,10 +290,10 @@ fi
 `
 
 func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, inputName string, withToken bool, datasets []config.Dataset) core.PodTemplateSpec {
-	security := &core.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Privileged: ptr.To(false)}
+	security := &core.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Privileged: ptr.To(false),
+		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}}
 	volumes := []core.Volume{
 		{Name: "workspace", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: m.cfg.Tenant.Workspace.Name}}},
-		{Name: "source", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
 	}
 	init := core.Container{Name: "git-clone", Image: m.cfg.Git.InitImage, SecurityContext: security,
 		Command:      []string{"/bin/sh", "-c", cloneScript, "git-clone", req.Git.RepoURL, req.Git.CommitSHA},
@@ -278,8 +307,12 @@ func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image,
 		volumes = append(volumes, core.Volume{Name: "git-auth", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: inputName, DefaultMode: ptr.To(int32(0400))}}})
 		init.VolumeMounts = append(init.VolumeMounts, core.VolumeMount{Name: "git-auth", MountPath: "/git-auth", ReadOnly: true})
 	}
+	gpuResource := core.ResourceName("nvidia.com/gpu")
+	if f.MIGResource != "" {
+		gpuResource = core.ResourceName(f.MIGResource)
+	}
 	resources := core.ResourceList{core.ResourceCPU: resource.MustParse(f.CPU), core.ResourceMemory: resource.MustParse(f.Memory)}
-	for name, value := range map[core.ResourceName]int{"nvidia.com/gpu": f.GPU, "nvidia.com/gpumem": f.GPUMemMiB, "nvidia.com/gpucores": f.GPUCores} {
+	for name, value := range map[core.ResourceName]int{gpuResource: f.GPU, "nvidia.com/gpumem": f.GPUMemMiB, "nvidia.com/gpucores": f.GPUCores} {
 		if value > 0 {
 			resources[name] = *resource.NewQuantity(int64(value), resource.DecimalSI)
 		}
@@ -291,22 +324,39 @@ func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image,
 	env["UV_CACHE_DIR"] = "/workspace/.cache/uv"
 	env["PIP_CACHE_DIR"] = "/workspace/.cache/pip"
 	env["HF_HOME"] = "/workspace/.cache/huggingface"
-	main := core.Container{Name: containerName, Image: image, Command: req.Command, WorkingDir: "/workspace/src", SecurityContext: security,
+	main := core.Container{Name: containerName, Image: image, Command: req.Command, WorkingDir: "/workspace", SecurityContext: security,
 		Resources:    core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()},
-		VolumeMounts: []core.VolumeMount{{Name: "workspace", MountPath: "/workspace"}, {Name: "source", MountPath: "/workspace/src"}},
+		VolumeMounts: []core.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
 	}
 	for name, value := range env {
 		main.Env = append(main.Env, core.EnvVar{Name: name, Value: value})
 	}
 	sort.Slice(main.Env, func(i, j int) bool { return main.Env[i].Name < main.Env[j].Name })
+	if req.Git.RepoURL != "" {
+		volumes = append(volumes, core.Volume{Name: "source", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+		main.WorkingDir = "/workspace/src"
+		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: "source", MountPath: main.WorkingDir})
+	}
 	for i, d := range datasets {
 		name := fmt.Sprintf("dataset-%d", i)
 		volumes = append(volumes, core.Volume{Name: name, VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: d.PVCName, ReadOnly: true}}})
 		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: name, MountPath: d.MountPath, ReadOnly: true})
 	}
-	return core.PodTemplateSpec{Spec: core.PodSpec{
-		AutomountServiceAccountToken: ptr.To(false), RestartPolicy: core.RestartPolicyNever, InitContainers: []core.Container{init}, Containers: []core.Container{main}, Volumes: volumes,
-	}}
+	spec := core.PodSpec{AutomountServiceAccountToken: ptr.To(false), RestartPolicy: core.RestartPolicyNever,
+		NodeSelector: f.NodeSelector}
+	if f.RuntimeClass != "" {
+		spec.RuntimeClassName = ptr.To(f.RuntimeClass)
+	}
+	for _, t := range f.Tolerations {
+		spec.Tolerations = append(spec.Tolerations, core.Toleration{Key: t.Key, Operator: core.TolerationOperator(t.Operator),
+			Value: t.Value, Effect: core.TaintEffect(t.Effect), TolerationSeconds: t.TolerationSeconds})
+	}
+	if req.Git.RepoURL != "" {
+		spec.InitContainers = []core.Container{init}
+	}
+	spec.Volumes = volumes
+	spec.Containers = []core.Container{main}
+	return core.PodTemplateSpec{Spec: spec}
 }
 
 func (m *Manager) deleteObject(ctx context.Context, ns, name, kind string, uid types.UID) error {

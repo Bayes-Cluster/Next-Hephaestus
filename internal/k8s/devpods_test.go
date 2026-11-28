@@ -1,0 +1,70 @@
+package k8s
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestDevPodIdleLifecycle(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.DevPodMaxIdleTimeoutMinutes = 90
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := context.Background()
+	ns := "u-alice"
+	created, err := m.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888}, IdleTimeoutMinutes: 100})
+	if err != nil || created.Status != "Queued" || created.IdleTimeoutMinutes != 90 {
+		t.Fatalf("create DevPod = %+v, %v", created, err)
+	}
+	deployments := client.AppsV1().Deployments(ns)
+	d, err := deployments.Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := d.Spec.Template.Spec
+	security := spec.Containers[0].SecurityContext
+	if *spec.AutomountServiceAccountToken || *security.Privileged || *security.AllowPrivilegeEscalation ||
+		spec.HostNetwork || spec.HostPID || len(spec.Volumes) != 1 || spec.Volumes[0].Name != "workspace" {
+		t.Fatalf("unsafe DevPod template: %+v", spec)
+	}
+	if err := m.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	active, err := m.GetDevPod(ctx, ns, "studio")
+	if err != nil || active.Status != "Queued" {
+		t.Fatalf("DevPod at expiry = %+v, %v", active, err)
+	}
+	if err := m.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute+time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := m.GetDevPod(ctx, ns, "studio")
+	if err != nil || stopped.Status != "Stopped" || stopped.LastActiveAt != created.LastActiveAt {
+		t.Fatalf("idle DevPod = %+v, %v", stopped, err)
+	}
+	for _, tc := range []struct {
+		port int
+		code string
+	}{{6006, "FORBIDDEN"}, {8888, "NOT_READY"}} {
+		_, _, err := m.OpenDevPod(ctx, ns, "studio", tc.port)
+		var detail api.Error
+		if !errors.As(err, &detail) || detail.Code != tc.code {
+			t.Fatalf("open port %s = %v", strconv.Itoa(tc.port), err)
+		}
+	}
+	resumed, err := m.GetDevPod(ctx, ns, "studio")
+	if err != nil || resumed.Status != "Queued" || !resumed.LastActiveAt.After(stopped.LastActiveAt) {
+		t.Fatalf("resumed DevPod = %+v, %v", resumed, err)
+	}
+}

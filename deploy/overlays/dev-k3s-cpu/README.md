@@ -11,7 +11,7 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
    kubectl -n kueue-system edit configmap kueue-manager-config
    ```
 
-   In `data.controller_manager_config.yaml`, set `integrations.frameworks` to `[batch/job, kubeflow.org/pytorchjob]`. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue. Reload Kueue.
+   In `data.controller_manager_config.yaml`, set `integrations.frameworks` to `[batch/job, kubeflow.org/pytorchjob, pod, deployment]`. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue. Reload Kueue.
 
    ```sh
    kubectl -n kueue-system rollout restart deploy/kueue-controller-manager
@@ -45,3 +45,5 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
    ```
 
    In another terminal, run `heph login --server http://127.0.0.1:8080` followed by `heph whoami`. For a multi-node CPU PyTorch job, all replicas sharing one `ReadWriteOnce` workspace need to fit on the volume's node. Use the `gloo` backend.
+
+Install the Argo Workflows 3.7 controller and CRDs with the emissary executor for pipeline testing. The controller must watch the dynamically provisioned `u-*` namespaces. Install the workflow executor ClusterRole from the control-plane base. The server creates the namespace-scoped ServiceAccount and RoleBinding on submission.

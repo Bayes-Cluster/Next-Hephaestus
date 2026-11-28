@@ -5,6 +5,8 @@ import "time"
 const (
 	KindJob          = "job"
 	KindPyTorch      = "pytorch"
+	KindDevPod       = "devpod"
+	KindWorkflow     = "workflow"
 	DefaultTailLines = 200
 )
 
@@ -31,15 +33,28 @@ type UserInfo struct {
 }
 
 type FlavorInfo struct {
-	Name           string   `json:"name" yaml:"name"`
-	Description    string   `json:"description,omitempty" yaml:"description"`
-	LocalQueue     string   `json:"local_queue" yaml:"local_queue"`
-	CPU            string   `json:"cpu" yaml:"cpu"`
-	Memory         string   `json:"memory" yaml:"memory"`
-	GPU            int      `json:"gpu,omitempty" yaml:"gpu"`
-	GPUMemMiB      int      `json:"gpu_mem_mib,omitempty" yaml:"gpu_mem_mib"`
-	GPUCores       int      `json:"gpu_cores,omitempty" yaml:"gpu_cores"`
-	SupportedKinds []string `json:"supported_kinds" yaml:"supported_kinds"`
+	Name             string            `json:"name" yaml:"name"`
+	Description      string            `json:"description,omitempty" yaml:"description"`
+	LocalQueue       string            `json:"local_queue" yaml:"local_queue"`
+	CPU              string            `json:"cpu" yaml:"cpu"`
+	Memory           string            `json:"memory" yaml:"memory"`
+	GPU              int               `json:"gpu,omitempty" yaml:"gpu"`
+	GPUMemMiB        int               `json:"gpu_mem_mib,omitempty" yaml:"gpu_mem_mib"`
+	GPUCores         int               `json:"gpu_cores,omitempty" yaml:"gpu_cores"`
+	SupportedKinds   []string          `json:"supported_kinds" yaml:"supported_kinds"`
+	IsolationProfile string            `json:"isolation_profile,omitempty" yaml:"isolation_profile"`
+	RuntimeClass     string            `json:"runtime_class,omitempty" yaml:"runtime_class"`
+	NodeSelector     map[string]string `json:"node_selector,omitempty" yaml:"node_selector"`
+	Tolerations      []Toleration      `json:"tolerations,omitempty" yaml:"tolerations"`
+	MIGResource      string            `json:"mig_resource,omitempty" yaml:"mig_resource"`
+}
+
+type Toleration struct {
+	Key               string `json:"key" yaml:"key"`
+	Operator          string `json:"operator,omitempty" yaml:"operator"`
+	Value             string `json:"value,omitempty" yaml:"value"`
+	Effect            string `json:"effect,omitempty" yaml:"effect"`
+	TolerationSeconds *int64 `json:"toleration_seconds,omitempty" yaml:"toleration_seconds"`
 }
 
 type DatasetInfo struct {
@@ -55,6 +70,7 @@ type QuotaResponse struct {
 
 type QueueInfo struct {
 	Name               string                       `json:"name"`
+	Cohort             string                       `json:"cohort,omitempty"`
 	PendingWorkloads   int64                        `json:"pending_workloads"`
 	ReservingWorkloads int64                        `json:"reserving_workloads"`
 	AdmittedWorkloads  int64                        `json:"admitted_workloads"`
@@ -114,4 +130,89 @@ type PodStatusInfo struct {
 type LogEvent struct {
 	Pod  string `json:"pod"`
 	Line string `json:"line"`
+}
+
+type CreateDevPodRequest struct {
+	Name               string            `json:"name,omitempty"`
+	Flavor             string            `json:"flavor"`
+	Image              string            `json:"image"`
+	Datasets           []string          `json:"datasets,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	Ports              []int             `json:"ports,omitempty"`
+	IdleTimeoutMinutes int               `json:"idle_timeout_minutes,omitempty"`
+}
+
+type DevPodInfo struct {
+	Name               string         `json:"name"`
+	Flavor             string         `json:"flavor"`
+	Image              string         `json:"image"`
+	Queue              string         `json:"queue"`
+	Status             string         `json:"status"`
+	PodName            string         `json:"pod_name"`
+	Ports              []int          `json:"ports"`
+	CreatedAt          time.Time      `json:"created_at"`
+	LastActiveAt       time.Time      `json:"last_active_at"`
+	IdleTimeoutMinutes int            `json:"idle_timeout_minutes"`
+	Admission          *AdmissionInfo `json:"admission,omitempty"`
+}
+
+// TerminalMessage carries base64-encoded terminal bytes or a window size.
+type TerminalMessage struct {
+	Type    string `json:"type"`
+	Data    []byte `json:"data,omitempty"`
+	Width   uint16 `json:"width,omitempty"`
+	Height  uint16 `json:"height,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type SubmitWorkflowRequest struct {
+	Name         string            `json:"name,omitempty"`
+	ManifestYAML string            `json:"manifest_yaml,omitempty"`
+	Steps        []WorkflowStep    `json:"steps,omitempty"`
+	DAG          []WorkflowStep    `json:"dag,omitempty"`
+	RepoURL      string            `json:"repo_url,omitempty"`
+	Commit       string            `json:"commit,omitempty"`
+	Patch        string            `json:"patch,omitempty"`
+	Flavor       string            `json:"flavor,omitempty"`
+	Image        string            `json:"image,omitempty"`
+	Datasets     []string          `json:"datasets,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+}
+
+type WorkflowStep struct {
+	Name         string   `json:"name"`
+	Image        string   `json:"image,omitempty"`
+	Command      []string `json:"command"`
+	Args         []string `json:"args,omitempty"`
+	Dependencies []string `json:"dependencies,omitempty"`
+}
+
+type WorkflowInfo struct {
+	Name       string         `json:"name"`
+	Status     string         `json:"status"`
+	CreatedAt  time.Time      `json:"created_at"`
+	FinishedAt *time.Time     `json:"finished_at,omitempty"`
+	Nodes      []WorkflowNode `json:"nodes"`
+}
+
+type WorkflowNode struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	Type        string `json:"type"`
+	Phase       string `json:"phase"`
+	PodName     string `json:"pod_name,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+type UsageSummary struct {
+	Username          string        `json:"username"`
+	Namespace         string        `json:"namespace"`
+	ClusterQueue      string        `json:"cluster_queue"`
+	Cohort            string        `json:"cohort"`
+	ActiveJobs        int           `json:"active_jobs"`
+	ActiveDevPods     int           `json:"active_devpods"`
+	ActiveWorkflows   int           `json:"active_workflows"`
+	Quota             QuotaResponse `json:"quota"`
+	IsolationProfiles []string      `json:"isolation_profiles"`
 }

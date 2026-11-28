@@ -56,7 +56,7 @@ func ensure[T any](ctx context.Context, client objects[T], name string, desired 
 
 func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups []string) (string, error) {
 	username, err := auth.SanitizeUsername(username)
-	ns := r.cfg.Tenant.NamespacePrefix + username
+	ns := "u-" + username
 	if err != nil || !config.IsLabel(ns) {
 		return "", fmt.Errorf("invalid tenant username")
 	}
@@ -70,16 +70,29 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 	}
 
 	t := r.cfg.Tenant
-	queues := map[string]string{t.DefaultLocalQueue: t.DefaultClusterQueue}
+	if err := r.ensureNetworkPolicy(ctx, ns); err != nil {
+		return "", err
+	}
+	cluster, cohort, matched := t.QueueForGroups(groups)
+	if cohort != "" {
+		cq, err := r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "clusterqueues")).Get(ctx, cluster, meta.GetOptions{})
+		if err != nil {
+			return "", err
+		}
+		if Cohort(cq) != cohort {
+			return "", fmt.Errorf("ClusterQueue %q is outside configured cohort %q", cluster, cohort)
+		}
+	}
+	queues := map[string]string{t.DefaultLocalQueue: cluster}
 	for _, f := range r.cfg.Flavors {
 		if f.LocalQueue == t.DefaultLocalQueue {
 			continue
 		}
-		cluster := t.LocalQueues[f.LocalQueue]
-		if cluster == "" {
-			cluster = t.DefaultClusterQueue
+		target := cluster
+		if configured := t.LocalQueues[f.LocalQueue]; !matched && configured != "" {
+			target = configured
 		}
-		queues[f.LocalQueue] = cluster
+		queues[f.LocalQueue] = target
 	}
 	for local, cluster := range queues {
 		desired := &unstructured.Unstructured{Object: map[string]any{
@@ -131,6 +144,14 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 		}
 	}
 	return ns, nil
+}
+
+func Cohort(queue *unstructured.Unstructured) string {
+	cohort, found, _ := unstructured.NestedString(queue.Object, "spec", "cohortName")
+	if !found {
+		cohort, _, _ = unstructured.NestedString(queue.Object, "spec", "cohort")
+	}
+	return cohort
 }
 
 func (r *Reconciler) ensureClaim(ctx context.Context, ns, name, class, size string, mode core.PersistentVolumeAccessMode, subdir string, labels map[string]string) error {

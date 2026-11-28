@@ -90,6 +90,7 @@ integrations:
     - batch/job
     - kubeflow.org/pytorchjob
     - pod
+    - deployment
 resources:
   transformations:
     - input: nvidia.com/gpumem
@@ -174,7 +175,7 @@ Reusable base images (`pytorch-cpu`, `pytorch-cu124`, `r-datascience`) ship CUDA
 
 ---
 
-## 7. Control Plane API Contract (Phase 1)
+## 7. Control Plane API Contract
 
 All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz` and `/api/v1/auth/config`. Errors return:
 
@@ -200,6 +201,34 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `GET` | `/api/v1/jobs/{name}` | Get workload details, Pod statuses, and Kueue admission/pending reason |
 | `DELETE` | `/api/v1/jobs/{name}` | Cancel and delete a workload |
 | `GET` | `/api/v1/jobs/{name}/logs` | Fetch or SSE-stream Pod logs (`follow`, `pod`, `tail_lines`) |
+| `POST`, `GET` | `/api/v1/devpods` | Create or list interactive DevPods |
+| `GET`, `DELETE` | `/api/v1/devpods/{name}` | Inspect or delete a DevPod |
+| `GET` | `/api/v1/devpods/{name}/exec` | Open a WebSocket shell |
+| HTTP / WS | `/api/v1/devpods/{name}/proxy/{port}[/{rest...}]` | Forward traffic to a declared port |
+| `POST`, `GET` | `/api/v1/workflows` | Submit or list Argo Workflows |
+| `GET`, `DELETE` | `/api/v1/workflows/{name}` | Inspect nodes or delete a workflow |
+| `GET` | `/api/v1/workflows/{name}/logs` | Fetch or stream logs by node ID, name, or display name (`node`, `follow`, `tail_lines`) |
+| `GET` | `/api/v1/usage` | Report tenant active workload counts, default queue quota, cohort, and configured isolation profiles |
+
+### 7.1 Interactive DevPods
+
+DevPods run as single-replica Deployments using Kueue's Deployment integration. Port declarations constrain proxy access to TCP ports 1024–65535. The terminal exchanges JSON `stdin` and `stdout` messages with base64 `data`, and `resize` messages with `width` and `height`. The HTTP proxy removes the API prefix from upstream requests and keeps API credentials out of application requests. Use the CLI loopback proxy for applications that serve root-relative URLs.
+
+The idle reaper sets the Deployment's replica count to zero after the configured idle period. Exec and port proxy requests resume the Deployment and return HTTP 409 while the replacement Pod is getting ready. Traffic and terminal activity refresh the Deployment annotation. `/workspace` persists across scale-down and deletion. Files outside the workspace belong to the individual Pod.
+
+### 7.2 Argo Workflows
+
+The dynamic Kubernetes client submits `argoproj.io/v1alpha1` Workflows. A submission accepts sequential `steps`, a `dag` with task `dependencies`, or an Argo YAML/JSON manifest. Manifests support local container, DAG, and steps templates with explicit commands and literal environment entries. The server rejects other fields and supplies tenant metadata, flavor resources, Kueue Pod queue labels, workspace and authorized dataset mounts, and optional Git inputs. Commands share the tenant workspace, with one ephemeral Git checkout per task.
+
+Use the Argo 3.7 emissary controller across the tenant namespaces. The generated pod spec disables token automount and mounts a projected, namespace-scoped executor credential only in Argo's `init` and `wait` containers. The executor can create and patch `workflowtaskresults` in that namespace. Node logs read the `main` container of Pods identified by the workflow's owner UID and Argo node ID. Configure Argo to retain inline node status for this API.
+
+### 7.3 Tenant Isolation and Usage
+
+In production, tenant onboarding reconciles ingress and egress policy with same-namespace traffic, cluster DNS, external HTTPS, and configured Git or egress CIDRs. Set `cluster_cidrs` to the Pod, Service, node, and other internal ranges in the deployment. The public and explicitly allowed egress rules exclude those ranges and cloud metadata addresses. For Argo, set `api_server_cidrs` to exact Kubernetes API addresses as observed by the CNI and configure the matching port. Enforcement depends on the CNI's Service translation behavior, and Kubernetes policies allow traffic from a Pod's node and combine additively. Verify the cluster's effective routes and policies before onboarding external users.
+
+The first mapped OIDC group in lexical order selects the tenant's ClusterQueue across its LocalQueues. The optional cohort mapping checks the configured ClusterQueue's Cohort. Unmatched users use the configured default and flavor-specific queue mappings. When group membership changes the expected target of an existing LocalQueue, onboarding fails closed until an administrator migrates the queue.
+
+Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. An operator can specify `runtime_class`, `node_selector`, and `tolerations`. MIG flavors request the configured NVIDIA `mig_resource`. Usage is a point-in-time view of queued, pending, and running workloads and Kueue's default queue counters. It does not report historical compute time.
 
 ---
 
@@ -211,6 +240,9 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 - `heph flavors` / `heph datasets` / `heph quota` — Inspect cluster catalog and queue status
 - `heph run --flavor <f> --image <img> [--kind job|pytorch] [--workers N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
+- `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
+- `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ls` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow delete <name>`
+- `heph usage` — Show active workload counts, quota, cohort, and configured isolation profiles
 - `heph mcp` — Start the stdio MCP server
 
 ### 8.2 MCP Tools (`heph mcp`)
@@ -225,6 +257,10 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `get_job` | Inspect job Pods, exit status, and Kueue admission condition | `name` |
 | `get_job_logs` | Fetch recent logs for diagnostics (OOM, NCCL/gloo, dependency errors) | `name`, `pod?`, `tail_lines?` |
 | `cancel_job` | Cancel and delete a job | `name` |
+| `create_devpod`, `list_devpods`, `get_devpod`, `delete_devpod` | Create and manage interactive development environments | `flavor`, `image`, `name?`, `ports?` on create. `name` on get and delete. |
+| `submit_workflow`, `list_workflows`, `get_workflow`, `delete_workflow` | Submit and manage Argo pipelines | `manifest_yaml`, `steps`, or `dag` on submit. `name` on get and delete. |
+| `get_workflow_logs` | Read recent logs from workflow nodes | `name`, `node?`, `tail_lines?` |
+| `get_usage` | Inspect active workloads and mapped quota | none |
 
 ### 8.3 Using with Vanilla Codeg (Phase 1)
 

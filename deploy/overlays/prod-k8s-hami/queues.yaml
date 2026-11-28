@@ -74,13 +74,45 @@ spec:
               nominalQuota: "64"
             - name: memory
               nominalQuota: 256Gi
-    - coveredResources: [nvidia.com/gpu, nvidia.com/total-gpumem, nvidia.com/total-gpucores]
+    - coveredResources: [nvidia.com/gpu]
       flavors:
         - name: gpu-exclusive
           resources:
             - name: nvidia.com/gpu
               nominalQuota: "4"
-            - name: nvidia.com/total-gpumem
-              nominalQuota: "98304"
-            - name: nvidia.com/total-gpucores
-              nominalQuota: "400"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-mig
+spec:
+  nodeLabels:
+    next-hephaestus.io/gpu-pool: mig
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: Cohort
+metadata:
+  name: external-gpu-pools
+spec: {}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: gpu-mig-cq
+spec:
+  cohortName: external-gpu-pools
+  namespaceSelector:
+    matchExpressions:
+      - key: next-hephaestus.io/tenant
+        operator: Exists
+  resourceGroups:
+    - coveredResources: [cpu, memory, nvidia.com/mig-1g.10gb]
+      flavors:
+        - name: gpu-mig
+          resources:
+            - name: cpu
+              nominalQuota: "32"
+            - name: memory
+              nominalQuota: 128Gi
+            - name: nvidia.com/mig-1g.10gb
+              nominalQuota: "7"

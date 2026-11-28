@@ -1,0 +1,179 @@
+package proxy
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/gorilla/websocket"
+	core "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport/spdy"
+)
+
+const DevContainer = "pytorch"
+
+type Interactive interface {
+	Exec(context.Context, string, string, remotecommand.StreamOptions) error
+	Forward(context.Context, string, string, int) (string, error)
+}
+
+type KubernetesInteractive struct {
+	Client kubernetes.Interface
+	Config *rest.Config
+}
+
+func (k KubernetesInteractive) Exec(ctx context.Context, ns, pod string, opts remotecommand.StreamOptions) error {
+	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("exec").
+		VersionedParams(&core.PodExecOptions{Container: DevContainer, Command: []string{"/bin/sh", "-i"},
+			Stdin: true, Stdout: true, TTY: true}, scheme.ParameterCodec).URL()
+	executor, err := remotecommand.NewSPDYExecutor(k.Config, http.MethodPost, address)
+	if err != nil {
+		return err
+	}
+	return executor.StreamWithContext(ctx, opts)
+}
+
+func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port int) (string, error) {
+	transport, upgrader, err := spdy.RoundTripperFor(k.Config)
+	if err != nil {
+		return "", err
+	}
+	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("portforward").URL()
+	// Set a finite upgrade deadline. The context owns the forwarded connection.
+	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport, Timeout: 15 * time.Second}, http.MethodPost, address)
+	ready := make(chan struct{})
+	forwarder, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:" + strconv.Itoa(port)},
+		ctx.Done(), ready, io.Discard, io.Discard)
+	if err != nil {
+		return "", err
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- forwarder.ForwardPorts() }()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case err := <-failed:
+		return "", fmt.Errorf("pod port-forward ended: %w", err)
+	case <-ready:
+		ports, err := forwarder.GetPorts()
+		if err != nil {
+			return "", err
+		}
+		return "127.0.0.1:" + strconv.Itoa(int(ports[0].Local)), nil
+	}
+}
+
+type sizes struct {
+	ctx    context.Context
+	values chan remotecommand.TerminalSize
+}
+
+func (s sizes) Next() *remotecommand.TerminalSize {
+	select {
+	case <-s.ctx.Done():
+		return nil
+	case v := <-s.values:
+		return &v
+	}
+}
+
+type terminalWriter struct {
+	ws    *websocket.Conn
+	touch func()
+}
+
+func (w terminalWriter) Write(p []byte) (int, error) {
+	w.touch()
+	_ = w.ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	if err := w.ws.WriteJSON(api.TerminalMessage{Type: "stdout", Data: p}); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func()) {
+	upgrader := websocket.Upgrader{}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetReadLimit(128 << 10)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stdin, input := io.Pipe()
+	defer stdin.Close()
+	defer input.Close()
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		_ = stdin.Close()
+	})
+	defer stop()
+	resize := sizes{ctx: ctx, values: make(chan remotecommand.TerminalSize, 1)}
+	go func() {
+		defer cancel()
+		defer input.Close()
+		for {
+			var msg api.TerminalMessage
+			if conn.ReadJSON(&msg) != nil {
+				return
+			}
+			switch msg.Type {
+			case "stdin":
+				if len(msg.Data) == 0 {
+					continue
+				}
+				touch()
+				if _, err := input.Write(msg.Data); err != nil {
+					return
+				}
+			case "resize":
+				if msg.Width == 0 || msg.Height == 0 {
+					return
+				}
+				touch()
+				// The most recent dimensions are sufficient when the remote PTY is busy.
+				select {
+				case <-resize.values:
+				default:
+				}
+				resize.values <- remotecommand.TerminalSize{Width: msg.Width, Height: msg.Height}
+			default:
+				return
+			}
+		}
+	}()
+	if err := run(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: terminalWriter{ws: conn, touch: touch}, Tty: true, TerminalSizeQueue: resize}); err != nil && ctx.Err() == nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.WriteJSON(api.TerminalMessage{Type: "error", Message: "DevPod terminal exited with an error"})
+	}
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+}
+
+// ProxyLocation maps redirects within a proxied application back onto its
+// public path. Relative URLs work against the browser's current URL.
+func ProxyLocation(resp *http.Response, upstream, prefix string) {
+	target, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || (target.Host != "" && target.Host != upstream) || (target.Host == "" && !hasAbsolutePath(target)) {
+		return
+	}
+	if target.Scheme != "" && target.Scheme != "http" && target.Scheme != "https" {
+		return
+	}
+	target.Scheme, target.Host = "", ""
+	target.Path = prefix + target.Path
+	target.RawPath = ""
+	resp.Header.Set("Location", target.String())
+}
+
+func hasAbsolutePath(u *url.URL) bool { return len(u.Path) > 0 && u.Path[0] == '/' }

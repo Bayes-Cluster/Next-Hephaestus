@@ -31,11 +31,11 @@ flavors:
     local_queue: default
     cpu: "2"
     memory: 4Gi
-    supported_kinds: [job, pytorch]
+    supported_kinds: [job, pytorch, devpod, workflow]
   - name: cpu-medium
     description: 4 vCPU and 8 GiB RAM
     local_queue: default
     cpu: "4"
     memory: 8Gi
-    supported_kinds: [job, pytorch]
+    supported_kinds: [job, pytorch, devpod, workflow]
 datasets: []

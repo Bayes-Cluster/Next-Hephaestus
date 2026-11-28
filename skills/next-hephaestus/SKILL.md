@@ -1,6 +1,6 @@
 ---
 name: next-hephaestus
-description: Submit local code to the Next-Hephaestus Kubernetes compute platform via MCP to run single-node jobs, distributed PyTorch training, inspect queue quotas, and diagnose logs.
+description: Use Next-Hephaestus via MCP to run jobs and distributed PyTorch training, manage interactive DevPods, submit Argo pipelines, inspect tenant usage, and diagnose logs.
 ---
 
 # Next-Hephaestus Compute Platform Skill
@@ -26,3 +26,29 @@ When a user asks to run local code, experiments, or model training on the remote
    - Call `get_job` to inspect whether a workload is queued/suspended by Kueue or running on Pods.
    - Call `get_job_logs` to diagnose OOM, missing packages, or NCCL/gloo issues, then fix locally and resubmit.
    - Call `cancel_job` for obsolete runs to release queue quota promptly.
+
+## Interactive DevPods
+
+Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. Open the URL printed by the command. Use `/workspace` for persistent files. Idle DevPods scale to zero and the next shell or proxy request resumes them. Use `delete_devpod` when the environment is no longer needed.
+
+## Argo Pipelines
+
+Call `submit_workflow` with sequential `steps`, a `dag` of tasks and dependencies, or `manifest_yaml` containing an Argo Workflow with local container, steps, and DAG templates. Choose a flavor supporting `workflow` and allowed images. For example, pass this DAG to the tool:
+
+```json
+{
+  "name": "train-eval",
+  "flavor": "cpu-small",
+  "image": "pytorch-cpu",
+  "dag": [
+    {"name": "train", "command": ["python", "train.py"]},
+    {"name": "evaluate", "command": ["python", "evaluate.py"], "dependencies": ["train"]}
+  ]
+}
+```
+
+For code in Git, supply an authorized `repo_url` and the full `commit` hash. The optional `patch` is a bounded unified diff. Use `/workspace` for data passed between nodes. Inspect `get_workflow` for node status, then pass the node ID from its response to `get_workflow_logs`. Use `list_workflows` for discovery and `delete_workflow` to remove an obsolete workflow.
+
+## Tenant Usage
+
+Use `get_usage` or `heph usage` to check active jobs, DevPods, and workflows alongside the tenant's default ClusterQueue, Cohort, and quota. Use `list_flavors` to find workloads and node isolation supported by each flavor.

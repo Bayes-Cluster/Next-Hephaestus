@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -78,8 +79,12 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
 	defer stopCleanup()
 	go k8s.RunGitCredentialCleanup(cleanupCtx, secretMetadata)
-	handler := server.New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), proxy.KubernetesLogs{Client: client})
-	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	manager := k8s.New(client, dyn, cfg)
+	go manager.RunDevPodReaper(cleanupCtx)
+	handler := server.New(cfg, verifier, tenant.New(client, dyn, cfg), manager, proxy.KubernetesLogs{Client: client},
+		proxy.KubernetesInteractive{Client: client, Config: restCfg})
+	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
+		BaseContext: func(net.Listener) context.Context { return cleanupCtx }}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.ListenAndServe() }()
 	slog.Info("serving HTTP", "addr", cfg.Server.ListenAddr)

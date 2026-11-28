@@ -18,17 +18,18 @@ import (
 )
 
 type server struct {
-	cfg     *config.Config
-	auth    *auth.Verifier
-	tenants *tenant.Reconciler
-	jobs    *k8s.Manager
-	logs    proxy.Source
+	cfg         *config.Config
+	auth        *auth.Verifier
+	tenants     *tenant.Reconciler
+	jobs        *k8s.Manager
+	logs        proxy.Source
+	interactive proxy.Interactive
 }
 
 type handler func(http.ResponseWriter, *http.Request, api.UserInfo, string) error
 
-func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Manager, logs proxy.Source) http.Handler {
-	s := server{cfg: cfg, auth: auth, tenants: tenants, jobs: jobs, logs: logs}
+func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Manager, logs proxy.Source, interactive proxy.Interactive) http.Handler {
+	s := server{cfg: cfg, auth: auth, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -45,6 +46,7 @@ func New(cfg *config.Config, auth *auth.Verifier, tenants *tenant.Reconciler, jo
 	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protected(s.get))
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
+	s.registerPhases(mux)
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		// Recognize method errors while preserving the API error envelope.
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
@@ -163,29 +165,16 @@ func (s server) delete(w http.ResponseWriter, r *http.Request, user api.UserInfo
 }
 
 func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	q := r.URL.Query()
-	follow := false
-	switch q.Get("follow") {
-	case "", "false":
-	case "true":
-		follow = true
-	default:
-		return invalid("follow must be true or false")
-	}
-	tail := int64(api.DefaultTailLines)
-	if value := q.Get("tail_lines"); value != "" {
-		var err error
-		tail, err = strconv.ParseInt(value, 10, 64)
-		if err != nil || tail < 0 {
-			return invalid("tail_lines must be a non-negative integer")
-		}
+	follow, tail, err := logOptions(r)
+	if err != nil {
+		return err
 	}
 	job, err := s.jobs.GetJob(r.Context(), user.Namespace, r.PathValue("name"))
 	if err != nil {
 		return err
 	}
 	var pods []string
-	pod := q.Get("pod")
+	pod := r.URL.Query().Get("pod")
 	for _, p := range job.Pods {
 		if pod == "" || pod == p.Name {
 			pods = append(pods, p.Name)
@@ -195,6 +184,27 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 		return api.Error{Code: "NOT_FOUND", Message: "no matching job pod"}
 	}
 	return proxy.Write(w, r, s.logs, user.Namespace, pods, follow, tail)
+}
+
+func logOptions(r *http.Request) (bool, int64, error) {
+	q := r.URL.Query()
+	follow := false
+	switch q.Get("follow") {
+	case "", "false":
+	case "true":
+		follow = true
+	default:
+		return false, 0, invalid("follow must be true or false")
+	}
+	tail := int64(api.DefaultTailLines)
+	if value := q.Get("tail_lines"); value != "" {
+		var err error
+		tail, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || tail < 0 {
+			return false, 0, invalid("tail_lines must be a non-negative integer")
+		}
+	}
+	return follow, tail, nil
 }
 
 func invalid(message string) error { return api.Error{Code: "INVALID_ARGUMENT", Message: message} }
@@ -219,8 +229,10 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusForbidden
 		case "NOT_FOUND":
 			status = http.StatusNotFound
-		case "ALREADY_EXISTS":
+		case "ALREADY_EXISTS", "NOT_READY":
 			status = http.StatusConflict
+		case "BAD_GATEWAY":
+			status = http.StatusBadGateway
 		}
 		writeError(w, status, detail.Code, detail.Message)
 	case apie.IsNotFound(err):

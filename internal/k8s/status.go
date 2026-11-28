@@ -261,6 +261,7 @@ func (m *Manager) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, e
 		return api.QuotaResponse{}, err
 	}
 	local, global := queueInfo(lq), queueInfo(cq)
+	global.Cohort = tenant.Cohort(cq)
 	groups, _, _ := unstructured.NestedSlice(cq.Object, "spec", "resourceGroups")
 	for _, raw := range groups {
 		group, _ := raw.(map[string]any)

@@ -84,6 +84,29 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, "training")
 		case "DELETE /api/v1/jobs/demo":
 			w.WriteHeader(204)
+		case "POST /api/v1/devpods", "GET /api/v1/devpods/dev":
+			io.WriteString(w, `{"name":"dev"}`)
+		case "GET /api/v1/devpods":
+			io.WriteString(w, `[{"name":"dev"}]`)
+		case "DELETE /api/v1/devpods/dev", "DELETE /api/v1/workflows/pipe":
+			w.WriteHeader(204)
+		case "POST /api/v1/workflows":
+			body, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(body), `"dag":[{"name":"train","command":["true"]}]`) {
+				t.Error("missing workflow DAG")
+			}
+			io.WriteString(w, `{"name":"pipe"}`)
+		case "GET /api/v1/workflows/pipe":
+			io.WriteString(w, `{"name":"pipe"}`)
+		case "GET /api/v1/workflows":
+			io.WriteString(w, `[{"name":"pipe"}]`)
+		case "GET /api/v1/workflows/pipe/logs":
+			if r.URL.Query().Get("node") != "train" || r.URL.Query().Get("tail_lines") != "7" {
+				t.Error("missing workflow log options")
+			}
+			io.WriteString(w, "node-output")
+		case "GET /api/v1/usage":
+			io.WriteString(w, `{"namespace":"u-alice","active_devpods":1}`)
 		default:
 			w.WriteHeader(404)
 			io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"missing job"}}`)
@@ -110,7 +133,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	}
 	defer cs.Close()
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 8 {
+	if err != nil || len(list.Tools) != 18 {
 		t.Fatalf("tools = %v, %v", list, err)
 	}
 	for _, tc := range []struct {
@@ -123,6 +146,16 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},
 		{"cancel_job", "demo", map[string]any{"name": "demo"}},
+		{"create_devpod", "dev", map[string]any{"name": "dev", "flavor": "cpu-small", "image": "pytorch-cpu"}},
+		{"list_devpods", "dev", nil},
+		{"get_devpod", "dev", map[string]any{"name": "dev"}},
+		{"delete_devpod", "dev", map[string]any{"name": "dev"}},
+		{"submit_workflow", "pipe", map[string]any{"dag": []map[string]any{{"name": "train", "command": []string{"true"}}}}},
+		{"list_workflows", "pipe", nil},
+		{"get_workflow", "pipe", map[string]any{"name": "pipe"}},
+		{"get_workflow_logs", "node-output", map[string]any{"name": "pipe", "node": "train", "tail_lines": 7}},
+		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
+		{"get_usage", "u-alice", nil},
 	} {
 		result, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tc.name, Arguments: tc.args})
 		if err != nil || result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, tc.want) {

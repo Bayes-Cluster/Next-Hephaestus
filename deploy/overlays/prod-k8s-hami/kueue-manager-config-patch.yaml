@@ -5,6 +5,9 @@ integrations:
     - batch/job
     - kubeflow.org/pytorchjob
     - pod
+    - deployment
+fairSharing:
+  enable: true
 managedJobsNamespaceSelector:
   matchExpressions:
     - key: next-hephaestus.io/tenant

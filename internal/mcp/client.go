@@ -56,7 +56,7 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+bearer)
-		if method == http.MethodPost && path == "/jobs" && git != "" {
+		if method == http.MethodPost && (path == "/jobs" || path == "/workflows") && git != "" {
 			req.Header.Set("X-Heph-Git-Token", git)
 		}
 	}
@@ -148,10 +148,14 @@ func (c *Client) Cancel(ctx context.Context, name string) error {
 }
 
 func jobPath(name string) (string, error) {
+	return resourcePath("/jobs", name)
+}
+
+func resourcePath(collection, name string) (string, error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-		return "", fmt.Errorf("invalid job name")
+		return "", fmt.Errorf("invalid resource name")
 	}
-	return "/jobs/" + url.PathEscape(name), nil
+	return collection + "/" + url.PathEscape(name), nil
 }
 
 func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error {
@@ -159,12 +163,16 @@ func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bo
 	if err != nil {
 		return err
 	}
+	return c.logs(ctx, path, "pod", pod, tail, follow, w)
+}
+
+func (c *Client) logs(ctx context.Context, path, key, selection string, tail int, follow bool, w io.Writer) error {
 	if tail < 0 {
 		return fmt.Errorf("tail_lines must be non-negative")
 	}
 	q := url.Values{"follow": {strconv.FormatBool(follow)}, "tail_lines": {strconv.Itoa(tail)}}
-	if pod != "" {
-		q.Set("pod", pod)
+	if selection != "" {
+		q.Set(key, selection)
 	}
 	if !follow {
 		var cancel context.CancelFunc
@@ -202,7 +210,7 @@ func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bo
 			if eventType == "error" {
 				return fmt.Errorf("%s: %s", event.Pod, event.Line)
 			}
-			if pod == "" {
+			if selection == "" {
 				_, err = fmt.Fprintf(w, "[%s] %s\n", event.Pod, event.Line)
 			} else {
 				_, err = fmt.Fprintln(w, event.Line)

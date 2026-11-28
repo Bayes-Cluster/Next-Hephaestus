@@ -31,5 +31,5 @@ flavors:
     local_queue: default
     cpu: "2"
     memory: 4Gi
-    supported_kinds: [job, pytorch]
+    supported_kinds: [job, pytorch, devpod, workflow]
 datasets: []

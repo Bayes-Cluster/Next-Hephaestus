@@ -1,4 +1,7 @@
 server:
+  devpod_idle_timeout_minutes: 60
+  devpod_max_idle_timeout_minutes: 1440
+  devpod_reaper_interval: 1m
   listen_addr: ":8080"
   max_patch_bytes: 1048576 # 1 MiB
 
@@ -19,6 +22,14 @@ git:
     - "github.com"
 
 tenant:
+  group_cluster_queues: {}
+  group_cohorts: {}
+  network_policy:
+    enabled: false
+    allowed_egress_cidrs: []
+    cluster_cidrs: []
+    api_server_cidrs: []
+    api_server_port: 443
   namespace_prefix: "u-"
   default_local_queue: "default"
   default_cluster_queue: "default-cq"
@@ -46,14 +57,14 @@ flavors:
     local_queue: "default"
     cpu: "2"
     memory: "4Gi"
-    supported_kinds: ["job", "pytorch"]
+    supported_kinds: ["job", "pytorch", "devpod", "workflow"]
 
   - name: "cpu-medium"
     description: "4 vCPU / 8 GiB RAM"
     local_queue: "default"
     cpu: "4"
     memory: "8Gi"
-    supported_kinds: ["job", "pytorch"]
+    supported_kinds: ["job", "pytorch", "devpod", "workflow"]
 
   # Production GPU flavors (K8s 1.33 classic HAMi / K8s 1.36+ HAMi DRA compat):
   # - name: "vgpu-8g-25c"
@@ -64,6 +75,7 @@ flavors:
   #   gpu: 1
   #   gpu_mem_mib: 8192
   #   gpu_cores: 25
+  #   isolation_profile: shared-vgpu
   #   supported_kinds: ["job"]
   #
   # - name: "gpu-1x"

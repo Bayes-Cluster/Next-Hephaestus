@@ -25,9 +25,13 @@ func (l KubernetesLogs) Open(ctx context.Context, ns, pod string, opts core.PodL
 }
 
 func Write(w http.ResponseWriter, r *http.Request, source Source, ns string, pods []string, follow bool, tail int64) error {
+	return WriteContainer(w, r, source, ns, pods, "pytorch", follow, tail)
+}
+
+func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns string, pods []string, container string, follow bool, tail int64) error {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	opts := core.PodLogOptions{Follow: follow, TailLines: &tail, Container: "pytorch"}
+	opts := core.PodLogOptions{Follow: follow, TailLines: &tail, Container: container}
 	if !follow {
 		// Open and close each upstream response independently to bound connections.
 		for i, pod := range pods {

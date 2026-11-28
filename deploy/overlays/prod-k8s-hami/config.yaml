@@ -18,6 +18,19 @@ tenant:
   kueue_api_version: kueue.x-k8s.io/v1beta2
   local_queues:
     gpu-shared: gpu-shared-cq
+    gpu-mig: gpu-mig-cq
+  group_cluster_queues:
+    external-ml: gpu-mig-cq
+  group_cohorts:
+    external-ml: external-gpu-pools
+  network_policy:
+    enabled: true
+    # Set actual pod, Service, and node CIDRs through deployment configuration.
+    cluster_cidrs: []
+    # Use explicit Git CIDRs for private Git endpoints outside the cluster.
+    allowed_egress_cidrs: []
+    # Supply exact API endpoint CIDRs for Argo executor callbacks.
+    api_server_cidrs: []
   workspace_pvc:
     name: workspace-pvc
     storage_class: juicefs-sc
@@ -40,7 +53,10 @@ flavors:
     gpu: 1
     gpu_mem_mib: 8192
     gpu_cores: 25
-    supported_kinds: [job]
+    isolation_profile: shared-vgpu
+    node_selector:
+      next-hephaestus.io/gpu-pool: shared
+    supported_kinds: [job, devpod, workflow]
   - name: vgpu-16g-50c
     description: 16 GiB VRAM and 50 percent GPU compute
     local_queue: gpu-shared
@@ -49,25 +65,41 @@ flavors:
     gpu: 1
     gpu_mem_mib: 16384
     gpu_cores: 50
-    supported_kinds: [job]
+    isolation_profile: shared-vgpu
+    node_selector:
+      next-hephaestus.io/gpu-pool: shared
+    supported_kinds: [job, devpod, workflow]
   - name: gpu-1x
     description: One exclusive 24 GiB GPU per replica
     local_queue: gpu-exclusive
     cpu: "8"
     memory: 32Gi
     gpu: 1
-    gpu_mem_mib: 24576
-    gpu_cores: 100
-    supported_kinds: [job, pytorch]
+    isolation_profile: exclusive-gpu
+    node_selector:
+      next-hephaestus.io/gpu-pool: exclusive
+    supported_kinds: [job, pytorch, devpod, workflow]
   - name: ddp-2x
     description: Two exclusive 24 GiB GPUs per PyTorch replica
     local_queue: gpu-exclusive
     cpu: "16"
     memory: 64Gi
     gpu: 2
-    gpu_mem_mib: 24576
-    gpu_cores: 100
+    isolation_profile: exclusive-gpu
+    node_selector:
+      next-hephaestus.io/gpu-pool: exclusive
     supported_kinds: [pytorch]
+  - name: mig-1g-10gb
+    description: One NVIDIA 1g.10gb MIG instance
+    local_queue: gpu-mig
+    cpu: "4"
+    memory: 16Gi
+    gpu: 1
+    isolation_profile: mig
+    mig_resource: nvidia.com/mig-1g.10gb
+    node_selector:
+      next-hephaestus.io/gpu-pool: mig
+    supported_kinds: [job, devpod, workflow]
 datasets:
   - name: demo-data
     description: Read-only example dataset

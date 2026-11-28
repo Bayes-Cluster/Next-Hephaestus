@@ -64,13 +64,13 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 2: Interactive Development & Pipeline Orchestration
 
 ### T8. Interactive Dev Pod (Exec WS + Port-Forward + Idle Reaper)
-- **Status**: `[ ]` *(Queued on Codeg To-do Board: Task #1)*
+- **Status**: `[x]`
 - **Scope**:
   - Control plane `/api/v1/devpods` CRUD, WebSocket `pods/exec` interactive terminal proxy, TensorBoard/Jupyter port-forward proxy, and idle scale-to-zero reaper.
-  - `heph dev create/shell/port-forward/delete` CLI commands and corresponding MCP tools.
+  - `heph dev create/ls/shell/port-forward/delete` CLI commands and corresponding CRUD MCP tools.
 
 ### T9. Argo Workflows Pipeline Orchestration Integration
-- **Status**: `[ ]` *(Queued on Codeg To-do Board: Task #2)*
+- **Status**: `[x]`
 - **Scope**:
   - Control plane `/api/v1/workflows` submit, list, DAG node status, per-node logs, and terminate/delete with automatic tenant namespace, Kueue queue, JuiceFS mounts, and Git init injection.
   - `heph workflow` subcommands, MCP tools, and Argo DAG guidance in `skills/next-hephaestus/SKILL.md`.
@@ -85,6 +85,6 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - OAuth2 PKCE login via `codeg://` callback, automatic injection of `heph mcp` and `next-hephaestus` skill, and a minimalist Compute status panel (quotas, jobs/pipelines/devpods, one-click logs/terminal/TensorBoard).
 
 ### T11. External Multi-Tenant Security Hardening
-- **Status**: `[ ]` *(Queued on Codeg To-do Board: Task #3)*
+- **Status**: `[x]`
 - **Scope**:
   - Default per-tenant `NetworkPolicy` (blocking cross-namespace, cloud metadata, and internal control-plane access), OIDC group-to-Cohort quota mapping, `/api/v1/usage` metering endpoint, and whole-GPU / MIG external-tenant profiles.

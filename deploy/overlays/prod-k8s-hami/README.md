@@ -1,6 +1,6 @@
 # Production on Kubernetes 1.33
 
-1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, and JuiceFS CSI. Install the NVIDIA runtime and use a distinct node pool for each GPU flavor. Apply the label `next-hephaestus.io/gpu-pool=shared` to shared nodes, and `next-hephaestus.io/gpu-pool=exclusive` to dedicated 24 GiB GPU nodes. Configure HAMi's per-node split count to one on exclusive nodes. Size the quotas in `queues.yaml` to schedulable capacity.
+1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, Argo Workflows 3.7 with the emissary executor, and JuiceFS CSI. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
 
 2. Merge the keys from [kueue-manager-config-patch.yaml](kueue-manager-config-patch.yaml) into `data.controller_manager_config.yaml` in `kueue-manager-config`. Keep the existing listener and leader-election settings. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue.
 
@@ -11,6 +11,10 @@
    ```
 
    Both queues can borrow CPU and memory in the `gpu-pools` Cohort. GPU quotas stay tied to the node labels for their respective flavors. Kueue reserves quota for all PyTorch replicas together and requeues workloads that exceed the Pods Ready timeout.
+
+   The example OIDC group `external-ml` uses `gpu-mig-cq` in the separate `external-gpu-pools` Cohort. Adjust the group mapping and queues for the teams in your issuer. Argo must watch tenant namespaces, including those created after installation.
+
+   Provide `tenant.network_policy.cluster_cidrs` through your deployment configuration. Include all Pod, Service, and node ranges and any public addresses used to front internal services. The policy permits intra-namespace traffic and CoreDNS by its `k8s-app=kube-dns` label. For private Git outside those ranges, add the endpoint CIDRs for HTTP or HTTPS. Supply exact Kubernetes API endpoint CIDRs and port for Argo's executor and confirm the behavior with the cluster CNI. Keep the cluster-specific values outside this repository.
 
 3. Configure a cluster-pullable server image in `kustomization.yaml` and the Gitea HTTPS hostname in both `kustomization.yaml` and `config.yaml`. Route that hostname to `gitea:3000` in `hephaestus-system` and expose `hephaestus-server:8080` over HTTPS. Make the issuer reachable by both clients and Pods. Use a default CSI block storage class with a POSIX filesystem for the Gitea SQLite PVC, or patch that claim to select one.
 
