@@ -278,7 +278,113 @@ Configure `heph` in Codeg's MCP settings:
 
 ---
 
-## 9. Repository Layout
+## 9. Phase 4 Architecture: Multi-IdP OAuth BFF, Embedded Web Dashboard & HAMi-Aware Billing
+
+Phase 4 adds a single-binary operations and self-service Web Console plus a production-ready metering and credit billing engine, adopting proven patterns from Coder (embedded SPA + cookie-isolated workspace app proxy), Sealos (idempotent 1-minute metering loop + append-only ledger + arrears state machine), and HAMi/Kueue (fractional vGPU accounting).
+
+### 9.1 Authentication vs. Tenant Governance (Multi-IdP Ready)
+
+Next-Hephaestus strictly separates **Authentication** (identity verification) from **Authorization** (compute tenant governance):
+
+- **Recommended Identity Topology**: External corporate IdPs (Keycloak, Okta, LDAP, GitHub, Feishu, etc.) attach to Gitea as external Authentication Sources, while Gitea remains the OIDC broker and Git server for Next-Hephaestus. Private Git repo cloning continues working without token exchange glue.
+- **Immutable Tenant Anchor (`tenants` table)**:
+  - Keyed by `(issuer, subject)` so display-name or email changes in an external IdP never orphan a tenant's Kubernetes namespace (`u-<slug>`) or JuiceFS `workspace-pvc`.
+  - Tracks platform governance fields:
+    - `status`: `active` | `pending_approval` | `suspended` (controlled by `tenant.auto_approve`, preventing arbitrary SSO users from consuming GPU quota before admin approval).
+    - `role`: `admin` | `member` (bootstrapped via configured `auth.admin_usernames` / `auth.admin_groups` and editable by admins).
+    - Optional per-tenant overrides: `cluster_queue`, `cohort`, `allowed_datasets`, `isolation_profile`, and pre-provisioned records matched on first SSO sign-in.
+- **Pluggable User Directory Adapter (`internal/directory/`)**:
+  - When a built-in Gitea Admin Token is configured, the control plane inspects each Gitea user's `source_id`:
+    - **Local users (`source_id == 0`)**: Admins can create, reset password, toggle active state, and delete directly from the Web Dashboard.
+    - **External IdP users (`source_id != 0`)**: Displayed as `External SSO`; password and identity deletion remain in the external IdP while the Dashboard governs approval, suspension, quotas, datasets, and roles, with a direct link to Gitea's Authentication Sources page.
+  - When no Gitea Admin Token is configured (generic OIDC mode), the Dashboard operates purely over the `tenants` table.
+
+### 9.2 Persistent Storage (`internal/store/`)
+
+- Single relational store supporting:
+  - **SQLite** (default, pure-Go `modernc.org/sqlite` — zero CGO so cross-compiled static Linux binaries remain trivial).
+  - **PostgreSQL** (`pgx/v5`, configured via `storage.driver: postgres` + `storage.dsn` for HA multi-replica production deployments).
+- Core tables (managed by idempotent startup SQL migrations):
+  - `tenants` — `(issuer, subject)` identity anchor, `namespace`, `username`, `email`, `auth_source`, `status`, `role`, quota/dataset overrides, `billing_state`, `warning_since`, `balance_micros`.
+  - `sessions` — salted SHA-256 hashed browser session tokens, `(issuer, subject)`, encrypted/scoped metadata, `expires_at`.
+  - `usage_buckets` — idempotent metering buckets keyed by `(workload_uid, bucket_start)` storing tenant, namespace, workload kind/name, flavor, CPU millis, memory MiB, HAMi vGPU fraction (`0..N`), storage GiB, and billed `cost_micros`.
+  - `ledger_entries` — append-only financial ledger (`id`, `tenant_id`, `entry_type`: `topup|grant|charge|refund|adjustment`, `amount_micros`, `balance_after_micros`, `reference_id`, `note`, `created_by`, `created_at`).
+  - `billing_orders` — payment-gateway-agnostic top-up/voucher orders (`id`, `tenant_id`, `provider`, `external_id`, `amount_micros`, `status`: `pending|paid|failed|refunded`, `created_at`, `paid_at`).
+  - `audit_logs` — administrative and workload mutation audit trail (`actor`, `action`, `target`, `detail_json`, `created_at`).
+
+### 9.3 Web BFF OAuth2 Sessions & DevPod Proxy Isolation
+
+- **Browser Login (`/auth/login`, `/auth/callback`, `/auth/logout`)**:
+  - Performs server-side OAuth2 Authorization Code + PKCE against the configured OIDC issuer (Gitea) and issues an `HttpOnly`, `SameSite=Lax` (and `Secure` on HTTPS) session cookie `heph_session` whose SHA-256 hash is stored in `sessions`.
+  - Existing CLI/MCP clients continue using `Authorization: Bearer <jwt>` unchanged; the auth middleware transparently accepts either Bearer JWT or valid `heph_session` cookie (with CSRF `Origin`/`Sec-Fetch-Site` validation on cookie-authenticated mutations).
+- **DevPod Proxy Cookie Isolation (Coder Pattern)**:
+  - Before forwarding any HTTP or WebSocket request to a DevPod port (`/api/v1/devpods/{name}/proxy/{port}/...` or wildcard subdomain host), the proxy **strips** `heph_session`, `heph_app_token`, and `Authorization` headers so code inside the DevPod cannot steal control-plane credentials.
+  - When `web.proxy_wildcard_domain` is configured (e.g., `*.apps.hephaestus.example.com`), DevPod apps resolve on isolated per-app origins (`<port>--<devpod>--<user>.apps...`) authenticated via a short-lived HMAC-signed app cookie (`heph_app_token`) issued by `/auth/app-redirect` after verifying the primary `heph_session` and tenant ownership.
+  - When no wildcard domain is configured (local/k3s dev), path-based proxying accepts `heph_session` while still stripping all auth cookies/headers upstream.
+
+### 9.4 HAMi-Aware Metering & Credit Billing Engine (`internal/billing/`)
+
+- **1-Minute Idempotent Metering Loop**:
+  - Runs on a 1-minute ticker inside `hephaestus-server`, scanning running `next-hephaestus`-managed Pods across `u-*` namespaces.
+  - **HAMi Fractional vGPU Accounting**: Because standard whole-GPU tools overbill fractional HAMi Pods (`nvidia.com/gpu: 1` with `nvidia.com/gpucores: 25`), Next-Hephaestus computes effective GPU share per container directly from HAMi resource requests:
+    - `mem_fraction = gpumem / card_memory_mib` (configured per flavor or card profile)
+    - `core_fraction = gpucores / 100`
+    - `effective_vgpu = max(mem_fraction, core_fraction)` (or `nvidia.com/gpu` when exclusive).
+  - Writes one row per `(workload_uid, bucket_start)` with `ON CONFLICT DO NOTHING` — restarts never double-bill.
+  - Optionally scrapes HAMi Prometheus endpoints (`hami-scheduler` allocation + `hami-device-plugin` real utilization) to surface Allocation vs. Actual Utilization in the Admin GPU view.
+- **Pricing Model (Integer Micro-Credits)**:
+  - All monetary values use `int64` micro-units (`1,000,000 = 1.00` currency unit / credit) to eliminate floating-point rounding drift.
+  - **Flavor-first pricing**: uses the flavor's `hourly_rate_micros` if configured; otherwise falls back to configurable per-unit rates (`cpu_core_hour_micros`, `memory_gib_hour_micros`, `gpu_hour_micros`, `storage_gib_day_micros`).
+- **Dual Billing Modes**:
+  - **`showback` (default for internal teams)**: meters usage, computes cost attribution, generates per-tenant/team reports and CSV exports, never blocks workloads.
+  - **`prepaid` (for external multi-tenant clusters)**: deducts accrued bucket charges into `ledger_entries` and drives a 3-state arrears machine:
+    1. `normal` (`balance >= 0`)
+    2. `warning` (`balance < 0` within `grace_period_minutes`) — displays warning banner; blocks new submissions if configured.
+    3. `suspended` (`balance < 0` past grace period) — rejects new Job/DevPod/Workflow submissions (`402 PAYMENT_REQUIRED`) and scales running DevPods to `0` replicas (preserving JuiceFS `/workspace` data). Any top-up or admin grant restoring `balance >= 0` immediately transitions the tenant back to `normal`.
+- **Payment Decoupling**:
+  - Supports admin credit grants/adjustments, redeemable voucher/top-up orders, and a signed generic webhook endpoint (`POST /api/v1/billing/webhooks/{provider}`) so Stripe, Alipay, or WeChat Pay adapters plug in without touching the billing ledger.
+
+### 9.5 Embedded Minimalist Web Dashboard (`web/` + `internal/webui/`)
+
+- **Frontend Stack**: Vite + React 19 + TypeScript (strict) + Tailwind CSS v4 + **shadcn/ui** (`https://ui.shadcn.com/`, Radix UI primitives + `lucide-react`) + `@xterm/xterm` (`xterm.js`) for in-browser DevPod terminals.
+- **Single-Binary Embedding**: Compiled static output (`web/dist/`) is embedded into `hephaestus-server` via Go `//go:embed`, served at `/` with SPA history fallback (leaving `/api/*`, `/auth/*`, and `/healthz` to Go handlers).
+- **Minimalist Information Architecture** (no marketing copy or verbose descriptions):
+  - **User Workspace**:
+    - *Overview*: tenant namespace, Kueue quota gauges, credit balance / monthly spend, active workload counts.
+    - *Jobs*: table of `Job` / `PyTorchJob`, status & Kueue admission badges, log drawer (SSE live tail), cancel action.
+    - *DevPods*: create/delete DevPods, one-click **Web Terminal** (`xterm.js` over `/api/v1/devpods/{name}/exec`), one-click **TensorBoard / Jupyter Proxy** links (cookie-authenticated).
+    - *Workflows*: Argo Workflows list, visual DAG node status graph, per-node log viewer, delete action.
+    - *Billing*: current balance, usage breakdown by workload/flavor, append-only ledger history, CSV export.
+  - **Admin Console** (visible only to `role == admin`):
+    - *Users & Tenants*: unified directory showing `Local` vs `External SSO` users, create/reset/delete local Gitea users, approve/suspend SSO tenants, assign `role`, `cluster_queue`/`cohort`, `datasets`, quick link to Gitea Authentication Sources.
+    - *Cluster & GPUs*: node readiness/taints/allocatable resources, HAMi vGPU allocation vs. real utilization (when metrics configured), Kueue `ClusterQueue` / `LocalQueue` pending & admitted workloads.
+    - *Billing & Rate Card*: active billing mode (`showback`/`prepaid`), rate card overview, grant/top-up tenant credits, global usage & revenue summary, CSV export.
+    - *Audit Log*: filterable admin and tenant mutation history.
+
+### 9.6 Phase 4 Control Plane API Additions
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/auth/login` | Public | Initiate OAuth2 PKCE browser sign-in |
+| `GET` | `/auth/callback` | Public | Exchange code, upsert tenant, set `heph_session` cookie |
+| `POST` | `/auth/logout` | User | Revoke session and clear cookie |
+| `GET` | `/auth/app-redirect` | User | Issue scoped `heph_app_token` cookie for wildcard DevPod proxy |
+| `GET` | `/api/v1/billing/summary` | User | Balance, billing mode/state, current period spend, breakdown |
+| `GET` | `/api/v1/billing/ledger` | User | Paginated ledger entries |
+| `GET` | `/api/v1/billing/usage` | User | Detailed usage buckets (`from`, `to`, `format=json\|csv`) |
+| `POST` | `/api/v1/billing/webhooks/{provider}` | Signed | Idempotent external payment settlement callback |
+| `GET` | `/api/v1/admin/tenants` | Admin | Merged list of platform tenants + Gitea directory (`Local` / `External SSO`) |
+| `POST` | `/api/v1/admin/users` | Admin | Create local Gitea user + pre-provision tenant |
+| `PATCH` | `/api/v1/admin/tenants/{id}` | Admin | Approve/suspend tenant, update role, queue/cohort, dataset overrides |
+| `DELETE` | `/api/v1/admin/users/{username}` | Admin | Delete local Gitea user (`source_id == 0` only) |
+| `GET` | `/api/v1/admin/cluster` | Admin | Node resources, taints, HAMi vGPU metrics, Kueue queues |
+| `GET` | `/api/v1/admin/billing/summary` | Admin | Cluster-wide billing totals, per-tenant breakdown, CSV export |
+| `POST` | `/api/v1/admin/billing/credits` | Admin | Grant, top up, or adjust a tenant's credit balance |
+| `GET` | `/api/v1/admin/audit` | Admin | Paginated audit log |
+
+---
+
+## 10. Repository Layout
 
 ```text
 next-hephaestus/
@@ -286,15 +392,20 @@ next-hephaestus/
 │   ├── server/                 # Control plane binary (hephaestus-server)
 │   └── heph/                   # Local CLI + stdio MCP binary
 ├── internal/
-│   ├── auth/                   # OIDC JWT verification & local PKCE credentials
+│   ├── auth/                   # OIDC JWT verification, Web BFF sessions & local PKCE credentials
+│   ├── billing/                # 1-minute HAMi-aware metering loop, ledger, rate card & arrears engine
 │   ├── config/                 # Control-plane YAML config loader & validator
-│   ├── tenant/                 # Idempotent Namespace / LocalQueue / PVC reconciler
-│   ├── k8s/                    # Job & PyTorchJob renderer, status, quota, Secret TTL cleaner
-│   ├── proxy/                  # Pod log fetching & SSE streaming proxy
-│   ├── server/                 # HTTP router, auth middleware, API handlers
-│   └── mcp/                    # HTTP client, local Git extractor, stdio MCP server
+│   ├── directory/              # Pluggable Gitea Admin user directory adapter (Local vs External SSO)
+│   ├── k8s/                    # Job, PyTorchJob, DevPod, Argo Workflow & cluster inspection
+│   ├── mcp/                    # HTTP client, local Git extractor, stdio MCP server
+│   ├── proxy/                  # Pod logs SSE, DevPod exec WS & cookie-isolated port-forward proxy
+│   ├── server/                 # HTTP router, auth/RBAC middleware, user & admin API handlers
+│   ├── store/                  # SQLite (pure Go) & PostgreSQL persistence + migrations
+│   ├── tenant/                 # Idempotent Namespace / LocalQueue / PVC / NetworkPolicy reconciler
+│   └── webui/                  # go:embed SPA handler serving compiled shadcn/ui Web Dashboard
 ├── pkg/
 │   └── api/                    # Shared request/response DTOs
+├── web/                        # Vite + React 19 + TypeScript + Tailwind v4 + shadcn/ui Dashboard
 ├── configs/
 │   └── server.example.yaml     # Sample control-plane configuration
 ├── deploy/
@@ -302,12 +413,12 @@ next-hephaestus/
 │   │   ├── gitea/              # Built-in Gitea deployment + idempotent OAuth2 bootstrap
 │   │   └── control-plane/      # Control-plane Deployment, Service, scoped RBAC
 │   └── overlays/
-│       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue + local-path)
+│       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
 │       └── prod-k8s-hami/      # Prod K8s v1.33.7 (Classic HAMi + Kueue + JuiceFS)
 ├── skills/
 │   └── next-hephaestus/
 │       └── SKILL.md            # Agent skill instructions
-├── Dockerfile                  # Non-root multi-stage build for hephaestus-server
+├── Dockerfile                  # Non-root multi-stage build (Node web + Go server)
 └── docs/
     ├── architecture.md         # This specification
     └── tasks.md                # Phased engineering roadmap & task checklist
@@ -315,12 +426,17 @@ next-hephaestus/
 
 ---
 
-## 10. Phased Delivery Roadmap
+## 11. Phased Delivery Roadmap
 
 - **Phase 1 (End-to-End MVP — Completed)**: Built-in Gitea OIDC + Control Plane (tenant onboarding, `batch/Job` & `PyTorchJob`, Kueue quota, SSE logs) + `heph` CLI & stdio MCP + `dev-k3s-cpu` & `prod-k8s-hami` manifests.
-- **Phase 2 (Interactive Dev & Pipelines)**:
+- **Phase 2 (Interactive Dev & Pipelines — Completed)**:
   - Interactive Dev Pods (HAMi vGPU / CPU, WebSocket `pods/exec` terminal, TensorBoard/Jupyter port-forward proxy, idle scale-to-zero reaper).
   - Argo Workflows DAG submission, per-node status, and per-node log streaming.
-- **Phase 3 (Codeg Thin Integration & External Multi-Tenant Hardening)**:
-  - OAuth login (`codeg://` callback), automatic `heph mcp` + Skill injection, and minimalist Compute panel in the Codeg fork.
-  - Default tenant `NetworkPolicy`, OIDC group-to-Cohort quota mapping, metering API, and whole-GPU/MIG external-tenant isolation profiles.
+- **Phase 3 (Codeg Thin Integration & External Multi-Tenant Hardening — Completed)**:
+  - OAuth login, automatic `heph mcp` injection, and minimalist Compute panel in the Codeg fork.
+  - Default tenant `NetworkPolicy`, OIDC group-to-Cohort quota mapping, `/api/v1/usage` metering snapshot, and whole-GPU/MIG external-tenant isolation profiles.
+- **Phase 4 (Multi-IdP OAuth BFF, Embedded shadcn/ui Web Dashboard & HAMi-Aware Billing)**:
+  - SQLite/PostgreSQL persistence + immutable `(issuer, sub)` tenant governance + Gitea Admin directory adapter (`Local` vs `External SSO`).
+  - Web BFF OAuth2 PKCE sessions + Coder-style cookie-isolated DevPod proxy + admin RBAC APIs.
+  - 1-minute idempotent HAMi-aware metering loop, micro-credit ledger, Showback/Prepaid arrears governance, CSV export & payment webhook hook.
+  - Embedded minimalist **shadcn/ui** Web Dashboard (User Workspace with `xterm.js` terminal + Admin Console for users, GPUs, queues, billing, and audit).

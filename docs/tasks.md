@@ -88,3 +88,43 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Status**: `[x]`
 - **Scope**:
   - Default per-tenant `NetworkPolicy` (blocking cross-namespace, cloud metadata, and internal control-plane access), OIDC group-to-Cohort quota mapping, `/api/v1/usage` metering endpoint, and whole-GPU / MIG external-tenant profiles.
+
+---
+
+## Phase 4: Multi-IdP OAuth BFF, Embedded shadcn/ui Web Dashboard & HAMi-Aware Billing
+
+### T12. Persistent Store, Multi-IdP Tenant Governance & Gitea Directory Adapter
+- **Status**: `[ ]`
+- **Packages**: `internal/store/`, `internal/directory/`, `internal/config/`, `pkg/api/`
+- **Scope**:
+  - Implement `internal/store/` with pure-Go SQLite (`modernc.org/sqlite`) default and PostgreSQL (`pgx/v5`) support plus idempotent schema migrations (`tenants`, `sessions`, `usage_buckets`, `ledger_entries`, `billing_orders`, `audit_logs`).
+  - Anchor tenants by immutable `(issuer, subject)` with `active` / `pending_approval` / `suspended` lifecycle, `admin` / `member` roles, pre-provisioning, and per-tenant queue/cohort/dataset overrides.
+  - Implement pluggable Gitea Admin API directory adapter distinguishing local users (`source_id == 0`, full CRUD) from external-IdP SSO users (`source_id != 0`, read-only identity + platform-side governance).
+  - Cover migrations, tenant approval/suspension, external-IdP governance, and directory adapter with unit tests.
+
+### T13. Web BFF OAuth2 Sessions, Cookie-Isolated DevPod Proxy & Admin APIs
+- **Status**: `[ ]`
+- **Packages**: `internal/auth/`, `internal/proxy/`, `internal/server/`, `internal/k8s/`
+- **Scope**:
+  - Implement `/auth/login`, `/auth/callback`, `/auth/logout` OAuth2 PKCE browser flow issuing `HttpOnly` hashed `heph_session` cookies, plus dual Bearer/Cookie auth middleware with CSRF Origin checks on cookie mutations and admin role enforcement.
+  - Harden DevPod proxy with upstream auth header/cookie stripping (`StripAuthHeaders`) and optional Coder-style wildcard app subdomain isolation (`/auth/app-redirect` + short-lived signed `heph_app_token`), keeping path-based dev fallback working seamlessly with browser cookies.
+  - Implement Admin endpoints: `/api/v1/admin/tenants`, `/api/v1/admin/users`, `/api/v1/admin/cluster` (nodes, taints, Kueue queues, optional HAMi allocation/usage Prometheus metrics), and `/api/v1/admin/audit`.
+  - Add `httptest` coverage for browser OAuth flow, CSRF checks, cookie stripping, RBAC isolation, and admin endpoints.
+
+### T14. HAMi-Aware Metering & Credit Billing Engine
+- **Status**: `[ ]`
+- **Packages**: `internal/billing/`, `internal/server/`, `internal/mcp/`, `cmd/heph/`
+- **Scope**:
+  - Implement 1-minute idempotent metering loop scanning running tenant Pods, computing HAMi fractional vGPU share `max(mem_fraction, core_fraction)`, and pricing in integer micro-credits (flavor hourly rate first, fallback to per-unit CPU/RAM/GPU/storage rates).
+  - Implement append-only `ledger_entries` with verified tenant balance, `showback` vs `prepaid` modes, and 3-state arrears enforcement (`normal` → `warning` → `suspended`: blocking new submissions with `402` and scaling DevPods to `0`, auto-restoring on top-up).
+  - Expose `/api/v1/billing/summary`, `/api/v1/billing/ledger`, `/api/v1/billing/usage` (JSON + CSV), `/api/v1/billing/webhooks/{provider}` (HMAC-signed generic settlement hook), `/api/v1/admin/billing/summary`, and `/api/v1/admin/billing/credits`.
+  - Expose `heph billing` CLI subcommand and `get_billing_summary` MCP tool; cover idempotent re-ticks, HAMi fractional math, arrears suspension/recovery, and webhook idempotency with unit tests.
+
+### T15. Embedded Minimalist shadcn/ui Web Dashboard & Build/Deploy Integration
+- **Status**: `[ ]`
+- **Paths**: `web/`, `internal/webui/`, `Dockerfile`, `Makefile`, `deploy/`, `configs/`, `skills/`
+- **Scope**:
+  - Scaffold `web/` with Vite + React 19 + TypeScript (strict) + Tailwind CSS v4 + **shadcn/ui** (`https://ui.shadcn.com/`, Radix UI + `lucide-react`) + `@xterm/xterm` (`xterm.js`).
+  - Build clean minimalist User views (Overview, Jobs + SSE logs, DevPods + embedded `xterm.js` terminal + one-click proxy links, Argo Workflows DAG + node logs, Personal Billing + CSV export) and Admin views (Users & External SSO Tenants + Gitea Auth Sources link, Cluster Nodes / HAMi vGPU / Kueue Queues, Rate Card & Credit Grants, Global Billing + Audit Log).
+  - Embed `web/dist/` into `hephaestus-server` via `internal/webui/` (`//go:embed`) with SPA history fallback.
+  - Update `Dockerfile` (multi-stage Node + Go build), `Makefile`, `configs/server.example.yaml`, `deploy/` (control-plane PVC for SQLite + updated RBAC for node listing), and `skills/next-hephaestus/SKILL.md`.
