@@ -1,0 +1,15 @@
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY cmd/server ./cmd/server
+COPY internal ./internal
+COPY pkg ./pkg
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/hephaestus-server ./cmd/server
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/hephaestus-server /usr/local/bin/hephaestus-server
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/hephaestus-server"]
+CMD ["-config", "/etc/hephaestus/server.yaml"]

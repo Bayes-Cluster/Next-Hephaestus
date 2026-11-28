@@ -1,0 +1,25 @@
+# Binaries
+bin/
+dist/
+*.exe
+*.out
+*.test
+
+# Go
+coverage.txt
+coverage.html
+
+# Local configs & secrets
+*.local.yaml
+*.local.yml
+.env
+.env.*
+kubeconfig
+*.kubeconfig
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

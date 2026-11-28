@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: u-example-dataset-demo-data
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    namespace: u-example
+    name: dataset-demo-data
+  mountOptions:
+    - subdir=/datasets/demo-data
+  csi:
+    driver: csi.juicefs.com
+    volumeHandle: u-example-dataset-demo-data
+    fsType: juicefs
+    readOnly: true
+    nodePublishSecretRef:
+      name: juicefs-secret
+      namespace: hephaestus-system
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dataset-demo-data
+  namespace: u-example
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: u-example-dataset-demo-data
+  resources:
+    requests:
+      storage: 10Gi

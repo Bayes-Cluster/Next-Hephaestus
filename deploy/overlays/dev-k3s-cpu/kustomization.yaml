@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/control-plane
+  - ../../base/gitea
+  - gitea-ingress.yaml
+  - queues.yaml
+configMapGenerator:
+  - name: gitea-config
+    namespace: hephaestus-system
+    behavior: merge
+    literals:
+      - GITEA__server__ROOT_URL=http://gitea.dev.test/
+  - name: hephaestus-server-config
+    namespace: hephaestus-system
+    behavior: replace
+    files:
+      - server.yaml=config.yaml
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+      name: gitea-data
+    patch: |-
+      - op: add
+        path: /spec/storageClassName
+        value: local-path
+images:
+  - name: hephaestus-server
+    newName: registry.example.com/next-hephaestus/hephaestus-server
+    newTag: phase1

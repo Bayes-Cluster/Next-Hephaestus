@@ -1,0 +1,216 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+type Tokens func(context.Context) (bearer, git string, err error)
+
+type Client struct {
+	base   string
+	http   *http.Client
+	tokens Tokens
+}
+
+func NewClient(server string, tokens Tokens) (*Client, error) {
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("server must be an HTTP(S) URL without credentials, query or fragment")
+	}
+	return &Client{base: strings.TrimRight(u.String(), "/"), http: &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, tokens: tokens}, nil
+}
+
+func (c *Client) request(ctx context.Context, method, path string, data any) (*http.Response, error) {
+	var body io.Reader
+	if data != nil {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+"/api/v1"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if data != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.tokens != nil && path != "/auth/config" {
+		bearer, git, err := c.tokens(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		if method == http.MethodPost && path == "/jobs" && git != "" {
+			req.Header.Set("X-Heph-Git-Token", git)
+		}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	var details api.ErrorResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&details); err == nil && details.Error.Code != "" {
+		return nil, details.Error
+	}
+	return nil, fmt.Errorf("server returned HTTP %s", resp.Status)
+}
+
+func (c *Client) json(ctx context.Context, method, path string, input, output any) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	resp, err := c.request(ctx, method, path, input)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if output == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(output)
+}
+
+func (c *Client) AuthConfig(ctx context.Context) (out api.AuthConfigResponse, err error) {
+	err = c.json(ctx, http.MethodGet, "/auth/config", nil, &out)
+	return
+}
+
+func (c *Client) WhoAmI(ctx context.Context) (out api.UserInfo, err error) {
+	err = c.json(ctx, http.MethodGet, "/me", nil, &out)
+	return
+}
+
+func (c *Client) Flavors(ctx context.Context) (out []api.FlavorInfo, err error) {
+	err = c.json(ctx, http.MethodGet, "/flavors", nil, &out)
+	return
+}
+
+func (c *Client) Datasets(ctx context.Context) (out []api.DatasetInfo, err error) {
+	err = c.json(ctx, http.MethodGet, "/datasets", nil, &out)
+	return
+}
+
+func (c *Client) Quota(ctx context.Context) (out api.QuotaResponse, err error) {
+	err = c.json(ctx, http.MethodGet, "/quota", nil, &out)
+	return
+}
+
+func (c *Client) Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error) {
+	if limit < 0 {
+		return nil, fmt.Errorf("limit must be non-negative")
+	}
+	path := "/jobs"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
+	err = c.json(ctx, http.MethodGet, path, nil, &out)
+	return
+}
+
+func (c *Client) GetJob(ctx context.Context, name string) (out api.JobInfo, err error) {
+	path, err := jobPath(name)
+	if err == nil {
+		err = c.json(ctx, http.MethodGet, path, nil, &out)
+	}
+	return
+}
+
+func (c *Client) Submit(ctx context.Context, req api.SubmitJobRequest) (out api.JobInfo, err error) {
+	err = c.json(ctx, http.MethodPost, "/jobs", req, &out)
+	return
+}
+
+func (c *Client) Cancel(ctx context.Context, name string) error {
+	path, err := jobPath(name)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodDelete, path, nil, nil)
+}
+
+func jobPath(name string) (string, error) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		return "", fmt.Errorf("invalid job name")
+	}
+	return "/jobs/" + url.PathEscape(name), nil
+}
+
+func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error {
+	path, err := jobPath(name)
+	if err != nil {
+		return err
+	}
+	if tail < 0 {
+		return fmt.Errorf("tail_lines must be non-negative")
+	}
+	q := url.Values{"follow": {strconv.FormatBool(follow)}, "tail_lines": {strconv.Itoa(tail)}}
+	if pod != "" {
+		q.Set("pod", pod)
+	}
+	if !follow {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+	resp, err := c.request(ctx, http.MethodGet, path+"/logs?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if !follow {
+		_, err = io.Copy(w, resp.Body)
+		return err
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return fmt.Errorf("server did not return an SSE stream")
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	// JSON can encode each source byte as a six-byte escape.
+	scanner.Buffer(make([]byte, 4096), 7<<20)
+	var eventType string
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "":
+			eventType = ""
+		case strings.HasPrefix(line, "event:"):
+			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			var event api.LogEvent
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data:")), &event); err != nil {
+				return err
+			}
+			if eventType == "error" {
+				return fmt.Errorf("%s: %s", event.Pod, event.Line)
+			}
+			if pod == "" {
+				_, err = fmt.Fprintf(w, "[%s] %s\n", event.Pod, event.Line)
+			} else {
+				_, err = fmt.Fprintln(w, event.Line)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return scanner.Err()
+}

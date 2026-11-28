@@ -1,0 +1,85 @@
+server:
+  listen_addr: ":8080"
+  max_patch_bytes: 1048576 # 1 MiB
+
+auth:
+  # Built-in Gitea or external OIDC provider
+  issuer_url: "http://gitea.hephaestus-system.svc.cluster.local:3000"
+  client_id: "next-hephaestus-cli"
+  audience: "next-hephaestus-cli"
+  username_claim: "preferred_username"
+  groups_claim: "groups"
+  # Local development/testing only; must remain empty in production
+  dev_static_tokens: {}
+
+git:
+  init_image: "alpine/git:2.47.2"
+  allowed_hosts:
+    - "gitea.hephaestus-system.svc.cluster.local"
+    - "github.com"
+
+tenant:
+  namespace_prefix: "u-"
+  default_local_queue: "default"
+  default_cluster_queue: "default-cq"
+  kueue_api_version: "kueue.x-k8s.io/v1beta1"
+  workspace_pvc:
+    name: "workspace-pvc"
+    storage_class: "local-path" # Switch to juicefs-sc in production
+    size: "20Gi"
+    access_mode: "ReadWriteOnce" # Use ReadWriteMany with JuiceFS
+
+images:
+  - name: "pytorch-cpu"
+    image: "python:3.12-slim"
+    description: "CPU development & test image (run PyTorch/Python scripts with uv)"
+  - name: "pytorch-cu124"
+    image: "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime"
+    description: "Production GPU training image (CUDA 12.4 + PyTorch 2.6)"
+  - name: "r-datascience"
+    image: "rocker/tidyverse:4.4"
+    description: "R data analysis image"
+
+flavors:
+  - name: "cpu-small"
+    description: "2 vCPU / 4 GiB RAM (testing, preprocessing, lightweight scripts)"
+    local_queue: "default"
+    cpu: "2"
+    memory: "4Gi"
+    supported_kinds: ["job", "pytorch"]
+
+  - name: "cpu-medium"
+    description: "4 vCPU / 8 GiB RAM"
+    local_queue: "default"
+    cpu: "4"
+    memory: "8Gi"
+    supported_kinds: ["job", "pytorch"]
+
+  # Production GPU flavors (K8s 1.33 classic HAMi / K8s 1.36+ HAMi DRA compat):
+  # - name: "vgpu-8g-25c"
+  #   description: "HAMi vGPU slice: 8 GiB VRAM / 25% compute"
+  #   local_queue: "gpu-shared"
+  #   cpu: "4"
+  #   memory: "16Gi"
+  #   gpu: 1
+  #   gpu_mem_mib: 8192
+  #   gpu_cores: 25
+  #   supported_kinds: ["job"]
+  #
+  # - name: "gpu-1x"
+  #   description: "Exclusive single GPU (supports distributed PyTorchJob)"
+  #   local_queue: "gpu-exclusive"
+  #   cpu: "8"
+  #   memory: "32Gi"
+  #   gpu: 1
+  #   gpu_mem_mib: 24576
+  #   gpu_cores: 100
+  #   supported_kinds: ["job", "pytorch"]
+
+datasets:
+  - name: "demo-data"
+    description: "Read-only shared sample dataset"
+    mount_path: "/data/demo-data"
+    pvc_name: "dataset-demo-data"
+    juicefs_subdir: "/datasets/demo-data"
+    allowed_groups: ["*"]

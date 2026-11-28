@@ -1,0 +1,86 @@
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-shared
+spec:
+  nodeLabels:
+    next-hephaestus.io/gpu-pool: shared
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-exclusive
+spec:
+  nodeLabels:
+    next-hephaestus.io/gpu-pool: exclusive
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-pool-cpu-memory
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: Cohort
+metadata:
+  name: gpu-pools
+spec: {}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: gpu-shared-cq
+spec:
+  cohortName: gpu-pools
+  namespaceSelector:
+    matchExpressions:
+      - key: next-hephaestus.io/tenant
+        operator: Exists
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: gpu-pool-cpu-memory
+          resources:
+            - name: cpu
+              nominalQuota: "32"
+            - name: memory
+              nominalQuota: 128Gi
+    - coveredResources: [nvidia.com/gpu, nvidia.com/total-gpumem, nvidia.com/total-gpucores]
+      flavors:
+        - name: gpu-shared
+          resources:
+            - name: nvidia.com/gpu
+              nominalQuota: "8"
+            - name: nvidia.com/total-gpumem
+              nominalQuota: "49152"
+            - name: nvidia.com/total-gpucores
+              nominalQuota: "200"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: gpu-exclusive-cq
+spec:
+  cohortName: gpu-pools
+  namespaceSelector:
+    matchExpressions:
+      - key: next-hephaestus.io/tenant
+        operator: Exists
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: gpu-pool-cpu-memory
+          resources:
+            - name: cpu
+              nominalQuota: "64"
+            - name: memory
+              nominalQuota: 256Gi
+    - coveredResources: [nvidia.com/gpu, nvidia.com/total-gpumem, nvidia.com/total-gpucores]
+      flavors:
+        - name: gpu-exclusive
+          resources:
+            - name: nvidia.com/gpu
+              nominalQuota: "4"
+            - name: nvidia.com/total-gpumem
+              nominalQuota: "98304"
+            - name: nvidia.com/total-gpucores
+              nominalQuota: "400"

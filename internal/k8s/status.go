@@ -1,0 +1,332 @@
+package k8s
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+type workload struct {
+	object meta.Object
+	kind   string
+	status string
+}
+
+func (m *Manager) getObject(ctx context.Context, ns, name string) (workload, error) {
+	job, err := m.client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
+	if err == nil {
+		return describeJob(job), nil
+	}
+	if !apie.IsNotFound(err) {
+		return workload{}, err
+	}
+	pt, err := m.dynamic.Resource(PyTorchJobs).Namespace(ns).Get(ctx, name, meta.GetOptions{})
+	if err == nil {
+		return describePyTorch(pt), nil
+	}
+	if apie.IsNotFound(err) {
+		err = apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
+	}
+	return workload{}, err
+}
+
+func describeJob(j *batch.Job) workload {
+	w := workload{object: j, kind: api.KindJob, status: "Pending"}
+	for _, c := range j.Status.Conditions {
+		if c.Status != core.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case batch.JobComplete:
+			w.status = "Succeeded"
+			return w
+		case batch.JobFailed:
+			w.status = "Failed"
+			return w
+		}
+	}
+	if j.Status.Active > 0 {
+		w.status = "Running"
+	}
+	return w
+}
+
+func describePyTorch(j *unstructured.Unstructured) workload {
+	w := workload{object: j, kind: api.KindPyTorch, status: "Pending"}
+	conditions, _, _ := unstructured.NestedSlice(j.Object, "status", "conditions")
+	for _, raw := range conditions {
+		c, _ := raw.(map[string]any)
+		if c["status"] != "True" {
+			continue
+		}
+		switch c["type"] {
+		case "Succeeded":
+			w.status = "Succeeded"
+			return w
+		case "Failed":
+			w.status = "Failed"
+			return w
+		case "Running":
+			w.status = "Running"
+		}
+	}
+	return w
+}
+
+func jobInfo(o meta.Object, kind, status string) api.JobInfo {
+	j := api.JobInfo{Name: o.GetName(), Kind: kind, Flavor: o.GetLabels()[flavorLabel], Queue: o.GetLabels()[queueLabel], Status: status, Pods: []api.PodStatusInfo{}}
+	if ts := o.GetCreationTimestamp(); !ts.IsZero() {
+		j.CreatedAt = &ts.Time
+	}
+	return j
+}
+
+func (m *Manager) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInfo, error) {
+	jobs, err := m.client.BatchV1().Jobs(ns).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	pts, err := m.dynamic.Resource(PyTorchJobs).Namespace(ns).List(ctx, meta.ListOptions{})
+	if err != nil && !apie.IsNotFound(err) {
+		return nil, err
+	}
+	all := make([]workload, 0, len(jobs.Items))
+	for i := range jobs.Items {
+		all = append(all, describeJob(&jobs.Items[i]))
+	}
+	if pts != nil {
+		for i := range pts.Items {
+			all = append(all, describePyTorch(&pts.Items[i]))
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i].object.GetCreationTimestamp(), all[j].object.GetCreationTimestamp()
+		if a.Equal(&b) {
+			return all[i].object.GetName() < all[j].object.GetName()
+		}
+		return b.Before(&a)
+	})
+	if limit > 0 && limit < len(all) {
+		all = all[:limit]
+	}
+	return m.enrich(ctx, ns, all)
+}
+
+func (m *Manager) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error) {
+	w, err := m.getObject(ctx, ns, name)
+	if err != nil {
+		return api.JobInfo{}, err
+	}
+	jobs, err := m.enrich(ctx, ns, []workload{w})
+	if err != nil {
+		return api.JobInfo{}, err
+	}
+	return jobs[0], nil
+}
+
+func (m *Manager) DeleteJob(ctx context.Context, ns, name string) error {
+	w, err := m.getObject(ctx, ns, name)
+	if err != nil {
+		return err
+	}
+	return m.deleteObject(ctx, ns, name, w.kind, w.object.GetUID())
+}
+
+type ownerKey struct {
+	kind string
+	name string
+	uid  types.UID
+}
+
+func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api.JobInfo, error) {
+	results := make([]api.JobInfo, 0, len(jobs))
+	if len(jobs) == 0 {
+		return results, nil
+	}
+	pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	workloads, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "workloads")).Namespace(ns).List(ctx, meta.ListOptions{})
+	if err != nil && !apie.IsNotFound(err) {
+		return nil, err
+	}
+	podByOwner := map[ownerKey][]api.PodStatusInfo{}
+	for _, p := range pods.Items {
+		if owner := meta.GetControllerOf(&p); owner != nil {
+			key := ownerKey{owner.Kind, owner.Name, owner.UID}
+			podByOwner[key] = append(podByOwner[key], podStatus(p))
+		}
+	}
+	admission := map[ownerKey]*api.AdmissionInfo{}
+	if workloads != nil {
+		for _, w := range workloads.Items {
+			for _, owner := range w.GetOwnerReferences() {
+				admission[ownerKey{owner.Kind, owner.Name, owner.UID}] = admissionStatus(w)
+			}
+		}
+	}
+	for _, w := range jobs {
+		j := jobInfo(w.object, w.kind, w.status)
+		kind := "Job"
+		if w.kind == api.KindPyTorch {
+			kind = "PyTorchJob"
+		}
+		key := ownerKey{kind, j.Name, w.object.GetUID()}
+		if list := podByOwner[key]; len(list) > 0 {
+			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+			j.Pods = list
+		}
+		j.Admission = admission[key]
+		if j.Status == "Pending" && j.Queue != "" && (j.Admission == nil || !j.Admission.Admitted) {
+			j.Status = "Queued"
+			if j.Admission == nil {
+				j.Admission = &api.AdmissionInfo{Reason: "WaitingForWorkload"}
+			}
+		}
+		results = append(results, j)
+	}
+	return results, nil
+}
+
+func podStatus(p core.Pod) api.PodStatusInfo {
+	result := api.PodStatusInfo{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Labels["training.kubeflow.org/replica-type"]}
+	for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
+		if s := c.State.Terminated; s != nil && (c.Name == containerName || s.ExitCode != 0) {
+			exit := s.ExitCode
+			result.ExitCode = &exit
+			if s.Reason != "" {
+				result.Reason = s.Reason
+			}
+		} else if s := c.State.Waiting; s != nil && result.Reason == "" {
+			result.Reason = s.Reason
+		}
+	}
+	return result
+}
+
+func admissionStatus(w unstructured.Unstructured) *api.AdmissionInfo {
+	out := &api.AdmissionInfo{}
+	out.ClusterQueue, _, _ = unstructured.NestedString(w.Object, "status", "admission", "clusterQueue")
+	conditions, _, _ := unstructured.NestedSlice(w.Object, "status", "conditions")
+	priority := 0
+	for _, raw := range conditions {
+		c, _ := raw.(map[string]any)
+		rank := 0
+		switch c["type"] {
+		case "Admitted":
+			out.Admitted = c["status"] == "True"
+			rank = 2
+		case "QuotaReserved":
+			if c["status"] == "False" {
+				rank = 3
+			}
+		case "Evicted", "Requeued":
+			if c["status"] == "True" {
+				rank = 1
+			}
+		}
+		if rank > priority {
+			priority = rank
+			out.Reason, _ = c["reason"].(string)
+			out.Message, _ = c["message"].(string)
+		}
+	}
+	return out
+}
+
+func (m *Manager) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, error) {
+	t := m.cfg.Tenant
+	lq, err := m.dynamic.Resource(tenant.KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns).Get(ctx, t.DefaultLocalQueue, meta.GetOptions{})
+	if err != nil {
+		return api.QuotaResponse{}, err
+	}
+	cluster, _, _ := unstructured.NestedString(lq.Object, "spec", "clusterQueue")
+	if cluster == "" {
+		return api.QuotaResponse{}, fmt.Errorf("LocalQueue has no ClusterQueue")
+	}
+	cq, err := m.dynamic.Resource(tenant.KueueResource(t.KueueAPIVersion, "clusterqueues")).Get(ctx, cluster, meta.GetOptions{})
+	if err != nil {
+		return api.QuotaResponse{}, err
+	}
+	local, global := queueInfo(lq), queueInfo(cq)
+	groups, _, _ := unstructured.NestedSlice(cq.Object, "spec", "resourceGroups")
+	for _, raw := range groups {
+		group, _ := raw.(map[string]any)
+		flavors, _, _ := unstructured.NestedSlice(group, "flavors")
+		for flavor, resources := range quantities(flavors, "name", "nominalQuota") {
+			if global.NominalQuota == nil {
+				global.NominalQuota = map[string]map[string]string{}
+			}
+			if global.NominalQuota[flavor] == nil {
+				global.NominalQuota[flavor] = map[string]string{}
+			}
+			for name, q := range resources {
+				global.NominalQuota[flavor][name] = q
+			}
+		}
+	}
+	return api.QuotaResponse{LocalQueue: local, ClusterQueue: global}, nil
+}
+
+func queueInfo(q *unstructured.Unstructured) api.QueueInfo {
+	out := api.QueueInfo{Name: q.GetName()}
+	out.PendingWorkloads, _, _ = unstructured.NestedInt64(q.Object, "status", "pendingWorkloads")
+	out.ReservingWorkloads, _, _ = unstructured.NestedInt64(q.Object, "status", "reservingWorkloads")
+	out.AdmittedWorkloads, _, _ = unstructured.NestedInt64(q.Object, "status", "admittedWorkloads")
+	usage, found, _ := unstructured.NestedSlice(q.Object, "status", "flavorsUsage")
+	if !found {
+		usage, _, _ = unstructured.NestedSlice(q.Object, "status", "flavorUsage")
+	}
+	reserved, _, _ := unstructured.NestedSlice(q.Object, "status", "flavorsReservation")
+	out.Usage = quantities(usage, "name", "total")
+	out.Reservation = quantities(reserved, "name", "total")
+	return out
+}
+
+func quantities(flavors []any, key, field string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, raw := range flavors {
+		flavor, _ := raw.(map[string]any)
+		name, _, _ := unstructured.NestedString(flavor, key)
+		resources, _, _ := unstructured.NestedSlice(flavor, "resources")
+		if name == "" {
+			continue
+		}
+		for _, raw := range resources {
+			resource, _ := raw.(map[string]any)
+			r, _ := resource["name"].(string)
+			if r == "" {
+				continue
+			}
+			var value string
+			switch q := resource[field].(type) {
+			case string:
+				value = q
+			case int64:
+				value = strconv.FormatInt(q, 10)
+			case float64:
+				value = strconv.FormatFloat(q, 'f', -1, 64)
+			}
+			if value == "" {
+				continue
+			}
+			if out[name] == nil {
+				out[name] = map[string]string{}
+			}
+			out[name][r] = value
+		}
+	}
+	return out
+}

@@ -1,0 +1,41 @@
+server:
+  listen_addr: ":8080"
+  max_patch_bytes: 1048576
+auth:
+  issuer_url: http://gitea.dev.test
+  client_id: next-hephaestus-cli
+  audience: next-hephaestus-cli
+  username_claim: preferred_username
+  groups_claim: groups
+  dev_static_tokens: {}
+git:
+  init_image: alpine/git:2.47.2
+  allowed_hosts: [gitea.dev.test, github.com]
+tenant:
+  namespace_prefix: u-
+  default_local_queue: default
+  default_cluster_queue: default-cq
+  kueue_api_version: kueue.x-k8s.io/v1beta2
+  workspace_pvc:
+    name: workspace-pvc
+    storage_class: local-path
+    size: 20Gi
+    access_mode: ReadWriteOnce
+images:
+  - name: pytorch-cpu
+    image: python:3.12-slim
+    description: Python CPU development image
+flavors:
+  - name: cpu-small
+    description: 2 vCPU and 4 GiB RAM
+    local_queue: default
+    cpu: "2"
+    memory: 4Gi
+    supported_kinds: [job, pytorch]
+  - name: cpu-medium
+    description: 4 vCPU and 8 GiB RAM
+    local_queue: default
+    cpu: "4"
+    memory: 8Gi
+    supported_kinds: [job, pytorch]
+datasets: []

@@ -1,0 +1,78 @@
+server:
+  listen_addr: ":8080"
+  max_patch_bytes: 1048576
+auth:
+  issuer_url: https://gitea.example.com
+  client_id: next-hephaestus-cli
+  audience: next-hephaestus-cli
+  username_claim: preferred_username
+  groups_claim: groups
+  dev_static_tokens: {}
+git:
+  init_image: alpine/git:2.47.2
+  allowed_hosts: [gitea.example.com, github.com]
+tenant:
+  namespace_prefix: u-
+  default_local_queue: gpu-exclusive
+  default_cluster_queue: gpu-exclusive-cq
+  kueue_api_version: kueue.x-k8s.io/v1beta2
+  local_queues:
+    gpu-shared: gpu-shared-cq
+  workspace_pvc:
+    name: workspace-pvc
+    storage_class: juicefs-sc
+    size: 20Gi
+    access_mode: ReadWriteMany
+  juicefs:
+    secret_name: juicefs-secret
+    secret_namespace: hephaestus-system
+    workspace_static: true
+images:
+  - name: pytorch-cu124
+    image: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+    description: PyTorch CUDA 12.4 runtime
+flavors:
+  - name: vgpu-8g-25c
+    description: 8 GiB VRAM and 25 percent GPU compute
+    local_queue: gpu-shared
+    cpu: "4"
+    memory: 16Gi
+    gpu: 1
+    gpu_mem_mib: 8192
+    gpu_cores: 25
+    supported_kinds: [job]
+  - name: vgpu-16g-50c
+    description: 16 GiB VRAM and 50 percent GPU compute
+    local_queue: gpu-shared
+    cpu: "8"
+    memory: 32Gi
+    gpu: 1
+    gpu_mem_mib: 16384
+    gpu_cores: 50
+    supported_kinds: [job]
+  - name: gpu-1x
+    description: One exclusive 24 GiB GPU per replica
+    local_queue: gpu-exclusive
+    cpu: "8"
+    memory: 32Gi
+    gpu: 1
+    gpu_mem_mib: 24576
+    gpu_cores: 100
+    supported_kinds: [job, pytorch]
+  - name: ddp-2x
+    description: Two exclusive 24 GiB GPUs per PyTorch replica
+    local_queue: gpu-exclusive
+    cpu: "16"
+    memory: 64Gi
+    gpu: 2
+    gpu_mem_mib: 24576
+    gpu_cores: 100
+    supported_kinds: [pytorch]
+datasets:
+  - name: demo-data
+    description: Read-only example dataset
+    mount_path: /data/demo-data
+    pvc_name: dataset-demo-data
+    juicefs_subdir: /datasets/demo-data
+    size: 10Gi
+    allowed_groups: ["*"]

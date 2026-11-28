@@ -1,0 +1,96 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
+)
+
+type logSource func(context.Context, string, string, core.PodLogOptions) (io.ReadCloser, error)
+
+func (f logSource) Open(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
+	return f(ctx, ns, pod, opts)
+}
+
+func TestTenantIsolationAndLogs(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = nil
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
+	v, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset(
+		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid"}},
+		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
+			{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)},
+		}}},
+		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unrelated", Namespace: "u-alice"}},
+	)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.PyTorchJobs: "PyTorchJobList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+	})
+	reads := 0
+	logs := logSource(func(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
+		reads++
+		if ns != "u-alice" || pod != "alice-pod" || *opts.TailLines != 7 {
+			return nil, fmt.Errorf("unexpected log request")
+		}
+		return io.NopCloser(strings.NewReader("training\n")), nil
+	})
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs)
+	for _, test := range []struct {
+		method, path, token, body string
+		status                    int
+	}{
+		{"GET", "/healthz", "", "", 200},
+		{"GET", "/api/v1/auth/config", "", "next-hephaestus-cli", 200},
+		{"GET", "/api/v1/me", "", "UNAUTHENTICATED", 401},
+		{"GET", "/api/v1/me", "invalid", "UNAUTHENTICATED", 401},
+		{"GET", "/api/v1/me", "alice-token", "u-alice", 200},
+		{"GET", "/api/v1/jobs?namespace=u-alice", "bob-token", "[]", 200},
+		{"GET", "/api/v1/jobs/alice-job", "bob-token", "NOT_FOUND", 404},
+		{"DELETE", "/api/v1/jobs/alice-job", "bob-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs", "bob-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs?pod=unrelated", "alice-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs?tail_lines=7", "alice-token", "training\n", 200},
+		{"GET", "/api/v1/jobs/alice-job/logs?follow=true&tail_lines=7", "alice-token", `data: {"pod":"alice-pod","line":"training"}`, 200},
+		{"DELETE", "/api/v1/jobs/alice-job", "alice-token", "", 204},
+		{"GET", "/api/v1/jobs/alice-job", "alice-token", "NOT_FOUND", 404},
+	} {
+		req := httptest.NewRequest(test.method, test.path, nil)
+		if test.token != "" {
+			req.Header.Set("Authorization", "Bearer "+test.token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != test.status || !strings.Contains(w.Body.String(), test.body) {
+			t.Errorf("%s %s as %q = %d %s, want %d with %q", test.method, test.path, test.token, w.Code, w.Body, test.status, test.body)
+		}
+	}
+	if reads != 2 {
+		t.Errorf("upstream logs opened %d times", reads)
+	}
+}
+
+var _ proxy.Source = logSource(nil)

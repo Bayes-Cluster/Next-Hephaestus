@@ -1,0 +1,23 @@
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: cpu-default
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: default-cq
+spec:
+  namespaceSelector:
+    matchExpressions:
+      - key: next-hephaestus.io/tenant
+        operator: Exists
+  resourceGroups:
+    - coveredResources: [cpu, memory]
+      flavors:
+        - name: cpu-default
+          resources:
+            - name: cpu
+              nominalQuota: "16"
+            - name: memory
+              nominalQuota: 32Gi
