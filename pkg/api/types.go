@@ -71,6 +71,12 @@ type Toleration struct {
 	TolerationSeconds *int64 `json:"toleration_seconds,omitempty" yaml:"toleration_seconds"`
 }
 
+type ImageInfo struct {
+	Name        string `json:"name"`
+	Image       string `json:"image"`
+	Description string `json:"description"`
+}
+
 type DatasetInfo struct {
 	Name        string `json:"name" yaml:"name"`
 	Description string `json:"description,omitempty" yaml:"description"`

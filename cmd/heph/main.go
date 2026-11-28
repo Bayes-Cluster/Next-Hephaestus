@@ -125,6 +125,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(
 		jsonCommand(client, "whoami", "Show the current user and tenant", (*heph.Client).WhoAmI),
 		jsonCommand(client, "flavors", "List compute flavors", (*heph.Client).Flavors),
+		jsonCommand(client, "images", "List allowed container images", (*heph.Client).Images),
 		jsonCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
 		jsonCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
 		jsonCommand(client, "usage", "Show active workloads and tenant quota", (*heph.Client).Usage),

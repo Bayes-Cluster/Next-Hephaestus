@@ -63,6 +63,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, `{"local_queue":{"name":"default"}}`)
 		case "GET /api/v1/flavors", "GET /api/v1/datasets":
 			io.WriteString(w, "[]")
+		case "GET /api/v1/images":
+			io.WriteString(w, `[{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}]`)
 		case "GET /api/v1/jobs":
 			if r.URL.Query().Get("limit") != "2" {
 				t.Error("missing limit")
@@ -135,7 +137,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	}
 	defer cs.Close()
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 19 {
+	if err != nil || len(list.Tools) != 20 {
 		t.Fatalf("tools = %v, %v", list, err)
 	}
 	for _, tc := range []struct {
@@ -143,6 +145,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		args       map[string]any
 	}{
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
+		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": makeRepo(t), "flavor": "cpu-small", "image": "python", "command": []string{"python", "train.py"}}},
 		{"list_jobs", "demo", map[string]any{"limit": 2}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},

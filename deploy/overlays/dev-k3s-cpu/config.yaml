@@ -34,7 +34,13 @@ tenant:
 images:
   - name: pytorch-cpu
     image: python:3.12-slim
-    description: Python CPU development image
+    description: Python 3.12 slim CPU development image
+  - name: ubuntu-dev
+    image: ubuntu:24.04
+    description: Ubuntu 24.04 general-purpose development image
+  - name: jupyter-minimal
+    image: quay.io/jupyter/minimal-notebook:python-3.12
+    description: JupyterLab + Python 3.12 notebook image
 flavors:
   - name: cpu-small
     description: 2 vCPU and 4 GiB RAM

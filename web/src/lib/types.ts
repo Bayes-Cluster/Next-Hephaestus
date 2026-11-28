@@ -43,6 +43,7 @@ export interface FlavorInfo {
   supported_kinds: string[]
   isolation_profile?: string
 }
+export interface ImageInfo { name: string; image: string; description: string }
 export interface DatasetInfo { name: string; description?: string; mount_path: string }
 export interface AdmissionInfo {
   admitted: boolean

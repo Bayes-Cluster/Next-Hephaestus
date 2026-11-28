@@ -4,6 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "./app"
 import { formatCredits } from "./lib/format"
 
+// Radix scrolls the focused option into view when a select opens.
+Element.prototype.scrollIntoView ??= () => {}
+
 const member = { username: "riley", namespace: "riley", groups: [], role: "member" }
 const admin = { ...member, role: "admin" }
 const tenants = [
@@ -55,6 +58,42 @@ test("members can navigate workspace views", async () => {
     await screen.findByRole("button", { name: "Refresh" })
   }
   expect(within(navigation).queryByText("Users & Tenants")).toBeNull()
+})
+
+test("Create DevPod lists configured images and submits the selected image name", async () => {
+  history.replaceState({}, "", "/devpods")
+  const fetch = mockAPI(member, {
+    "/api/v1/flavors": [{ name: "cpu-small", local_queue: "default", cpu: "2", memory: "4Gi", supported_kinds: ["devpod"] }],
+    "/api/v1/images": [
+      { name: "pytorch-cpu", image: "python:3.12-slim", description: "Python development" },
+      { name: "ubuntu-dev", image: "ubuntu:24.04", description: "General-purpose development" },
+    ],
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Create DevPod" }))
+  const image = await dialog.findByRole("combobox", { name: "Container image" })
+  expect(image).toHaveTextContent("pytorch-cpu — python:3.12-slim")
+
+  fireEvent.keyDown(image, { key: "Enter" })
+  const options = within(await screen.findByRole("listbox"))
+  expect(options.getByRole("option", { name: "pytorch-cpu — python:3.12-slim" })).toBeVisible()
+  fireEvent.click(options.getByRole("option", { name: "ubuntu-dev — ubuntu:24.04" }))
+  expect(image).toHaveTextContent("ubuntu-dev — ubuntu:24.04")
+
+  fireEvent.click(dialog.getByRole("button", { name: "Create DevPod" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/devpods", expect.objectContaining({
+    method: "POST", credentials: "include", body: JSON.stringify({ flavor: "cpu-small", image: "ubuntu-dev" }),
+  })))
+})
+
+test("Create DevPod shows an empty state when no images are configured", async () => {
+  history.replaceState({}, "", "/devpods")
+  mockAPI(member, { "/api/v1/images": [] })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Create DevPod" }))
+  expect(await dialog.findByText("No images configured")).toBeVisible()
 })
 
 test("pending accounts get a status message without loading workspace tables", async () => {

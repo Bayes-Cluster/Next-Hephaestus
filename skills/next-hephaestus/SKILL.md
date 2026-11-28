@@ -11,6 +11,7 @@ When a user asks to run local code, experiments, or model training on the remote
 
 1. **Inspect Available Resources**:
    - Call `list_flavors` to inspect available CPU, HAMi vGPU, or exclusive GPU profiles.
+   - Call `list_images` or run `heph images` to find allowed container images and their names.
    - Call `list_datasets` to inspect authorized read-only datasets (mounted at `/data/<dataset_name>`).
    - Call `get_quota` to check active queue usage and pending workloads.
 

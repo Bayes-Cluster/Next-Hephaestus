@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { TableCell, TableRow } from "@/components/ui/table"
 import { mutate, resource, useQuery } from "@/lib/api"
 import { date } from "@/lib/format"
-import type { AdmissionInfo, DevPodInfo, FlavorInfo, JobInfo, WorkflowInfo, WorkflowNode } from "@/lib/types"
+import type { AdmissionInfo, DevPodInfo, FlavorInfo, ImageInfo, JobInfo, WorkflowInfo, WorkflowNode } from "@/lib/types"
 import type { PageProps } from "./overview"
 
 const TerminalDialog = lazy(() => import("@/components/terminal-dialog"))
@@ -52,14 +52,17 @@ export function Jobs({ revision, refresh }: PageProps) {
 
 function CreateDevPod({ onClose, refresh, revision }: PageProps & { onClose: () => void }) {
   const flavors = useQuery<FlavorInfo[] | null>("/api/v1/flavors", revision)
+  const images = useQuery<ImageInfo[]>("/api/v1/images", revision)
   const options = (flavors.data ?? []).filter((flavor) => flavor.supported_kinds?.includes("devpod"))
+  const imageOptions = images.data ?? []
   const [selected, setSelected] = useState("")
+  const [selectedImage, setSelectedImage] = useState("")
   const flavor = selected || options[0]?.name || ""
+  const image = imageOptions.find((item) => item.name === selectedImage)?.name ?? imageOptions[0]?.name ?? ""
 
   return <FormDialog title="Create DevPod" description="Container settings" submit="Create DevPod" onClose={onClose} onSubmit={async (form) => {
     const name = formText(form, "name")
-    const image = formText(form, "image")
-    if (!flavor || !image) throw new Error("Select a flavor and enter an image.")
+    if (!flavor || !image) throw new Error("Select a flavor and an image.")
     const rawPorts = formText(form, "ports")
     const ports = rawPorts ? [...new Set(rawPorts.split(/[\s,]+/).filter(Boolean).map((port) => /^\d+$/.test(port) ? Number(port) : NaN))] : []
     if (ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error("Enter ports between 1024 and 65535, separated by commas.")
@@ -71,7 +74,9 @@ function CreateDevPod({ onClose, refresh, revision }: PageProps & { onClose: () 
     <QueryState query={flavors}>{options.length > 0
       ? <Choice label="Flavor" options={options.map((item) => ({ value: item.name, label: item.name }))} value={flavor} onChange={setSelected} />
       : <p className="text-sm text-muted-foreground">No DevPod flavors</p>}</QueryState>
-    <TextField label="Container image" name="image" required />
+    <QueryState query={images}>{imageOptions.length > 0
+      ? <Choice label="Container image" options={imageOptions.map((item) => ({ value: item.name, label: `${item.name} — ${item.image}` }))} value={image} onChange={setSelectedImage} />
+      : <p className="text-sm text-muted-foreground">No images configured</p>}</QueryState>
     <TextField label="Ports (optional)" name="ports" placeholder="8888, 6006" />
     <TextField label="Idle timeout in minutes (optional)" name="idle" type="number" min={1} step={1} />
   </FormDialog>

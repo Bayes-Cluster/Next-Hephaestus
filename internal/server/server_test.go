@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -27,6 +28,52 @@ type logSource func(context.Context, string, string, core.PodLogOptions) (io.Rea
 
 func (f logSource) Open(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 	return f(ctx, ns, pod, opts)
+}
+
+func TestListImages(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		images []config.Image
+		token  string
+		status int
+		body   string
+	}{
+		{
+			name: "configured", token: "alice-token", status: http.StatusOK,
+			images: []config.Image{
+				{Name: "python", Image: "python:3.12-slim", Description: "Python development"},
+				{Name: "ubuntu", Image: "ubuntu:24.04"},
+			},
+			body: `[{"name":"python","image":"python:3.12-slim","description":"Python development"},{"name":"ubuntu","image":"ubuntu:24.04","description":""}]`,
+		},
+		{name: "empty", token: "alice-token", status: http.StatusOK, body: `[]`},
+		{name: "unauthenticated", status: http.StatusUnauthorized, body: `"code":"UNAUTHENTICATED"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Load("../../configs/server.example.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Datasets = nil
+			cfg.Images = tc.images
+			cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+			v, err := auth.NewStaticVerifier(cfg.Auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tenants := tenant.New(fake.NewSimpleClientset(), dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
+			h := New(cfg, v, tenants, nil, nil, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/images", nil)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.body) {
+				t.Fatalf("GET /api/v1/images = %d %s, want %d with %s", w.Code, w.Body, tc.status, tc.body)
+			}
+		})
+	}
 }
 
 func TestTenantIsolationAndLogs(t *testing.T) {

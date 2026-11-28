@@ -109,6 +109,11 @@ func (c *Client) Flavors(ctx context.Context) (out []api.FlavorInfo, err error) 
 	return
 }
 
+func (c *Client) Images(ctx context.Context) (out []api.ImageInfo, err error) {
+	err = c.json(ctx, http.MethodGet, "/images", nil, &out)
+	return
+}
+
 func (c *Client) Datasets(ctx context.Context) (out []api.DatasetInfo, err error) {
 	err = c.json(ctx, http.MethodGet, "/datasets", nil, &out)
 	return
