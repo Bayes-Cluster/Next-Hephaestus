@@ -1,21 +1,38 @@
-# Binaries
+# Binaries & archives
 bin/
 dist/
 *.exe
 *.out
 *.test
+*.tar
+*.tar.gz
+*.tgz
 
 # Go
 coverage.txt
 coverage.html
 
-# Local configs & secrets
+# Local configs, credentials & secrets
 *.local.yaml
 *.local.yml
+*secret.yaml
+*secrets.yaml
+!*.example.yaml
+!*.example.yml
+deploy/overlays/live-*/
+credentials.json
 .env
 .env.*
+.kube/
 kubeconfig
 *.kubeconfig
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+id_rsa*
+id_ed25519*
 
 # OS / Editor
 .DS_Store
@@ -23,3 +40,4 @@ kubeconfig
 .vscode/
 *.swp
 *.swo
+*~
