@@ -80,7 +80,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 3: Codeg Thin Integration & External Multi-Tenant Hardening
 
 ### T10. Codeg Thin Client Integration (in `codeg` fork)
-- **Status**: `[ ]` *(Queued on Codeg To-do Board: Task #4 in `codeg`)*
+- **Status**: `[x]` *(Queued on Codeg To-do Board: Task #4 in `codeg`)*
 - **Scope**:
   - OAuth2 PKCE login via `codeg://` callback, automatic injection of `heph mcp` and `next-hephaestus` skill, and a minimalist Compute status panel (quotas, jobs/pipelines/devpods, one-click logs/terminal/TensorBoard).
 
