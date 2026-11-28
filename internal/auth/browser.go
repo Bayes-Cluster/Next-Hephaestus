@@ -88,7 +88,7 @@ func RelativePath(value string) (string, bool) {
 
 func (v *Verifier) oauth(origin string) oauth2.Config {
 	return oauth2.Config{ClientID: v.cfg.ClientID, ClientSecret: v.cfg.ClientSecret, Endpoint: v.endpoint,
-		RedirectURL: origin + "/auth/callback", Scopes: []string{"openid", "profile", "email"}}
+		RedirectURL: origin + "/auth/callback", Scopes: append([]string(nil), DefaultOAuthScopes...)}
 }
 
 func (v *Verifier) Login(origin, next string) (LoginState, string, error) {

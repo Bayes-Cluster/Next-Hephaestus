@@ -85,7 +85,7 @@ func oauthConfig(ctx context.Context, issuer, clientID string) (*oidc.Provider, 
 	}
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
-	return provider, &oauth2.Config{ClientID: clientID, Endpoint: endpoint, Scopes: []string{oidc.ScopeOpenID, "profile", "groups"}}, nil
+	return provider, &oauth2.Config{ClientID: clientID, Endpoint: endpoint, Scopes: append([]string(nil), DefaultOAuthScopes...)}, nil
 }
 
 func Login(ctx context.Context, serverURL, issuer, clientID string, openURL func(string)) (*Credentials, error) {

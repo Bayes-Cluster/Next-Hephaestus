@@ -13,6 +13,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// DefaultOAuthScopes keeps CLI and browser PKCE requests identical so providers
+// such as Gitea do not reject a second flow for the same client with different scopes.
+var DefaultOAuthScopes = []string{oidc.ScopeOpenID, "profile", "email", "groups"}
+
 type Verifier struct {
 	cfg      config.Auth
 	oidc     *oidc.IDTokenVerifier
