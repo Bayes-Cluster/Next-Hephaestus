@@ -2,12 +2,56 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"k8s.io/utils/ptr"
 )
+
+func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
+	ctx := t.Context()
+	dsn := filepath.Join(t.TempDir(), "store.db")
+	legacy, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.ExecContext(ctx, migrations[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.ExecContext(ctx, `INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at)
+		VALUES ('existing','issuer','alice','','u-alice','local','active','member',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(ctx, "sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.Tenant(ctx, "existing")
+	if err != nil || before.MaxStorage != "" || before.MaxVolumes != nil {
+		t.Fatalf("existing tenant = %v, %v", before, err)
+	}
+	if _, err := db.Patch(ctx, "existing", api.TenantPatch{MaxStorage: ptr.To("5Gi"), MaxVolumes: ptr.To(0)}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, "sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	after, err := db.Tenant(ctx, "existing")
+	if err != nil || after.MaxStorage != "5Gi" || after.MaxVolumes == nil || *after.MaxVolumes != 0 {
+		t.Fatalf("patched tenant = %v, %v", after, err)
+	}
+}
 
 func TestSQLiteIdentityAndMetering(t *testing.T) {
 	ctx := context.Background()

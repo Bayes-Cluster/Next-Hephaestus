@@ -68,9 +68,14 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
 	s.registerPhases(mux)
 	s.registerPhase4(mux)
+	s.registerData(mux)
+	mux.HandleFunc("GET /api/v1/volumes", s.protected(s.listVolumes))
+	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
+	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protected(s.resizeVolume))
+	mux.HandleFunc("DELETE /api/v1/volumes/{name}", s.protected(s.deleteVolume))
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		// Recognize method errors while preserving the API error envelope.
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut} {
 			copy := r.Clone(r.Context())
 			copy.Method = method
 			_, pattern := mux.Handler(copy)
@@ -166,7 +171,9 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
 		token = gitToken
 	}
-	result, err := s.jobs.SubmitJob(r.Context(), user.Namespace, user.Groups, req, token)
+	result, err := mutateTenantStorage(r.Context(), s, user.Namespace, func() (api.JobInfo, error) {
+		return s.jobs.SubmitJob(r.Context(), user.Namespace, user.Groups, req, token)
+	})
 	if err == nil {
 		write(w, http.StatusCreated, result)
 	}
@@ -250,7 +257,7 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &detail):
 		status := http.StatusBadRequest
 		switch detail.Code {
-		case "FORBIDDEN", "TENANT_PENDING_APPROVAL", "TENANT_SUSPENDED":
+		case "FORBIDDEN", "TENANT_PENDING_APPROVAL", "TENANT_SUSPENDED", "QUOTA_EXCEEDED":
 			status = http.StatusForbidden
 		case "UNAUTHENTICATED":
 			status = http.StatusUnauthorized

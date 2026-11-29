@@ -132,16 +132,26 @@ func newRoot() *cobra.Command {
 		jsonCommand(client, "billing", "Show the current balance and usage costs", (*heph.Client).BillingSummary),
 		devCommand(client),
 		workflowCommand(client),
+		volumeCommand(client),
+		dataCommand(client),
+		secretCommand(client),
 		jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) { return c.Jobs(ctx, 0) }),
 	)
 	input := heph.SubmitInput{}
+	var applyStorage func(*api.WorkloadStorage) error
 	var workers int32
-	run := &cobra.Command{Use: "run [flags] -- command [args...]", Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "pytorch"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
 		reqInput := input
+		if cmd.CalledAs() == "pytorch" && !cmd.Flags().Changed("kind") {
+			reqInput.Kind = api.KindPyTorch
+		}
+		if err := applyStorage(&reqInput.WorkloadStorage); err != nil {
+			return err
+		}
 		reqInput.Command = args
 		if reqInput.WorkingDir == "" {
 			reqInput.WorkingDir = "."
@@ -173,6 +183,7 @@ func newRoot() *cobra.Command {
 	flags.StringToStringVar(&input.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.BoolVar(&input.IncludeDirtyDiff, "dirty", false, "include tracked staged and unstaged changes")
 	flags.StringVar(&input.WorkingDir, "working-dir", "", "local Git working directory")
+	applyStorage = workloadStorageFlags(run)
 	root.AddCommand(run)
 	var follow bool
 	var pod string

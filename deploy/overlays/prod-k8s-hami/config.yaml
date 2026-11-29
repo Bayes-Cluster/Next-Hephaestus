@@ -1,4 +1,5 @@
 server:
+  max_scratch_size: 100Gi
   listen_addr: ":8080"
   max_patch_bytes: 1048576
 storage:
@@ -49,13 +50,16 @@ tenant:
     api_server_cidrs: []
   workspace_pvc:
     name: workspace-pvc
-    storage_class: juicefs-sc
+    storage_class: shared-rwx
     size: 20Gi
     access_mode: ReadWriteMany
-  juicefs:
-    secret_name: juicefs-secret
-    secret_namespace: hephaestus-system
-    workspace_static: true
+  max_storage: 200Gi
+  max_volumes: 10
+  storage_classes:
+    - name: shared-rwx
+      access_modes: [ReadWriteMany]
+      allow_expansion: false
+      default: true
 images:
   - name: pytorch-cu124
     image: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
@@ -116,11 +120,4 @@ flavors:
     node_selector:
       next-hephaestus.io/gpu-pool: mig
     supported_kinds: [job, devpod, workflow]
-datasets:
-  - name: demo-data
-    description: Read-only example dataset
-    mount_path: /data/demo-data
-    pvc_name: dataset-demo-data
-    juicefs_subdir: /datasets/demo-data
-    size: 10Gi
-    allowed_groups: ["*"]
+datasets: []

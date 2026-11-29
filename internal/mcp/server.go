@@ -12,6 +12,7 @@ import (
 )
 
 type SubmitInput struct {
+	api.WorkloadStorage
 	WorkingDir       string            `json:"working_dir" jsonschema:"Local Git working directory"`
 	Flavor           string            `json:"flavor"`
 	Image            string            `json:"image"`
@@ -36,7 +37,8 @@ func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) 
 	if kind == "" {
 		kind = api.KindJob
 	}
-	req := api.SubmitJobRequest{Name: s.Name, Kind: kind, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git}
+	req := api.SubmitJobRequest{Name: s.Name, Kind: kind, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git,
+		WorkloadStorage: s.WorkloadStorage}
 	if s.Workers != nil {
 		req.Distributed = &api.DistributedConfig{Workers: *s.Workers}
 	}
@@ -90,6 +92,8 @@ func NewServer(c *Client) *sdk.Server {
 		return map[string]string{"name": in.Name, "status": "cancelled"}, nil
 	})
 	addPhaseTools(server, c)
+	addVolumeTools(server, c)
+	addDataTools(server, c)
 	return server
 }
 

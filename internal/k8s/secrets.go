@@ -1,0 +1,122 @@
+package k8s
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/util/retry"
+)
+
+const (
+	secretPrefix  = "heph-sec-"
+	secretManager = "hephaestus.dev/managed-by"
+	userSecret    = "user-secret"
+	secretUpdated = "hephaestus.dev/updated-at"
+)
+
+func (m *Manager) vaultSecret(ctx context.Context, ns, name string) (*core.Secret, error) {
+	if !config.IsLabel(name) {
+		return nil, invalid("invalid secret name")
+	}
+	item, err := m.client.CoreV1().Secrets(ns).Get(ctx, secretPrefix+name, meta.GetOptions{})
+	if apie.IsNotFound(err) || (err == nil && (item.Labels[secretManager] != userSecret || item.DeletionTimestamp != nil)) {
+		return nil, api.Error{Code: "NOT_FOUND", Message: "user secret unavailable"}
+	}
+	return item, err
+}
+
+func secretInfo(s *core.Secret) api.SecretInfo {
+	out := api.SecretInfo{Name: strings.TrimPrefix(s.Name, secretPrefix), Keys: []string{}, CreatedAt: s.CreationTimestamp.Time}
+	for key := range s.Data {
+		out.Keys = append(out.Keys, key)
+	}
+	slices.Sort(out.Keys)
+	out.UpdatedAt, _ = time.Parse(time.RFC3339Nano, s.Annotations[secretUpdated])
+	if out.UpdatedAt.IsZero() {
+		out.UpdatedAt = out.CreatedAt
+	}
+	return out
+}
+
+func (m *Manager) ListSecrets(ctx context.Context, ns string) ([]api.SecretInfo, error) {
+	list, err := m.client.CoreV1().Secrets(ns).List(ctx, meta.ListOptions{LabelSelector: secretManager + "=" + userSecret})
+	if err != nil {
+		return nil, err
+	}
+	out := []api.SecretInfo{}
+	for _, item := range list.Items {
+		if strings.HasPrefix(item.Name, secretPrefix) && item.Labels[secretManager] == userSecret {
+			out = append(out, secretInfo(&item))
+		}
+	}
+	slices.SortFunc(out, func(a, b api.SecretInfo) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+func (m *Manager) SetSecret(ctx context.Context, ns, name string, values map[string]string) (out api.SecretInfo, err error) {
+	if !config.IsLabel(name) || len(values) == 0 {
+		return out, invalid("secret name and at least one key are required")
+	}
+	data := make(map[string][]byte, len(values))
+	for key, value := range values {
+		if len(validation.IsEnvVarName(key)) != 0 || strings.ContainsRune(value, 0) {
+			return out, invalid("invalid secret key or value")
+		}
+		data[key] = []byte(value)
+	}
+	client := m.client.CoreV1().Secrets(ns)
+	err = retry.OnError(retry.DefaultRetry, func(err error) bool { return apie.IsAlreadyExists(err) || apie.IsConflict(err) }, func() error {
+		item, err := client.Get(ctx, secretPrefix+name, meta.GetOptions{})
+		create := apie.IsNotFound(err)
+		switch {
+		case create:
+			item = &core.Secret{ObjectMeta: meta.ObjectMeta{Name: secretPrefix + name, Namespace: ns, Labels: map[string]string{secretManager: userSecret}}, Type: core.SecretTypeOpaque}
+		case err != nil:
+			return err
+		case item.Labels[secretManager] != userSecret || item.DeletionTimestamp != nil:
+			return invalid("secret name is reserved")
+		}
+		if item.Annotations == nil {
+			item.Annotations = map[string]string{}
+		}
+		item.Annotations[secretUpdated] = time.Now().UTC().Format(time.RFC3339Nano)
+		item.Data = data
+		if create {
+			item, err = client.Create(ctx, item, meta.CreateOptions{})
+		} else {
+			item, err = client.Update(ctx, item, meta.UpdateOptions{})
+		}
+		if err == nil {
+			out = secretInfo(item)
+		}
+		return err
+	})
+	return
+}
+
+func (m *Manager) DeleteSecret(ctx context.Context, ns, name string) error {
+	item, err := m.vaultSecret(ctx, ns, name)
+	if err != nil {
+		return err
+	}
+	return m.client.CoreV1().Secrets(ns).Delete(ctx, item.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &item.UID, ResourceVersion: &item.ResourceVersion}})
+}
+
+func (m *Manager) ValidateSourceSecret(ctx context.Context, ns, name string) error {
+	s, err := m.vaultSecret(ctx, ns, name)
+	if err != nil {
+		return err
+	}
+	if len(s.Data["ACCESS_KEY_ID"]) == 0 || len(s.Data["SECRET_ACCESS_KEY"]) == 0 {
+		return invalid("external S3 secret requires ACCESS_KEY_ID and SECRET_ACCESS_KEY")
+	}
+	return nil
+}

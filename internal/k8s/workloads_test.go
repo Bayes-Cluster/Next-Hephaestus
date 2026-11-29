@@ -15,6 +15,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 )
 
 func TestSubmitCPUAndPyTorch(t *testing.T) {
@@ -65,6 +66,7 @@ func TestSubmitCPUAndPyTorch(t *testing.T) {
 	}
 	req.Name, req.Kind, req.Flavor, req.Git.Patch = "distributed", "pytorch", "vgpu", ""
 	req.Distributed = &api.DistributedConfig{Workers: 2}
+	req.MountWorkspace = ptr.To(false)
 	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
 		t.Fatal(err)
 	}

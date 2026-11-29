@@ -4,7 +4,7 @@ Set the console's HTTPS origin in `web.public_url` and register that origin plus
 
 The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL, set `storage.driver` to `postgres` and supply `HEPH_STORAGE_DSN` and a shared `HEPH_WEB_SIGNING_KEY` through the optional `hephaestus-server-secrets` Secret before increasing replicas.
 
-1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, Argo Workflows 3.7 with the emissary executor, and JuiceFS CSI. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
+1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, and Argo Workflows 3.7 with the emissary executor. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
 
 2. Merge the keys from [kueue-manager-config-patch.yaml](kueue-manager-config-patch.yaml) into `data.controller_manager_config.yaml` in `kueue-manager-config`. Keep the existing listener and leader-election settings. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue.
 
@@ -22,7 +22,7 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 
 3. Configure a cluster-pullable server image in `kustomization.yaml` and the Gitea HTTPS hostname in both `kustomization.yaml` and `config.yaml`. Route that hostname to `gitea:3000` in `hephaestus-system` and expose `hephaestus-server:8080` over HTTPS. Make the issuer reachable by both clients and Pods. Use a default CSI block storage class with a POSIX filesystem for the Gitea SQLite PVC, or patch that claim to select one.
 
-4. Create the namespace and both Secrets. Use [the Gitea Secret template](../../base/gitea/secret.example.yaml) or the command below. Provision `juicefs-secret` in `hephaestus-system` with the CSI filesystem credentials and ensure the `juicefs-sc` StorageClass exists. Set the dataset path and groups in `config.yaml` for your filesystem.
+4. Create the namespace and Gitea Secret using the command below or the template. In `config.yaml`, set `tenant.workspace_pvc.storage_class` and the default entry in `tenant.storage_classes` to a provisioned class that supports ReadWriteMany. [Gitea Secret template](../../base/gitea/secret.example.yaml)
 
    ```sh
    kubectl apply -f deploy/base/control-plane/namespace.yaml
@@ -35,7 +35,7 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 
    Create the first Gitea administrator with `kubectl -n hephaestus-system exec deploy/gitea -- gitea admin user create --username platform-admin --email admin@example.com --random-password --admin`.
 
-   The control plane provisions static JuiceFS mounts per tenant. For manually provisioned datasets, omit `juicefs_subdir` from the server config and prebind each tenant claim before onboarding. Use the CSI `subdir` and `ReadOnlyMany` settings in the example and mount the claim in the workload with `readOnly: true`. [Dataset PV/PVC example](juicefs-dataset.example.yaml)
+   To configure a dataset, declare its PVC name, authorized groups, and mount path. Set `storage_class` for dynamic provisioning with ReadOnlyMany, or configure `csi` with a driver and optional volume handle, mount options, attributes, and node-publish Secret reference. The CSI settings accept `{namespace}` and `{name}` in handles, options, and attribute values. To use a manually provisioned dataset, omit both `storage_class` and `csi` and create the ReadOnlyMany claim in the tenant namespace before onboarding.
 
 The bootstrap is tied to the pinned Gitea SQLite schema because the Gitea API generates its own client IDs. To rerun it after restoring or replacing the database, delete the completed bootstrap Job and reapply the overlay.
 

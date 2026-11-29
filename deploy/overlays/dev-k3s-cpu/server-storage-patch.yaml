@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hephaestus-server
+  namespace: hephaestus-system
+spec:
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      volumes:
+        - name: billing-storage
+          emptyDir: null
+          persistentVolumeClaim:
+            claimName: hephaestus-server-storage

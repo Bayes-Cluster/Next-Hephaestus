@@ -1,0 +1,251 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+func (s server) registerData(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/data", s.protected(s.listData))
+	mux.HandleFunc("POST /api/v1/data/presign-upload", s.protected(s.presignData(http.MethodPut)))
+	mux.HandleFunc("POST /api/v1/data/presign-download", s.protected(s.presignData(http.MethodGet)))
+	mux.HandleFunc("DELETE /api/v1/data", s.protected(s.deleteData))
+	mux.HandleFunc("GET /api/v1/secrets", s.protected(s.listSecrets))
+	mux.HandleFunc("PUT /api/v1/secrets/{name}", s.protected(s.setSecret))
+	mux.HandleFunc("DELETE /api/v1/secrets/{name}", s.protected(s.deleteSecret))
+	mux.HandleFunc("GET /api/v1/storage-sources", s.protected(s.listSources))
+	mux.HandleFunc("POST /api/v1/storage-sources", s.protected(s.addSource))
+	mux.HandleFunc("DELETE /api/v1/storage-sources/{name}", s.protected(s.deleteSource))
+	mux.HandleFunc("POST /api/v1/exports", s.protected(s.addExport))
+	mux.HandleFunc("GET /api/v1/exports", s.protected(s.listExports))
+	mux.HandleFunc("GET /api/v1/exports/{id}", s.protected(s.getExport))
+	mux.HandleFunc("POST /api/v1/exports/{id}/retry", s.protected(s.retryExport))
+}
+
+func dataTenant(u api.UserInfo) error {
+	if u.TenantID == "" {
+		return denied("UNAVAILABLE", "persistent tenant identity is required")
+	}
+	return nil
+}
+
+func storageResult(w http.ResponseWriter, status int, out any, err error) error {
+	if err == nil {
+		if status == http.StatusNoContent {
+			w.WriteHeader(status)
+		} else {
+			write(w, status, out)
+		}
+	}
+	return err
+}
+
+func (s server) platform(u api.UserInfo) (*storage.S3, error) {
+	if err := dataTenant(u); err != nil {
+		return nil, err
+	}
+	if s.jobs == nil || s.jobs.ObjectStorage() == nil {
+		return nil, denied("UNAVAILABLE", "platform object storage is disabled")
+	}
+	return s.jobs.ObjectStorage(), nil
+}
+
+func (s server) listData(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	client, err := s.platform(u)
+	if err != nil {
+		return err
+	}
+	recursive, err := recursiveQuery(r)
+	if err != nil {
+		return err
+	}
+	out, err := client.List(r.Context(), u.TenantID, r.URL.Query().Get("prefix"), recursive)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func recursiveQuery(r *http.Request) (bool, error) {
+	switch r.URL.Query().Get("recursive") {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, invalid("recursive must be true or false")
+	}
+}
+
+func (s server) presignData(method string) handler {
+	return func(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+		client, err := s.platform(u)
+		if err != nil {
+			return err
+		}
+		var req api.DataPath
+		if err := readRequest(w, r, 16<<10, &req); err != nil {
+			return err
+		}
+		out, err := client.Presign(r.Context(), u.TenantID, req.Path, method, false)
+		w.Header().Set("Cache-Control", "no-store")
+		return storageResult(w, http.StatusOK, out, err)
+	}
+}
+
+func (s server) deleteData(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	client, err := s.platform(u)
+	if err != nil {
+		return err
+	}
+	recursive, err := recursiveQuery(r)
+	if err != nil {
+		return err
+	}
+	return storageResult(w, http.StatusNoContent, nil, client.Delete(r.Context(), u.TenantID, r.URL.Query().Get("path"), recursive))
+}
+
+func (s server) listSecrets(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.jobs.ListSecrets(r.Context(), u.Namespace)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) setSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var values map[string]string
+	if err := readRequest(w, r, 512<<10, &values); err != nil {
+		return invalid("expected a JSON object mapping secret keys to strings")
+	}
+	out, err := s.jobs.SetSecret(r.Context(), u.Namespace, r.PathValue("name"), values)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) deleteSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	return storageResult(w, http.StatusNoContent, nil, s.jobs.DeleteSecret(r.Context(), u.Namespace, r.PathValue("name")))
+}
+
+func (s server) requireDataStore(u api.UserInfo) error {
+	if s.db == nil {
+		return denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	return dataTenant(u)
+}
+
+func (s server) listSources(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	out, err := s.db.StorageSources(r.Context(), u.TenantID)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) addSource(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	var req api.StorageSource
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	if !config.IsLabel(req.Name) || len(req.Bucket) < 3 || len(req.Bucket) > 63 || !config.IsName(req.Bucket) {
+		return invalid("invalid source name or bucket")
+	}
+	if _, err := config.S3Endpoint(req.Endpoint); err != nil {
+		return invalid(err.Error())
+	}
+	var err error
+	req.Prefix, err = storage.Relative(req.Prefix)
+	if err != nil {
+		return err
+	}
+	if req.Region == "" {
+		req.Region = "us-east-1"
+	}
+	if !config.IsLabel(req.Region) {
+		return invalid("invalid source region")
+	}
+	if err := s.jobs.ValidateSourceSecret(r.Context(), u.Namespace, req.SecretName); err != nil {
+		return err
+	}
+	created, err := s.db.AddStorageSource(r.Context(), u.TenantID, req)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return denied("ALREADY_EXISTS", "storage source already exists")
+	}
+	out, err := s.db.StorageSource(r.Context(), u.TenantID, req.Name)
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) deleteSource(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	deleted, err := s.db.DeleteStorageSource(r.Context(), u.TenantID, r.PathValue("name"))
+	if err == nil && !deleted {
+		err = denied("NOT_FOUND", "storage source unavailable")
+	}
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) addExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	var req api.ExportRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	out, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.DataExport, error) {
+		return s.jobs.AddExport(r.Context(), u, req)
+	})
+	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+func (s server) listExports(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	out, err := s.db.Exports(r.Context(), u.TenantID)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) findExport(ctx context.Context, u api.UserInfo, id string) (api.DataExport, error) {
+	out, err := s.db.Export(ctx, u.TenantID, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = denied("NOT_FOUND", "export unavailable")
+	}
+	return out, err
+}
+
+func (s server) getExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	out, err := s.findExport(r.Context(), u, r.PathValue("id"))
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) retryExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	out, err := s.findExport(r.Context(), u, id)
+	if err != nil {
+		return err
+	}
+	changed, err := s.db.RetryExport(r.Context(), u.TenantID, id)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return denied("ALREADY_EXISTS", "only failed exports can be retried (attempt "+strconv.Itoa(out.Attempts)+")")
+	}
+	out, err = s.findExport(r.Context(), u, id)
+	return storageResult(w, http.StatusAccepted, out, err)
+}

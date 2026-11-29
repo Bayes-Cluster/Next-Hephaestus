@@ -90,6 +90,14 @@ func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserI
 }
 
 func (s server) validateTenantPatch(p api.TenantPatch) error {
+	if p.MaxStorage != nil && *p.MaxStorage != "" {
+		if _, err := config.StorageQuantity(*p.MaxStorage); err != nil {
+			return invalid("max_storage must be a positive storage quantity or an empty string to reset")
+		}
+	}
+	if p.MaxVolumes != nil && (*p.MaxVolumes < 0 || *p.MaxVolumes > 2147483647 || p.ResetMaxVolumes) {
+		return invalid("max_volumes must be between 0 and 2147483647 and cannot be set when reset_max_volumes is true")
+	}
 	if p.Status != nil && !slices.Contains([]string{"active", "pending_approval", "suspended"}, *p.Status) {
 		return invalid("invalid tenant status")
 	}

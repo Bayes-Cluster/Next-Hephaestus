@@ -10,9 +10,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -41,9 +44,13 @@ var (
 )
 
 type Manager struct {
-	client  kubernetes.Interface
-	dynamic dynamic.Interface
-	cfg     *config.Config
+	objectStorage *storage.S3
+	dataStore     *store.Store
+	syncImage     string
+	storageMu     sync.RWMutex
+	client        kubernetes.Interface
+	dynamic       dynamic.Interface
+	cfg           *config.Config
 }
 
 func New(client kubernetes.Interface, dynamic dynamic.Interface, cfg *config.Config) *Manager {
@@ -63,6 +70,9 @@ func randomName(prefix string) (string, error) {
 }
 
 func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string) (api.JobInfo, error) {
+	ctx, prefetch := collectPrefetch(ctx)
+	m.storageMu.RLock()
+	defer m.storageMu.RUnlock()
 	if req.Kind == "" {
 		req.Kind = api.KindJob
 	}
@@ -115,6 +125,9 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		return api.JobInfo{}, err
 	}
 	template := m.podTemplate(req, flavor, image, inputName, token != "", selected)
+	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindPyTorch && workers > 0, &template.Spec); err != nil {
+		return api.JobInfo{}, err
+	}
 
 	// Both workload kinds share one API name in the tenant.
 	if _, err := m.getObject(ctx, namespace, req.Name); err == nil {
@@ -162,7 +175,10 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		return api.JobInfo{}, err
 	}
 
-	err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object)
+	err = m.createPrefetch(ctx, namespace, prefetch, version, kind, object)
+	if err == nil {
+		err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object)
+	}
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -301,9 +317,7 @@ fi
 func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, inputName string, withToken bool, datasets []config.Dataset) core.PodTemplateSpec {
 	security := &core.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Privileged: ptr.To(false),
 		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}}
-	volumes := []core.Volume{
-		{Name: "workspace", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: m.cfg.Tenant.Workspace.Name}}},
-	}
+	var volumes []core.Volume
 	init := core.Container{Name: "git-clone", Image: m.cfg.Git.InitImage, SecurityContext: security,
 		Command:      []string{"/bin/sh", "-c", cloneScript, "git-clone", req.Git.RepoURL, req.Git.CommitSHA},
 		VolumeMounts: []core.VolumeMount{{Name: "source", MountPath: "/source"}},
@@ -330,12 +344,16 @@ func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image,
 	for name, value := range req.Env {
 		env[name] = value
 	}
-	env["UV_CACHE_DIR"] = "/workspace/.cache/uv"
-	env["PIP_CACHE_DIR"] = "/workspace/.cache/pip"
-	env["HF_HOME"] = "/workspace/.cache/huggingface"
-	main := core.Container{Name: containerName, Image: image, Command: req.Command, WorkingDir: "/workspace", SecurityContext: security,
-		Resources:    core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()},
-		VolumeMounts: []core.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
+	main := core.Container{Name: containerName, Image: image, Command: req.Command, SecurityContext: security,
+		Resources: core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()},
+	}
+	if ptr.Deref(req.MountWorkspace, true) {
+		env["UV_CACHE_DIR"] = "/workspace/.cache/uv"
+		env["PIP_CACHE_DIR"] = "/workspace/.cache/pip"
+		env["HF_HOME"] = "/workspace/.cache/huggingface"
+		volumes = append(volumes, core.Volume{Name: "workspace", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: m.cfg.Tenant.Workspace.Name}}})
+		main.WorkingDir = "/workspace"
+		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: "workspace", MountPath: "/workspace"})
 	}
 	for name, value := range env {
 		main.Env = append(main.Env, core.EnvVar{Name: name, Value: value})

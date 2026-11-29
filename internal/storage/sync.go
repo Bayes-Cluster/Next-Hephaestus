@@ -1,0 +1,307 @@
+package storage
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/minio/minio-go/v7"
+)
+
+type Download struct {
+	Path string `json:"path"`
+	URL  string `json:"url"`
+}
+
+type Manifest struct {
+	ExpiresAt time.Time  `json:"expires_at"`
+	Downloads []Download `json:"downloads"`
+}
+
+type ExternalTransfer struct {
+	Source api.StorageSource `json:"source"`
+	Prefix string            `json:"prefix"`
+}
+
+func ExternalTarget(spec string) (name, prefix string, err error) {
+	name, prefix, _ = strings.Cut(spec, "/")
+	prefix, err = Relative(prefix)
+	return
+}
+
+func (s *S3) DownloadManifest(ctx context.Context, tenant, prefix string) (Manifest, error) {
+	list, err := s.List(ctx, tenant, prefix, true)
+	if err != nil {
+		return Manifest{}, err
+	}
+	out := Manifest{ExpiresAt: time.Now().UTC().Add(TransferLifetime)}
+	names := map[string]bool{}
+	for _, obj := range list.Objects {
+		local := strings.TrimPrefix(obj.Path, prefix+"/")
+		if prefix != "" && obj.Path == prefix {
+			local = path.Base(prefix)
+		}
+		if names[local] {
+			return Manifest{}, errors.New("object paths collide in prefetch destination")
+		}
+		names[local] = true
+		signed, err := s.Presign(ctx, tenant, obj.Path, http.MethodGet, true)
+		if err != nil {
+			return Manifest{}, err
+		}
+		out.Downloads = append(out.Downloads, Download{Path: local, URL: signed.URL})
+	}
+	return out, nil
+}
+
+func readManifest(ctx context.Context, filename string) (Manifest, error) {
+	wait, stop := context.WithTimeout(ctx, 4*time.Minute)
+	defer stop()
+	for {
+		raw, err := os.ReadFile(filename)
+		var manifest Manifest
+		if err != nil {
+			return manifest, err
+		}
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return manifest, err
+		}
+		if time.Until(manifest.ExpiresAt) > time.Minute {
+			return manifest, nil
+		}
+		select {
+		case <-wait.Done():
+			return Manifest{}, errors.New("prefetch manifest expired")
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func Prefetch(ctx context.Context, filename, target string) error {
+	root, err := os.OpenRoot(target)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	manifest, err := readManifest(ctx, filename)
+	if err != nil {
+		return err
+	}
+	var refreshed map[string]Download
+	expires := manifest.ExpiresAt
+	for _, original := range manifest.Downloads {
+		if time.Until(expires) <= time.Minute {
+			current, err := readManifest(ctx, filename)
+			if err != nil {
+				return err
+			}
+			expires = current.ExpiresAt
+			refreshed = make(map[string]Download, len(current.Downloads))
+			for _, download := range current.Downloads {
+				refreshed[download.Path] = download
+			}
+		}
+		download := original
+		if refreshed != nil {
+			download = refreshed[original.Path]
+		}
+		if download.URL == "" {
+			return errors.New("object is unavailable in renewed prefetch manifest")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, download.URL, nil)
+		if err != nil {
+			return errors.New("invalid prefetch URL")
+		}
+		response, err := DirectHTTP.Do(req)
+		if err != nil {
+			return errors.New("prefetch request failed")
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			return fmt.Errorf("prefetch S3 response: %s", response.Status)
+		}
+		err = writeDownload(root, download.Path, response.Body)
+		response.Body.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeDownload(root *os.Root, name string, input io.Reader) error {
+	normalized, err := Relative(name)
+	if err != nil || normalized == "" || normalized != name {
+		return errors.New("invalid download path")
+	}
+	// os.Root in Go 1.24 provides Mkdir, but not MkdirAll.
+	dir := ""
+	for _, component := range strings.Split(path.Dir(name), "/") {
+		if component == "." {
+			continue
+		}
+		dir = path.Join(dir, component)
+		if err := root.Mkdir(dir, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, input)
+	return errors.Join(err, file.Close())
+}
+
+func external(input string) (ExternalTransfer, *minio.Client, error) {
+	var spec ExternalTransfer
+	if err := json.Unmarshal([]byte(input), &spec); err != nil {
+		return spec, nil, err
+	}
+	access, secret := os.Getenv("ACCESS_KEY_ID"), os.Getenv("SECRET_ACCESS_KEY")
+	if access == "" || secret == "" {
+		return spec, nil, errors.New("missing S3 credentials")
+	}
+	client, err := newClient(spec.Source.Endpoint, spec.Source.Region, access, secret, spec.Source.ForcePathStyle)
+	return spec, client, err
+}
+
+func PrefetchExternal(ctx context.Context, input, target string) error {
+	spec, client, err := external(input)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(target)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	prefix := path.Join(spec.Source.Prefix, spec.Prefix)
+	directory := prefix
+	if directory != "" {
+		directory += "/"
+	}
+	for obj := range client.ListObjectsIter(ctx, spec.Source.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if obj.Err != nil {
+			return obj.Err
+		}
+		if (obj.Key != prefix && !strings.HasPrefix(obj.Key, directory)) || strings.HasSuffix(obj.Key, "/") {
+			continue
+		}
+		name := strings.TrimPrefix(obj.Key, directory)
+		if obj.Key == prefix {
+			name = path.Base(prefix)
+		}
+		file, err := client.GetObject(ctx, spec.Source.Bucket, obj.Key, minio.GetObjectOptions{})
+		if err != nil {
+			return err
+		}
+		err = writeDownload(root, name, file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ExportExternal(ctx context.Context, input, source string) (api.DataUsage, error) {
+	spec, client, err := external(input)
+	if err != nil {
+		return api.DataUsage{}, err
+	}
+	var result api.DataUsage
+	err = walkExport(source, func(name string, size int64, file io.Reader) error {
+		key := path.Join(spec.Source.Prefix, spec.Prefix, name)
+		if _, err := Relative(key); err != nil {
+			return err
+		}
+		_, err := client.PutObject(ctx, spec.Source.Bucket, key, file, size, minio.PutObjectOptions{})
+		if err == nil {
+			result.ObjectCount++
+			result.TotalBytes += size
+		}
+		return err
+	})
+	return result, err
+}
+
+func ExportArchive(source string, output io.Writer) error {
+	writer := tar.NewWriter(output)
+	err := walkExport(source, func(name string, size int64, file io.Reader) error {
+		if err := writer.WriteHeader(&tar.Header{Name: name, Size: size, Mode: 0644, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		_, err := io.CopyN(writer, file, size)
+		return err
+	})
+	return errors.Join(err, writer.Close())
+}
+
+func walkExport(source string, upload func(string, int64, io.Reader) error) error {
+	root, err := os.OpenRoot("/export")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if source == "" || source == "." {
+		source = "."
+	}
+	sourceFS := root.FS()
+	return fs.WalkDir(sourceFS, source, func(name string, entry fs.DirEntry, err error) error {
+		if source == "." && isSystemMountEntry(name) {
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("export contains a non-regular file")
+		}
+		relative := strings.TrimPrefix(name, source+"/")
+		if name == source {
+			relative = path.Base(name)
+		}
+		if _, err := Relative(relative); err != nil {
+			return err
+		}
+		file, err := root.OpenFile(name, os.O_RDONLY|nonblocking, 0)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("export contains a non-regular file")
+		}
+		return upload(relative, info.Size(), file)
+	})
+}
+
+func isSystemMountEntry(name string) bool {
+	switch name {
+	case "lost+found", ".accesslog", ".config", ".stats", ".control", ".oplog", ".trash", ".snap":
+		return true
+	default:
+		return false
+	}
+}

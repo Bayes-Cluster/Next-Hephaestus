@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -32,6 +33,9 @@ const (
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
 
 func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+	ctx, prefetch := collectPrefetch(ctx)
+	m.storageMu.RLock()
+	defer m.storageMu.RUnlock()
 	if req.Name == "" {
 		name, err := randomName("dev-")
 		if err != nil {
@@ -67,7 +71,10 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if len(img.DevPodCommand) > 0 {
 		command = slices.Clone(img.DevPodCommand)
 	}
-	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command}, f, img.Image, "", false, datasets)
+	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
+	if err := m.applyStorage(ctx, ns, groups, req.WorkloadStorage, f, false, &t.Spec); err != nil {
+		return api.DevPodInfo{}, err
+	}
 	t.Spec.RestartPolicy = core.RestartPolicyAlways
 	t.Spec.EnableServiceLinks = ptr.To(false)
 	t.Spec.TerminationGracePeriodSeconds = ptr.To(int64(5))
@@ -93,6 +100,12 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	}, meta.CreateOptions{})
 	if err != nil {
 		return api.DevPodInfo{}, err
+	}
+	if err := m.createPrefetch(ctx, ns, prefetch, "apps/v1", "Deployment", d); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		rollback := m.client.AppsV1().Deployments(ns).Delete(cleanup, d.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID}})
+		return api.DevPodInfo{}, errors.Join(err, rollback)
 	}
 	return devInfo(d), nil
 }

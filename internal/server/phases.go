@@ -57,7 +57,9 @@ func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
-	result, err := s.jobs.CreateDevPod(r.Context(), u.Namespace, u.Groups, req)
+	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.DevPodInfo, error) {
+		return s.jobs.CreateDevPod(r.Context(), u.Namespace, u.Groups, req)
+	})
 	if err == nil {
 		write(w, http.StatusCreated, result)
 	}
@@ -241,7 +243,9 @@ func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.Use
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
 		token = gitToken
 	}
-	result, err := s.jobs.SubmitWorkflow(r.Context(), u.Namespace, u.Groups, req, token)
+	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.WorkflowInfo, error) {
+		return s.jobs.SubmitWorkflow(r.Context(), u.Namespace, u.Groups, req, token)
+	})
 	if err == nil {
 		write(w, http.StatusCreated, result)
 	}

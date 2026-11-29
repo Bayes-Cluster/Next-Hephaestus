@@ -1,4 +1,17 @@
+object_storage:
+  enabled: false
+  endpoint: http://rustfs.hephaestus-system.svc:9000
+  public_endpoint: http://s3.heph.dev.test
+  bucket: hephaestus
+  region: us-east-1
+  force_path_style: true
+  # Set HEPH_S3_ACCESS_KEY and HEPH_S3_SECRET_KEY in the server environment.
+  # sync_image: registry.example.com/next-hephaestus/hephaestus-server:phase5
+  # For built-in RustFS egress, set service_namespace: hephaestus-system,
+  # service_pod_labels: {app.kubernetes.io/name: rustfs}, and service_port: 9000.
+
 server:
+  max_scratch_size: 100Gi
   devpod_idle_timeout_minutes: 60
   devpod_max_idle_timeout_minutes: 1440
   devpod_reaper_interval: 1m
@@ -68,11 +81,18 @@ tenant:
   default_local_queue: "default"
   default_cluster_queue: "default-cq"
   kueue_api_version: "kueue.x-k8s.io/v1beta1"
+  max_storage: 200Gi
+  max_volumes: 10
+  storage_classes:
+    - name: local-path
+      access_modes: [ReadWriteOnce]
+      allow_expansion: false
+      default: true
   workspace_pvc:
     name: "workspace-pvc"
-    storage_class: "local-path" # Switch to juicefs-sc in production
+    storage_class: "local-path"
     size: "20Gi"
-    access_mode: "ReadWriteOnce" # Use ReadWriteMany with JuiceFS
+    access_mode: "ReadWriteOnce"
 
 images:
   - name: "pytorch-cpu"
@@ -129,5 +149,7 @@ datasets:
     description: "Read-only shared sample dataset"
     mount_path: "/data/demo-data"
     pvc_name: "dataset-demo-data"
-    juicefs_subdir: "/datasets/demo-data"
+    # Select a class supporting ReadOnlyMany, or configure a static CSI source.
+    # Set datasets: [] when this example dataset is unavailable.
+    storage_class: shared-readonly
     allowed_groups: ["*"]

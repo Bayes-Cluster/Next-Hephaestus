@@ -56,7 +56,7 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 				return err
 			}
 		}
-		return nil
+		return migrateTenantStorage(ctx, tx)
 	}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate storage: %w", err)
@@ -65,6 +65,19 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// WithTenantStorageLock serializes PVC changes and workload submissions across server replicas.
+func (s *Store) WithTenantStorageLock(ctx context.Context, namespace string, run func() error) error {
+	if !s.postgres {
+		return run()
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "heph:storage:"+namespace); err != nil {
+			return err
+		}
+		return run()
+	})
+}
 
 // bind translates placeholders in static queries that contain no '?' literals.
 func (s *Store) bind(query string) string {
@@ -94,7 +107,7 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error 
 	return tx.Commit()
 }
 
-const tenantFields = "id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at"
+const tenantFields = "id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at,max_storage,max_volumes"
 
 type scanner interface{ Scan(...any) error }
 
@@ -103,7 +116,7 @@ func scanTenant(row scanner) (api.AdminTenantInfo, error) {
 	var datasets string
 	var created int64
 	var last, warning sql.NullInt64
-	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last)
+	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last, &t.MaxStorage, &t.MaxVolumes)
 	if err != nil {
 		return t, err
 	}
@@ -232,7 +245,10 @@ func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor s
 			value := string(data)
 			datasets = &value
 		}
-		_, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET status=COALESCE(?,status),role=COALESCE(?,role),cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),allowed_datasets=COALESCE(?,allowed_datasets),isolation_profile=COALESCE(?,isolation_profile) WHERE id=?"), p.Status, p.Role, p.ClusterQueue, p.Cohort, datasets, p.IsolationProfile, id)
+		_, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET status=COALESCE(?,status),role=COALESCE(?,role),cluster_queue=COALESCE(?,cluster_queue),
+			cohort=COALESCE(?,cohort),allowed_datasets=COALESCE(?,allowed_datasets),isolation_profile=COALESCE(?,isolation_profile),
+			max_storage=COALESCE(?,max_storage),max_volumes=CASE WHEN ? THEN NULL ELSE COALESCE(?,max_volumes) END WHERE id=?`),
+			p.Status, p.Role, p.ClusterQueue, p.Cohort, datasets, p.IsolationProfile, p.MaxStorage, p.ResetMaxVolumes, p.MaxVolumes, id)
 		if err != nil {
 			return err
 		}

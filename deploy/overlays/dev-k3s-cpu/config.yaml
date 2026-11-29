@@ -1,4 +1,17 @@
+object_storage:
+  enabled: true
+  endpoint: http://rustfs.hephaestus-system.svc:9000
+  public_endpoint: http://s3.heph.dev.test
+  bucket: hephaestus
+  region: us-east-1
+  force_path_style: true
+  service_namespace: hephaestus-system
+  service_pod_labels:
+    app.kubernetes.io/name: rustfs
+  service_port: 9000
+
 server:
+  max_scratch_size: 100Gi
   listen_addr: ":8080"
   max_patch_bytes: 1048576
 storage:
@@ -27,11 +40,23 @@ tenant:
   default_local_queue: default
   default_cluster_queue: default-cq
   kueue_api_version: kueue.x-k8s.io/v1beta2
+  network_policy:
+    enabled: true
+    cluster_cidrs: []
+    allowed_egress_cidrs: []
+    api_server_cidrs: []
   workspace_pvc:
     name: workspace-pvc
     storage_class: local-path
     size: 20Gi
     access_mode: ReadWriteOnce
+  max_storage: 200Gi
+  max_volumes: 10
+  storage_classes:
+    - name: local-path
+      access_modes: [ReadWriteOnce]
+      allow_expansion: false
+      default: true
 images:
   - name: pytorch-cpu
     image: python:3.12-slim

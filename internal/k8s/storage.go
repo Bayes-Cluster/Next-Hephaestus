@@ -1,0 +1,137 @@
+package k8s
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+)
+
+func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec) error {
+	main := &pod.Containers[0]
+	for _, name := range opts.EnvSecrets {
+		secret, err := m.vaultSecret(ctx, ns, name)
+		if err != nil {
+			return err
+		}
+		main.EnvFrom = append(main.EnvFrom, core.EnvFromSource{SecretRef: &core.SecretEnvSource{
+			LocalObjectReference: core.LocalObjectReference{Name: secret.Name},
+		}})
+	}
+	paths := map[string]bool{"/workspace": true, "/dev/shm": true, "/scratch": true}
+	for _, mount := range main.VolumeMounts {
+		paths[mount.MountPath] = true
+	}
+	addClaim := func(volume, claim, mountPath string, readOnly bool) {
+		if !slices.ContainsFunc(pod.Volumes, func(v core.Volume) bool { return v.Name == volume }) {
+			pod.Volumes = append(pod.Volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{
+				PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: claim},
+			}})
+		}
+		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: volume, MountPath: mountPath, ReadOnly: readOnly})
+	}
+	if ptr.Deref(opts.MountWorkspace, true) {
+		ws := m.cfg.Tenant.Workspace
+		if multi {
+			claim, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, ws.Name, meta.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(claim.Spec.AccessModes, core.ReadWriteMany) {
+				return invalid("multi-replica PyTorch jobs require a ReadWriteMany workspace or mount_workspace: false")
+			}
+		}
+	}
+	for _, disk := range []struct {
+		name, target, size string
+		medium             core.StorageMedium
+		caps               []string
+	}{
+		{"shm", "/dev/shm", opts.SHMSize, core.StorageMediumMemory, []string{f.Memory, f.MaxSHMSize, m.cfg.Server.MaxSHMSize}},
+		{"scratch", "/scratch", opts.ScratchSize, "", []string{f.MaxScratchSize, m.cfg.Server.MaxScratchSize}},
+	} {
+		if disk.size == "" {
+			continue
+		}
+		size, err := config.StorageQuantity(disk.size)
+		if err != nil {
+			return invalid("%s_size must be a positive storage quantity", disk.name)
+		}
+		for _, cap := range disk.caps {
+			if cap != "" && size.Cmp(resource.MustParse(cap)) > 0 {
+				return invalid("%s_size exceeds the maximum of %s", disk.name, cap)
+			}
+		}
+		pod.Volumes = append(pod.Volumes, core.Volume{Name: disk.name, VolumeSource: core.VolumeSource{
+			EmptyDir: &core.EmptyDirVolumeSource{Medium: disk.medium, SizeLimit: &size},
+		}})
+		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: disk.name, MountPath: disk.target})
+	}
+	for _, mount := range opts.Mounts {
+		target := mount.MountPath
+		if !path.IsAbs(target) || target == "/" || path.Clean(target) != target || strings.ContainsAny(target, ":\x00\r\n") ||
+			paths[target] || pathOverlap(target, "/var/run/secrets/kubernetes.io/serviceaccount") {
+			return invalid("invalid, reserved or duplicate mount path %q", target)
+		}
+		paths[target] = true
+		if mount.Type == "s3" || mount.Type == "ext-s3" {
+			if err := m.addPrefetch(ctx, ns, mount, pod); err != nil {
+				return err
+			}
+			continue
+		}
+		if !config.IsName(mount.Name) {
+			return invalid("invalid mount name %q", mount.Name)
+		}
+		var claimName string
+		switch mount.Type {
+		case "vol":
+			claim, err := m.userClaim(ctx, ns, mount.Name)
+			if apie.IsNotFound(err) {
+				return invalid("volume %q is unavailable", mount.Name)
+			}
+			if err != nil {
+				return err
+			}
+			if multi && !multiMountAllowed(claim.Spec.AccessModes) {
+				return invalid("volume %q requires ReadWriteMany or ReadOnlyMany for a multi-replica PyTorch job", mount.Name)
+			}
+			if len(claim.Spec.AccessModes) == 1 && claim.Spec.AccessModes[0] == core.ReadOnlyMany && !mount.ReadOnly {
+				return invalid("volume %q requires a read-only mount", mount.Name)
+			}
+			claimName = claim.Name
+		case "dataset":
+			if !mount.ReadOnly {
+				return invalid("dataset mounts must be read-only")
+			}
+			datasets, err := m.datasets(ctx, groups, []string{mount.Name}, nil)
+			if err != nil {
+				return err
+			}
+			claimName = datasets[0].PVCName
+		default:
+			return invalid("unknown mount type %q", mount.Type)
+		}
+		digest := sha256.Sum256([]byte(claimName))
+		addClaim(fmt.Sprintf("claim-%x", digest[:20]), claimName, target, mount.ReadOnly)
+	}
+	return nil
+}
+
+func pathOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func multiMountAllowed(modes []core.PersistentVolumeAccessMode) bool {
+	return slices.Contains(modes, core.ReadWriteMany) || slices.Contains(modes, core.ReadOnlyMany)
+}

@@ -30,4 +30,15 @@ configMapGenerator:
 images:
   - name: hephaestus-server
     newName: registry.example.com/next-hephaestus/hephaestus-server
-    newTag: phase4
+    newTag: phase5
+replacements:
+  - source:
+      kind: Deployment
+      name: hephaestus-server
+      fieldPath: spec.template.spec.containers.[name=server].image
+    targets:
+      - select:
+          kind: Deployment
+          name: hephaestus-server
+        fieldPaths:
+          - spec.template.spec.containers.[name=server].env.[name=HEPH_SERVER_IMAGE].value

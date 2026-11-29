@@ -3,9 +3,12 @@ kind: Kustomization
 resources:
   - ../../base/control-plane
   - ../../base/gitea
+  - ../../base/object-storage
   - gitea-ingress.yaml
+  - object-storage-ingress.yaml
   - server-ingress.yaml
   - queues.yaml
+  - server-storage.yaml
 configMapGenerator:
   - name: gitea-config
     namespace: hephaestus-system
@@ -18,6 +21,8 @@ configMapGenerator:
     files:
       - server.yaml=config.yaml
 patches:
+  - path: server-storage-patch.yaml
+  - path: object-storage-patch.yaml
   - target:
       kind: Job
       name: gitea-oauth-bootstrap
@@ -29,7 +34,7 @@ patches:
           value: http://heph.dev.test/auth/callback
   - target:
       kind: PersistentVolumeClaim
-      name: gitea-data
+      name: (gitea-data|rustfs-data)
     patch: |-
       - op: add
         path: /spec/storageClassName
@@ -37,4 +42,15 @@ patches:
 images:
   - name: hephaestus-server
     newName: registry.example.com/next-hephaestus/hephaestus-server
-    newTag: phase4
+    newTag: phase5
+replacements:
+  - source:
+      kind: Deployment
+      name: hephaestus-server
+      fieldPath: spec.template.spec.containers.[name=server].image
+    targets:
+      - select:
+          kind: Deployment
+          name: hephaestus-server
+        fieldPaths:
+          - spec.template.spec.containers.[name=server].env.[name=HEPH_SERVER_IMAGE].value

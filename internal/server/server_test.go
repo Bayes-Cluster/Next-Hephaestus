@@ -141,3 +141,43 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 }
 
 var _ proxy.Source = logSource(nil)
+
+func TestVolumeRoutesEnforceTenantIsolationAndQuota(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = nil
+	cfg.Tenant.MaxVolumes = ptr.To(1)
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.PyTorchJobs: "PyTorchJobList", k8s.Workflows: "WorkflowList",
+	})
+	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil)
+	for _, tc := range []struct {
+		method, path, token, body, want string
+		status                          int
+	}{
+		{"POST", "/volumes", "alice-token", `{"name":"cache","size":"1Gi"}`, `"storage_class":"local-path"`, 201},
+		{"POST", "/volumes", "alice-token", `{"name":"second","size":"1Gi"}`, "QUOTA_EXCEEDED", 403},
+		{"GET", "/volumes", "alice-token", "", `"name":"cache"`, 200},
+		{"GET", "/volumes", "bob-token", "", "[]", 200},
+		{"PATCH", "/volumes/cache", "alice-token", `{"size":"2Gi"}`, "does not allow volume expansion", 400},
+		{"DELETE", "/volumes/workspace-pvc", "alice-token", "", "NOT_FOUND", 404},
+		{"DELETE", "/volumes/cache", "bob-token", "", "NOT_FOUND", 404},
+		{"DELETE", "/volumes/cache", "alice-token", "", "", 204},
+	} {
+		req := httptest.NewRequest(tc.method, "/api/v1"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.want) {
+			t.Errorf("%s %s as %s = %d %s, want %d with %q", tc.method, tc.path, tc.token, res.Code, res.Body.String(), tc.status, tc.want)
+		}
+	}
+}

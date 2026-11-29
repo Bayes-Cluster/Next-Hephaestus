@@ -3,6 +3,8 @@ package api
 import "time"
 
 type AdminTenantInfo struct {
+	MaxStorage         string     `json:"max_storage,omitempty"`
+	MaxVolumes         *int       `json:"max_volumes,omitempty"`
 	ID                 string     `json:"id"`
 	Issuer             string     `json:"issuer"`
 	Subject            string     `json:"subject"`
@@ -26,6 +28,9 @@ type AdminTenantInfo struct {
 }
 
 type TenantPatch struct {
+	MaxStorage       *string   `json:"max_storage,omitempty"`
+	MaxVolumes       *int      `json:"max_volumes,omitempty"`
+	ResetMaxVolumes  bool      `json:"reset_max_volumes,omitempty"`
 	Status           *string   `json:"status"`
 	Role             *string   `json:"role"`
 	ClusterQueue     *string   `json:"cluster_queue"`

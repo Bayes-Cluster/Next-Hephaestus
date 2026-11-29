@@ -23,7 +23,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: server
-          image: hephaestus-server:phase4
+          image: hephaestus-server:phase5
+          env:
+            - name: HEPH_SERVER_IMAGE
+              value: hephaestus-server:phase5
           envFrom:
             - secretRef:
                 name: hephaestus-server-secrets

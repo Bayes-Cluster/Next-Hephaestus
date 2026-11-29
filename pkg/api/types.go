@@ -45,6 +45,8 @@ type UserInfo struct {
 }
 
 type FlavorInfo struct {
+	MaxSHMSize       string            `json:"max_shm_size,omitempty" yaml:"max_shm_size"`
+	MaxScratchSize   string            `json:"max_scratch_size,omitempty" yaml:"max_scratch_size"`
 	HourlyRateMicros *int64            `json:"hourly_rate_micros,omitempty" yaml:"hourly_rate_micros"`
 	CardMemoryMiB    int64             `json:"card_memory_mib,omitempty" yaml:"card_memory_mib"`
 	Name             string            `json:"name" yaml:"name"`
@@ -101,6 +103,7 @@ type QueueInfo struct {
 }
 
 type SubmitJobRequest struct {
+	WorkloadStorage
 	Name        string             `json:"name,omitempty"`
 	Kind        string             `json:"kind"`
 	Flavor      string             `json:"flavor"`
@@ -154,6 +157,7 @@ type LogEvent struct {
 }
 
 type CreateDevPodRequest struct {
+	WorkloadStorage
 	Name               string            `json:"name,omitempty"`
 	Flavor             string            `json:"flavor"`
 	Image              string            `json:"image"`
@@ -187,6 +191,7 @@ type TerminalMessage struct {
 }
 
 type SubmitWorkflowRequest struct {
+	WorkloadStorage
 	Name         string            `json:"name,omitempty"`
 	ManifestYAML string            `json:"manifest_yaml,omitempty"`
 	Steps        []WorkflowStep    `json:"steps,omitempty"`
@@ -201,11 +206,12 @@ type SubmitWorkflowRequest struct {
 }
 
 type WorkflowStep struct {
-	Name         string   `json:"name"`
-	Image        string   `json:"image,omitempty"`
-	Command      []string `json:"command"`
-	Args         []string `json:"args,omitempty"`
-	Dependencies []string `json:"dependencies,omitempty"`
+	Mounts       []MountSpec `json:"mounts,omitempty"`
+	Name         string      `json:"name"`
+	Image        string      `json:"image,omitempty"`
+	Command      []string    `json:"command"`
+	Args         []string    `json:"args,omitempty"`
+	Dependencies []string    `json:"dependencies,omitempty"`
 }
 
 type WorkflowInfo struct {

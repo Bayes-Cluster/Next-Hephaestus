@@ -36,6 +36,15 @@ func (r *Reconciler) ensureNetworkPolicy(ctx context.Context, ns string) error {
 					PodSelector: &meta.LabelSelector{MatchLabels: map[string]string{"k8s-app": "kube-dns"}}}},
 					Ports: []netv1.NetworkPolicyPort{port(core.ProtocolUDP, 53), port(core.ProtocolTCP, 53)}},
 			}}}
+	if s3 := r.cfg.ObjectStorage; s3.Enabled && s3.ServiceNamespace != "" && len(s3.ServicePodLabels) != 0 && s3.ServicePort > 0 {
+		want.Spec.Egress = append(want.Spec.Egress, netv1.NetworkPolicyEgressRule{
+			To: []netv1.NetworkPolicyPeer{{
+				NamespaceSelector: &meta.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": s3.ServiceNamespace}},
+				PodSelector:       &meta.LabelSelector{MatchLabels: s3.ServicePodLabels},
+			}},
+			Ports: []netv1.NetworkPolicyPort{port(core.ProtocolTCP, s3.ServicePort)},
+		})
+	}
 	blocked := append(slices.Clone(cfg.ClusterCIDRs), "169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128")
 	publicExclusions := append(slices.Clone(blocked), "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
 		"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3")

@@ -32,6 +32,77 @@ spec:
         command: ["true"]
 `
 
+func TestWorkflowAggregatesVolumesAndPreservesAllInitContainers(t *testing.T) {
+	var volumes []core.Volume
+	for _, name := range []string{"cache", "scratch"} {
+		template := map[string]any{}
+		pod := core.PodSpec{
+			InitContainers: []core.Container{{Name: "git-clone"}, {Name: "prefetch"}},
+			Volumes:        []core.Volume{{Name: "shared"}, {Name: name}},
+		}
+		var err error
+		volumes, err = appendWorkflowStorage(template, volumes, pod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inits, _, err := unstructured.NestedSlice(template, "initContainers")
+		if err != nil || len(inits) != 2 || inits[0].(map[string]any)["name"] != "git-clone" || inits[1].(map[string]any)["name"] != "prefetch" {
+			t.Fatalf("init containers = %v, %v", inits, err)
+		}
+	}
+	if len(volumes) != 3 || volumes[0].Name != "shared" || volumes[1].Name != "cache" || volumes[2].Name != "scratch" {
+		t.Fatalf("workflow volumes = %v", volumes)
+	}
+}
+
+func TestSubmitWorkflowKeepsDistinctStepMounts(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	ctx, ns := t.Context(), "u-alice"
+	for _, name := range []string{"first", "second"} {
+		if _, err := m.CreateVolume(ctx, ns, api.CreateVolumeRequest{Name: name, Size: "1Gi"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = m.SubmitWorkflow(ctx, ns, nil, api.SubmitWorkflowRequest{
+		Name: "pipeline", Image: "pytorch-cpu",
+		WorkloadStorage: api.WorkloadStorage{MountWorkspace: ptr.To(false)},
+		Steps: []api.WorkflowStep{
+			{Name: "train", Command: []string{"true"}, Mounts: []api.MountSpec{{Type: "vol", Name: "first", MountPath: "/train"}}},
+			{Name: "evaluate", Command: []string{"true"}, Mounts: []api.MountSpec{{Type: "vol", Name: "second", MountPath: "/evaluate"}}},
+		},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := dyn.Resource(Workflows).Namespace(ns).Get(ctx, "pipeline", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "volumes")
+	if len(volumes) != 2 {
+		t.Fatalf("workflow volumes = %v", volumes)
+	}
+	templates, _, _ := unstructured.NestedSlice(obj.Object, "spec", "templates")
+	for i, target := range []string{"/train", "/evaluate"} {
+		template := templates[i].(map[string]any)
+		mounts, _, _ := unstructured.NestedSlice(template, "container", "volumeMounts")
+		if len(mounts) != 1 || mounts[0].(map[string]any)["mountPath"] != target {
+			t.Fatalf("step %d mounts = %v", i, mounts)
+		}
+		mount := mounts[0].(map[string]any)
+		volume := volumes[i].(map[string]any)
+		claim, _, _ := unstructured.NestedString(volume, "persistentVolumeClaim", "claimName")
+		if mount["name"] != volume["name"] || claim != []string{"first", "second"}[i] {
+			t.Fatalf("mount %v references volume %v", mount, volume)
+		}
+	}
+}
+
 func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {

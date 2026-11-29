@@ -133,7 +133,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 5: Storage Framework, Self-Service Volumes & Secrets Vault
 
 ### T16. StorageClass-Agnostic Refactor, Workspace Contract & Argo Multi-Init Fix
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/config/`, `internal/tenant/`, `internal/k8s/`, `deploy/`
 - **Scope**:
   - Replace JuiceFS-hardcoded config and static CSI assumptions (`JuiceFSSubdir`, JuiceFS-specific volume fields) with generic `StorageClass` / `Volume` abstractions while preserving optional CSI mount-option extensibility.
@@ -143,7 +143,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Add a persistent PVC for `hephaestus-server` SQLite storage in `deploy/overlays/dev-k3s-cpu/` so control-plane restarts preserve DB state.
 
 ### T17. Self-Service User Persistent Volumes (`heph volume`) & Storage Quotas
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/config/`, `internal/tenant/`, `internal/k8s/`, `internal/server/`, `internal/store/`, `internal/mcp/`, `cmd/heph/`, `pkg/api/`
 - **Scope**:
   - Add operator-configured `StorageClass` allowlist (`access_modes`, `allow_expansion`, default class) and per-tenant `ResourceQuota` (`requests.storage`, `persistentvolumeclaims`) with global defaults and DB tenant overrides (Plan A: quota-capped, no GB·month billing in Phase 5).
@@ -152,7 +152,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Expose `heph volume create/list/resize/delete` CLI subcommands and matching MCP tools, with unit and live k3s tests covering quota rejection and in-use deletion protection.
 
 ### T18. Built-in RustFS Object Storage, External S3 Support & Tenant Isolation
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `deploy/base/object-storage/`, `deploy/overlays/dev-k3s-cpu/`, `internal/storage/`, `internal/tenant/network.go`, `internal/config/`, `internal/server/`, `internal/mcp/`, `cmd/heph/`, `pkg/api/`
 - **Scope**:
   - Add batteries-included **RustFS** (Apache 2.0) manifests + idempotent bucket/credential bootstrap Job under `deploy/base/object-storage/` (mirroring `deploy/base/gitea/`), plus `object_storage` config supporting built-in RustFS or any external S3/OSS/R2/SeaweedFS/Ceph RGW endpoint.
@@ -161,7 +161,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Add automated two-tenant isolation tests proving Tenant A cannot list, read, or write any prefix or object belonging to Tenant B.
 
 ### T19. Tenant Secrets Vault, Unified `--mount` Protocol & Durable Exports
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/k8s/`, `internal/server/`, `internal/store/`, `internal/storage/`, `internal/mcp/`, `cmd/heph/`, `pkg/api/`
 - **Scope**:
   - Implement tenant Secrets Vault backed by labeled K8s Secrets (`hephaestus.dev/managed-by=user-secret`) with `heph secret set/list/delete` (key names only, never echoing plaintext) and metadata-only MCP `list_secrets`; support `--env-secret` workload injection via `envFrom`/`secretKeyRef`.

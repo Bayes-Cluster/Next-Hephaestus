@@ -6,11 +6,41 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
+
+func TestEnsureTenantPreservesBoundWorkspaceSpecAndReservesStorage(t *testing.T) {
+	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "workspace-pvc", Namespace: "u-alice"},
+		Spec: core.PersistentVolumeClaimSpec{VolumeName: "existing-pv", AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+			Resources: core.VolumeResourceRequirements{Requests: core.ResourceList{core.ResourceStorage: resource.MustParse("25Gi")}}},
+		Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound},
+	})
+	cfg := &config.Config{Tenant: config.Tenant{DefaultLocalQueue: "default", DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
+		Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "new-class", Size: "20Gi", AccessMode: "ReadWriteMany"}}}
+	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
+	if _, err := r.EnsureTenant(t.Context(), "alice", nil); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(t.Context(), "workspace-pvc", metav1.GetOptions{})
+	if err != nil || claim.Spec.VolumeName != "existing-pv" || claim.Spec.StorageClassName != nil || claim.Spec.AccessModes[0] != core.ReadWriteOnce {
+		t.Fatalf("bound workspace = %v, %v", claim, err)
+	}
+	quotas, err := client.CoreV1().ResourceQuotas("u-alice").List(t.Context(), metav1.ListOptions{})
+	if err != nil || len(quotas.Items) != 1 {
+		t.Fatalf("quotas = %v, %v", quotas, err)
+	}
+	hard := quotas.Items[0].Spec.Hard
+	size, count := hard[core.ResourceRequestsStorage], hard[core.ResourcePersistentVolumeClaims]
+	if size.String() != "225Gi" || count.Value() != 11 {
+		t.Fatalf("quota = %v", hard)
+	}
+}
 
 func TestEnsureTenantIdempotent(t *testing.T) {
 	ctx := context.Background()
@@ -18,11 +48,11 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	cfg := &config.Config{
 		Tenant: config.Tenant{NamespacePrefix: "u-", DefaultLocalQueue: "default", DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
-			Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "juicefs", Size: "20Gi", AccessMode: "ReadWriteMany"},
-			JuiceFS:   &config.JuiceFS{SecretName: "juicefs", SecretNamespace: "storage", WorkspaceStatic: true}},
+			Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "shared", Size: "20Gi", AccessMode: "ReadWriteMany",
+				CSI: &config.StaticCSI{Driver: "csi.storage.example", MountOptions: []string{"subdir=/users/{namespace}"}}}},
 		Datasets: []config.Dataset{
-			{DatasetInfo: api.DatasetInfo{Name: "demo"}, PVCName: "dataset-demo", JuiceFSSubdir: "/datasets/demo", AllowedGroups: []string{"research"}},
-			{DatasetInfo: api.DatasetInfo{Name: "private"}, PVCName: "dataset-private", JuiceFSSubdir: "/datasets/private", AllowedGroups: []string{"other"}},
+			{DatasetInfo: api.DatasetInfo{Name: "demo"}, PVCName: "dataset-demo", CSI: &config.StaticCSI{Driver: "csi.storage.example", MountOptions: []string{"subdir=/datasets/demo"}}, AllowedGroups: []string{"research"}},
+			{DatasetInfo: api.DatasetInfo{Name: "private"}, PVCName: "dataset-private", StorageClass: "shared", AllowedGroups: []string{"other"}},
 		},
 	}
 	r := New(client, dynamic, cfg)
@@ -45,7 +75,7 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if claim.Name == "workspace-pvc" && pv.Spec.MountOptions[0] != "subdir=/users/alice" {
+		if claim.Name == "workspace-pvc" && pv.Spec.MountOptions[0] != "subdir=/users/u-alice" {
 			t.Errorf("workspace mount: %v", pv.Spec.MountOptions)
 		}
 		if claim.Name == "dataset-demo" && (!pv.Spec.CSI.ReadOnly || claim.Spec.AccessModes[0] != "ReadOnlyMany" || pv.Spec.MountOptions[0] != "subdir=/datasets/demo") {

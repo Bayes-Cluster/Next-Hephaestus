@@ -1,0 +1,84 @@
+package k8s
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
+)
+
+func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
+	const ns = "u-alice"
+	cfg := &config.Config{Tenant: config.Tenant{MaxStorage: "2Gi", MaxVolumes: ptr.To(2),
+		StorageClasses: []config.StorageClass{{Name: "local-path", Default: true, AccessModes: []string{"ReadWriteOnce"}}}}}
+	client := fake.NewSimpleClientset(&apps.Deployment{
+		ObjectMeta: meta.ObjectMeta{Name: "sleeping", Namespace: ns, Labels: devSelector},
+		Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(0)), Template: core.PodTemplateSpec{Spec: core.PodSpec{
+			Volumes: []core.Volume{{Name: "disk", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: "cache"}}}},
+		}}},
+	})
+	m := New(client, nil, cfg)
+	if _, err := m.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "cache", Size: "2Gi"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "extra", Size: "1Gi"}); err == nil || !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
+		t.Fatalf("quota error = %v", err)
+	}
+	if err := m.DeleteVolume(t.Context(), ns, "cache"); err == nil || !strings.Contains(err.Error(), "CONFLICT") {
+		t.Fatalf("deletion error = %v", err)
+	}
+}
+
+func TestUserVolumeQuotaDoesNotChangeRequestedSize(t *testing.T) {
+	cfg := &config.Config{Tenant: config.Tenant{MaxStorage: "5Gi",
+		StorageClasses: []config.StorageClass{{Name: "local-path", Default: true, AccessModes: []string{"ReadWriteOnce"}, AllowExpansion: true}}}}
+	m := New(fake.NewSimpleClientset(), nil, cfg)
+	ctx := t.Context()
+	if _, err := m.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "first", Size: "2Gi"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := m.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "second", Size: "1Gi"})
+	if err != nil || v.Size != "1Gi" {
+		t.Fatalf("creation = %v, %v", v, err)
+	}
+	v, err = m.ResizeVolume(ctx, "u-alice", "second", api.ResizeVolumeRequest{Size: "3Gi"})
+	if err != nil || v.Size != "3Gi" {
+		t.Fatalf("resize = %v, %v", v, err)
+	}
+}
+
+func TestWorkloadStorageRejectsSingleWriterClaimsForMultipleReplicas(t *testing.T) {
+	const ns = "u-alice"
+	cfg := &config.Config{Tenant: config.Tenant{Workspace: config.Workspace{Name: "workspace-pvc", AccessMode: "ReadWriteOnce"}}}
+	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{Name: "workspace-pvc", Namespace: ns},
+		Spec:       core.PersistentVolumeClaimSpec{AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce}},
+	}, &core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{Name: "cache", Namespace: ns, Labels: map[string]string{"hephaestus.dev/managed-by": "user-volume"}},
+		Spec:       core.PersistentVolumeClaimSpec{AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOncePod}},
+	})
+	m := New(client, nil, cfg)
+	f := api.FlavorInfo{Memory: "4Gi"}
+	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}}
+	if err := m.applyStorage(t.Context(), ns, nil, api.WorkloadStorage{}, f, true, &pod); err == nil || !strings.Contains(err.Error(), "mount_workspace") {
+		t.Fatalf("workspace error = %v", err)
+	}
+	opts := api.WorkloadStorage{MountWorkspace: ptr.To(false), Mounts: []api.MountSpec{{Type: "vol", Name: "cache", MountPath: "/cache"}}}
+	if err := m.applyStorage(t.Context(), ns, nil, opts, f, true, &pod); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+		t.Fatalf("user volume error = %v", err)
+	}
+	opts.Mounts, opts.SHMSize, opts.ScratchSize = nil, "1Gi", "2Gi"
+	if err := m.applyStorage(t.Context(), ns, nil, opts, f, true, &pod); err != nil {
+		t.Fatal(err)
+	}
+	if len(pod.Volumes) != 2 || pod.Volumes[0].EmptyDir.Medium != core.StorageMediumMemory ||
+		pod.Volumes[0].EmptyDir.SizeLimit.String() != "1Gi" || pod.Volumes[1].EmptyDir.SizeLimit.String() != "2Gi" {
+		t.Fatalf("volumes = %+v", pod.Volumes)
+	}
+}

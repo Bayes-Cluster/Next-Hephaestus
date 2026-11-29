@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ type workflowManifest struct {
 }
 
 type workflowTemplate struct {
+	Mounts    []api.MountSpec    `json:"-"`
 	Name      string             `json:"name"`
 	Container *workflowContainer `json:"container,omitempty"`
 	DAG       *workflowDAG       `json:"dag,omitempty"`
@@ -110,7 +112,7 @@ func parseWorkflow(req api.SubmitWorkflowRequest) (workflowManifest, error) {
 		}
 		for i, step := range steps {
 			template := "task-" + step.Name
-			manifest.Spec.Templates = append(manifest.Spec.Templates, workflowTemplate{Name: template,
+			manifest.Spec.Templates = append(manifest.Spec.Templates, workflowTemplate{Name: template, Mounts: step.Mounts,
 				Container: &workflowContainer{Image: step.Image, Command: step.Command, Args: step.Args}})
 			task := workflowTask{Name: step.Name, Template: template, Dependencies: step.Dependencies}
 			if root.DAG != nil {
@@ -224,6 +226,9 @@ func cyclic(graph map[string][]string) bool {
 }
 
 func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string) (api.WorkflowInfo, error) {
+	ctx, prefetch := collectPrefetch(ctx)
+	m.storageMu.RLock()
+	defer m.storageMu.RUnlock()
 	manifest, err := parseWorkflow(req)
 	if err != nil {
 		return api.WorkflowInfo{}, err
@@ -296,21 +301,22 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
-			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git}, f, image, input, token != "", datasets).Spec
+			opts := req.WorkloadStorage
+			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
+			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image, input, token != "", datasets).Spec
+			if err := m.applyStorage(ctx, ns, groups, opts, f, false, &p); err != nil {
+				return api.WorkflowInfo{}, err
+			}
 			main := p.Containers[0]
 			main.Name, main.Args = "main", c.Args
 			raw["container"], err = runtime.DefaultUnstructuredConverter.ToUnstructured(&main)
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
-			for _, init := range p.InitContainers {
-				container, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&init)
-				if err != nil {
-					return api.WorkflowInfo{}, err
-				}
-				raw["initContainers"] = []any{container}
+			volumes, err = appendWorkflowStorage(raw, volumes, p)
+			if err != nil {
+				return api.WorkflowInfo{}, err
 			}
-			volumes = p.Volumes
 			patch, err := workflowPodPatch(p)
 			if err != nil {
 				return api.WorkflowInfo{}, err
@@ -327,7 +333,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 		}
 		volumeList = append(volumeList, raw)
 	}
-	withInputs := req.Patch != "" || token != ""
+	withInputs := req.Patch != "" || token != "" || len(*prefetch) > 0
 	spec := map[string]any{"entrypoint": manifest.Spec.Entrypoint, "templates": templates, "volumes": volumeList,
 		"suspend": withInputs, "archiveLogs": false, "serviceAccountName": tenant.WorkflowExecutor,
 		"podMetadata": map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: req.Name}}}
@@ -345,7 +351,10 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	}
 	if withInputs {
 		uid := obj.GetUID()
-		err = m.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj)
+		err = m.createPrefetch(ctx, ns, prefetch, workflowVersion, "Workflow", obj)
+		if err == nil {
+			err = m.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj)
+		}
 		if err == nil {
 			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 				current, err := client.Get(ctx, name, meta.GetOptions{})
@@ -369,6 +378,32 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 		}
 	}
 	return workflowInfo(obj, nil), nil
+}
+
+func appendWorkflowStorage(template map[string]any, volumes []core.Volume, pod core.PodSpec) ([]core.Volume, error) {
+	inits, _, err := unstructured.NestedSlice(template, "initContainers")
+	if err != nil {
+		return nil, err
+	}
+	for _, init := range pod.InitContainers {
+		container, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&init)
+		if err != nil {
+			return nil, err
+		}
+		inits = append(inits, container)
+	}
+	if len(inits) > 0 {
+		template["initContainers"] = inits
+	}
+	for _, volume := range pod.Volumes {
+		index := slices.IndexFunc(volumes, func(existing core.Volume) bool { return existing.Name == volume.Name })
+		if index < 0 {
+			volumes = append(volumes, volume)
+		} else if !reflect.DeepEqual(volumes[index], volume) {
+			return nil, invalid("conflicting workflow volumes named %q", volume.Name)
+		}
+	}
+	return volumes, nil
 }
 
 // Apply the projected credential after Argo builds the emissary Pod. Only

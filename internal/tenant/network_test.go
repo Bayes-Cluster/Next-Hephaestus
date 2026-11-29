@@ -23,6 +23,8 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 	cfg.Datasets = nil
 	cfg.Tenant.NetworkPolicy = config.NetworkPolicy{Enabled: true, APIServerPort: 443,
 		AllowedEgressCIDRs: []string{"10.0.0.0/8", "169.254.169.254/32"}, ClusterCIDRs: []string{"10.10.0.0/16"}}
+	cfg.ObjectStorage = config.ObjectStorage{Enabled: true, ServiceNamespace: "hephaestus-system",
+		ServicePodLabels: map[string]string{"app.kubernetes.io/name": "rustfs"}, ServicePort: 9000}
 	ns := "u-alice"
 	clients := fake.NewSimpleClientset(&netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: isolationPolicy, Namespace: ns}})
 	r := New(clients, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
@@ -37,6 +39,22 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 	ingress := curr.Spec.Ingress
 	if len(ingress) != 1 || len(ingress[0].From) != 1 || ingress[0].From[0].NamespaceSelector != nil || ingress[0].From[0].PodSelector == nil {
 		t.Fatalf("ingress does not restrict peers to the tenant: %+v", ingress)
+	}
+	rustfsRules := 0
+	for _, rule := range curr.Spec.Egress {
+		for _, peer := range rule.To {
+			if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "hephaestus-system" {
+				continue
+			}
+			rustfsRules++
+			if peer.PodSelector == nil || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "rustfs" ||
+				len(rule.Ports) != 1 || rule.Ports[0].Port.IntVal != 9000 || string(*rule.Ports[0].Protocol) != "TCP" {
+				t.Fatalf("RustFS egress is too broad: %+v", rule)
+			}
+		}
+	}
+	if rustfsRules != 1 {
+		t.Fatalf("expected one RustFS egress rule, got %d", rustfsRules)
 	}
 	for _, tc := range []struct {
 		ip    string

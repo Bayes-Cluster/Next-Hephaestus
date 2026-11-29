@@ -1,5 +1,10 @@
 package store
 
+import (
+	"context"
+	"database/sql"
+)
+
 var migrations = []string{
 	`CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT,
@@ -40,4 +45,40 @@ var migrations = []string{
   id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL,
   detail_json TEXT NOT NULL, created_at BIGINT NOT NULL
  )`,
+	`CREATE TABLE IF NOT EXISTS storage_sources (
+  tenant_id TEXT NOT NULL REFERENCES tenants(id), name TEXT NOT NULL,
+  endpoint TEXT NOT NULL, bucket TEXT NOT NULL, region TEXT NOT NULL, prefix TEXT NOT NULL,
+  force_path_style BOOLEAN NOT NULL, secret_name TEXT NOT NULL, PRIMARY KEY (tenant_id,name)
+ )`,
+	`CREATE TABLE IF NOT EXISTS data_exports (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+  source_type TEXT NOT NULL, source_name TEXT NOT NULL, source_uid TEXT NOT NULL, source_path TEXT NOT NULL,
+  destination TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL,
+  error_message TEXT NOT NULL, object_count BIGINT NOT NULL, bytes_transferred BIGINT NOT NULL,
+  created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+ )`,
+	`CREATE INDEX IF NOT EXISTS exports_status_updated ON data_exports (status,updated_at)`,
+}
+
+func migrateTenantStorage(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)"); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (name) VALUES ('tenant-storage') ON CONFLICT DO NOTHING")
+	if err != nil {
+		return err
+	}
+	added, err := result.RowsAffected()
+	if err != nil || added == 0 {
+		return err
+	}
+	for _, query := range []string{
+		"ALTER TABLE tenants ADD COLUMN max_storage TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE tenants ADD COLUMN max_volumes BIGINT",
+	} {
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			return err
+		}
+	}
+	return nil
 }

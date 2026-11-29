@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/server"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/web"
@@ -33,6 +35,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "storage-helper" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runStorageHelper(ctx, os.Args[2:]); err != nil {
+			slog.Error("storage helper failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	path := flag.String("config", "configs/server.example.yaml", "server configuration file")
 	kubeconfig := flag.String("kubeconfig", "", "Kubernetes configuration file (defaults to in-cluster credentials)")
 	staticOnly := flag.Bool("dev-static-only", false, "use only explicitly configured development tokens")
@@ -96,6 +107,20 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer db.Close()
+	if err := manager.ConfigureData(db); err != nil {
+		return fmt.Errorf("initialize object storage: %w", err)
+	}
+	dataDone := make(chan struct{})
+	go func() {
+		defer close(dataDone)
+		manager.RunExports(cleanupCtx, restCfg)
+	}()
+	prefetchDone := make(chan struct{})
+	go func() {
+		defer close(prefetchDone)
+		manager.RunPrefetchRefresh(cleanupCtx)
+	}()
+	defer func() { stopCleanup(); <-dataDone; <-prefetchDone }()
 	var users directory.Directory
 	if cfg.Directory.Gitea.AdminToken != "" {
 		users = directory.NewGitea(cfg.Directory.Gitea.URL, cfg.Directory.Gitea.AdminToken)
@@ -133,5 +158,24 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 			return err
 		}
 		return nil
+	}
+}
+
+func runStorageHelper(ctx context.Context, args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "wait":
+		<-ctx.Done()
+		return nil
+	case len(args) == 2 && args[0] == "archive":
+		return storage.ExportArchive(args[1], os.Stdout)
+	case len(args) == 3 && args[0] == "prefetch":
+		return storage.Prefetch(ctx, args[1], args[2])
+	case len(args) == 3 && args[0] == "prefetch-external":
+		return storage.PrefetchExternal(ctx, args[1], args[2])
+	case len(args) == 3 && args[0] == "export-external":
+		usage, err := storage.ExportExternal(ctx, args[1], args[2])
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))
+	default:
+		return errors.New("invalid storage helper arguments")
 	}
 }

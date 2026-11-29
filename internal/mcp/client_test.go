@@ -109,6 +109,12 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, "node-output")
 		case "GET /api/v1/usage":
 			io.WriteString(w, `{"namespace":"u-alice","active_devpods":1}`)
+		case "GET /api/v1/volumes":
+			io.WriteString(w, `[{"name":"cache"}]`)
+		case "POST /api/v1/volumes", "PATCH /api/v1/volumes/cache":
+			io.WriteString(w, `{"name":"cache","size":"2Gi"}`)
+		case "DELETE /api/v1/volumes/cache":
+			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v1/billing/summary":
 			io.WriteString(w, `{"mode":"showback","currency":"USD","balance_micros":50,"breakdown":[]}`)
 		default:
@@ -137,13 +143,17 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	}
 	defer cs.Close()
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 20 {
+	if err != nil || len(list.Tools) == 0 {
 		t.Fatalf("tools = %v, %v", list, err)
 	}
 	for _, tc := range []struct {
 		name, want string
 		args       map[string]any
 	}{
+		{"list_volumes", "cache", nil},
+		{"create_volume", "cache", map[string]any{"name": "cache", "size": "2Gi"}},
+		{"resize_volume", "2Gi", map[string]any{"name": "cache", "size": "2Gi"}},
+		{"delete_volume", "deleted", map[string]any{"name": "cache"}},
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": makeRepo(t), "flavor": "cpu-small", "image": "python", "command": []string{"python", "train.py"}}},

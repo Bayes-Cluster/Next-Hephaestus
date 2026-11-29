@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,20 +22,23 @@ import (
 const MaxConfigMapBytes = 1 << 20
 
 type Config struct {
-	Storage   Storage          `yaml:"storage"`
-	Web       Web              `yaml:"web"`
-	Directory Directory        `yaml:"directory"`
-	Billing   Billing          `yaml:"billing"`
-	Server    Server           `yaml:"server"`
-	Auth      Auth             `yaml:"auth"`
-	Git       Git              `yaml:"git"`
-	Tenant    Tenant           `yaml:"tenant"`
-	Images    []Image          `yaml:"images"`
-	Flavors   []api.FlavorInfo `yaml:"flavors"`
-	Datasets  []Dataset        `yaml:"datasets"`
+	ObjectStorage ObjectStorage    `yaml:"object_storage"`
+	Storage       Storage          `yaml:"storage"`
+	Web           Web              `yaml:"web"`
+	Directory     Directory        `yaml:"directory"`
+	Billing       Billing          `yaml:"billing"`
+	Server        Server           `yaml:"server"`
+	Auth          Auth             `yaml:"auth"`
+	Git           Git              `yaml:"git"`
+	Tenant        Tenant           `yaml:"tenant"`
+	Images        []Image          `yaml:"images"`
+	Flavors       []api.FlavorInfo `yaml:"flavors"`
+	Datasets      []Dataset        `yaml:"datasets"`
 }
 
 type Server struct {
+	MaxSHMSize                  string        `yaml:"max_shm_size"`
+	MaxScratchSize              string        `yaml:"max_scratch_size"`
 	ListenAddr                  string        `yaml:"listen_addr"`
 	MaxPatchBytes               int           `yaml:"max_patch_bytes"`
 	ShutdownTimeout             time.Duration `yaml:"shutdown_timeout"`
@@ -70,7 +72,9 @@ type Tenant struct {
 	DefaultClusterQueue string            `yaml:"default_cluster_queue"`
 	KueueAPIVersion     string            `yaml:"kueue_api_version"`
 	Workspace           Workspace         `yaml:"workspace_pvc"`
-	JuiceFS             *JuiceFS          `yaml:"juicefs"`
+	StorageClasses      []StorageClass    `yaml:"storage_classes"`
+	MaxStorage          string            `yaml:"max_storage"`
+	MaxVolumes          *int              `yaml:"max_volumes"`
 	LocalQueues         map[string]string `yaml:"local_queues"`
 	GroupClusterQueues  map[string]string `yaml:"group_cluster_queues"`
 	GroupCohorts        map[string]string `yaml:"group_cohorts"`
@@ -101,16 +105,21 @@ func (t Tenant) QueueForGroups(groups []string) (cluster, cohort string, matched
 }
 
 type Workspace struct {
-	Name         string `yaml:"name"`
-	StorageClass string `yaml:"storage_class"`
-	Size         string `yaml:"size"`
-	AccessMode   string `yaml:"access_mode"`
+	Name         string     `yaml:"name"`
+	StorageClass string     `yaml:"storage_class"`
+	Size         string     `yaml:"size"`
+	AccessMode   string     `yaml:"access_mode"`
+	CSI          *StaticCSI `yaml:"csi"`
 }
 
-type JuiceFS struct {
-	SecretName      string `yaml:"secret_name"`
-	SecretNamespace string `yaml:"secret_namespace"`
-	WorkspaceStatic bool   `yaml:"workspace_static"`
+type StaticCSI struct {
+	Driver          string            `yaml:"driver"`
+	VolumeHandle    string            `yaml:"volume_handle"`
+	FSType          string            `yaml:"fs_type"`
+	SecretName      string            `yaml:"secret_name"`
+	SecretNamespace string            `yaml:"secret_namespace"`
+	MountOptions    []string          `yaml:"mount_options"`
+	Attributes      map[string]string `yaml:"volume_attributes"`
 }
 
 type Image struct {
@@ -147,10 +156,11 @@ func (i *Image) UnmarshalYAML(node *yaml.Node) error {
 
 type Dataset struct {
 	api.DatasetInfo `yaml:",inline"`
-	PVCName         string   `yaml:"pvc_name"`
-	JuiceFSSubdir   string   `yaml:"juicefs_subdir"`
-	Size            string   `yaml:"size"`
-	AllowedGroups   []string `yaml:"allowed_groups"`
+	PVCName         string     `yaml:"pvc_name"`
+	StorageClass    string     `yaml:"storage_class"`
+	CSI             *StaticCSI `yaml:"csi"`
+	Size            string     `yaml:"size"`
+	AllowedGroups   []string   `yaml:"allowed_groups"`
 }
 
 func Load(file string) (*Config, error) {
@@ -166,7 +176,7 @@ func Decode(r io.Reader) (*Config, error) {
 	cfg := Config{
 		Storage: Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
 		Billing: Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
-		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second,
+		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second, MaxScratchSize: "100Gi",
 			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
 		Auth: Auth{GroupsClaim: "groups"},
 		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
@@ -182,6 +192,7 @@ func Decode(r io.Reader) (*Config, error) {
 		return nil, errors.New("configuration must contain one YAML document")
 	}
 	cfg.phase4Env()
+	cfg.ObjectStorage.loadEnv()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -189,6 +200,9 @@ func Decode(r io.Reader) (*Config, error) {
 }
 
 func (c *Config) Validate() error {
+	if err := c.ObjectStorage.validate(); err != nil {
+		return err
+	}
 	if err := c.validatePhase4(); err != nil {
 		return err
 	}
@@ -259,11 +273,14 @@ func (c *Config) Validate() error {
 		return errors.New("invalid network policy API server port")
 	}
 	w := t.Workspace
-	if !IsName(w.Name) || !IsName(w.StorageClass) || !positiveQuantity(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") {
+	if !IsName(w.Name) || (!IsName(w.StorageClass) && (w.StorageClass != "" || w.CSI == nil)) || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
 		return errors.New("invalid tenant.workspace_pvc")
 	}
-	if t.JuiceFS != nil && (!IsName(t.JuiceFS.SecretName) || !IsLabel(t.JuiceFS.SecretNamespace)) {
-		return errors.New("tenant.juicefs requires a valid secret_name and secret_namespace")
+	if err := t.validateStorage(); err != nil {
+		return err
+	}
+	if !validOptionalStorageSize(c.Server.MaxSHMSize) || !validOptionalStorageSize(c.Server.MaxScratchSize) {
+		return errors.New("invalid server max_shm_size or max_scratch_size")
 	}
 	seen := map[string]bool{}
 	for _, image := range c.Images {
@@ -284,6 +301,9 @@ func (c *Config) Validate() error {
 	}
 	seen = map[string]bool{}
 	for _, f := range c.Flavors {
+		if !validOptionalStorageSize(f.MaxSHMSize) || !validOptionalStorageSize(f.MaxScratchSize) {
+			return fmt.Errorf("invalid max_shm_size or max_scratch_size for flavor %q", f.Name)
+		}
 		if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
 			return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
 		}
@@ -329,7 +349,7 @@ func (c *Config) Validate() error {
 	claims := map[string]bool{w.Name: true}
 	for _, d := range c.Datasets {
 		if !IsLabel(d.Name) || seen[d.Name] || !IsName(d.PVCName) || claims[d.PVCName] || d.MountPath != "/data/"+d.Name || len(d.AllowedGroups) == 0 ||
-			(d.Size != "" && !positiveQuantity(d.Size)) || (d.JuiceFSSubdir != "" && (!strings.HasPrefix(d.JuiceFSSubdir, "/datasets/") || path.Clean(d.JuiceFSSubdir) != d.JuiceFSSubdir)) {
+			!validOptionalStorageSize(d.Size) || (d.StorageClass != "" && !IsName(d.StorageClass)) || !validCSI(d.CSI) {
 			return fmt.Errorf("invalid or duplicate dataset %q", d.Name)
 		}
 		for _, group := range d.AllowedGroups {

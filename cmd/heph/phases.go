@@ -19,14 +19,19 @@ import (
 )
 
 func devCommand(client func() (*heph.Client, error)) *cobra.Command {
-	dev := &cobra.Command{Use: "dev", Short: "Manage interactive development pods"}
+	dev := &cobra.Command{Use: "dev", Aliases: []string{"devpod"}, Short: "Manage interactive development pods"}
 	var req api.CreateDevPodRequest
+	var applyStorage func(*api.WorkloadStorage) error
 	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
-		result, err := c.CreateDevPod(cmd.Context(), req)
+		input := req
+		if err := applyStorage(&input.WorkloadStorage); err != nil {
+			return err
+		}
+		result, err := c.CreateDevPod(cmd.Context(), input)
 		if err != nil {
 			return err
 		}
@@ -40,6 +45,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout", 0, "idle timeout in minutes")
+	applyStorage = workloadStorageFlags(create)
 	_ = create.MarkFlagRequired("flavor")
 	_ = create.MarkFlagRequired("image")
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
@@ -161,6 +167,7 @@ func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *we
 func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	command := &cobra.Command{Use: "workflow", Short: "Submit and inspect Argo pipelines"}
 	var req api.SubmitWorkflowRequest
+	var applyStorage func(*api.WorkloadStorage) error
 	var manifest, specFile, workdir string
 	var dirty bool
 	submit := &cobra.Command{Use: "submit", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -199,6 +206,9 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 			input.RepoURL, input.Commit, input.Patch = git.RepoURL, git.CommitSHA, git.Patch
 		}
+		if err := applyStorage(&input.WorkloadStorage); err != nil {
+			return err
+		}
 		c, err := client()
 		if err != nil {
 			return err
@@ -219,6 +229,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.StringVar(&workdir, "working-dir", "", "local Git working directory")
 	flags.BoolVar(&dirty, "dirty", false, "include tracked staged and unstaged changes")
+	applyStorage = workloadStorageFlags(submit)
 	var follow bool
 	var node string
 	var tail int
