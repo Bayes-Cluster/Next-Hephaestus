@@ -1,12 +1,37 @@
 package directory
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestGiteaSetAvatar(t *testing.T) {
+	const fixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG1sAAAAASUVORK5CYII="
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/v1/user/avatar" ||
+			r.Header.Get("Authorization") != "token fixture" || r.Header.Get("Sudo") != "alice" ||
+			r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("incorrect avatar request: %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["image"] != fixture {
+			t.Errorf("incorrect avatar body: %v, %v", body, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer endpoint.Close()
+	png, err := base64.StdEncoding.DecodeString(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewGitea(endpoint.URL, "fixture").SetAvatar(t.Context(), "alice", png); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestGiteaLocalAndSSO(t *testing.T) {
 	requests := make(chan string, 12)

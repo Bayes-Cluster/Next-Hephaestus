@@ -1,13 +1,16 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleAlert, CircleUserRound, ClipboardList, Coins, Hammer, Moon, Package, RefreshCw, Server, Sun, UsersRound, Wallet } from "lucide-react"
+import { CircleAlert, CircleUserRound, ClipboardList, Coins, Package, RefreshCw, Server, UsersRound, Wallet } from "lucide-react"
 import { AppSidebar, NavUser } from "@/components/app-sidebar"
+import { Brand } from "@/components/brand"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
+import { SignIn } from "@/components/sign-in"
+import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { messageOf, mutate, useQuery } from "@/lib/api"
+import { useAvatarInit } from "@/lib/avatar"
 import type { MeResponse } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { Account } from "@/pages/overview"
@@ -29,21 +32,6 @@ const adminRoutes = [...administration, ...adminAccount]
 const portalRoutes = [{ ...account, path: "/" }, billing]
 const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
-function Brand() {
-  return <div className="flex min-w-0 items-center gap-2 font-semibold">
-    <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground"><Hammer className="size-4" /></span>
-    <span className="max-[380px]:sr-only group-data-[state=collapsed]/sidebar:sr-only">Hephaestus</span>
-  </div>
-}
-
-function SignIn() {
-  const next = window.location.pathname + window.location.search + window.location.hash
-  return <main className="grid min-h-dvh place-items-center p-5"><Card className="w-full max-w-sm gap-5 shadow-none">
-    <CardHeader><CardTitle><Brand /></CardTitle></CardHeader>
-    <CardContent><Button asChild className="w-full"><a href={`/auth/login?next=${encodeURIComponent(next)}`}>Sign in with OAuth2</a></Button></CardContent>
-  </Card></main>
-}
-
 export function App() {
   const [sessionRevision, setSessionRevision] = useState(0)
   const session = useQuery<MeResponse>("/api/v1/me", sessionRevision)
@@ -54,7 +42,7 @@ export function App() {
     window.localStorage.setItem("heph-theme", dark ? "dark" : "light")
   }, [dark])
 
-  if (signedOut || session.status === 401) return <SignIn />
+  if (signedOut || session.status === 401) return <SignIn dark={dark} onTheme={() => setDark(!dark)} />
   if (!session.data) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
     {session.error && <Button variant="outline" onClick={() => setSessionRevision((value) => value + 1)}>Retry</Button>}</main>
 
@@ -63,14 +51,11 @@ export function App() {
     onRefresh={() => setSessionRevision((value) => value + 1)} />
 }
 
-function ThemeSwitcher({ dark, onTheme }: { dark: boolean; onTheme: () => void }) {
-  const label = dark ? "Use light theme" : "Use dark theme"
-  return <Button size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={onTheme}>{dark ? <Sun /> : <Moon />}</Button>
-}
-
-function Dashboard({ me, dark, onTheme, onLogout, onRefresh }: {
+function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
   me: MeResponse; dark: boolean; onTheme: () => void; onLogout: () => Promise<void>; onRefresh: () => void
 }) {
+  const avatar = useAvatarInit(session)
+  const me = { ...session, ...avatar }
   const [path, setPath] = useState(() => location.pathname)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState("")
@@ -119,7 +104,7 @@ function Dashboard({ me, dark, onTheme, onLogout, onRefresh }: {
   }
 
   if (isAdmin) return <SidebarProvider>
-    <AppSidebar brand={<Brand />} groups={blocked ? [] : [{ label: "Admin", items: administration }, { label: "My Account", items: adminAccount }]}
+    <AppSidebar brand={<Brand compact />} groups={blocked ? [] : [{ label: "Admin", items: administration }, { label: "My Account", items: adminAccount }]}
       current={page.path} navigate={navigate} user={user} />
     <SidebarInset>
       <header className={cn(headerClass, "px-4 md:rounded-t-xl")}>
@@ -134,7 +119,7 @@ function Dashboard({ me, dark, onTheme, onLogout, onRefresh }: {
   return <div className="min-h-dvh">
     <header className={headerClass}>
       <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-2 sm:gap-3 sm:px-6">
-        <Brand />
+        <Brand compact />
         {!blocked && <nav aria-label="Account Portal" className="flex h-full items-stretch gap-1 sm:ml-3 sm:gap-3">
           {portalRoutes.map((item) => <a key={item.path} href={item.path} onClick={(event) => navigate(event, item.path)}
             aria-current={page.path === item.path ? "page" : undefined}

@@ -61,7 +61,7 @@ func (s server) user(t api.AdminTenantInfo, groups []string) api.UserInfo {
 	if groups == nil {
 		groups = []string{}
 	}
-	return api.UserInfo{Username: t.Username, Namespace: t.Namespace, Groups: groups, Email: t.Email,
+	return api.UserInfo{ID: t.ID, AvatarState: t.AvatarState, Username: t.Username, Namespace: t.Namespace, Groups: groups, Email: t.Email,
 		Role: t.Role, Status: t.Status, AuthSource: t.AuthSource, BillingState: t.BillingState, BalanceMicros: t.BalanceMicros,
 		BillingMode: s.billingMode(), GiteaAuthSourcesURL: s.authSourcesURL(), TenantID: t.ID, Issuer: t.Issuer, Subject: t.Subject}
 }
@@ -108,6 +108,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		return denied("FORBIDDEN", "administrator role required")
 	}
 	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
+		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
 		!admin && !strings.HasPrefix(p, "/api/v1/billing/")
 	if compute {
 		if err := tenantActive(u.Status); err != nil {

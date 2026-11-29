@@ -36,6 +36,33 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	if err != nil || before.MaxStorage != "" || before.MaxVolumes != nil {
 		t.Fatalf("existing tenant = %v, %v", before, err)
 	}
+	if len(before.AvatarSeed) != 32 || before.AvatarSource != "" || before.AvatarGiteaSynced {
+		t.Fatalf("unexpected initial avatar: %+v", before.AvatarState)
+	}
+	if _, err := db.FinalizeAvatar(ctx, before.ID, "notionists", "first-image"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.FinalizeAvatar(ctx, before.ID, "gravatar", "second-image"); err != ErrAvatarConflict {
+		t.Fatalf("changing the locked source: %v", err)
+	}
+	if _, err := db.FinalizeAvatar(ctx, before.ID, "notionists", "second-image"); err != nil {
+		t.Fatal(err)
+	}
+	var uploads int
+	for range 2 {
+		if err := db.SyncAvatar(ctx, before.ID, func(_ api.AdminTenantInfo, image string) error {
+			uploads++
+			if image != "first-image" {
+				t.Fatalf("sync used replacement image %q", image)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if uploads != 1 {
+		t.Fatalf("uploads = %d", uploads)
+	}
 	if _, err := db.Patch(ctx, "existing", api.TenantPatch{MaxStorage: ptr.To("5Gi"), MaxVolumes: ptr.To(0)}, "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +77,9 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	after, err := db.Tenant(ctx, "existing")
 	if err != nil || after.MaxStorage != "5Gi" || after.MaxVolumes == nil || *after.MaxVolumes != 0 {
 		t.Fatalf("patched tenant = %v, %v", after, err)
+	}
+	if after.AvatarSeed != before.AvatarSeed || after.AvatarSource != "notionists" || !after.AvatarGiteaSynced {
+		t.Fatalf("avatar after reopen: %+v", after.AvatarState)
 	}
 }
 
@@ -75,6 +105,9 @@ func TestSQLiteIdentityAndMetering(t *testing.T) {
 	current, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "1", Username: "renamed"}, true, true, nil)
 	if err != nil || current.ID != first.ID || current.Namespace != first.Namespace || current.Status != first.Status || current.Role != "member" {
 		t.Fatal(current, err)
+	}
+	if len(first.AvatarSeed) != 32 || current.AvatarSeed != first.AvatarSeed {
+		t.Fatalf("identity upsert changed avatar seed %q to %q", first.AvatarSeed, current.AvatarSeed)
 	}
 	b := api.UsageBucket{WorkloadUID: "pod", BucketStart: time.Now().UTC().Truncate(time.Minute), CostMicros: 100}
 	for range 2 {

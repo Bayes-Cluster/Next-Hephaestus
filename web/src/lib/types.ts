@@ -4,11 +4,22 @@ export type BillingState = "normal" | "warning" | "suspended"
 export type BillingMode = "showback" | "prepaid"
 export type AuthSource = "local" | "external_sso"
 
-export interface MeResponse {
+export type AvatarSource = "gravatar" | "notionists"
+export interface AvatarState {
+  avatar_seed?: string
+  avatar_source?: AvatarSource | ""
+  avatar_gitea_synced?: boolean
+  avatar_url?: string
+}
+export interface AvatarAccount extends AvatarState {
+  id?: string
   username: string
+  email?: string
+}
+
+export interface MeResponse extends AvatarAccount {
   groups: string[] | null
   namespace: string
-  email?: string
   role?: Role
   status?: AccountStatus
   auth_source?: AuthSource
@@ -114,10 +125,8 @@ export interface LedgerEntry {
   created_at: string
 }
 export interface Page<T> { entries: T[] | null; total: number }
-export interface AdminTenantInfo {
+export interface AdminTenantInfo extends AvatarAccount {
   id: string
-  username: string
-  email?: string
   namespace?: string
   auth_source: AuthSource
   role: Role

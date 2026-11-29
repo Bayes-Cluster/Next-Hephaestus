@@ -3,6 +3,7 @@ package api
 import "time"
 
 type AdminTenantInfo struct {
+	AvatarState
 	MaxStorage         string     `json:"max_storage,omitempty"`
 	MaxVolumes         *int       `json:"max_volumes,omitempty"`
 	ID                 string     `json:"id"`

@@ -298,3 +298,11 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Scope**:
   - Enhance Admin pages with `studio-admin` cards/tables: add top cluster KPI `MetricCards` on `Cluster & GPUs`; add search/status filter and `Balance` / `Billing` columns on `Users & Tenants`; align `Catalog` Flavor `supported_kinds` defaults with `job, jobset, devpod, workflow` and display `$/hr` and `~$/mo` pricing; add keyword filtering on `Audit`.
   - Update Vitest test suite (`web/src/dashboard.test.tsx`) to cover standard-user portal isolation, Connect snippets, admin default routing to `/admin/cluster`, and enhanced admin tables; verify `npm test`, `npm run build`, `go test -count=1 ./...`, and live dev k3s deployment.
+
+### T34. OAuth2 Sign-in Redesign and Immutable Tenant Avatars
+- **Status**: `[x]`
+- **Packages**: `web/`, `internal/store/`, `internal/directory/`, `internal/server/`, `pkg/api/`
+- **Scope**:
+  - Adopt the centered `login-page-01` layout, theme-aware geometry, and shared theme switcher for the OAuth2-only sign-in page.
+  - Persist immutable tenant avatar seeds and sources, prefer Gravatar, and bundle deterministic DiceBear Notionists for offline use.
+  - Initialize avatars silently on sign-in or local account creation and upload the first accepted PNG once to managed Gitea.

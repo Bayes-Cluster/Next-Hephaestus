@@ -94,11 +94,11 @@ func (s *Store) migrateEvents(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func migrateTenantStorage(ctx context.Context, tx *sql.Tx) error {
+func migrateTenantColumns(ctx context.Context, tx *sql.Tx, name string, columns ...string) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)"); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (name) VALUES ('tenant-storage') ON CONFLICT DO NOTHING")
+	result, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (name) VALUES ('"+name+"') ON CONFLICT DO NOTHING")
 	if err != nil {
 		return err
 	}
@@ -106,11 +106,8 @@ func migrateTenantStorage(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || added == 0 {
 		return err
 	}
-	for _, query := range []string{
-		"ALTER TABLE tenants ADD COLUMN max_storage TEXT NOT NULL DEFAULT ''",
-		"ALTER TABLE tenants ADD COLUMN max_volumes BIGINT",
-	} {
-		if _, err := tx.ExecContext(ctx, query); err != nil {
+	for _, column := range columns {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE tenants ADD COLUMN "+column); err != nil {
 			return err
 		}
 	}

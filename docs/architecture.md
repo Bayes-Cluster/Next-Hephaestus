@@ -544,6 +544,18 @@ Because interactive coding, job submission, log streaming, and DevPod workflows 
 - **`Catalog`**: aligned with `job, jobset, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
 - **`Billing Admin` & `Audit`**: `studio-admin` KPI cards, card-framed tables, and client-side keyword search on `Audit`.
 
+### 13.3 OAuth2 Sign-in and Account Avatars
+
+The sign-in page uses the centered `login-page-01` layout, the console theme switcher, and a single OAuth2 action. The action preserves the current console path through the existing PKCE/OIDC flow.
+
+The `tenant-avatar` migration adds a persistent random seed, locked source, Gitea sync flag, and storage for the first accepted PNG. New tenants get a 128-bit seed at creation. Existing tenants get one on first access. The seed, source, and sync status are exposed on `/api/v1/me` and `/api/v1/admin/tenants`.
+
+On first sign-in, the browser probes Gravatar at 256 px using the SHA-256 of the trimmed, lowercased email and `d=404`. Empty and local `noreply` email addresses skip the probe. An unavailable Gravatar selects the bundled DiceBear Notionists avatar, rendered deterministically from the tenant seed. The browser computes the hash on plain HTTP and HTTPS. Notionists uses no network service. Its package versions are pinned because changes to the generator can change the image for an existing seed.
+
+The dashboard initializes the avatar once in the background. Admin-created local accounts use the same flow when created. `POST /api/v1/me/avatar/init` and `POST /api/v1/admin/tenants/{id}/avatar/init` accept a source and an optional base64 PNG. Notionists requires a PNG on first initialization. The server validates decoded PNGs up to 256 KiB and 512 px per side. When browser canvas export is unavailable for an existing Gravatar, the server attempts a bounded fetch. If that fetch fails, it can lock the source and leave the upload pending. The console serves a saved Gravatar snapshot from its own origin. Until a snapshot is available, it displays the remote image with Notionists as the offline fallback.
+
+The store keeps the source and first available PNG across retries. When managed Gitea is configured, the server uploads that PNG using the configured admin token and a `Sudo` header for the tenant username. It records successful sync and skips later uploads. Failed uploads leave the source fixed and can retry on a subsequent console load. Requests for a different source return `409 Conflict`, including after sync. Requests for the synced source return `200 OK` with the existing state.
+
 ## 14. Repository Layout
 
 ```text

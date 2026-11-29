@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react"
-import { ChevronsUpDown, CircleUserRound, LogOut, type LucideIcon } from "lucide-react"
+import { ChevronsUpDown, LogOut, type LucideIcon } from "lucide-react"
+import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
@@ -12,10 +13,10 @@ export function NavUser({ me, onLogout, inSidebar = false }: UserMenuProps & { i
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
       {inSidebar ? <SidebarMenuButton aria-label={label} tooltip={me.username} className="h-10">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-xs font-semibold">{me.username.slice(0, 2).toUpperCase()}</span>
+        <UserAvatar account={me} />
         <span className="min-w-0 flex-1 truncate font-medium group-data-[state=collapsed]/sidebar:sr-only">{me.username}</span>
         <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
-      </SidebarMenuButton> : <Button size="icon-sm" variant="ghost" aria-label={label} title={label}><CircleUserRound /></Button>}
+      </SidebarMenuButton> : <Button size="icon-sm" variant="ghost" aria-label={label} title={label}><UserAvatar account={me} className="size-6" /></Button>}
     </DropdownMenuTrigger>
     <DropdownMenuContent side={inSidebar ? "top" : "bottom"} align={inSidebar ? "start" : "end"} className="min-w-40">
       <DropdownMenuLabel className="max-w-64 truncate">{me.username}</DropdownMenuLabel>

@@ -35,6 +35,7 @@ type Directory interface {
 	Find(context.Context, string) (User, error)
 	Create(context.Context, CreateUser) (User, error)
 	Delete(context.Context, string) error
+	SetAvatar(context.Context, string, []byte) error
 	AuthSourcesURL() string
 }
 
@@ -51,7 +52,7 @@ func NewGitea(base, token string) *Gitea {
 
 func (g *Gitea) AuthSourcesURL() string { return g.base + "/admin/auths" }
 
-func (g *Gitea) request(ctx context.Context, method, endpoint string, in, out any) error {
+func (g *Gitea) request(ctx context.Context, method, endpoint string, in, out any, sudo ...string) error {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -65,6 +66,9 @@ func (g *Gitea) request(ctx context.Context, method, endpoint string, in, out an
 		return err
 	}
 	r.Header.Set("Authorization", "token "+g.token)
+	if len(sudo) > 0 {
+		r.Header.Set("Sudo", sudo[0])
+	}
 	if in != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -88,6 +92,12 @@ func (g *Gitea) request(ctx context.Context, method, endpoint string, in, out an
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
+}
+
+func (g *Gitea) SetAvatar(ctx context.Context, username string, png []byte) error {
+	return g.request(ctx, http.MethodPost, "/user/avatar", struct {
+		Image []byte `json:"image"`
+	}{Image: png}, nil, username)
 }
 
 func (g *Gitea) List(ctx context.Context) ([]User, error) {

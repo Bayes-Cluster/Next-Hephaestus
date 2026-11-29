@@ -27,6 +27,8 @@ type AuthConfigResponse struct {
 }
 
 type UserInfo struct {
+	AvatarState
+	ID                  string   `json:"id"`
 	Username            string   `json:"username"`
 	Groups              []string `json:"groups"`
 	Namespace           string   `json:"namespace"`
@@ -42,6 +44,13 @@ type UserInfo struct {
 	Subject             string   `json:"-"`
 	EmailVerified       bool     `json:"-"`
 	TenantID            string   `json:"-"`
+}
+
+type AvatarState struct {
+	AvatarSeed        string `json:"avatar_seed"`
+	AvatarSource      string `json:"avatar_source"`
+	AvatarGiteaSynced bool   `json:"avatar_gitea_synced"`
+	AvatarURL         string `json:"avatar_url,omitempty"`
 }
 
 type FlavorInfo struct {

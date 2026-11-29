@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Activity, Check, Coins, Copy, Layers3, Wallet } from "lucide-react"
 import { ErrorAlert, MetricCards, numeric, QueryState, Section } from "@/components/dashboard"
+import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
@@ -101,6 +102,13 @@ export function Account({ revision, me }: PageProps & { me: MeResponse }) {
     : workloads.flatMap((items) => items ?? []).filter((item) => activeStates.has(item.status.toLowerCase())).length
 
   return <>
+    <div className="flex min-w-0 items-center gap-3">
+      <UserAvatar account={me} className="size-12" />
+      <div className="min-w-0">
+        <h2 className="truncate font-semibold">{me.username}</h2>
+        {me.email && <p className="truncate text-sm text-muted-foreground">{me.email}</p>}
+      </div>
+    </div>
     <MetricCards metrics={[
       { label: "Namespace", value: me.namespace || "—", icon: <Layers3 /> },
       { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros ?? me.balance_micros, billing.data?.currency), icon: <Wallet /> },

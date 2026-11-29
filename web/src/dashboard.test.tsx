@@ -43,9 +43,14 @@ afterEach(() => {
 test("signed-out users can start OAuth2 with their current page as the return path", async () => {
   history.replaceState({}, "", "/jobs")
   mockAPI(null)
-  render(<App />)
+  const { container } = render(<App />)
   const link = await screen.findByRole("link", { name: "Sign in with OAuth2" })
   expect(link).toHaveAttribute("href", "/auth/login?next=%2Fjobs")
+  expect(screen.getByRole("heading", { name: "Sign in to Hephaestus" }).closest("[data-slot=card]")).toContainElement(link)
+  expect(container.querySelector("main > svg[aria-hidden=true]")).toBeInTheDocument()
+  expect(container.querySelectorAll("input")).toHaveLength(0)
+  fireEvent.click(screen.getByRole("button", { name: "Use dark theme" }))
+  expect(document.documentElement).toHaveClass("dark")
 })
 
 test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("members opening %s land on their Account Portal", async (path) => {

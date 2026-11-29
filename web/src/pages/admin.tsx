@@ -1,12 +1,14 @@
 import { useRef, useState } from "react"
 import { Cpu, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
 import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
+import { initializeAvatar } from "@/lib/avatar"
 import { date, formatCredits, number, parseCredits, quantity } from "@/lib/format"
 import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, ClusterNode, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
 import { type PageProps, QueueBars } from "./overview"
@@ -20,11 +22,18 @@ function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => 
     const initial = formText(form, "credit")
     const credit = initial ? parseCredits(initial) : 0
     if (credit === null || credit < 0) throw new Error("Enter a non-negative credit amount with up to six decimal places.")
-    await mutate("/api/v1/admin/users", "POST", {
-      username: formText(form, "username"), email: formText(form, "email"), password: String(form.get("password") ?? ""),
-      role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), initial_credit_micros: credit,
+    const response = await request("/api/v1/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: formText(form, "username"), email: formText(form, "email"), password: String(form.get("password") ?? ""),
+        role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), initial_credit_micros: credit,
+      }),
     })
     refresh()
+    void response.json().then((tenant: AdminTenantInfo) => {
+      if (tenant.id && tenant.avatar_seed) return initializeAvatar(tenant, `${resource("admin/tenants", tenant.id)}/avatar/init`).then(refresh)
+    }).catch(() => {})
   }}>
     <TextField label="Username" name="username" autoComplete="off" required />
     <TextField label="Email" name="email" type="email" autoComplete="off" required />
@@ -119,7 +128,9 @@ export function Users({ me, revision, refresh }: PageProps & { me: MeResponse })
     <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Balance", "Billing", "Actions"]}
       empty={term || status ? "No matching tenants" : "No tenants"}>
       {tenants.length ? tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
-        <TableCell><div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div></TableCell>
+        <TableCell><div className="flex items-center gap-2"><UserAvatar account={tenant} /><div>
+          <div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div>
+        </div></div></TableCell>
         <TableCell><Badge variant={tenant.auth_source === "external_sso" ? "secondary" : "outline"}>{tenant.auth_source === "external_sso" ? "External SSO" : "Local"}</Badge></TableCell>
         <TableCell><Status value={tenant.role} /></TableCell><TableCell><Status value={tenant.status} />{!tenant.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</TableCell>
         <TableCell className={numeric}>{tenant.cluster_queue || "—"}</TableCell><TableCell>{tenant.cohort || "—"}</TableCell>
