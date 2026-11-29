@@ -384,7 +384,64 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 
 ---
 
-## 10. Repository Layout
+## 10. Phase 5–7 Architecture: Storage Framework, Agentic-Native Compute Loop & Custom Codeg Integration
+
+### 10.1 Product Principles & Explicit Non-Goals
+
+- **Agentic-Native First**: `MCP` + `heph` CLI (`--json`) + customized **Codeg** (`Bayes-Cluster/codeg`, desktop + stock upstream `codeg-ios`/`codeg-android` mobile compatibility) are the primary interfaces. The embedded Web Dashboard remains strictly an **Admin Console + minimal read-only visibility surface** (no new heavy Web creation forms).
+- **Batteries-Included, Pluggable Storage Framework**: Just as Next-Hephaestus ships built-in Gitea while supporting external OIDC/Git, it ships built-in S3 object storage (**RustFS**, Apache 2.0) while supporting any external S3/OSS/R2/SeaweedFS/Ceph RGW endpoint and any Kubernetes `StorageClass` (`RWO` or `RWX`).
+- **Zero Duplication of IM Push Channels**: Instead of building a separate WeChat/Feishu/Telegram push stack in `hephaestus-server`, the control plane emits persisted, deduplicated platform events (`GET /api/v1/events` + SSE `/api/v1/events/stream`) that customized **Codeg** subscribes to and relays through Codeg's existing `chat_channel` backends (`weixin`, `lark`, `telegram`) and desktop notifications.
+- **Deferred Scope**: Model Serving, Team/Org multi-level hierarchies, and per-GB storage metering/billing (Phase 5 enforces self-service storage via Kubernetes `ResourceQuota` + `StorageClass` allowlists instead).
+
+### 10.2 StorageClass-Agnostic Four-Tier Storage & Self-Service Volumes (Phase 5)
+
+| Tier | Lifecycle | Backing Implementation | User Self-Service | Primary Use |
+| :--- | :--- | :--- | :--- | :--- |
+| **Default `/workspace`** | Persistent | Any K8s `StorageClass` PVC (managed per tenant) | Read/write (non-deletable) | Daily code, dev environment state |
+| **User Volumes (`vol:<name>`)** | Persistent | Tenant-namespace K8s PVC (`hephaestus.dev/managed-by=user-volume`) | `heph volume create/list/resize/delete` | Project disks, HF caches, multi-job RWX pools |
+| **Object Storage (`s3://...`)** | Persistent | Built-in **RustFS** (`deploy/base/object-storage/`) or external S3 | `heph data ls/put/get/rm/du/export` | Large datasets, checkpoints, local↔cluster transfer |
+| **Fast Ephemeral (`/dev/shm`, `/scratch`)** | Pod-ephemeral | `emptyDir: Memory` & bounded node-local `emptyDir` | Declared per workload (capped by flavor/config) | PyTorch DataLoader SHM, high-IOPS local scratch |
+
+Key contracts and guardrails:
+1. **No JuiceFS Hardcoding**: Replace JuiceFS-specific config/reconciler fields (`JuiceFSSubdir`, static CSI assumptions) with generic `StorageClass` / `Volume` abstractions while keeping optional CSI mount options extensible.
+2. **`/workspace` RWO/RWX Contract**: DevPods mount `/workspace` by default; batch `Job`, `PyTorchJob`, and `Argo Workflow` submissions support `mount_workspace: false` to avoid stalling on `RWO` storage across nodes/replicas. Cross-node multi-replica mounts require `RWX`, and bound PVCs are never mutated in place.
+3. **StorageClass Allowlist & `ResourceQuota`**: Admins declare allowed user `StorageClass` profiles (`access_modes`, `allow_expansion`). Tenant namespaces enforce K8s `ResourceQuota` (`requests.storage` and `persistentvolumeclaims`) with global defaults and per-tenant overrides. Volume deletion fails fast if referenced by any active or suspended workload.
+4. **Immutable `tenant.ID` S3 Isolation & External SigV4**: Built-in/external S3 tenant prefixes are keyed strictly by immutable `tenant.ID` (`tenants/<tenant.ID>/...`), never mutable `username`. Tenant `NetworkPolicy` grants narrow egress only to the built-in RustFS service port. Presigned URLs for direct client↔S3 transfers are signed against the client-reachable external `public_endpoint` so SigV4 `Host` verification succeeds.
+5. **Secrets Vault & Unified `--mount`**: Tenant Secrets (`heph secret set/list/delete`) live as labeled K8s Secrets in the tenant namespace and inject via `envFrom`/`secretKeyRef`; MCP exposes metadata-only `list_secrets` (never plaintext secret values). Workloads accept unified mounts (`vol:<name>:/path[:ro]`, `dataset:<name>:/path:ro`, `s3://<path>:/path:ro`, `ext-s3://<source>/<path>:/path:ro`). Reliable output write-back uses explicit durable exports (`POST /api/v1/exports` / `heph data export`, retriable and DB-tracked), while pod-exit sync is explicitly best-effort due to the 5s termination grace window.
+6. **Multi-InitContainer Workflow Fix**: Argo Workflow rendering cleanly composes multiple init containers (e.g., Git clone + S3 prefetch) and aggregates template volumes without overwriting prior entries.
+
+### 10.3 Agentic-Native Compute Loop, Wake Policy & Dynamic Governance (Phase 6)
+
+1. **Three-State DevPod Stop/Wake Machine (Fixes Billing Wake Bypass)**:
+   - Stop reasons are explicitly partitioned into `idle`, `manual`, and `billing_hold`.
+   - Auto-wake on exec/proxy is permitted **only** when stopped for `idle`. `manual` requires explicit `start`; `billing_hold` blocks all wake, exec, proxy, start, and resize paths until credit recovery.
+   - Adds `stop`, `start`, and `resize` (flavor swap preserving `/workspace` and mounted volumes) across API, CLI, and MCP.
+2. **Non-TTY `exec_in_devpod`**:
+   - Separate from interactive TTY WebSocket (`internal/proxy/interactive.go`), provides non-TTY `argv` command execution returning structured `{stdout, stderr, exit_code, truncated, timed_out}` with strict timeout and byte caps for LLM safety.
+3. **Metrics-Aware Idle Reaper, `heph sync`, Profiles & Remote `/mcp`**:
+   - Collects real CPU/RAM (and GPU/HAMi/DCGM when available) metrics for workload inspection and idle detection. Missing or failed metric scrapes **never** trigger idle reaping.
+   - `heph sync <devpod> [dir] [--watch]` streams `.gitignore`-aware incremental changes from local workspace into `/workspace` (keeping local Git diff extraction strictly client-side).
+   - `.heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
+   - Control plane exposes Streamable HTTP `/mcp` authenticated via resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`.
+4. **Versioned Dynamic Catalog & Deduplicated Event Stream**:
+   - Images, Flavors, and Rate Cards can be managed dynamically in the persistent store (YAML config remains bootstrap seed/fallback). Pricing changes create immutable rate versions; workloads pin their rate version ID at admission and `resize` so live price edits never drift in-flight billing.
+   - `platform_events` records deduplicated state-transition events (job succeeded/failed, workflow failed, DevPod idle-stopped, billing warning/suspended) with monotonic cursor IDs, served via `GET /api/v1/events?after=<id>` and SSE `GET /api/v1/events/stream`.
+
+### 10.4 Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness (Phase 7)
+
+1. **SRN Replacement & Minimal Upstream Diff (`Bayes-Cluster/codeg`)**:
+   - Replaces upstream Codeg's bottom-left SRN account entry with **Hephaestus Account** (login/logout, active cluster, balance, quotas, profiles) via an isolated module and thin UI mount points to minimize rebase/merge conflicts with `spacering-net/codeg`.
+   - Unifies `$XDG_CONFIG_HOME` credential storage and OAuth refresh token flow between `codeg` and `heph`. Codeg Web mode Hephaestus login is scoped to single-owner self-hosted deployments.
+   - Adds `HephaestusEventBridge` subscribing to `/api/v1/events/stream` with persisted cursor state and forwarding notifications directly through Codeg's existing desktop notifications and `chat_channel` backends (`weixin`, `lark`, `telegram`).
+2. **Stock Mobile App Compatibility & Fork Release Pipeline**:
+   - Preserves `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests so stock `codeg-ios` and `codeg-android` clients continue controlling customized desktop/`codeg-server` instances seamlessly.
+   - Repoints `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `Bayes-Cluster/codeg` releases (or disables auto-update until fork signing keys are configured).
+3. **Production GPU Cluster Acceptance**:
+   - Ships `deploy/overlays/prod-gpu/` (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
+
+---
+
+## 11. Repository Layout
 
 ```text
 next-hephaestus/
@@ -400,6 +457,8 @@ next-hephaestus/
 │   ├── mcp/                    # HTTP client, local Git extractor, stdio MCP server
 │   ├── proxy/                  # Pod logs SSE, DevPod exec WS & cookie-isolated port-forward proxy
 │   ├── server/                 # HTTP router, auth/RBAC middleware, user & admin API handlers
+│   ├── metrics/                # Prometheus / metrics-server workload telemetry & safe idle reaper
+│   ├── storage/                # Built-in RustFS / external S3 client, tenant.ID isolation & presigning
 │   ├── store/                  # SQLite (pure Go) & PostgreSQL persistence + migrations
 │   ├── tenant/                 # Idempotent Namespace / LocalQueue / PVC / NetworkPolicy reconciler
 │   └── webui/                  # go:embed SPA handler serving compiled shadcn/ui Web Dashboard
@@ -411,6 +470,7 @@ next-hephaestus/
 ├── deploy/
 │   ├── base/
 │   │   ├── gitea/              # Built-in Gitea deployment + idempotent OAuth2 bootstrap
+│   │   ├── object-storage/     # Built-in RustFS S3 deployment + idempotent bootstrap
 │   │   └── control-plane/      # Control-plane Deployment, Service, scoped RBAC
 │   └── overlays/
 │       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
@@ -426,7 +486,7 @@ next-hephaestus/
 
 ---
 
-## 11. Phased Delivery Roadmap
+## 12. Phased Delivery Roadmap
 
 - **Phase 1 (End-to-End MVP — Completed)**: Built-in Gitea OIDC + Control Plane (tenant onboarding, `batch/Job` & `PyTorchJob`, Kueue quota, SSE logs) + `heph` CLI & stdio MCP + `dev-k3s-cpu` & `prod-k8s-hami` manifests.
 - **Phase 2 (Interactive Dev & Pipelines — Completed)**:
@@ -435,8 +495,21 @@ next-hephaestus/
 - **Phase 3 (Codeg Thin Integration & External Multi-Tenant Hardening — Completed)**:
   - OAuth login, automatic `heph mcp` injection, and minimalist Compute panel in the Codeg fork.
   - Default tenant `NetworkPolicy`, OIDC group-to-Cohort quota mapping, `/api/v1/usage` metering snapshot, and whole-GPU/MIG external-tenant isolation profiles.
-- **Phase 4 (Multi-IdP OAuth BFF, Embedded shadcn/ui Web Dashboard & HAMi-Aware Billing)**:
+- **Phase 4 (Multi-IdP OAuth BFF, Embedded shadcn/ui Web Dashboard & HAMi-Aware Billing — Completed)**:
   - SQLite/PostgreSQL persistence + immutable `(issuer, sub)` tenant governance + Gitea Admin directory adapter (`Local` vs `External SSO`).
   - Web BFF OAuth2 PKCE sessions + Coder-style cookie-isolated DevPod proxy + admin RBAC APIs.
   - 1-minute idempotent HAMi-aware metering loop, micro-credit ledger, Showback/Prepaid arrears governance, CSV export & payment webhook hook.
   - Embedded minimalist **shadcn/ui** Web Dashboard (User Workspace with `xterm.js` terminal + Admin Console for users, GPUs, queues, billing, and audit).
+- **Phase 5 (Storage Framework, Self-Service Volumes & Secrets Vault)**:
+  - StorageClass-agnostic refactor (removing JuiceFS hardcoding), `/workspace` RWO/RWX opt-out contract, bounded `/dev/shm` & `/scratch`, Argo multi-initContainer fix, and dev-k3s control-plane persistence.
+  - Self-service user persistent volumes (`heph volume`) guarded by `StorageClass` allowlists and K8s `ResourceQuota` (Plan A: quota-capped, no GB·month billing yet).
+  - Built-in **RustFS** object storage (`deploy/base/object-storage/`) + external S3 support, immutable `tenant.ID` isolation, narrow `NetworkPolicy`, external-endpoint SigV4 presigned `heph data` transfers, and two-tenant denial tests.
+  - Tenant Secrets Vault (metadata-only MCP), unified `--mount` (`vol:`, `dataset:`, `s3://`, `ext-s3://`), and durable `heph data export`.
+- **Phase 6 (Agentic-Native Compute Loop, Lifecycle Hardening & Dynamic Governance)**:
+  - Three-state DevPod stop/wake fix (`idle` / `manual` / `billing_hold`), `stop`/`start`/`resize`, and non-TTY `exec_in_devpod` with timeout/truncation.
+  - Metrics-aware safe idle reaper, `heph sync`, `.heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
+  - Versioned dynamic DB catalog/pricing (pinned at admission/resize) and deduplicated persisted `platform_events` + SSE stream.
+- **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
+  - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
+  - Protect stock `codeg-ios`/`codeg-android` protocol compatibility (`web/router.rs`), repoint fork updater, and add dual-repo CI/CD.
+  - Ship `deploy/overlays/prod-gpu/` and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
