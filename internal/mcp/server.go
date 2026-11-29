@@ -17,8 +17,8 @@ type SubmitInput struct {
 	Flavor           string            `json:"flavor"`
 	Image            string            `json:"image"`
 	Command          []string          `json:"command"`
-	Kind             string            `json:"kind,omitempty"`
-	Workers          *int32            `json:"workers,omitempty"`
+	Kind             string            `json:"kind,omitempty" jsonschema:"Workload kind: job or jobset"`
+	Replicas         *int32            `json:"replicas,omitempty" jsonschema:"Number of indexed JobSet pods (minimum 1, default 1)"`
 	Datasets         []string          `json:"datasets,omitempty"`
 	IncludeDirtyDiff bool              `json:"include_dirty_diff,omitempty"`
 	Name             string            `json:"name,omitempty"`
@@ -38,10 +38,7 @@ func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) 
 		kind = api.KindJob
 	}
 	req := api.SubmitJobRequest{Name: s.Name, Kind: kind, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git,
-		WorkloadStorage: s.WorkloadStorage}
-	if s.Workers != nil {
-		req.Distributed = &api.DistributedConfig{Workers: *s.Workers}
-	}
+		WorkloadStorage: s.WorkloadStorage, Replicas: s.Replicas}
 	return req, nil
 }
 
@@ -77,7 +74,7 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 	addTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
 	addTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, _ empty) ([]api.DatasetInfo, error) { return c.Datasets(ctx) })
 	if localGit {
-		addTool(server, "submit_job", "Submit a workload using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {
+		addTool(server, "submit_job", "Submit a Job or Indexed JobSet using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {
 			req, err := in.Request(ctx)
 			if err != nil {
 				return api.JobInfo{}, err
@@ -85,7 +82,7 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 			return c.Submit(ctx, req)
 		})
 	} else {
-		addTool(server, "submit_job", "Submit a workload with explicit Git repository, commit, and optional patch", c.Submit)
+		addTool(server, "submit_job", "Submit a Job or Indexed JobSet with explicit Git repository, commit, and optional patch", c.Submit)
 	}
 	addTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in listInput) ([]api.JobInfo, error) { return c.Jobs(ctx, in.Limit) })
 	addTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInput) (api.JobInfo, error) { return c.GetJob(ctx, in.Name) })

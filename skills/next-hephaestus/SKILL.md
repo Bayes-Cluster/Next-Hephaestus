@@ -28,7 +28,7 @@ The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, sec
    - Call `submit_job`:
      - In local stdio MCP, pass `include_dirty_diff: true` to iterate on uncommitted local edits. Keep diffs small and omit checkpoints and large data files.
      - For reproducible training runs, prefer a clean committed `HEAD`.
-     - Use `kind: "job"` for single-node scripts and `kind: "pytorch"` with `workers` for distributed PyTorch training.
+     - Use `kind: "job"` for single-node scripts and `kind: "jobset"` with `replicas` for distributed workloads.
      - Prefer `uv run ...` so jobs reuse the persistent cluster dependency cache.
 
 3. **Monitor & Diagnose**:

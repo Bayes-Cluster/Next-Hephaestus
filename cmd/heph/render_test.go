@@ -1,0 +1,95 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"golang.org/x/term"
+)
+
+func TestTerminalRendering(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	created := now.Add(-12 * time.Second)
+	rate := int64(70_000)
+	for _, tt := range []struct {
+		name  string
+		value any
+		want  []string
+	}{
+		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job, jobset"}},
+		{"jobs", []api.JobInfo{{Name: "example", Status: "Running", CreatedAt: &created, Pods: []api.PodStatusInfo{{Phase: "Running"}}}}, []string{"Pods", "example", "Running", "12s ago"}},
+		{"devpods empty", []api.DevPodInfo{}, []string{"No devpods found."}},
+		{"job summary", api.JobInfo{Name: "example", Kind: "jobset", Status: "Queued"}, []string{"Job", "example", "jobset", "Status", "Queued"}},
+		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BalanceMicros: 10_000_000, BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "$10.00", "Billing Mode", "showback"}},
+		{"data", api.DataListing{Objects: []api.DataObject{{Path: "models/run.json", Size: 1229}}, Prefixes: []string{"models/archive/"}}, []string{"Type/Size", "models/run.json", "1.2 KiB", "models/archive/"}},
+		{"volume", api.VolumeInfo{Name: "workspace", Size: "20Gi", Phase: "Bound"}, []string{"Volume", "workspace", "20 GiB", "Bound", "Mounted By"}},
+		{"workflow nodes", api.WorkflowInfo{Name: "pipeline", Status: "Succeeded", Nodes: []api.WorkflowNode{{Name: "training", Phase: "Succeeded"}}}, []string{"Workflow", "pipeline", "Nodes", "training", "Succeeded"}},
+		{"quota", api.QuotaResponse{ClusterQueue: api.QueueInfo{Name: "cpu", NominalQuota: map[string]map[string]string{"default": {"memory": "20Gi"}}}}, []string{"Queue", "Nominal", "Used", "Reserved", "20 GiB"}},
+		{"events", []api.PlatformEvent{{ID: 7, Kind: "job.succeeded", ResourceKind: "jobset", ResourceName: "example", Message: "Finished", CreatedAt: created}}, []string{"Resource", "jobset/example", "Finished", "12s ago"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			renderer := newTerminalRenderer(&out, now)
+			if err := renderer.write(tt.value); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output %q does not contain %q", out.String(), want)
+				}
+			}
+			if strings.ContainsAny(out.String(), "\x1b\t") {
+				t.Fatalf("non-TTY output contains control characters: %q", out.String())
+			}
+		})
+	}
+}
+
+func Example_terminalRenderer() {
+	rate := int64(70_000)
+	var out bytes.Buffer
+	renderer := newTerminalRenderer(&out, time.Time{})
+	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}})
+	fmt.Print(out.String())
+	// Output:
+	// Name       CPU  Memory  GPU  Rate/hr   Kinds
+	// cpu-small  2    4 GiB   0    $0.07/hr  job, jobset
+}
+
+func TestSourceHelpShowsSecretKeys(t *testing.T) {
+	root := newRoot()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"data", "source", "add", "--json", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "--json"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help does not contain %q", want)
+		}
+	}
+}
+
+func TestTerminalStatusStyling(t *testing.T) {
+	if !term.IsTerminal(int(os.Stdout.Fd())) {
+		t.Skip("requires a terminal")
+	}
+	t.Setenv("TERM", "xterm-256color")
+	if _, disabled := os.LookupEnv("NO_COLOR"); !disabled {
+		renderer := newTerminalRenderer(os.Stdout, time.Time{})
+		status := renderer.badge("Running")
+		if !renderer.color || !strings.Contains(status, "\x1b[") || !strings.Contains(status, "Running") {
+			t.Fatalf("terminal status styling missing: %q", status)
+		}
+	}
+	t.Setenv("NO_COLOR", "1")
+	if status := newTerminalRenderer(os.Stdout, time.Time{}).badge("Running"); status != "Running" {
+		t.Fatalf("NO_COLOR left renderer styling enabled: %q", status)
+	}
+}

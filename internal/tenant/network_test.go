@@ -25,6 +25,9 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 		AllowedEgressCIDRs: []string{"10.0.0.0/8", "169.254.169.254/32"}, ClusterCIDRs: []string{"10.10.0.0/16"}}
 	cfg.ObjectStorage = config.ObjectStorage{Enabled: true, ServiceNamespace: "hephaestus-system",
 		ServicePodLabels: map[string]string{"app.kubernetes.io/name": "rustfs"}, ServicePort: 9000}
+	cfg.Git.ServiceNamespace = "hephaestus-system"
+	cfg.Git.ServicePodLabels = map[string]string{"app.kubernetes.io/name": "gitea"}
+	cfg.Git.ServicePort = 3000
 	ns := "u-alice"
 	clients := fake.NewSimpleClientset(&netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: isolationPolicy, Namespace: ns}})
 	r := New(clients, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
@@ -40,21 +43,28 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 	if len(ingress) != 1 || len(ingress[0].From) != 1 || ingress[0].From[0].NamespaceSelector != nil || ingress[0].From[0].PodSelector == nil {
 		t.Fatalf("ingress does not restrict peers to the tenant: %+v", ingress)
 	}
-	rustfsRules := 0
+	servicePorts := map[string]int32{"rustfs": 9000, "gitea": 3000}
+	serviceRules := map[string]int{}
 	for _, rule := range curr.Spec.Egress {
 		for _, peer := range rule.To {
 			if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "hephaestus-system" {
 				continue
 			}
-			rustfsRules++
-			if peer.PodSelector == nil || peer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "rustfs" ||
-				len(rule.Ports) != 1 || rule.Ports[0].Port.IntVal != 9000 || string(*rule.Ports[0].Protocol) != "TCP" {
-				t.Fatalf("RustFS egress is too broad: %+v", rule)
+			if peer.PodSelector == nil || len(peer.PodSelector.MatchLabels) != 1 || len(rule.To) != 1 || len(rule.Ports) != 1 {
+				t.Fatalf("service egress is too broad: %+v", rule)
 			}
+			service := peer.PodSelector.MatchLabels["app.kubernetes.io/name"]
+			want := servicePorts[service]
+			if want == 0 || rule.Ports[0].Port.IntVal != want || string(*rule.Ports[0].Protocol) != "TCP" {
+				t.Fatalf("invalid %s service egress: %+v", service, rule)
+			}
+			serviceRules[service]++
 		}
 	}
-	if rustfsRules != 1 {
-		t.Fatalf("expected one RustFS egress rule, got %d", rustfsRules)
+	for service := range servicePorts {
+		if serviceRules[service] != 1 {
+			t.Errorf("expected one %s egress rule, got %d", service, serviceRules[service])
+		}
 	}
 	for _, tc := range []struct {
 		ip    string

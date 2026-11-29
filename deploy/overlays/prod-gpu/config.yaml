@@ -15,6 +15,7 @@ web:
 directory:
   gitea:
     url: https://gitea.example.com
+    public_url: https://gitea.example.com
 auth:
   issuer_url: https://gitea.example.com
   client_id: next-hephaestus-cli
@@ -25,6 +26,11 @@ auth:
 git:
   init_image: alpine/git:2.47.2
   allowed_hosts: [gitea.example.com, github.com]
+  # An HTTPS origin is supported for an internal Service with TLS enabled.
+  internal_clone_url: http://gitea.hephaestus-system.svc.cluster.local:3000
+  service_namespace: hephaestus-system
+  service_pod_labels: {app.kubernetes.io/name: gitea}
+  service_port: 3000
 object_storage:
   enabled: true
   endpoint: http://rustfs.hephaestus-system.svc:9000
@@ -97,14 +103,14 @@ flavors:
     memory: 4Gi
     max_shm_size: 1Gi
     max_scratch_size: 10Gi
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
   - name: cpu-medium
     local_queue: cpu
     cpu: '4'
     memory: 8Gi
     max_shm_size: 2Gi
     max_scratch_size: 20Gi
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
   - name: gpu-quarter
     local_queue: gpu-shared
     cpu: '4'
@@ -141,7 +147,7 @@ flavors:
     max_scratch_size: 50Gi
     node_selector:
       next-hephaestus.io/gpu-pool: exclusive
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
   - name: gpu-4x
     local_queue: gpu-exclusive
     cpu: '32'
@@ -152,4 +158,4 @@ flavors:
     max_scratch_size: 100Gi
     node_selector:
       next-hephaestus.io/gpu-pool: exclusive
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]

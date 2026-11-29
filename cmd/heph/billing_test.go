@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	"github.com/spf13/cobra"
 )
 
 func TestBillingCommand(t *testing.T) {
@@ -24,20 +25,53 @@ func TestBillingCommand(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		_, _ = io.WriteString(w, `{"mode":"prepaid","balance_micros":125,"breakdown":[]}`)
+		_, _ = io.WriteString(w, `{"mode":"prepaid","balance_micros":10000000,"breakdown":[]}`)
 	}))
 	defer endpoint.Close()
 	c, err := heph.NewClient(endpoint.URL, func(context.Context) (string, string, error) { return "fixture", "", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := jsonCommand(func() (*heph.Client, error) { return c, nil }, "billing", "", (*heph.Client).BillingSummary)
-	var output bytes.Buffer
-	cmd.SetOut(&output)
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"rendered", []string{"billing"}, "$10.00"},
+		{"json before command", []string{"--json", "billing"}, `"balance_micros": 10000000`},
+		{"json after command", []string{"billing", "--json"}, `"balance_micros": 10000000`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := newRoot()
+			original, _, _ := root.Find([]string{"billing"})
+			root.RemoveCommand(original)
+			root.AddCommand(jsonCommand(func() (*heph.Client, error) { return c, nil }, "billing", "", (*heph.Client).BillingSummary))
+			var output bytes.Buffer
+			root.SetOut(&output)
+			root.SetArgs(tt.args)
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), tt.want) || strings.Contains(output.String(), "\x1b") {
+				t.Fatalf("billing output: %q", output.String())
+			}
+		})
 	}
-	if !strings.Contains(output.String(), `"balance_micros": 125`) {
-		t.Fatalf("billing output: %s", output.String())
+}
+
+func TestJSONFlagInherited(t *testing.T) {
+	root := newRoot()
+	if root.PersistentFlags().Lookup("json") == nil {
+		t.Fatal("root is missing persistent --json")
 	}
+	var check func(*cobra.Command)
+	check = func(parent *cobra.Command) {
+		for _, child := range parent.Commands() {
+			if child.LocalNonPersistentFlags().Lookup("json") != nil || child.PersistentFlags().Lookup("json") != nil {
+				t.Errorf("%s defines a local --json", child.CommandPath())
+			}
+			check(child)
+		}
+	}
+	check(root)
 }

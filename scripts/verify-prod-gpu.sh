@@ -203,17 +203,17 @@ export_finished() {
 }
 
 step "Identity, catalog and quota ($run)"
-heph whoami | jq -e '.username and (.namespace | length > 0)' >/dev/null
-heph flavors >"$tmp/flavors"
-heph images >"$tmp/images"
+heph --json whoami | jq -e '.username and (.namespace | length > 0)' >/dev/null
+heph --json flavors >"$tmp/flavors"
+heph --json images >"$tmp/images"
 jq -e --arg name "$flavor" 'any(.[]; .name == $name and (.supported_kinds | index("devpod")))' "$tmp/flavors" >/dev/null || die "CPU DevPod flavor $flavor is unavailable"
 jq -e --arg name "$image" 'any(.[]; .name == $name)' "$tmp/images" >/dev/null || die "image $image is unavailable"
 if [[ -n $resize_flavor ]]; then
     [[ $resize_flavor != "$flavor" ]] || die '--resize-flavor must differ from --flavor'
     jq -e --arg name "$resize_flavor" 'any(.[]; .name == $name and (.supported_kinds | index("devpod")))' "$tmp/flavors" >/dev/null || die "resize flavor $resize_flavor is unavailable"
 fi
-heph quota | jq -e '.local_queue.name and .cluster_queue.name' >/dev/null
-heph billing | jq -e '.mode == "showback" or .mode == "prepaid"' >/dev/null
+heph --json quota | jq -e '.local_queue.name and .cluster_queue.name' >/dev/null
+heph --json billing | jq -e '.mode == "showback" or .mode == "prepaid"' >/dev/null
 
 step 'Self-service volume'
 volume_created=true
@@ -323,10 +323,10 @@ fractional=$(jq -ce --arg name "$gpu_flavor" '.[] | select(.name == $name and
 gpu_count=$(jq -er '.gpu' <<<"$fractional")
 gpu_mem=$(jq -er '.gpu_mem_mib' <<<"$fractional")
 jq -e --arg name "$ddp_flavor" 'any(.[]; .name == $name and .gpu >= 1 and
-    .isolation_profile == "exclusive-gpu" and (.supported_kinds | index("pytorch")))' "$tmp/flavors" >/dev/null || die "choose an exclusive PyTorch flavor with --ddp-flavor"
+    .isolation_profile == "exclusive-gpu" and (.supported_kinds | index("jobset")))' "$tmp/flavors" >/dev/null || die "choose an exclusive JobSet flavor with --ddp-flavor"
 jq -e --arg name "$gpu_image" 'any(.[]; .name == $name)' "$tmp/images" >/dev/null || die "GPU image $gpu_image is unavailable"
 
-heph billing >"$tmp/billing-before"
+heph --json billing >"$tmp/billing-before"
 jq -e '.mode == "prepaid" and .billing_state == "normal" and .balance_micros > 0' "$tmp/billing-before" >/dev/null || die 'GPU acceptance needs a funded prepaid tenant in normal standing'
 gpu_started=$(date -u +%Y-%m-%dT%H:%M:00Z)
 
@@ -340,7 +340,7 @@ awk -v expected_count="$gpu_count" -v expected_mem="$gpu_mem" '
     END { exit (bad || NR != expected_count) }
 ' "$tmp/gpu-memory" || die "nvidia-smi expected $gpu_count device(s) limited to $gpu_mem MiB, got $(cat "$tmp/gpu-memory")"
 
-step 'Two-replica NCCL PyTorchJob with Kueue admission'
+step 'Two-replica NCCL JobSet with Kueue admission'
 nccl_check=$(cat <<'PY'
 import datetime
 import os
@@ -365,16 +365,16 @@ dist.destroy_process_group()
 PY
 )
 job_created=true
-heph run --kind pytorch --name "$job" --flavor "$ddp_flavor" --image "$gpu_image" \
-    --workers 1 --shm-size 1Gi --no-workspace --working-dir "$working_dir" -- python -c "$nccl_check"
+heph run --kind jobset --name "$job" --flavor "$ddp_flavor" --image "$gpu_image" \
+    --replicas 2 --shm-size 1Gi --no-workspace --working-dir "$working_dir" -- python -c "$nccl_check"
 
 job_info() {
     local info
-    info=$(heph ps | jq -c --arg name "$job" '.[]? | select(.name == $name)') || return 1
+    info=$(heph --json ps | jq -c --arg name "$job" '.[]? | select(.name == $name)') || return 1
     if [[ $(jq -r '.status' <<<"$info") == Failed ]]; then
         printf '%s\n' "$info" >&2
         heph logs "$job" --tail 50 >&2 || true
-        die "PyTorchJob $job failed"
+        die "JobSet $job failed"
     fi
     printf '%s\n' "$info" >"$tmp/job-info"
 }
@@ -383,8 +383,8 @@ job_has() {
     job_info && jq -e "$1" "$tmp/job-info" >/dev/null
 }
 
-wait_for 'PyTorchJob Kueue admission' job_has '.admission.admitted == true and (.admission.cluster_queue | length > 0)'
-wait_for 'PyTorchJob success with both replicas' job_has '.status == "Succeeded" and ([.pods[]? | select(.phase == "Succeeded")] | length == 2)'
+wait_for 'JobSet Kueue admission' job_has '.admission.admitted == true and (.admission.cluster_queue | length > 0)'
+wait_for 'JobSet success with both replicas' job_has '.status == "Succeeded" and ([.pods[]? | select(.phase == "Succeeded")] | length == 2)'
 heph logs "$job" --tail 50 >"$tmp/nccl-logs"
 grep -q 'NCCL smoke passed on rank 0' "$tmp/nccl-logs"
 grep -q 'NCCL smoke passed on rank 1' "$tmp/nccl-logs"
@@ -392,7 +392,7 @@ grep -q 'NCCL smoke passed on rank 1' "$tmp/nccl-logs"
 step 'GPU metering and prepaid balance'
 gpu_charge_recorded() {
     local status
-    heph billing >"$tmp/billing-after" || return 1
+    heph --json billing >"$tmp/billing-after" || return 1
     bearer_header || return 1
     status=$(http_status --header "@$tmp/auth-header" --get --data-urlencode "from=$gpu_started" \
         "$server/api/v1/billing/usage") || return 1
@@ -400,7 +400,7 @@ gpu_charge_recorded() {
     jq -e --arg vp "$vpod" --arg vf "$gpu_flavor" --arg job "$job" --arg jf "$ddp_flavor" '
         any(.buckets[]; .workload_name == $vp and .workload_kind == "devpod" and .flavor == $vf and
             .vgpu_fraction > 0 and .vgpu_fraction < 1 and .cost_micros > 0) and
-        any(.buckets[]; .workload_name == $job and .workload_kind == "pytorch" and .flavor == $jf and
+        any(.buckets[]; .workload_name == $job and .workload_kind == "jobset" and .flavor == $jf and
             .vgpu_fraction >= 1 and .cost_micros > 0)
     ' "$tmp/http-body" >/dev/null &&
     jq -e --slurpfile before "$tmp/billing-before" '.mode == "prepaid" and
@@ -412,14 +412,14 @@ wait_for 'fractional and whole GPU usage and prepaid charge' gpu_charge_recorded
 if $check_billing_hold; then
     step 'Prepaid arrears and DevPod billing hold'
     warning_recorded() {
-        heph billing | jq -e '.balance_micros < 0 and .warning_since != null' >/dev/null
+        heph --json billing | jq -e '.balance_micros < 0 and .warning_since != null' >/dev/null
     }
     on_hold() {
-        heph dev ls | jq -e --arg name "$vpod" 'any(.[]?; .name == $name and .stop_reason == "billing_hold")' >/dev/null
+        heph --json dev ls | jq -e --arg name "$vpod" 'any(.[]?; .name == $name and .stop_reason == "billing_hold")' >/dev/null
     }
     wait_for 'prepaid arrears warning' warning_recorded
     wait_for 'DevPod billing_hold' on_hold
-    heph billing | jq -e '.billing_state == "suspended"' >/dev/null
+    heph --json billing | jq -e '.billing_state == "suspended"' >/dev/null
     if heph dev exec "$vpod" -- true >"$tmp/billing-hold" 2>&1; then die 'billing hold allowed exec'; fi
     grep -q '^BILLING_HOLD:' "$tmp/billing-hold" || die "unexpected billing hold response: $(cat "$tmp/billing-hold")"
 fi

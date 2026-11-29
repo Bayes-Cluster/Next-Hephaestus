@@ -12,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
 	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -20,7 +21,7 @@ import (
 	"k8s.io/client-go/transport/spdy"
 )
 
-const DevContainer = "pytorch"
+const DevContainer = "workload"
 
 type Interactive interface {
 	Exec(context.Context, string, string, remotecommand.StreamOptions) error
@@ -41,14 +42,30 @@ func (k KubernetesInteractive) Exec(ctx context.Context, ns, pod string, opts re
 }
 
 func (k KubernetesInteractive) Run(ctx context.Context, ns, pod string, command []string, opts remotecommand.StreamOptions) error {
+	container, err := workloadContainer(ctx, k.Client, ns, pod)
+	if err != nil {
+		return err
+	}
 	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("exec").
-		VersionedParams(&core.PodExecOptions{Container: DevContainer, Command: command,
+		VersionedParams(&core.PodExecOptions{Container: container, Command: command,
 			Stdin: opts.Stdin != nil, Stdout: opts.Stdout != nil, Stderr: opts.Stderr != nil, TTY: opts.Tty}, scheme.ParameterCodec).URL()
 	executor, err := remotecommand.NewSPDYExecutor(k.Config, http.MethodPost, address)
 	if err != nil {
 		return err
 	}
 	return executor.StreamWithContext(ctx, opts)
+}
+
+func workloadContainer(ctx context.Context, client kubernetes.Interface, ns, name string) (string, error) {
+	pod, err := client.CoreV1().Pods(ns).Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	// Existing single-container pods keep their original container name.
+	if len(pod.Spec.Containers) == 1 {
+		return pod.Spec.Containers[0].Name, nil
+	}
+	return DevContainer, nil
 }
 
 func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port int) (string, error) {

@@ -95,6 +95,9 @@ func (m *Manager) scanTerminalEvents(ctx context.Context) error {
 		err = errors.Join(err, listErr)
 	} else {
 		for i := range jobs.Items {
+			if jobSetChild(&jobs.Items[i]) {
+				continue
+			}
 			w := describeJob(&jobs.Items[i])
 			record(w.object, w.kind, w.status)
 		}
@@ -114,8 +117,8 @@ func (m *Manager) scanTerminalEvents(ctx context.Context) error {
 			observe(&list.Items[i])
 		}
 	}
-	scan(m.dynamic.Resource(PyTorchJobs), jobOptions, func(obj *unstructured.Unstructured) {
-		w := describePyTorch(obj)
+	scan(m.dynamic.Resource(JobSets), jobOptions, func(obj *unstructured.Unstructured) {
+		w := describeJobSet(obj)
 		record(w.object, w.kind, w.status)
 	})
 	scan(m.dynamic.Resource(Workflows), meta.ListOptions{LabelSelector: managedLabel + "=" + managedValue}, func(obj *unstructured.Unstructured) {

@@ -26,7 +26,7 @@ metrics:
 
 auth:
   # Built-in Gitea or external OIDC provider
-  issuer_url: "http://gitea.hephaestus-system.svc.cluster.local:3000"
+  issuer_url: "https://gitea.example.com"
   client_id: "next-hephaestus-cli"
   audience: "next-hephaestus-cli"
   # Optional dedicated OAuth Bearer JWT audience for /mcp. Defaults to audience.
@@ -54,6 +54,7 @@ web:
 directory:
   gitea:
     url: "https://gitea.example.com"
+    public_url: "https://gitea.example.com" # Public Git origin. Defaults to the issuer origin.
     # Set HEPH_GITEA_ADMIN_TOKEN to enable directory administration.
 
 billing:
@@ -71,8 +72,13 @@ billing:
 
 git:
   init_image: "alpine/git:2.47.2"
+  internal_clone_url: "http://gitea.hephaestus-system.svc.cluster.local:3000"
+  service_namespace: hephaestus-system
+  service_pod_labels:
+    app.kubernetes.io/name: gitea
+  service_port: 3000
   allowed_hosts:
-    - "gitea.hephaestus-system.svc.cluster.local"
+    - "gitea.example.com"
     - "github.com"
 
 tenant:
@@ -119,14 +125,14 @@ flavors:
     local_queue: "default"
     cpu: "2"
     memory: "4Gi"
-    supported_kinds: ["job", "pytorch", "devpod", "workflow"]
+    supported_kinds: ["job", "jobset", "devpod", "workflow"]
 
   - name: "cpu-medium"
     description: "4 vCPU / 8 GiB RAM"
     local_queue: "default"
     cpu: "4"
     memory: "8Gi"
-    supported_kinds: ["job", "pytorch", "devpod", "workflow"]
+    supported_kinds: ["job", "jobset", "devpod", "workflow"]
 
   # Production GPU flavors (K8s 1.33 classic HAMi / K8s 1.36+ HAMi DRA compat):
   # - name: "vgpu-8g-25c"
@@ -143,14 +149,14 @@ flavors:
   #   supported_kinds: ["job"]
   #
   # - name: "gpu-1x"
-  #   description: "Exclusive single GPU (supports distributed PyTorchJob)"
+  #   description: "Exclusive single GPU (supports distributed JobSet)"
   #   local_queue: "gpu-exclusive"
   #   cpu: "8"
   #   memory: "32Gi"
   #   gpu: 1
   #   gpu_mem_mib: 24576
   #   gpu_cores: 100
-  #   supported_kinds: ["job", "pytorch"]
+  #   supported_kinds: ["job", "jobset"]
 
 datasets:
   - name: "demo-data"

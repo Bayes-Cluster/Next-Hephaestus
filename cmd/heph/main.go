@@ -33,6 +33,7 @@ func main() {
 
 func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().Bool("json", false, "output JSON instead of formatted tables/cards")
 	server := root.PersistentFlags().String("server", os.Getenv("HEPH_SERVER"), "Next-Hephaestus server URL")
 	var credentialMu sync.Mutex
 	client := func() (*heph.Client, error) {
@@ -116,8 +117,7 @@ func newRoot() *cobra.Command {
 		if err := credentials.Save(path); err != nil {
 			return err
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), "Signed in.")
-		return nil
+		return printStatus(cmd, "Signed in.", map[string]string{"status": "signed_in"})
 	}}
 	login.Flags().StringVar(&issuer, "oidc-issuer", "", "OIDC issuer URL")
 	login.Flags().StringVar(&clientID, "client-id", "", "OAuth public client ID")
@@ -142,8 +142,8 @@ func newRoot() *cobra.Command {
 	input := heph.SubmitInput{}
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
-	var workers int32
-	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "pytorch"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var replicas int32
+	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
 		if err != nil {
 			return err
@@ -154,8 +154,8 @@ func newRoot() *cobra.Command {
 			return err
 		}
 		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Env, &reqInput.WorkloadStorage)
-		if cmd.CalledAs() == "pytorch" && !cmd.Flags().Changed("kind") {
-			reqInput.Kind = api.KindPyTorch
+		if cmd.CalledAs() == "jobset" && !cmd.Flags().Changed("kind") {
+			reqInput.Kind = api.KindJobSet
 		}
 		if err := applyStorage(&reqInput.WorkloadStorage); err != nil {
 			return err
@@ -168,8 +168,8 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if cmd.Flags().Changed("workers") {
-			reqInput.Workers = &workers
+		if cmd.Flags().Changed("replicas") {
+			reqInput.Replicas = &replicas
 		}
 		req, err := reqInput.Request(cmd.Context())
 		if err != nil {
@@ -179,14 +179,14 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return printJSON(cmd.OutOrStdout(), result)
+		return printOutput(cmd, result)
 	}}
 	flags := run.Flags()
 	flags.StringVar(&input.Name, "name", "", "job name")
 	flags.StringVar(&input.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&input.Image, "image", "", "workload image")
-	flags.StringVar(&input.Kind, "kind", api.KindJob, "workload kind (job or pytorch)")
-	flags.Int32Var(&workers, "workers", 1, "number of PyTorch worker replicas")
+	flags.StringVar(&input.Kind, "kind", api.KindJob, "workload kind (job or jobset)")
+	flags.Int32Var(&replicas, "replicas", 1, "number of indexed JobSet pods")
 	flags.StringArrayVar(&input.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&input.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.BoolVar(&input.IncludeDirtyDiff, "dirty", false, "include tracked staged and unstaged changes")
@@ -220,8 +220,7 @@ func newRoot() *cobra.Command {
 		if err := c.Cancel(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), args[0])
-		return nil
+		return printStatus(cmd, args[0], map[string]string{"name": args[0], "status": "cancelled"})
 	}})
 	root.AddCommand(&cobra.Command{Use: "mcp", Short: "Serve Next-Hephaestus tools over stdio MCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
@@ -247,7 +246,7 @@ func jsonCommand[T any](client func() (*heph.Client, error), use, short string, 
 		if err != nil {
 			return err
 		}
-		return printJSON(cmd.OutOrStdout(), value)
+		return printOutput(cmd, value)
 	}}
 }
 

@@ -18,14 +18,17 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func TestSubmitCPUAndPyTorch(t *testing.T) {
+func TestSubmitCPUAndJobSet(t *testing.T) {
 	ctx := context.Background()
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", LocalQueue: "gpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindPyTorch}})
-	client := fake.NewSimpleClientset()
+	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", LocalQueue: "gpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindJobSet}})
+	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: "u-alice"},
+		Spec:       core.PersistentVolumeClaimSpec{AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce}},
+	})
 	client.PrependReactor("create", "jobs", func(action ktesting.Action) (bool, runtime.Object, error) {
 		action.(ktesting.CreateAction).GetObject().(*batch.Job).UID = "job-uid"
 		return false, nil, nil
@@ -33,7 +36,7 @@ func TestSubmitCPUAndPyTorch(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	m := New(client, dyn, cfg)
 	req := api.SubmitJobRequest{Name: "cpu", Kind: "job", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"python", "train.py"}, Datasets: []string{"demo-data"},
-		Git: api.GitContext{RepoURL: "http://gitea.hephaestus-system.svc.cluster.local:3000/alice/demo.git", CommitSHA: strings.Repeat("a", 40), Patch: "a patch"}}
+		Git: api.GitContext{RepoURL: cfg.Auth.IssuerURL + "/alice/demo.git", CommitSHA: strings.Repeat("a", 40), Patch: "a patch"}}
 	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,23 +67,44 @@ func TestSubmitCPUAndPyTorch(t *testing.T) {
 		cms.Items[0].OwnerReferences[0].UID != "job-uid" || secrets.Items[0].OwnerReferences[0].UID != "job-uid" {
 		t.Fatal("Git inputs lack workload ownership or content")
 	}
-	req.Name, req.Kind, req.Flavor, req.Git.Patch = "distributed", "pytorch", "vgpu", ""
-	req.Distributed = &api.DistributedConfig{Workers: 2}
+	req.Name, req.Kind, req.Flavor, req.Git.Patch = "distributed", "jobset", "vgpu", ""
+	req.Replicas = ptr.To(int32(2))
+	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+		t.Fatalf("expected RWX guard for multiple replicas, got %v", err)
+	}
 	req.MountWorkspace = ptr.To(false)
+	req.Replicas = ptr.To(int32(0))
+	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil {
+		t.Fatal("accepted zero replicas")
+	}
+	req.Replicas = ptr.To(int32(2))
 	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
 		t.Fatal(err)
 	}
-	pt, err := dyn.Resource(PyTorchJobs).Namespace("u-alice").Get(ctx, "distributed", meta.GetOptions{})
+	set, err := dyn.Resource(JobSets).Namespace("u-alice").Get(ctx, "distributed", meta.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	workers, _, _ := unstructured.NestedInt64(pt.Object, "spec", "pytorchReplicaSpecs", "Worker", "replicas")
-	masters, _, _ := unstructured.NestedInt64(pt.Object, "spec", "pytorchReplicaSpecs", "Master", "replicas")
-	template, _, _ := unstructured.NestedMap(pt.Object, "spec", "pytorchReplicaSpecs", "Worker", "template")
-	var worker core.PodTemplateSpec
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(template, &worker); err != nil {
+	replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+	suspended, _, _ := unstructured.NestedBool(set.Object, "spec", "suspend")
+	if len(replicated) != 1 || !suspended || set.GetLabels()["kueue.x-k8s.io/queue-name"] != "gpu" {
+		t.Fatalf("unexpected JobSet spec: %+v", set.Object)
+	}
+	entry := replicated[0].(map[string]any)
+	if entry["name"] != "worker" || entry["replicas"] != int64(1) {
+		t.Fatalf("unexpected replicated job: %+v", entry)
+	}
+	template, _, _ := unstructured.NestedMap(entry, "template")
+	var jobTemplate batch.JobTemplateSpec
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(template, &jobTemplate); err != nil {
 		t.Fatal(err)
 	}
+	spec := jobTemplate.Spec
+	if ptr.Deref(spec.Parallelism, 0) != 2 || ptr.Deref(spec.Completions, 0) != 2 ||
+		ptr.Deref(spec.CompletionMode, "") != batch.IndexedCompletion || ptr.Deref(spec.BackoffLimit, -1) != 0 {
+		t.Fatalf("unexpected indexed Job template: %+v", spec)
+	}
+	worker := spec.Template
 	limits := worker.Spec.Containers[0].Resources.Limits
 	for name, want := range map[core.ResourceName]string{"nvidia.com/gpu": "1", "nvidia.com/gpumem": "8192", "nvidia.com/gpucores": "25"} {
 		q := limits[name]
@@ -88,7 +112,27 @@ func TestSubmitCPUAndPyTorch(t *testing.T) {
 			t.Errorf("%s = %v", name, q.String())
 		}
 	}
-	if workers != 2 || masters != 1 || pt.GetLabels()["kueue.x-k8s.io/queue-name"] != "gpu" || len(worker.Spec.InitContainers[0].VolumeMounts) != 1 {
-		t.Fatal("unexpected PyTorchJob replicas, queue, or clean clone")
+	container := worker.Spec.Containers[0]
+	if container.Name != "workload" || len(worker.Spec.InitContainers[0].VolumeMounts) != 1 {
+		t.Fatal("unexpected workload container or clean clone")
+	}
+	env := map[string]core.EnvVar{}
+	for _, value := range container.Env {
+		env[value.Name] = value
+	}
+	for name, want := range map[string]string{
+		"WORLD_SIZE": "2", "NNODES": "2", "MASTER_PORT": "29500", "COORDINATOR_PORT": "29500",
+		"MASTER_ADDR":      "distributed-worker-0-0.distributed.u-alice.svc.cluster.local",
+		"COORDINATOR_ADDR": "distributed-worker-0-0.distributed.u-alice.svc.cluster.local",
+	} {
+		if env[name].Value != want {
+			t.Errorf("%s = %q, want %q", name, env[name].Value, want)
+		}
+	}
+	for _, name := range []string{"RANK", "NODE_RANK"} {
+		if source := env[name].ValueFrom; source == nil || source.FieldRef == nil ||
+			source.FieldRef.FieldPath != "metadata.annotations['batch.kubernetes.io/job-completion-index']" {
+			t.Errorf("%s must use the Job completion index", name)
+		}
 	}
 }

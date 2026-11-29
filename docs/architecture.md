@@ -5,7 +5,7 @@
 Next-Hephaestus is a multi-tenant Kubernetes compute platform delivering Kubeflow-class workloads (interactive development, pipeline orchestration, and distributed model training) with a **development/compute separation** model and an **agent-native** workflow:
 
 1. **Decoupled Two-Repo Architecture**: Next-Hephaestus is an independent platform exposing HTTP/SSE/WebSocket APIs, a CLI, and a stdio MCP server. [Codeg](https://github.com/spacering-net/codeg) integrates as a thin client (zero-modification MCP integration in Phase 1; lightweight OAuth + compute status UI in Phase 3).
-2. **Minimalism — Compose Mature Primitives**: Scheduling, queueing, GPU sharing, distributed training, DAG orchestration, and storage reuse battle-tested cloud-native components (Kueue, HAMi, Kubeflow Training Operator, Argo Workflows, JuiceFS CSI, Gitea). The control plane focuses strictly on auth, tenant onboarding, workload rendering, and observability proxying.
+2. **Minimalism — Compose Mature Primitives**: Scheduling, queueing, GPU sharing, distributed training, DAG orchestration, and storage reuse battle-tested cloud-native components (Kueue, HAMi, JobSet, Argo Workflows, JuiceFS CSI, Gitea). The control plane focuses strictly on auth, tenant onboarding, workload rendering, and observability proxying.
 3. **Zero `kubeconfig` Boundary**: Clients and agents never talk to the Kubernetes API Server directly. Every request authenticates via OAuth JWT against `hephaestus-server`.
 4. **Internal Team First, External Multi-Tenant Ready**: Standard OIDC, strict per-user namespaces, JuiceFS `subdir` mount isolation, and disabled container service-account tokens ensure a clean path from internal ML teams to external multi-tenancy without architectural rewrites.
 5. **No Per-Experiment Image Builds**: Workloads run on shared base images (PyTorch / Python / R + `uv` + `git`), pulling code via Git commit SHA + optional local unified diff patch and reusing JuiceFS dependency caches.
@@ -44,7 +44,7 @@ flowchart LR
         subgraph UserNS["Per-User Namespace: u-<username>"]
             LQ["LocalQueue"]
             PVC["workspace-pvc + dataset-*(RO)"]
-            Job["batch/Job & PyTorchJob"]
+            Job["batch/Job & JobSet"]
             DevPod["Interactive Dev Pod (Phase 2)"]
             Argo["Argo Workflow (Phase 2)"]
         end
@@ -88,7 +88,7 @@ kind: Configuration
 integrations:
   frameworks:
     - batch/job
-    - kubeflow.org/pytorchjob
+    - jobset.x-k8s.io/jobset
     - pod
     - deployment
 resources:
@@ -196,7 +196,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `GET` | `/api/v1/flavors` | List available compute profiles |
 | `GET` | `/api/v1/datasets` | List datasets the caller is authorized to mount |
 | `GET` | `/api/v1/quota` | Query `LocalQueue` and `ClusterQueue` usage and limits |
-| `POST` | `/api/v1/jobs` | Submit a `batch/Job` (`kind: "job"`) or `PyTorchJob` (`kind: "pytorch"`) |
+| `POST` | `/api/v1/jobs` | Submit a `batch/Job` (`kind: "job"`) or an Indexed `JobSet` (`kind: "jobset"`, `replicas` defaults to 1) |
 | `GET` | `/api/v1/jobs` | List workloads in the caller's namespace |
 | `GET` | `/api/v1/jobs/{name}` | Get workload details, Pod statuses, and Kueue admission/pending reason |
 | `DELETE` | `/api/v1/jobs/{name}` | Cancel and delete a workload |
@@ -238,7 +238,7 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 - `heph login --server <url>` — OAuth2 PKCE login with auto-discovered OIDC settings
 - `heph whoami` — Verify identity and trigger tenant onboarding
 - `heph flavors` / `heph datasets` / `heph quota` — Inspect cluster catalog and queue status
-- `heph run --flavor <f> --image <img> [--kind job|pytorch] [--workers N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
+- `heph run --flavor <f> --image <img> [--kind job|jobset] [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
 - `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
 - `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ls` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow delete <name>`
@@ -252,7 +252,7 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 | `get_quota` | Inspect queue quotas, active usage, and pending workloads | none |
 | `list_flavors` | List available CPU / HAMi vGPU / exclusive GPU profiles | none |
 | `list_datasets` | List authorized read-only datasets | none |
-| `submit_job` | Submit a local Git repo (auto-detecting remote, HEAD, optional diff) as `Job` or `PyTorchJob` | `working_dir`, `flavor`, `image`, `command`, `kind?`, `workers?`, `datasets?`, `include_dirty_diff?`, `name?`, `env?` |
+| `submit_job` | Submit a local Git repo (auto-detecting remote, HEAD, optional diff) as `Job` or `JobSet` | `working_dir`, `flavor`, `image`, `command`, `kind?`, `replicas?`, `datasets?`, `include_dirty_diff?`, `name?`, `env?` |
 | `list_jobs` | List user jobs and admission/running states | `limit?` |
 | `get_job` | Inspect job Pods, exit status, and Kueue admission condition | `name` |
 | `get_job_logs` | Fetch recent logs for diagnostics (OOM, NCCL/gloo, dependency errors) | `name`, `pod?`, `tail_lines?` |

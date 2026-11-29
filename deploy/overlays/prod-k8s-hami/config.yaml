@@ -10,6 +10,7 @@ web:
 directory:
   gitea:
     url: https://gitea.example.com
+    public_url: https://gitea.example.com
 billing:
   mode: showback
   # Set the card memory from the deployed GPU inventory before metering slices.
@@ -27,6 +28,11 @@ auth:
 git:
   init_image: alpine/git:2.47.2
   allowed_hosts: [gitea.example.com, github.com]
+  # An HTTPS origin is supported for an internal Service with TLS enabled.
+  internal_clone_url: http://gitea.hephaestus-system.svc.cluster.local:3000
+  service_namespace: hephaestus-system
+  service_pod_labels: {app.kubernetes.io/name: gitea}
+  service_port: 3000
 tenant:
   auto_approve: false
   namespace_prefix: u-
@@ -98,7 +104,7 @@ flavors:
     isolation_profile: exclusive-gpu
     node_selector:
       next-hephaestus.io/gpu-pool: exclusive
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
   - name: ddp-2x
     description: Two exclusive 24 GiB GPUs per PyTorch replica
     local_queue: gpu-exclusive
@@ -108,7 +114,7 @@ flavors:
     isolation_profile: exclusive-gpu
     node_selector:
       next-hephaestus.io/gpu-pool: exclusive
-    supported_kinds: [pytorch]
+    supported_kinds: [jobset]
   - name: mig-1g-10gb
     description: One NVIDIA 1g.10gb MIG instance
     local_queue: gpu-mig

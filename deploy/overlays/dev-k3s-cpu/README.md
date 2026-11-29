@@ -2,16 +2,16 @@
 
 Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisioner.
 
-1. Install the Training Operator v1 CRDs and Kueue. Run these commands from the repository root.
+1. Install SIG JobSet and Kueue. Run these commands from the repository root.
 
    ```sh
-   kubectl apply --server-side -k 'github.com/kubeflow/trainer/manifests/overlays/standalone?ref=v1.9.4'
+   kubectl apply --server-side -f https://github.com/kubernetes-sigs/jobset/releases/download/v0.13.1/manifests.yaml
    kubectl apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.19.0/manifests.yaml
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    kubectl -n kueue-system edit configmap kueue-manager-config
    ```
 
-   In `data.controller_manager_config.yaml`, set `integrations.frameworks` to `[batch/job, kubeflow.org/pytorchjob, pod, deployment]`. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue. Reload Kueue.
+   In `data.controller_manager_config.yaml`, set `integrations.frameworks` to `[batch/job, jobset.x-k8s.io/jobset, pod, deployment]`. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue. Reload Kueue.
 
    ```sh
    kubectl -n kueue-system rollout restart deploy/kueue-controller-manager
@@ -49,6 +49,6 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
    kubectl -n hephaestus-system port-forward svc/hephaestus-server 8080:8080
    ```
 
-   In another terminal, run `heph login --server http://127.0.0.1:8080` followed by `heph whoami`. For a multi-node CPU PyTorch job, all replicas sharing one `ReadWriteOnce` workspace need to fit on the volume's node. Use the `gloo` backend.
+   In another terminal, run `heph login --server http://127.0.0.1:8080` followed by `heph whoami`. For a multi-replica JobSet, use a `ReadWriteMany` workspace or submit with `--no-workspace`.
 
 Install the Argo Workflows 3.7 controller and CRDs with the emissary executor for pipeline testing. The controller must watch the dynamically provisioned `u-*` namespaces. Install the workflow executor ClusterRole from the control-plane base. The server creates the namespace-scoped ServiceAccount and RoleBinding on submission.

@@ -4,7 +4,7 @@ import "time"
 
 const (
 	KindJob          = "job"
-	KindPyTorch      = "pytorch"
+	KindJobSet       = "jobset"
 	KindDevPod       = "devpod"
 	KindWorkflow     = "workflow"
 	DefaultTailLines = 200
@@ -104,25 +104,21 @@ type QueueInfo struct {
 
 type SubmitJobRequest struct {
 	WorkloadStorage
-	Name        string             `json:"name,omitempty"`
-	Kind        string             `json:"kind"`
-	Flavor      string             `json:"flavor"`
-	Image       string             `json:"image"`
-	Command     []string           `json:"command"`
-	Env         map[string]string  `json:"env,omitempty"`
-	Datasets    []string           `json:"datasets,omitempty"`
-	Git         GitContext         `json:"git"`
-	Distributed *DistributedConfig `json:"distributed,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Kind     string            `json:"kind"`
+	Flavor   string            `json:"flavor"`
+	Image    string            `json:"image"`
+	Command  []string          `json:"command"`
+	Env      map[string]string `json:"env,omitempty"`
+	Datasets []string          `json:"datasets,omitempty"`
+	Git      GitContext        `json:"git"`
+	Replicas *int32            `json:"replicas,omitempty" jsonschema:"JobSet replica count (minimum 1, default 1)"`
 }
 
 type GitContext struct {
 	RepoURL   string `json:"repo_url"`
 	CommitSHA string `json:"commit_sha"`
 	Patch     string `json:"patch,omitempty"`
-}
-
-type DistributedConfig struct {
-	Workers int32 `json:"workers"`
 }
 
 type JobInfo struct {

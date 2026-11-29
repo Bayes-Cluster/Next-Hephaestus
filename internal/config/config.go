@@ -62,9 +62,13 @@ type Auth struct {
 }
 
 type Git struct {
-	InitImage       string   `yaml:"init_image"`
-	AllowedHosts    []string `yaml:"allowed_hosts"`
-	CredentialHosts []string `yaml:"credential_hosts"`
+	InitImage        string            `yaml:"init_image"`
+	AllowedHosts     []string          `yaml:"allowed_hosts"`
+	CredentialHosts  []string          `yaml:"credential_hosts"`
+	InternalCloneURL string            `yaml:"internal_clone_url"`
+	ServiceNamespace string            `yaml:"service_namespace"`
+	ServicePodLabels map[string]string `yaml:"service_pod_labels"`
+	ServicePort      int32             `yaml:"service_port"`
 }
 
 type Tenant struct {
@@ -243,6 +247,9 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	if err := c.Git.validateManagedService(); err != nil {
+		return err
+	}
 	t := c.Tenant
 	if t.NamespacePrefix != "u-" ||
 		!IsName(t.DefaultLocalQueue) || !IsName(t.DefaultClusterQueue) ||
@@ -354,7 +361,7 @@ func ValidateFlavor(f api.FlavorInfo) error {
 		return fmt.Errorf("invalid flavor %q", f.Name)
 	}
 	for _, k := range f.SupportedKinds {
-		if k != api.KindJob && k != api.KindPyTorch && k != api.KindDevPod && k != api.KindWorkflow {
+		if k != api.KindJob && k != api.KindJobSet && k != api.KindDevPod && k != api.KindWorkflow {
 			return fmt.Errorf("invalid workload kind %q in flavor %q", k, f.Name)
 		}
 	}

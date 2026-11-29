@@ -229,7 +229,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 8: Full Kubeflow Decoupling (`JobSet`), CNI-Agnostic In-Cluster Git & Rendered `heph` CLI
 
 ### T26. Replace `PyTorchJob` with Kubernetes SIG `JobSet` (Zero Kubeflow)
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `pkg/api/`, `internal/k8s/`, `internal/server/`, `internal/proxy/`, `internal/mcp/`, `cmd/heph/`, `deploy/`, `configs/`, `scripts/verify-prod-gpu.sh`, `skills/next-hephaestus/`, `docs/`
 - **Scope**:
   - Remove `KindPyTorch`, `--workers`, `kubeflow.org/pytorchjobs` RBAC, and all Kubeflow `training-operator` dependencies; replace with `KindJobSet = "jobset"` (`jobset.x-k8s.io/v1alpha2`) and `--replicas N` (CLI alias `heph jobset`).
@@ -237,7 +237,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Update workload listing/status, pod logs, volume reference tracking, metering, terminal event scanning, MCP `submit_job`, `SKILL.md`, overlays, and `scripts/verify-prod-gpu.sh`.
 
 ### T27. Managed Gitea In-Cluster ClusterIP Cloning & CNI-Agnostic Tenant NetworkPolicy
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/config/`, `internal/tenant/`, `internal/server/`, `internal/k8s/`, `deploy/overlays/`, `docs/`
 - **Scope**:
   - Add explicit managed Gitea in-cluster clone configuration (`internal_clone_url`, `service_namespace`, `service_pod_labels`, `service_port`) in `git` config and dev/prod overlays.
@@ -245,7 +245,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Map submitted public managed-Gitea repo URLs to the internal clone endpoint for `Job`, `JobSet`, and `Workflow` submissions while binding private-repo OAuth token forwarding strictly to the authorized managed Gitea route (keeping redirects disabled and init-only Secret mounts).
 
 ### T28. Machine0-Style Rendered `heph` CLI & Global `--json`
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `cmd/heph/`, `scripts/verify-prod-gpu.sh`, `go.mod`
 - **Scope**:
   - Promote `--json` to a global persistent flag on the root `heph` command and remove duplicate per-subcommand `--json` flags; update `scripts/verify-prod-gpu.sh` and tests accordingly.

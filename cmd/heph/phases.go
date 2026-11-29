@@ -23,7 +23,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var req api.CreateDevPodRequest
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
-	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	create := &cobra.Command{Use: "create", Short: "Create a development pod", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
 		if err != nil {
 			return err
@@ -50,7 +50,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return printJSON(cmd.OutOrStdout(), result)
+		return printOutput(cmd, result)
 	}}
 	flags := create.Flags()
 	flags.StringVar(&req.Name, "name", "", "DevPod name")
@@ -63,8 +63,8 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
-	dev.AddCommand(namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, _ *cobra.Command, name string) error {
-		return c.DeleteDevPod(ctx, name)
+	dev.AddCommand(namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		return printDeletion(cmd, "name", name, c.DeleteDevPod(ctx, name))
 	}))
 	dev.AddCommand(namedCommand(client, "shell", "Open an interactive terminal", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		input, ok := cmd.InOrStdin().(*os.File)
@@ -185,7 +185,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var applyStorage func(*api.WorkloadStorage) error
 	var manifest, specFile, workdir string
 	var dirty bool
-	submit := &cobra.Command{Use: "submit", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	submit := &cobra.Command{Use: "submit", Short: "Submit a workflow from a manifest or spec", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if (manifest == "") == (specFile == "") {
 			return fmt.Errorf("specify exactly one of --manifest or --spec")
 		}
@@ -232,7 +232,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return printJSON(cmd.OutOrStdout(), result)
+		return printOutput(cmd, result)
 	}}
 	flags := submit.Flags()
 	flags.StringVarP(&manifest, "manifest", "f", "", "Argo Workflow YAML or JSON file")
@@ -264,10 +264,10 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printJSON(cmd.OutOrStdout(), result)
+			return printOutput(cmd, result)
 		}),
-		namedCommand(client, "delete", "Delete a workflow", func(ctx context.Context, c *heph.Client, _ *cobra.Command, name string) error {
-			return c.DeleteWorkflow(ctx, name)
+		namedCommand(client, "delete", "Delete a workflow", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+			return printDeletion(cmd, "name", name, c.DeleteWorkflow(ctx, name))
 		}),
 	)
 	return command

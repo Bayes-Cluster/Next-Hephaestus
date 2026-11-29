@@ -28,6 +28,7 @@ web:
 directory:
   gitea:
     url: http://gitea.dev.test
+    public_url: http://gitea.dev.test
 billing:
   mode: showback
 auth:
@@ -41,6 +42,10 @@ auth:
 git:
   init_image: alpine/git:2.47.2
   allowed_hosts: [gitea.dev.test, github.com]
+  internal_clone_url: http://gitea.hephaestus-system.svc.cluster.local:3000
+  service_namespace: hephaestus-system
+  service_pod_labels: {app.kubernetes.io/name: gitea}
+  service_port: 3000
 tenant:
   namespace_prefix: u-
   default_local_queue: default
@@ -90,11 +95,11 @@ flavors:
     local_queue: default
     cpu: "2"
     memory: 4Gi
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
   - name: cpu-medium
     description: 4 vCPU and 8 GiB RAM
     local_queue: default
     cpu: "4"
     memory: 8Gi
-    supported_kinds: [job, pytorch, devpod, workflow]
+    supported_kinds: [job, jobset, devpod, workflow]
 datasets: []

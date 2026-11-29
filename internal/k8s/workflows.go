@@ -264,7 +264,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	}
 	git := api.GitContext{RepoURL: req.RepoURL, CommitSHA: req.Commit, Patch: req.Patch}
 	if git.RepoURL != "" {
-		token, err = m.gitToken(git, token)
+		git, token, err = m.gitCloneInput(git, token)
 		if err != nil {
 			return api.WorkflowInfo{}, err
 		}

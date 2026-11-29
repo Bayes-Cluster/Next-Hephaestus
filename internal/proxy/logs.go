@@ -21,11 +21,18 @@ type Source interface {
 type KubernetesLogs struct{ Client kubernetes.Interface }
 
 func (l KubernetesLogs) Open(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
+	if opts.Container == DevContainer {
+		container, err := workloadContainer(ctx, l.Client, ns, pod)
+		if err != nil {
+			return nil, err
+		}
+		opts.Container = container
+	}
 	return l.Client.CoreV1().Pods(ns).GetLogs(pod, &opts).Stream(ctx)
 }
 
 func Write(w http.ResponseWriter, r *http.Request, source Source, ns string, pods []string, follow bool, tail int64) error {
-	return WriteContainer(w, r, source, ns, pods, "pytorch", follow, tail)
+	return WriteContainer(w, r, source, ns, pods, DevContainer, follow, tail)
 }
 
 func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns string, pods []string, container string, follow bool, tail int64) error {

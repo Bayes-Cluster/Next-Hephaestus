@@ -12,24 +12,13 @@ import (
 
 func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client, error)) {
 	lifecycle := func(use, short string, run func(*heph.Client, context.Context, string) (api.DevPodInfo, error)) *cobra.Command {
-		var jsonOutput bool
-		cmd := namedCommand(client, use, short, func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		return namedCommand(client, use, short, func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 			out, err := run(c, ctx, name)
 			if err != nil {
 				return err
 			}
-			if jsonOutput {
-				return printJSON(cmd.OutOrStdout(), out)
-			}
-			status := out.Status
-			if out.StopReason != "" {
-				status += " (" + out.StopReason + ")"
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s [%s]\n", out.Name, status, out.Flavor)
-			return err
+			return printOutput(cmd, out)
 		})
-		cmd.Flags().BoolVar(&jsonOutput, "json", false, "output JSON")
-		return cmd
 	}
 	var flavor string
 	resize := lifecycle("resize", "Change a DevPod's compute flavor", func(c *heph.Client, ctx context.Context, name string) (api.DevPodInfo, error) {
@@ -43,7 +32,6 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 
 func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var input api.DevPodExecRequest
-	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "exec name [flags] -- command [args...]",
 		Short: "Run a non-interactive command in a DevPod",
@@ -64,7 +52,7 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if jsonOutput {
+			if jsonEnabled(cmd) {
 				if err := printJSON(cmd.OutOrStdout(), out); err != nil {
 					return err
 				}
@@ -91,6 +79,5 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 	cmd.Flags().StringVar(&input.Workdir, "workdir", "", "absolute container working directory")
 	cmd.Flags().IntVar(&input.TimeoutSeconds, "timeout", api.DefaultDevPodExecTimeoutSeconds, "command timeout in seconds")
 	cmd.Flags().IntVar(&input.MaxOutputBytes, "max-output-bytes", api.DefaultDevPodExecOutputBytes, "maximum captured bytes per stream")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "output JSON")
 	return cmd
 }

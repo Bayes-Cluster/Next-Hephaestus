@@ -12,23 +12,15 @@ import (
 )
 
 func secretCommand(client commandClient) *cobra.Command {
-	var asJSON bool
 	root := &cobra.Command{Use: "secret", Short: "Manage tenant vault secrets"}
-	root.PersistentFlags().BoolVar(&asJSON, "json", false, "write JSON metadata")
 	root.AddCommand(clientCommand(client, "list", "List secret metadata", cobra.NoArgs, func(cmd *cobra.Command, c *heph.Client, _ []string) error {
 		items, err := c.ListSecrets(cmd.Context())
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), items)
-		}
-		for _, item := range items {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", item.Name, strings.Join(item.Keys, ","))
-		}
-		return nil
+		return printOutput(cmd, items)
 	}), clientCommand(client, "delete <name>", "Delete a vault secret", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
-		return c.DeleteSecret(cmd.Context(), args[0])
+		return printDeletion(cmd, "name", args[0], c.DeleteSecret(cmd.Context(), args[0]))
 	}))
 	var filename string
 	set := clientCommand(client, "set <name> [KEY=VAL...]", "Create or replace a vault secret", cobra.MinimumNArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
@@ -49,11 +41,7 @@ func secretCommand(client commandClient) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), item)
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", item.Name, strings.Join(item.Keys, ","))
-		return err
+		return printOutput(cmd, item)
 	})
 	set.Flags().StringVar(&filename, "from-env-file", "", "read KEY=VAL assignments from a file")
 	root.AddCommand(set)

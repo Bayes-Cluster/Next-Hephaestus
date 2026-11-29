@@ -5,10 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,12 +35,16 @@ import (
 const (
 	queueLabel    = "kueue.x-k8s.io/queue-name"
 	flavorLabel   = "next-hephaestus.io/flavor"
-	containerName = "pytorch"
+	containerName = "workload"
+	jobSetKind    = "JobSet"
+	jobSetVersion = "jobset.x-k8s.io/v1alpha2"
+	jobSetLabel   = "jobset.sigs.k8s.io/jobset-name"
+	jobIndexField = "metadata.annotations['batch.kubernetes.io/job-completion-index']"
 )
 
 var (
-	PyTorchJobs = schema.GroupVersionResource{Group: "kubeflow.org", Version: "v1", Resource: "pytorchjobs"}
-	commitSHA   = regexp.MustCompile(`^(?:[[:xdigit:]]{40}|[[:xdigit:]]{64})$`)
+	JobSets   = schema.GroupVersionResource{Group: "jobset.x-k8s.io", Version: "v1alpha2", Resource: "jobsets"}
+	commitSHA = regexp.MustCompile(`^(?:[[:xdigit:]]{40}|[[:xdigit:]]{64})$`)
 )
 
 type Manager struct {
@@ -78,8 +82,8 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if req.Kind == "" {
 		req.Kind = api.KindJob
 	}
-	if req.Kind != api.KindJob && req.Kind != api.KindPyTorch {
-		return api.JobInfo{}, invalid("kind must be job or pytorch")
+	if req.Kind != api.KindJob && req.Kind != api.KindJobSet {
+		return api.JobInfo{}, invalid("kind must be job or jobset")
 	}
 	if req.Name == "" {
 		name, err := randomName("job-")
@@ -88,20 +92,17 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		}
 		req.Name = name
 	}
-	// Training Operator adds a replica suffix to the name.
+	// Leave room for the replicated Job and indexed pod hostname suffixes.
 	maxName := 63
-	if req.Kind == api.KindPyTorch {
+	if req.Kind == api.KindJobSet {
 		maxName = 45
 	}
 	if !config.IsLabel(req.Name) || len(req.Name) > maxName {
 		return api.JobInfo{}, invalid("name must be an RFC 1123 label of at most %d characters", maxName)
 	}
-	workers := int32(1)
-	if req.Distributed != nil {
-		workers = req.Distributed.Workers
-		if workers < 0 || (req.Kind == api.KindJob && workers > 1) {
-			return api.JobInfo{}, invalid("invalid worker count for %s", req.Kind)
-		}
+	replicas := ptr.Deref(req.Replicas, 1)
+	if replicas < 1 || (req.Kind == api.KindJob && replicas > 1) {
+		return api.JobInfo{}, invalid("invalid replica count for %s", req.Kind)
 	}
 	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
 	if err != nil {
@@ -118,7 +119,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
 		return api.JobInfo{}, invalid("command is required")
 	}
-	token, err = m.gitToken(req.Git, token)
+	req.Git, token, err = m.gitCloneInput(req.Git, token)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -132,7 +133,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	}
 	template := m.podTemplate(req, flavor, image.Image, inputName, token != "", selected)
 	template.Annotations = rateAnnotations(catalog.Version, flavor, m.cfg.Billing.CardMemoryMiB)
-	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindPyTorch && workers > 0, &template.Spec); err != nil {
+	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec); err != nil {
 		return api.JobInfo{}, err
 	}
 
@@ -145,9 +146,6 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 
 	kind := "Job"
 	version := "batch/v1"
-	if req.Kind == api.KindPyTorch {
-		kind, version = "PyTorchJob", "kubeflow.org/v1"
-	}
 	labels := map[string]string{queueLabel: flavor.LocalQueue, flavorLabel: flavor.Name}
 	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
@@ -158,26 +156,13 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		}}
 		object, err = m.client.BatchV1().Jobs(namespace).Create(ctx, job, meta.CreateOptions{})
 	} else {
-		template.Spec.Containers[0].Ports = []core.ContainerPort{{Name: "pytorchjob-port", ContainerPort: 23456}}
-		raw, convErr := runtime.DefaultUnstructuredConverter.ToUnstructured(&template)
+		kind, version = jobSetKind, jobSetVersion
+		labels[managedLabel], labels[kindLabel] = managedValue, api.KindJobSet
+		set, convErr := buildJobSet(metadata, template, replicas)
 		if convErr != nil {
 			return api.JobInfo{}, convErr
 		}
-		replica := func(count int32) map[string]any {
-			return map[string]any{"replicas": int64(count), "restartPolicy": "Never", "template": runtime.DeepCopyJSON(raw)}
-		}
-		replicas := map[string]any{"Master": replica(1)}
-		if workers > 0 {
-			replicas["Worker"] = replica(workers)
-		}
-		job := &unstructured.Unstructured{Object: map[string]any{"apiVersion": version, "kind": kind,
-			"spec": map[string]any{"runPolicy": map[string]any{"suspend": true, "cleanPodPolicy": "None"}, "pytorchReplicaSpecs": replicas},
-		}}
-		job.SetName(req.Name)
-		job.SetNamespace(namespace)
-		job.SetLabels(labels)
-		job.SetAnnotations(template.Annotations)
-		object, err = m.dynamic.Resource(PyTorchJobs).Namespace(namespace).Create(ctx, job, meta.CreateOptions{})
+		object, err = m.dynamic.Resource(JobSets).Namespace(namespace).Create(ctx, set, meta.CreateOptions{})
 	}
 	if err != nil {
 		return api.JobInfo{}, err
@@ -194,6 +179,48 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		return api.JobInfo{}, errors.Join(err, rollback)
 	}
 	return jobInfo(object, req.Kind, "Queued"), nil
+}
+
+func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replicas int32) (*unstructured.Unstructured, error) {
+	size := strconv.Itoa(int(replicas))
+	addr := fmt.Sprintf("%s-worker-0-0.%s.%s.svc.cluster.local", metadata.Name, metadata.Name, metadata.Namespace)
+	index := &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: jobIndexField}}
+	env := []core.EnvVar{
+		{Name: "WORLD_SIZE", Value: size}, {Name: "NNODES", Value: size},
+		{Name: "RANK", ValueFrom: index}, {Name: "NODE_RANK", ValueFrom: index},
+		{Name: "MASTER_ADDR", Value: addr}, {Name: "COORDINATOR_ADDR", Value: addr},
+		{Name: "MASTER_PORT", Value: "29500"}, {Name: "COORDINATOR_PORT", Value: "29500"},
+	}
+	container := &template.Spec.Containers[0]
+	container.Env = slices.DeleteFunc(container.Env, func(v core.EnvVar) bool {
+		return slices.ContainsFunc(env, func(required core.EnvVar) bool { return v.Name == required.Name })
+	})
+	container.Env = append(container.Env, env...)
+	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&batch.JobTemplateSpec{
+		Spec: batch.JobSpec{
+			Template: template, Parallelism: &replicas, Completions: &replicas,
+			CompletionMode: ptr.To(batch.IndexedCompletion), BackoffLimit: ptr.To(int32(0)),
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	set := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": jobSetVersion, "kind": jobSetKind,
+		"spec": map[string]any{
+			"suspend":        true,
+			"network":        map[string]any{"enableDNSHostnames": true, "publishNotReadyAddresses": true},
+			"coordinator":    map[string]any{"replicatedJob": "worker", "jobIndex": int64(0), "podIndex": int64(0)},
+			"failurePolicy":  map[string]any{"maxRestarts": int64(0)},
+			"successPolicy":  map[string]any{"operator": "All", "targetReplicatedJobs": []any{"worker"}},
+			"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": raw}},
+		},
+	}}
+	set.SetName(metadata.Name)
+	set.SetNamespace(metadata.Namespace)
+	set.SetLabels(metadata.Labels)
+	set.SetAnnotations(metadata.Annotations)
+	return set, nil
 }
 
 func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object) error {
@@ -265,33 +292,6 @@ func (m *Manager) datasets(ctx context.Context, groups, names []string, env map[
 		}
 	}
 	return selected, nil
-}
-
-func (m *Manager) gitToken(git api.GitContext, token string) (string, error) {
-	repo, err := url.Parse(git.RepoURL)
-	if err != nil || repo.Hostname() == "" || (repo.Scheme != "https" && repo.Scheme != "http") || repo.User != nil || repo.RawQuery != "" || repo.Fragment != "" || repo.Path == "" ||
-		!slices.Contains(m.cfg.Git.AllowedHosts, strings.ToLower(repo.Hostname())) {
-		return "", invalid("git.repo_url must use HTTP(S) and an allowed Git host")
-	}
-	if !commitSHA.MatchString(git.CommitSHA) {
-		return "", invalid("git.commit must be a full hexadecimal Git commit ID")
-	}
-	if len(git.Patch) > m.cfg.Server.MaxPatchBytes {
-		return "", invalid("git.patch exceeds %d bytes", m.cfg.Server.MaxPatchBytes)
-	}
-	if !m.credentialHost(repo) {
-		token = ""
-	}
-	return token, nil
-}
-
-func (m *Manager) credentialHost(repo *url.URL) bool {
-	issuer, err := url.Parse(m.cfg.Auth.IssuerURL)
-	if err == nil && strings.EqualFold(repo.Host, issuer.Host) && repo.Scheme == issuer.Scheme {
-		return true
-	}
-	return repo.Scheme == "https" && (repo.Port() == "" || repo.Port() == "443") &&
-		slices.Contains(m.cfg.Git.CredentialHosts, strings.ToLower(repo.Hostname()))
 }
 
 const cloneScript = `set -eu
@@ -394,5 +394,5 @@ func (m *Manager) deleteObject(ctx context.Context, ns, name, kind string, uid t
 	if kind == api.KindJob {
 		return m.client.BatchV1().Jobs(ns).Delete(ctx, name, opts)
 	}
-	return m.dynamic.Resource(PyTorchJobs).Namespace(ns).Delete(ctx, name, opts)
+	return m.dynamic.Resource(JobSets).Namespace(ns).Delete(ctx, name, opts)
 }

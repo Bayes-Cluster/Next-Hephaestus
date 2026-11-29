@@ -2,7 +2,7 @@
 
 An **agent-native, compute-separated Kubernetes compute platform** for AI and ML engineering teams.
 
-Built on CNCF and Kubeflow primitives — **Gitea** (Git + OIDC), **Kueue** (quota admission & queueing), **HAMi** (vGPU slicing), **Kubeflow Training Operator** (`PyTorchJob`), **Argo Workflows**, and **JuiceFS** — Next-Hephaestus lets engineers and AI agents (via [Codeg](https://github.com/spacering-net/codeg) or any MCP client) submit interactive and distributed workloads from their local codebase without distributing `kubeconfig` or building business Docker images on every edit.
+Built on CNCF and Kubernetes primitives — **Gitea** (Git + OIDC), **Kueue** (quota admission & queueing), **HAMi** (vGPU slicing), **JobSet** (distributed workloads), **Argo Workflows**, and **JuiceFS** — Next-Hephaestus lets engineers and AI agents (via [Codeg](https://github.com/spacering-net/codeg) or any MCP client) submit interactive and distributed workloads from their local codebase without distributing `kubeconfig` or building business Docker images on every edit.
 
 ## Key Capabilities
 

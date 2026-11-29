@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -56,6 +57,7 @@ type Directory struct {
 
 type Gitea struct {
 	URL        string `yaml:"url"`
+	PublicURL  string `yaml:"public_url"`
 	AdminToken string `yaml:"admin_token"`
 }
 
@@ -100,6 +102,11 @@ func (c *Config) validatePhase4() error {
 		u, err := url.Parse(value)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return errors.New("invalid Phase 4 HTTP URL")
+		}
+	}
+	if c.Directory.Gitea.PublicURL != "" {
+		if _, err := ParseGitOrigin(c.Directory.Gitea.PublicURL); err != nil {
+			return fmt.Errorf("directory.gitea.public_url: %w", err)
 		}
 	}
 	if c.Web.PublicURL != "" {

@@ -13,6 +13,7 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -25,20 +26,25 @@ type workload struct {
 
 func (m *Manager) getObject(ctx context.Context, ns, name string) (workload, error) {
 	job, err := m.client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
-	if err == nil {
+	if err == nil && !jobSetChild(job) {
 		return describeJob(job), nil
 	}
-	if !apie.IsNotFound(err) {
+	if err != nil && !apie.IsNotFound(err) {
 		return workload{}, err
 	}
-	pt, err := m.dynamic.Resource(PyTorchJobs).Namespace(ns).Get(ctx, name, meta.GetOptions{})
+	set, err := m.dynamic.Resource(JobSets).Namespace(ns).Get(ctx, name, meta.GetOptions{})
 	if err == nil {
-		return describePyTorch(pt), nil
+		return describeJobSet(set), nil
 	}
 	if apie.IsNotFound(err) {
 		err = apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
 	}
 	return workload{}, err
+}
+
+func jobSetChild(job *batch.Job) bool {
+	owner := meta.GetControllerOf(job)
+	return owner != nil && owner.Kind == jobSetKind && owner.APIVersion == jobSetVersion
 }
 
 func describeJob(j *batch.Job) workload {
@@ -62,8 +68,8 @@ func describeJob(j *batch.Job) workload {
 	return w
 }
 
-func describePyTorch(j *unstructured.Unstructured) workload {
-	w := workload{object: j, kind: api.KindPyTorch, status: "Pending"}
+func describeJobSet(j *unstructured.Unstructured) workload {
+	w := workload{object: j, kind: api.KindJobSet, status: "Pending"}
 	conditions, _, _ := unstructured.NestedSlice(j.Object, "status", "conditions")
 	for _, raw := range conditions {
 		c, _ := raw.(map[string]any)
@@ -71,15 +77,18 @@ func describePyTorch(j *unstructured.Unstructured) workload {
 			continue
 		}
 		switch c["type"] {
-		case "Succeeded":
+		case "Completed":
 			w.status = "Succeeded"
 			return w
 		case "Failed":
 			w.status = "Failed"
 			return w
-		case "Running":
-			w.status = "Running"
+		case "Suspended":
+			w.status = "Queued"
 		}
+	}
+	if suspended, _, _ := unstructured.NestedBool(j.Object, "spec", "suspend"); suspended {
+		w.status = "Queued"
 	}
 	return w
 }
@@ -97,17 +106,19 @@ func (m *Manager) ListJobs(ctx context.Context, ns string, limit int) ([]api.Job
 	if err != nil {
 		return nil, err
 	}
-	pts, err := m.dynamic.Resource(PyTorchJobs).Namespace(ns).List(ctx, meta.ListOptions{})
+	sets, err := m.dynamic.Resource(JobSets).Namespace(ns).List(ctx, meta.ListOptions{})
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}
 	all := make([]workload, 0, len(jobs.Items))
 	for i := range jobs.Items {
-		all = append(all, describeJob(&jobs.Items[i]))
+		if !jobSetChild(&jobs.Items[i]) {
+			all = append(all, describeJob(&jobs.Items[i]))
+		}
 	}
-	if pts != nil {
-		for i := range pts.Items {
-			all = append(all, describePyTorch(&pts.Items[i]))
+	if sets != nil {
+		for i := range sets.Items {
+			all = append(all, describeJobSet(&sets.Items[i]))
 		}
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -154,7 +165,11 @@ func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api
 	if len(jobs) == 0 {
 		return results, nil
 	}
-	pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{})
+	var podOptions meta.ListOptions
+	if len(jobs) == 1 && jobs[0].kind == api.KindJobSet {
+		podOptions.LabelSelector = labels.Set{jobSetLabel: jobs[0].object.GetName()}.String()
+	}
+	pods, err := m.client.CoreV1().Pods(ns).List(ctx, podOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +178,12 @@ func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api
 		return nil, err
 	}
 	podByOwner := map[ownerKey][]api.PodStatusInfo{}
+	podsBySet := map[string][]api.PodStatusInfo{}
 	for _, p := range pods.Items {
+		if set := p.Labels[jobSetLabel]; set != "" {
+			podsBySet[set] = append(podsBySet[set], podStatus(p))
+			continue
+		}
 		if owner := meta.GetControllerOf(&p); owner != nil {
 			key := ownerKey{owner.Kind, owner.Name, owner.UID}
 			podByOwner[key] = append(podByOwner[key], podStatus(p))
@@ -180,16 +200,25 @@ func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api
 	for _, w := range jobs {
 		j := jobInfo(w.object, w.kind, w.status)
 		kind := "Job"
-		if w.kind == api.KindPyTorch {
-			kind = "PyTorchJob"
+		if w.kind == api.KindJobSet {
+			kind = jobSetKind
 		}
 		key := ownerKey{kind, j.Name, w.object.GetUID()}
-		if list := podByOwner[key]; len(list) > 0 {
+		list := podByOwner[key]
+		if w.kind == api.KindJobSet {
+			list = podsBySet[j.Name]
+			for _, pod := range list {
+				if j.Status == "Pending" && pod.Phase == string(core.PodRunning) {
+					j.Status = "Running"
+				}
+			}
+		}
+		if len(list) > 0 {
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			j.Pods = list
 		}
 		j.Admission = admission[key]
-		if j.Status == "Pending" && j.Queue != "" && (j.Admission == nil || !j.Admission.Admitted) {
+		if j.Status == "Queued" || j.Status == "Pending" && j.Queue != "" && (j.Admission == nil || !j.Admission.Admitted) {
 			j.Status = "Queued"
 			if j.Admission == nil {
 				j.Admission = &api.AdmissionInfo{Reason: "WaitingForWorkload"}
@@ -201,9 +230,13 @@ func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api
 }
 
 func podStatus(p core.Pod) api.PodStatusInfo {
-	result := api.PodStatusInfo{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Labels["training.kubeflow.org/replica-type"]}
+	result := api.PodStatusInfo{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Annotations["batch.kubernetes.io/job-completion-index"]}
+	main := containerName
+	if len(p.Spec.Containers) == 1 {
+		main = p.Spec.Containers[0].Name
+	}
 	for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
-		if s := c.State.Terminated; s != nil && (c.Name == containerName || s.ExitCode != 0) {
+		if s := c.State.Terminated; s != nil && (c.Name == main || s.ExitCode != 0) {
 			exit := s.ExitCode
 			result.ExitCode = &exit
 			if s.Reason != "" {

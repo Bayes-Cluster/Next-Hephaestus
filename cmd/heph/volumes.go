@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"strings"
-	"text/tabwriter"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -50,27 +47,7 @@ func workloadStorageFlags(cmd *cobra.Command) func(*api.WorkloadStorage) error {
 }
 
 func volumeCommand(client func() (*heph.Client, error)) *cobra.Command {
-	var asJSON bool
 	root := &cobra.Command{Use: "volume", Short: "Manage tenant persistent volumes"}
-	root.PersistentFlags().BoolVar(&asJSON, "json", false, "write JSON output")
-	show := func(cmd *cobra.Command, volumes []api.VolumeInfo, single bool) error {
-		if asJSON {
-			if single {
-				return printJSON(cmd.OutOrStdout(), volumes[0])
-			}
-			return printJSON(cmd.OutOrStdout(), volumes)
-		}
-		out := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-		fmt.Fprintln(out, "NAME\tSTORAGE CLASS\tACCESS MODE\tSIZE\tPHASE\tMOUNTED BY")
-		for _, v := range volumes {
-			refs := make([]string, 0, len(v.MountedBy))
-			for _, ref := range v.MountedBy {
-				refs = append(refs, ref.Kind+"/"+ref.Name)
-			}
-			fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.StorageClass, v.AccessMode, v.Size, v.Phase, strings.Join(refs, ", "))
-		}
-		return out.Flush()
-	}
 	root.AddCommand(&cobra.Command{Use: "list", Aliases: []string{"ls"}, Short: "List tenant volumes", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := client()
@@ -81,7 +58,7 @@ func volumeCommand(client func() (*heph.Client, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return show(cmd, volumes, false)
+			return printOutput(cmd, volumes)
 		}})
 	var req api.CreateVolumeRequest
 	create := namedCommand(client, "create", "Create a volume", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
@@ -91,7 +68,7 @@ func volumeCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return show(cmd, []api.VolumeInfo{v}, true)
+		return printOutput(cmd, v)
 	})
 	create.Flags().StringVar(&req.Size, "size", "", "initial size (e.g. 20Gi)")
 	create.Flags().StringVar(&req.StorageClass, "storage-class", "", "allowed StorageClass (defaults to the tenant profile)")
@@ -103,19 +80,12 @@ func volumeCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return show(cmd, []api.VolumeInfo{v}, true)
+		return printOutput(cmd, v)
 	})
 	resize.Flags().StringVar(&resizeReq.Size, "size", "", "new size (e.g. 40Gi)")
 	_ = resize.MarkFlagRequired("size")
 	root.AddCommand(create, resize, namedCommand(client, "delete", "Delete an unused volume", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		if err := c.DeleteVolume(ctx, name); err != nil {
-			return err
-		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), map[string]string{"name": name, "status": "deleted"})
-		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), name)
-		return err
+		return printDeletion(cmd, "name", name, c.DeleteVolume(ctx, name))
 	}))
 	return root
 }

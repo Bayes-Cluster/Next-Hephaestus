@@ -3,7 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"text/tabwriter"
+	"strings"
+	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -12,8 +13,8 @@ import (
 
 func eventsCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var after int64
-	var follow, asJSON bool
-	cmd := &cobra.Command{Use: "events", Short: "Read tenant platform events", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var follow bool
+	cmd := &cobra.Command{Use: "events", Short: "Read tenant platform events", Long: "Read tenant platform events. With --follow --json, each event is written as one JSON object per line.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if after < 0 {
 			return fmt.Errorf("--after must be non-negative")
 		}
@@ -25,10 +26,15 @@ func eventsCommand(client func() (*heph.Client, error)) *cobra.Command {
 		encoder := json.NewEncoder(out)
 		if follow {
 			err := c.FollowEvents(ctx, after, func(event api.PlatformEvent) error {
-				if asJSON {
+				if jsonEnabled(cmd) {
 					return encoder.Encode(event)
 				}
-				_, err := fmt.Fprintf(out, "%d  %s  %s\n", event.ID, event.Kind, event.Message)
+				renderer := newTerminalRenderer(out, time.Now())
+				row := renderer.eventRow(event)
+				for i := range row {
+					row[i] = terminalText(row[i])
+				}
+				_, err := fmt.Fprintln(out, strings.Join(row, "  "))
 				return err
 			})
 			if ctx.Err() != nil {
@@ -40,18 +46,9 @@ func eventsCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return encoder.Encode(events)
-		}
-		table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(table, "ID\tEVENT\tMESSAGE")
-		for _, event := range events {
-			fmt.Fprintf(table, "%d\t%s\t%s\n", event.ID, event.Kind, event.Message)
-		}
-		return table.Flush()
+		return printOutput(cmd, events)
 	}}
 	cmd.Flags().Int64Var(&after, "after", 0, "read events with IDs greater than this cursor")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "stream events as they arrive")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON (one object per line with --follow)")
 	return cmd
 }

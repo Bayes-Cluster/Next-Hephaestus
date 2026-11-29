@@ -48,7 +48,7 @@ func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, 
 				return err
 			}
 			if !slices.Contains(claim.Spec.AccessModes, core.ReadWriteMany) {
-				return invalid("multi-replica PyTorch jobs require a ReadWriteMany workspace or mount_workspace: false")
+				return invalid("multi-replica JobSets require a ReadWriteMany workspace or mount_workspace: false")
 			}
 		}
 	}
@@ -104,7 +104,7 @@ func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, 
 				return err
 			}
 			if multi && !multiMountAllowed(claim.Spec.AccessModes) {
-				return invalid("volume %q requires ReadWriteMany or ReadOnlyMany for a multi-replica PyTorch job", mount.Name)
+				return invalid("volume %q requires ReadWriteMany or ReadOnlyMany for a multi-replica JobSet", mount.Name)
 			}
 			if len(claim.Spec.AccessModes) == 1 && claim.Spec.AccessModes[0] == core.ReadOnlyMany && !mount.ReadOnly {
 				return invalid("volume %q requires a read-only mount", mount.Name)

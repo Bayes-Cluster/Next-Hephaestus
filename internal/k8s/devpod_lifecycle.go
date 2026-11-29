@@ -71,7 +71,7 @@ func (m *Manager) ResizeDevPod(ctx context.Context, ns, name, flavor string) (ap
 			return false, err
 		}
 		spec := &d.Spec.Template.Spec
-		if len(spec.Containers) == 0 || spec.Containers[0].Name != containerName {
+		if len(spec.Containers) == 0 || len(spec.Containers) > 1 && spec.Containers[0].Name != containerName {
 			return false, api.Error{Code: "NOT_READY", Message: "DevPod has no workload container"}
 		}
 		resized := m.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec

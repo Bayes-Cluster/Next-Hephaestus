@@ -3,7 +3,7 @@ kind: Configuration
 integrations:
   frameworks:
     - batch/job
-    - kubeflow.org/pytorchjob
+    - jobset.x-k8s.io/jobset
     - pod
     - deployment
 fairSharing:

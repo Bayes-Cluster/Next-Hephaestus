@@ -113,29 +113,18 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 
 func (m *Manager) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, flavor string) {
 	owner := meta.GetControllerOf(p)
-	if owner == nil {
+	if owner == nil || owner.Kind != "Job" || owner.APIVersion != "batch/v1" {
 		return "", "", ""
 	}
-	var workload meta.Object
-	var err error
-	switch {
-	case owner.Kind == "Job" && owner.APIVersion == "batch/v1":
-		kind = api.KindJob
-		workload, err = m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
-	case owner.Kind == "PyTorchJob" && owner.APIVersion == "kubeflow.org/v1":
-		kind = api.KindPyTorch
-		workload, err = m.dynamic.Resource(PyTorchJobs).Namespace(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
-	default:
+	job, err := m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
+	if err != nil || job.UID != owner.UID || jobSetChild(job) {
 		return "", "", ""
 	}
-	if err != nil || workload.GetUID() != owner.UID {
-		return "", "", ""
-	}
-	labels := workload.GetLabels()
+	labels := job.Labels
 	if labels[flavorLabel] == "" || labels[queueLabel] == "" {
 		return "", "", ""
 	}
-	return kind, owner.Name, labels[flavorLabel]
+	return api.KindJob, owner.Name, labels[flavorLabel]
 }
 
 func (m *Manager) ReconcileDevPodBilling(ctx context.Context, db *store.Store, suspended []string) error {

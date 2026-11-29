@@ -259,25 +259,28 @@ func (m *Manager) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 	}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
+		if jobSetChild(job) {
+			continue
+		}
 		if status := describeJob(job).status; status != "Succeeded" && status != "Failed" {
 			recordPod(job.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindJob, Name: job.Name})
 		}
 	}
 	if m.dynamic != nil {
-		torch, err := m.dynamic.Resource(PyTorchJobs).Namespace(ns).List(ctx, meta.ListOptions{})
+		sets, err := m.dynamic.Resource(JobSets).Namespace(ns).List(ctx, meta.ListOptions{})
 		if err != nil && !apie.IsNotFound(err) {
 			return nil, err
 		}
 		if err == nil {
-			for i := range torch.Items {
-				job := &torch.Items[i]
-				if status := describePyTorch(job).status; status == "Succeeded" || status == "Failed" {
+			for i := range sets.Items {
+				job := &sets.Items[i]
+				if status := describeJobSet(job).status; status == "Succeeded" || status == "Failed" {
 					continue
 				}
-				replicas, _, _ := unstructured.NestedMap(job.Object, "spec", "pytorchReplicaSpecs")
+				replicas, _, _ := unstructured.NestedSlice(job.Object, "spec", "replicatedJobs")
 				for _, raw := range replicas {
 					if replica, ok := raw.(map[string]any); ok {
-						recordRaw(replica, api.VolumeUse{Kind: api.KindPyTorch, Name: job.GetName()}, "template", "spec", "volumes")
+						recordRaw(replica, api.VolumeUse{Kind: api.KindJobSet, Name: job.GetName()}, "template", "spec", "template", "spec", "volumes")
 					}
 				}
 			}

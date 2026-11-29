@@ -104,6 +104,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			if !strings.Contains(string(body), `"repo_url":"https://github.com/example/project.git"`) {
 				t.Error("missing Git context")
 			}
+			if !strings.Contains(string(body), `"kind":"jobset"`) || !strings.Contains(string(body), `"replicas":2`) {
+				t.Error("missing JobSet kind or replica count")
+			}
 			w.WriteHeader(201)
 			io.WriteString(w, `{"name":"demo"}`)
 		case "GET /api/v1/jobs/demo":
@@ -185,7 +188,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_volume", "deleted", map[string]any{"name": "cache"}},
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
-		{"submit_job", "demo", map[string]any{"working_dir": makeRepo(t), "flavor": "cpu-small", "image": "python", "command": []string{"python", "train.py"}}},
+		{"submit_job", "demo", map[string]any{"working_dir": makeRepo(t), "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
 		{"list_jobs", "demo", map[string]any{"limit": 2}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},

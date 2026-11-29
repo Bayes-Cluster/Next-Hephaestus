@@ -95,7 +95,7 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unrelated", Namespace: "u-alice"}},
 	)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		k8s.PyTorchJobs: "PyTorchJobList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+		k8s.JobSets: "JobSetList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
 	})
 	reads := 0
 	logs := logSource(func(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
@@ -158,7 +158,7 @@ func TestVolumeRoutesEnforceTenantIsolationAndQuota(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		k8s.PyTorchJobs: "PyTorchJobList", k8s.Workflows: "WorkflowList",
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
 	})
 	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil)
 	for _, tc := range []struct {

@@ -127,6 +127,14 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 	}
 	templates, _, _ := unstructured.NestedSlice(obj.Object, "spec", "templates")
 	template := templates[0].(map[string]any)
+	inits, _, _ := unstructured.NestedSlice(template, "initContainers")
+	if len(inits) == 0 {
+		t.Fatal("workflow is missing the Git clone init container")
+	}
+	clone, _, _ := unstructured.NestedStringSlice(inits[0].(map[string]any), "command")
+	if len(clone) < 5 || clone[4] != cfg.Git.InternalCloneURL+"/team/repo" {
+		t.Fatalf("workflow clone command = %v", clone)
+	}
 	var podPatch core.PodSpec
 	if err := json.Unmarshal([]byte(template["podSpecPatch"].(string)), &podPatch); err != nil {
 		t.Fatal(err)

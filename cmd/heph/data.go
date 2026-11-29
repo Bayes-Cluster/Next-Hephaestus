@@ -32,9 +32,8 @@ func clientCommand(client commandClient, use, short string, args cobra.Positiona
 }
 
 func dataCommand(client commandClient) *cobra.Command {
-	var asJSON, recursive bool
+	var recursive bool
 	root := &cobra.Command{Use: "data", Short: "Manage tenant object storage and exports"}
-	root.PersistentFlags().BoolVar(&asJSON, "json", false, "write JSON output")
 	for _, mode := range []string{"ls", "du"} {
 		root.AddCommand(clientCommand(client, mode+" [path]", "Read tenant object storage", cobra.MaximumNArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 			prefix := ""
@@ -45,34 +44,14 @@ func dataCommand(client commandClient) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
 			if mode == "du" {
-				if asJSON {
-					return printJSON(out, list.DataUsage)
-				}
-				_, err = fmt.Fprintf(out, "%d bytes across %d objects\n", list.TotalBytes, list.ObjectCount)
-				return err
+				return printOutput(cmd, list.DataUsage)
 			}
-			if asJSON {
-				return printJSON(out, list)
-			}
-			for _, p := range list.Prefixes {
-				fmt.Fprintln(out, p)
-			}
-			for _, obj := range list.Objects {
-				fmt.Fprintf(out, "%d\t%s\n", obj.Size, obj.Path)
-			}
-			return nil
+			return printOutput(cmd, list)
 		}))
 	}
 	rm := clientCommand(client, "rm <path>", "Delete an object or prefix", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
-		if err := c.DeleteData(cmd.Context(), args[0], recursive); err != nil {
-			return err
-		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), map[string]string{"path": args[0], "status": "deleted"})
-		}
-		return nil
+		return printDeletion(cmd, "path", args[0], c.DeleteData(cmd.Context(), args[0], recursive))
 	})
 	rm.Flags().BoolVar(&recursive, "recursive", false, "delete objects below the prefix")
 	root.AddCommand(rm)
@@ -90,11 +69,7 @@ func dataCommand(client commandClient) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asJSON {
-				return printJSON(cmd.OutOrStdout(), usage)
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%d bytes across %d objects\n", usage.TotalBytes, usage.ObjectCount)
-			return err
+			return printOutput(cmd, usage)
 		}))
 	}
 	var req api.ExportRequest
@@ -103,11 +78,7 @@ func dataCommand(client commandClient) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), item)
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", item.ID, item.Status)
-		return err
+		return printOutput(cmd, item)
 	})
 	export.Flags().StringVar(&req.From, "from", "", "workspace:/path or vol:<name>:/path")
 	export.Flags().StringVar(&req.To, "to", "", "s3://prefix or ext-s3://source/prefix")
@@ -118,43 +89,27 @@ func dataCommand(client commandClient) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), items)
-		}
-		for _, item := range items {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%d\t%s\t%s\n", item.ID, item.Status, item.Attempts, item.Destination, item.ErrorMessage)
-		}
-		return nil
+		return printOutput(cmd, items)
 	}), clientCommand(client, "export-retry <id>", "Retry a failed export", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 		item, err := c.RetryExport(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}
-		if asJSON {
-			return printJSON(cmd.OutOrStdout(), item)
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", item.ID, item.Status)
-		return err
-	}), sourceCommand(client, &asJSON))
+		return printOutput(cmd, item)
+	}), sourceCommand(client))
 	return root
 }
 
-func sourceCommand(client commandClient, asJSON *bool) *cobra.Command {
+func sourceCommand(client commandClient) *cobra.Command {
 	root := &cobra.Command{Use: "source", Short: "Manage external S3 sources"}
 	root.AddCommand(clientCommand(client, "list", "List external S3 sources", cobra.NoArgs, func(cmd *cobra.Command, c *heph.Client, _ []string) error {
 		items, err := c.ListStorageSources(cmd.Context())
 		if err != nil {
 			return err
 		}
-		if *asJSON {
-			return printJSON(cmd.OutOrStdout(), items)
-		}
-		for _, item := range items {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", item.Name, item.Endpoint, item.Bucket, item.Prefix)
-		}
-		return nil
+		return printOutput(cmd, items)
 	}), clientCommand(client, "delete <name>", "Delete an external S3 source", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
-		return c.DeleteStorageSource(cmd.Context(), args[0])
+		return printDeletion(cmd, "name", args[0], c.DeleteStorageSource(cmd.Context(), args[0]))
 	}))
 	var req api.StorageSource
 	req.ForcePathStyle = ptr.To(true)
@@ -165,18 +120,14 @@ func sourceCommand(client commandClient, asJSON *bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if *asJSON {
-			return printJSON(cmd.OutOrStdout(), out)
-		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), out.Name)
-		return err
+		return printOutput(cmd, out)
 	})
 	flags := add.Flags()
 	flags.StringVar(&req.Endpoint, "endpoint", "", "S3 API origin")
 	flags.StringVar(&req.Bucket, "bucket", "", "S3 bucket")
 	flags.StringVar(&req.Region, "region", "us-east-1", "S3 region")
 	flags.StringVar(&req.Prefix, "prefix", "", "base object prefix")
-	flags.StringVar(&req.SecretName, "secret", "", "tenant vault secret name")
+	flags.StringVar(&req.SecretName, "secret", "", "tenant vault secret with ACCESS_KEY_ID and SECRET_ACCESS_KEY")
 	flags.BoolVar(req.ForcePathStyle, "force-path-style", true, "use path-style bucket URLs")
 	for _, flag := range []string{"endpoint", "bucket", "secret"} {
 		_ = add.MarkFlagRequired(flag)

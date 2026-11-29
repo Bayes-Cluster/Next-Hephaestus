@@ -4,7 +4,7 @@ Set the console's HTTPS origin in `web.public_url` and register that origin plus
 
 The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL, set `storage.driver` to `postgres` and supply `HEPH_STORAGE_DSN` and a shared `HEPH_WEB_SIGNING_KEY` through the optional `hephaestus-server-secrets` Secret before increasing replicas.
 
-1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Training Operator v1 with the `PyTorchJob` CRD, Kueue `v0.16+` compatible with Kubernetes 1.33, and Argo Workflows 3.7 with the emissary executor. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
+1. On `v1.33.7`, install HAMi in classic Device Plugin mode, Kubernetes SIG JobSet, Kueue `v0.16+` compatible with Kubernetes 1.33, and Argo Workflows 3.7 with the emissary executor. Configure distinct NVIDIA node pools with `next-hephaestus.io/gpu-pool=shared`, `exclusive`, and `mig`. Use whole-device allocation on exclusive nodes. Configure the NVIDIA device plugin's mixed MIG strategy on MIG nodes to advertise `nvidia.com/mig-1g.10gb`. Size the quotas in `queues.yaml` to schedulable capacity.
 
 2. Merge the keys from [kueue-manager-config-patch.yaml](kueue-manager-config-patch.yaml) into `data.controller_manager_config.yaml` in `kueue-manager-config`. Keep the existing listener and leader-election settings. Keep `manageJobsWithoutQueueName` false so the bootstrap Job runs without a queue.
 
@@ -14,7 +14,7 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    ```
 
-   Both queues can borrow CPU and memory in the `gpu-pools` Cohort. GPU quotas stay tied to the node labels for their respective flavors. Kueue reserves quota for all PyTorch replicas together and requeues workloads that exceed the Pods Ready timeout.
+   Both queues can borrow CPU and memory in the `gpu-pools` Cohort. GPU quotas stay tied to the node labels for their respective flavors. Kueue reserves quota for all JobSet pods together and requeues workloads that exceed the Pods Ready timeout.
 
    The example OIDC group `external-ml` uses `gpu-mig-cq` in the separate `external-gpu-pools` Cohort. Adjust the group mapping and queues for the teams in your issuer. Argo must watch tenant namespaces, including those created after installation.
 

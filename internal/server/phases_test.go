@@ -50,7 +50,7 @@ func TestPhaseEndpoints(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	workflow := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflows"}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		k8s.PyTorchJobs: "PyTorchJobList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+		k8s.JobSets: "JobSetList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
 		workflow: "WorkflowList",
 	}, cq)
 	logs := logSource(func(context.Context, string, string, core.PodLogOptions) (io.ReadCloser, error) {
@@ -227,7 +227,7 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	}
 	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment", Labels: labels},
-		Spec: apps.DeploymentSpec{Template: core.PodTemplateSpec{Spec: core.PodSpec{Containers: []core.Container{{Name: "pytorch", Ports: []core.ContainerPort{{ContainerPort: 8888}}}}}}}}
+		Spec: apps.DeploymentSpec{Template: core.PodTemplateSpec{Spec: core.PodSpec{Containers: []core.Container{{Name: "workload", Ports: []core.ContainerPort{{ContainerPort: 8888}}}}}}}}
 	rs := &apps.ReplicaSet{ObjectMeta: meta.ObjectMeta{Name: "rs", Namespace: "u-alice", UID: "replicaset", Labels: labels,
 		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
 	p := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "studio-pod", Namespace: "u-alice", Labels: labels,

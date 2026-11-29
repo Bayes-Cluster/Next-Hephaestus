@@ -43,13 +43,13 @@ func TestTerminalEventsDeduplicateAcrossScans(t *testing.T) {
 		o.SetLabels(labels)
 		return o
 	}
-	torch := object("torch", "PyTorchJob", "kubeflow.org/v1", map[string]any{
+	set := object("set", "JobSet", "jobset.x-k8s.io/v1alpha2", map[string]any{
 		"conditions": []any{map[string]any{"type": "Failed", "status": "True"}},
 	})
 	workflow := object("workflow", "Workflow", workflowVersion, map[string]any{"phase": "Error"})
 	client := fake.NewSimpleClientset(job("original"))
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{PyTorchJobs: "PyTorchJobList", Workflows: "WorkflowList"}, torch, workflow)
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList"}, set, workflow)
 	scan := func() {
 		t.Helper()
 		manager := New(client, dyn, &config.Config{})

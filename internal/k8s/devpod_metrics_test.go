@@ -60,7 +60,7 @@ func TestDevPodReaperRequiresContinuousIdleSamples(t *testing.T) {
 				} else if sample == "active" && strings.Contains(q, "cpu_usage") {
 					value = "500"
 				}
-				container := "pytorch"
+				container := "workload"
 				if isGPU {
 					container = ""
 				}

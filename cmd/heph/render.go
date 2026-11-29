@@ -1,0 +1,394 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/lipgloss/table"
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+	"k8s.io/apimachinery/pkg/api/resource"
+)
+
+func jsonEnabled(cmd *cobra.Command) bool {
+	enabled, _ := cmd.Flags().GetBool("json")
+	return enabled
+}
+
+func printOutput(cmd *cobra.Command, value any) error {
+	if jsonEnabled(cmd) {
+		return printJSON(cmd.OutOrStdout(), value)
+	}
+	return newTerminalRenderer(cmd.OutOrStdout(), time.Now()).write(value)
+}
+
+func printStatus(cmd *cobra.Command, message string, value map[string]string) error {
+	if jsonEnabled(cmd) {
+		return printJSON(cmd.OutOrStdout(), value)
+	}
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), terminalText(message))
+	return err
+}
+
+func printDeletion(cmd *cobra.Command, key, value string, err error) error {
+	if err != nil {
+		return err
+	}
+	return printStatus(cmd, "Deleted "+value+".", map[string]string{key: value, "status": "deleted"})
+}
+
+type terminalRenderer struct {
+	out    io.Writer
+	styles *lipgloss.Renderer
+	color  bool
+	now    time.Time
+}
+
+func newTerminalRenderer(out io.Writer, now time.Time) terminalRenderer {
+	file, isFile := out.(*os.File)
+	_, noColor := os.LookupEnv("NO_COLOR")
+	return terminalRenderer{out: out, styles: lipgloss.NewRenderer(out),
+		color: isFile && term.IsTerminal(int(file.Fd())) && !noColor, now: now}
+}
+
+func (r terminalRenderer) write(value any) error {
+	var output string
+	switch v := value.(type) {
+	case []api.FlavorInfo:
+		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
+	case []api.ImageInfo:
+		output = r.list([]string{"Name", "Image", "Ports", "Description"}, "images", -1, rowsFor(v, func(i api.ImageInfo) []string {
+			return []string{i.Name, i.Image, ports(i.DefaultPorts), i.Description}
+		}))
+	case []api.DatasetInfo:
+		output = r.list([]string{"Name", "Mount Path", "Description"}, "datasets", -1, rowsFor(v, func(d api.DatasetInfo) []string {
+			return []string{d.Name, d.MountPath, d.Description}
+		}))
+	case []api.JobInfo:
+		output = r.list([]string{"Name", "Kind", "Flavor", "Status", "Pods", "Age"}, "jobs", 3, rowsFor(v, func(j api.JobInfo) []string {
+			return []string{j.Name, j.Kind, j.Flavor, j.Status, strconv.Itoa(len(j.Pods)), r.optionalAge(j.CreatedAt)}
+		}))
+	case []api.DevPodInfo:
+		output = r.list([]string{"Name", "Flavor", "Image", "Status", "Reason", "Ports", "Age"}, "devpods", 3, rowsFor(v, func(d api.DevPodInfo) []string {
+			return []string{d.Name, d.Flavor, d.Image, d.Status, d.StopReason, ports(d.Ports), r.age(d.CreatedAt)}
+		}))
+	case []api.VolumeInfo:
+		output = r.list([]string{"Name", "StorageClass", "Access", "Size", "Phase", "Mounted By"}, "volumes", 4, rowsFor(v, volumeRow))
+	case []api.SecretInfo:
+		output = r.list([]string{"Name", "Keys", "Updated"}, "secrets", -1, rowsFor(v, func(s api.SecretInfo) []string {
+			return []string{s.Name, strings.Join(s.Keys, ", "), r.age(s.UpdatedAt)}
+		}))
+	case api.DataListing:
+		rows := rowsFor(v.Prefixes, func(p string) []string { return []string{"Directory", p} })
+		rows = append(rows, rowsFor(v.Objects, func(o api.DataObject) []string { return []string{humanBytes(o.Size), o.Path} })...)
+		output = r.list([]string{"Type/Size", "Path"}, "objects or prefixes", -1, rows)
+	case api.DataUsage:
+		output = fmt.Sprintf("%s across %d objects", humanBytes(v.TotalBytes), v.ObjectCount)
+	case []api.DataExport:
+		output = r.list([]string{"ID", "Source", "Destination", "Status", "Updated"}, "exports", 3, rowsFor(v, func(e api.DataExport) []string {
+			return []string{e.ID, exportSource(e), e.Destination, e.Status, r.age(e.UpdatedAt)}
+		}))
+	case []api.StorageSource:
+		output = r.list([]string{"Name", "Endpoint", "Bucket", "Prefix", "Secret"}, "storage sources", -1, rowsFor(v, sourceRow))
+	case []api.WorkflowInfo:
+		output = r.list([]string{"Name", "Status", "Nodes", "Age"}, "workflows", 1, rowsFor(v, func(w api.WorkflowInfo) []string {
+			return []string{w.Name, w.Status, strconv.Itoa(len(w.Nodes)), r.age(w.CreatedAt)}
+		}))
+	case []api.PlatformEvent:
+		output = r.list([]string{"ID", "Event", "Resource", "Message", "Age"}, "events", -1, rowsFor(v, r.eventRow))
+	case api.UserInfo:
+		output = r.card("Identity", "User", v.Username, "Tenant/Namespace", v.Namespace, "Role", v.Role,
+			"Status", v.Status, "Balance", currency(v.BalanceMicros, ""), "Billing Mode", v.BillingMode)
+	case api.BillingSummary:
+		output = r.billing(v)
+	case api.QuotaResponse:
+		output = r.quota(v, strconv.FormatInt(v.LocalQueue.AdmittedWorkloads, 10))
+	case api.UsageSummary:
+		active := fmt.Sprintf("%d jobs, %d devpods, %d workflows", v.ActiveJobs, v.ActiveDevPods, v.ActiveWorkflows)
+		output = r.quota(v.Quota, active)
+	case api.JobInfo:
+		output = r.card("Job", "Name", v.Name, "Kind", v.Kind, "Flavor", v.Flavor, "Queue", v.Queue, "Status", v.Status)
+	case api.DevPodInfo:
+		output = r.card("DevPod", "Name", v.Name, "Flavor", v.Flavor, "Image", v.Image, "Status", v.Status, "Reason", v.StopReason, "Ports", ports(v.Ports))
+	case api.VolumeInfo:
+		row := volumeRow(v)
+		output = r.card("Volume", "Name", row[0], "StorageClass", row[1], "Access", row[2], "Size", row[3], "Phase", row[4], "Mounted By", row[5])
+	case api.SecretInfo:
+		output = r.card("Secret", "Name", v.Name, "Keys", strings.Join(v.Keys, ", "), "Updated", r.age(v.UpdatedAt))
+	case api.DataExport:
+		output = r.card("Export", "ID", v.ID, "Source", exportSource(v), "Destination", v.Destination, "Status", v.Status, "Error", v.ErrorMessage)
+	case api.StorageSource:
+		output = r.card("Storage source", "Name", v.Name, "Endpoint", v.Endpoint, "Bucket", v.Bucket, "Prefix", v.Prefix, "Secret", v.SecretName)
+	case api.WorkflowInfo:
+		output = r.workflow(v)
+	default:
+		return fmt.Errorf("no terminal renderer for %T", value)
+	}
+	_, err := fmt.Fprintln(r.out, output)
+	return err
+}
+
+func (r terminalRenderer) billing(v api.BillingSummary) string {
+	return r.card("Billing", "Mode", v.Mode, "State", v.BillingState, "Balance", currency(v.BalanceMicros, v.Currency),
+		"Month Spend", currency(v.MonthSpendMicros, v.Currency), "Total Spend", currency(v.TotalSpendMicros, v.Currency)) +
+		"\n\n" + r.heading("Breakdown") + "\n" + r.list([]string{"Flavor", "Kind", "CPU (core-h)", "Memory (GiB-h)", "GPU (h)", "Cost"},
+		"billing entries", -1, rowsFor(v.Breakdown, func(b api.BillingBreakdown) []string {
+			return []string{b.Flavor, b.Kind, fmt.Sprintf("%.2f", b.CPUCoreHours), fmt.Sprintf("%.2f", b.MemoryGiBHours),
+				fmt.Sprintf("%.2f", b.GPUHours), currency(b.CostMicros, v.Currency)}
+		}))
+}
+
+func (r terminalRenderer) quota(v api.QuotaResponse, active string) string {
+	queue := v.ClusterQueue
+	resources := make(map[string]map[string]struct{})
+	for _, metric := range []map[string]map[string]string{queue.NominalQuota, queue.Usage, queue.Reservation} {
+		for flavor, values := range metric {
+			if resources[flavor] == nil {
+				resources[flavor] = make(map[string]struct{})
+			}
+			for name := range values {
+				resources[flavor][name] = struct{}{}
+			}
+		}
+	}
+	var rows [][]string
+	for _, flavor := range slices.Sorted(maps.Keys(resources)) {
+		for _, name := range slices.Sorted(maps.Keys(resources[flavor])) {
+			row := []string{flavor, name}
+			for _, metric := range []map[string]map[string]string{queue.NominalQuota, queue.Usage, queue.Reservation} {
+				value := metric[flavor][name]
+				if name == "memory" || name == "ephemeral-storage" {
+					value = sizeQuantity(value)
+				}
+				row = append(row, value)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return r.card("Quota", "Queue", queue.Name, "Local Queue", v.LocalQueue.Name, "Active Workloads", active,
+		"Pending", strconv.FormatInt(v.LocalQueue.PendingWorkloads, 10)) + "\n\n" +
+		r.list([]string{"Flavor", "Resource", "Nominal", "Used", "Reserved"}, "quota resources", -1, rows)
+}
+
+func (r terminalRenderer) workflow(v api.WorkflowInfo) string {
+	return r.card("Workflow", "Name", v.Name, "Status", v.Status, "Age", r.age(v.CreatedAt), "Finished", r.optionalAge(v.FinishedAt)) +
+		"\n\n" + r.heading("Nodes") + "\n" + r.list([]string{"Name", "Type", "Status", "Pod", "Message"}, "nodes", 2, rowsFor(v.Nodes, func(n api.WorkflowNode) []string {
+		name := n.DisplayName
+		if name == "" {
+			name = n.Name
+		}
+		return []string{name, n.Type, n.Phase, n.PodName, n.Message}
+	}))
+}
+
+func (r terminalRenderer) heading(text string) string {
+	if r.color {
+		return r.styles.NewStyle().Bold(true).Render(text)
+	}
+	return text
+}
+
+func (r terminalRenderer) badge(text string) string {
+	if !r.color {
+		return text
+	}
+	var fg lipgloss.TerminalColor
+	switch strings.ToLower(text) {
+	case "running", "succeeded", "bound", "normal", "active", "completed":
+		fg = lipgloss.Color("2")
+	case "queued", "pending", "resizing", "warning":
+		fg = lipgloss.Color("3")
+	case "stopped":
+		fg = lipgloss.Color("8")
+	case "failed", "error", "suspended", "billing_hold":
+		fg = lipgloss.Color("1")
+	default:
+		return text
+	}
+	return r.styles.NewStyle().Foreground(fg).Background(lipgloss.Color("236")).Bold(true).Padding(0, 1).Render(text)
+}
+
+func (r terminalRenderer) list(headers []string, items string, statusColumn int, rows [][]string) string {
+	if len(rows) == 0 {
+		msg := "No " + items + " found."
+		if r.color {
+			return r.styles.NewStyle().Faint(true).Render(msg)
+		}
+		return msg
+	}
+	for _, row := range rows {
+		for i, cell := range row {
+			row[i] = terminalText(cell)
+		}
+		if statusColumn >= 0 {
+			row[statusColumn] = r.badge(row[statusColumn])
+		}
+	}
+	return r.grid(headers, rows)
+}
+
+func (r terminalRenderer) card(title string, fields ...string) string {
+	var rows [][]string
+	for i := 0; i < len(fields); i += 2 {
+		label, value := fields[i], terminalText(fields[i+1])
+		switch label {
+		case "State", "Phase", "Status":
+			value = r.badge(value)
+		}
+		rows = append(rows, []string{r.heading(label), value})
+	}
+	// Lip Gloss v1.1 drops the last row of a borderless table without headers.
+	_, body, _ := strings.Cut(r.grid([]string{"", ""}, rows), "\n")
+	return r.heading(title) + "\n" + body
+}
+
+func (r terminalRenderer) grid(headers []string, rows [][]string) string {
+	grid := table.New().Headers(headers...).Rows(rows...).BorderTop(false).BorderBottom(false).
+		BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
+		StyleFunc(func(row, col int) lipgloss.Style {
+			style := r.styles.NewStyle().PaddingRight(2)
+			if row == table.HeaderRow && r.color {
+				style = style.Bold(true)
+			}
+			return style
+		})
+	lines := strings.Split(grid.Render(), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (r terminalRenderer) age(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := max(r.now.Sub(t), 0)
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%dd ago", d/(24*time.Hour))
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh ago", d/time.Hour)
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm ago", d/time.Minute)
+	default:
+		return fmt.Sprintf("%ds ago", d/time.Second)
+	}
+}
+
+func (r terminalRenderer) optionalAge(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return r.age(*t)
+}
+
+func rowsFor[T any](items []T, row func(T) []string) [][]string {
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, row(item))
+	}
+	return rows
+}
+
+func flavorRow(f api.FlavorInfo) []string {
+	rate := ""
+	if f.HourlyRateMicros != nil {
+		rate = currency(*f.HourlyRateMicros, "") + "/hr"
+	}
+	return []string{f.Name, f.CPU, sizeQuantity(f.Memory), strconv.Itoa(f.GPU), rate, strings.Join(f.SupportedKinds, ", ")}
+}
+
+func volumeRow(v api.VolumeInfo) []string {
+	refs := make([]string, 0, len(v.MountedBy))
+	for _, ref := range v.MountedBy {
+		refs = append(refs, ref.Kind+"/"+ref.Name)
+	}
+	return []string{v.Name, v.StorageClass, v.AccessMode, sizeQuantity(v.Size), v.Phase, strings.Join(refs, ", ")}
+}
+
+func sourceRow(s api.StorageSource) []string {
+	return []string{s.Name, s.Endpoint, s.Bucket, s.Prefix, s.SecretName}
+}
+
+func exportSource(e api.DataExport) string {
+	if e.SourceType == "workspace" {
+		return "workspace:" + e.SourcePath
+	}
+	return "vol:" + e.SourceName + ":" + e.SourcePath
+}
+
+func (r terminalRenderer) eventRow(e api.PlatformEvent) []string {
+	resource := strings.Trim(e.ResourceKind+"/"+e.ResourceName, "/")
+	message := e.Message
+	if message == "" {
+		message = e.Title
+	}
+	return []string{strconv.FormatInt(e.ID, 10), e.Kind, resource, message, r.age(e.CreatedAt)}
+}
+
+func ports(values []int) string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		result = append(result, strconv.Itoa(value))
+	}
+	return strings.Join(result, ", ")
+}
+
+func currency(micros int64, code string) string {
+	negative := micros < 0
+	cents, remainder := micros/10_000, micros%10_000
+	if negative {
+		cents, remainder = -cents, -remainder
+	}
+	if remainder >= 5_000 {
+		cents++
+	}
+	if code == "" || code == "USD" {
+		code = "$"
+	} else {
+		code += " "
+	}
+	if negative && cents != 0 {
+		code = "-" + code
+	}
+	return fmt.Sprintf("%s%d.%02d", code, cents/100, cents%100)
+}
+
+func humanBytes(bytes int64) string {
+	value := float64(bytes)
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+		if value < 1024 || unit == "EiB" {
+			return strings.TrimSuffix(fmt.Sprintf("%.1f", value), ".0") + " " + unit
+		}
+		value /= 1024
+	}
+	return ""
+}
+
+func sizeQuantity(value string) string {
+	q, err := resource.ParseQuantity(value)
+	if err != nil {
+		return value
+	}
+	return humanBytes(q.Value())
+}
+
+func terminalText(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, value)
+	return strings.TrimSpace(value)
+}
