@@ -9,11 +9,13 @@ When a user asks to run local code, experiments, or model training on the remote
 
 ## MCP Transports
 
+Run `heph login [url]` to sign in to a self-hosted server and `heph logout` to clear local credentials. Use `heph config get`, `heph config set KEY=VALUE`, and `heph config unset KEY` to manage `server`, `default_flavor`, and `default_image`. Install this skill with `heph skills install -a claude-code,codex,gemini` or let the CLI detect installed agents by omitting `-a`.
+
 Use local stdio `heph mcp` for jobs that need Git checkout inspection or local patch extraction. Run `heph sync <devpod> [local_dir] [--watch]` from the CLI to send local workspace changes.
 
 Sync defaults to `/workspace` and accepts a subdirectory with `--dest`. It respects `.gitignore` and skips `.git`. Watch mode uploads new and modified files and preserves remote copies when local files are deleted. The DevPod image needs a shell, tar, and standard Linux file utilities.
 
-The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
+The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Add it to Claude Code with `claude mcp add --transport http next-hephaestus https://<server>/mcp`. The server advertises its OAuth issuer through protected resource metadata when configured. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
 
 ## Standard Workflow
 
@@ -41,6 +43,8 @@ The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, sec
 Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. For bounded non-interactive commands, call `exec_in_devpod` with an argument array. Use `/workspace` for persistent files.
 
 An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `resize_devpod` to change flavor and `delete_devpod` when the environment is no longer needed.
+
+Use `heph dev get <name> [--show-metrics]` to inspect policy, stop reason, and optional CPU, memory, and GPU samples. Create a DevPod with `--on-idle off` to disable auto-stop. Use `heph dev update <name> --on-idle stop --idle-timeout-minutes 15` to enable it on an existing DevPod. In MCP, set `on_idle` on `create_devpod` or `update_devpod`. A `.heph.yaml` launch profile can set `on_idle` and `idle_timeout_minutes`.
 
 Use `--profile <name>` with `heph run` or `heph dev create` to apply a named entry under `profiles:` in `.heph.yaml`. Use `--profile-file <path>` to select a different file. Explicit flags override profile values, and `--env` overrides matching keys.
 

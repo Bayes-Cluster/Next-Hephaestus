@@ -34,24 +34,25 @@ func main() {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().Bool("json", false, "output JSON instead of formatted tables/cards")
-	server := root.PersistentFlags().String("server", os.Getenv("HEPH_SERVER"), "Next-Hephaestus server URL")
+	server := root.PersistentFlags().String("server", "", "Next-Hephaestus server URL (or HEPH_SERVER)")
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		cmd.SetContext(withProgress(cmd))
+	}
 	var credentialMu sync.Mutex
-	client := func() (*heph.Client, error) {
+	serverOverride := func() string {
+		if root.PersistentFlags().Changed("server") {
+			return *server
+		}
+		return os.Getenv("HEPH_SERVER")
+	}
+	clientFor := func(base string) (*heph.Client, error) {
 		path, err := auth.CredentialsPath()
 		if err != nil {
 			return nil, err
 		}
-		base := *server
-		if base == "" {
-			creds, loadErr := auth.LoadCredentials(path)
-			switch {
-			case loadErr == nil:
-				base = creds.Server
-			case errors.Is(loadErr, os.ErrNotExist):
-				base = "http://127.0.0.1:8080"
-			default:
-				return nil, loadErr
-			}
+		base, err = normalizeServer(base)
+		if err != nil {
+			return nil, err
 		}
 		return heph.NewClient(base, func(ctx context.Context) (string, string, error) {
 			credentialMu.Lock()
@@ -63,7 +64,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return "", "", err
 			}
-			if strings.TrimRight(base, "/") != creds.Server {
+			if saved, err := normalizeServer(creds.Server); err != nil || base != saved {
 				return "", "", errors.New("run heph login for this server")
 			}
 			changed, err := creds.Refresh(ctx)
@@ -79,49 +80,21 @@ func newRoot() *cobra.Command {
 		})
 	}
 
-	var issuer, clientID string
-	login := &cobra.Command{Use: "login", Short: "Log in using OAuth2 PKCE", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if *server == "" {
-			return errors.New("set --server or HEPH_SERVER")
-		}
-		c, err := heph.NewClient(*server, nil)
-		if err != nil {
-			return err
-		}
-		if issuer == "" || clientID == "" {
-			discovery, err := c.AuthConfig(cmd.Context())
+	client := func() (*heph.Client, error) {
+		base := serverOverride()
+		if base == "" {
+			var err error
+			base, err = savedServer()
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if issuer == "" {
-				issuer = discovery.IssuerURL
-			}
-			if clientID == "" {
-				clientID = discovery.ClientID
+			if base == "" {
+				base = "http://127.0.0.1:8080"
 			}
 		}
-		if issuer == "" || clientID == "" {
-			return errors.New("OIDC issuer and client ID are required")
-		}
-		credentials, err := auth.Login(cmd.Context(), *server, issuer, clientID, func(address string) {
-			fmt.Fprintln(cmd.ErrOrStderr(), "Open this URL to sign in:", address)
-			openBrowser(address)
-		})
-		if err != nil {
-			return err
-		}
-		path, err := auth.CredentialsPath()
-		if err != nil {
-			return err
-		}
-		if err := credentials.Save(path); err != nil {
-			return err
-		}
-		return printStatus(cmd, "Signed in.", map[string]string{"status": "signed_in"})
-	}}
-	login.Flags().StringVar(&issuer, "oidc-issuer", "", "OIDC issuer URL")
-	login.Flags().StringVar(&clientID, "client-id", "", "OAuth public client ID")
-	root.AddCommand(login)
+		return clientFor(base)
+	}
+	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand())
 	root.AddCommand(
 		jsonCommand(client, "whoami", "Show the current user and tenant", (*heph.Client).WhoAmI),
 		jsonCommand(client, "flavors", "List compute flavors", (*heph.Client).Flavors),
@@ -154,6 +127,9 @@ func newRoot() *cobra.Command {
 			return err
 		}
 		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Env, &reqInput.WorkloadStorage)
+		if err := applyUserDefaults(cmd, &reqInput.Flavor, &reqInput.Image); err != nil {
+			return err
+		}
 		if cmd.CalledAs() == "jobset" && !cmd.Flags().Changed("kind") {
 			reqInput.Kind = api.KindJobSet
 		}
@@ -233,7 +209,28 @@ func newRoot() *cobra.Command {
 		}
 		return err
 	}})
+	groupCommands(root)
 	return root
+}
+
+func groupCommands(root *cobra.Command) {
+	for _, group := range []struct{ id, title, commands string }{
+		{"core", "CORE WORKLOADS", "run ps logs cancel flavors images datasets"},
+		{"dev", "INTERACTIVE DEV", "dev sync"},
+		{"storage", "STORAGE & DATA", "volume data"},
+		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},
+		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout billing quota usage events"},
+		{"config", "CONFIGURATION", "config"},
+	} {
+		root.AddGroup(&cobra.Group{ID: group.id, Title: group.title})
+		for _, cmd := range root.Commands() {
+			if strings.Contains(" "+group.commands+" ", " "+cmd.Name()+" ") {
+				cmd.GroupID = group.id
+			}
+		}
+	}
+	root.Example = "  heph login https://heph.example.com\n  heph run -- python train.py\n  heph dev create studio --on-idle stop\n  heph skills install -a codex"
+	root.SetUsageTemplate(strings.Replace(root.UsageTemplate(), "Examples:", "EXAMPLES", 1))
 }
 
 func jsonCommand[T any](client func() (*heph.Client, error), use, short string, call func(*heph.Client, context.Context) (T, error)) *cobra.Command {

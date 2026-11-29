@@ -25,6 +25,8 @@ func TestRemoteMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Web.PublicURL = "https://heph.example.com"
+	cfg.Auth.IssuerURL = "https://identity.example.com"
 	cfg.Tenant.AutoApprove = true
 	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
 	verifier, err := auth.NewStaticVerifier(cfg.Auth)
@@ -44,6 +46,18 @@ func TestRemoteMCP(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	handler := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
+		res := checkRequest(t, handler, httptest.NewRequest(http.MethodGet, "http://internal.example.com"+path, nil), http.StatusOK, "")
+		var got struct {
+			Resource string   `json:"resource"`
+			Issuers  []string `json:"authorization_servers"`
+			Methods  []string `json:"bearer_methods_supported"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || got.Resource != "https://heph.example.com/mcp" ||
+			!slices.Equal(got.Issuers, []string{"https://identity.example.com"}) || !slices.Equal(got.Methods, []string{"header"}) {
+			t.Fatalf("GET %s: %+v, %v", path, got, err)
+		}
+	}
 	for _, tc := range []struct {
 		name, token, cookie string
 	}{
@@ -62,8 +76,8 @@ func TestRemoteMCP(t *testing.T) {
 				req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: tc.cookie})
 			}
 			res := checkRequest(t, handler, req, http.StatusUnauthorized, "UNAUTHENTICATED")
-			if !strings.HasPrefix(res.Header().Get("WWW-Authenticate"), "Bearer ") {
-				t.Fatal("missing Bearer challenge")
+			if got := res.Header().Get("WWW-Authenticate"); got != `Bearer realm="next-hephaestus-mcp", resource_metadata="https://heph.example.com/.well-known/oauth-protected-resource/mcp"` {
+				t.Fatalf("unexpected Bearer challenge: %q", got)
 			}
 		})
 	}
@@ -87,7 +101,7 @@ func TestRemoteMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"submit_job", "create_devpod", "list_volumes", "list_data", "list_secrets", "get_billing_summary"} {
+	for _, name := range []string{"submit_job", "create_devpod", "update_devpod", "list_volumes", "list_data", "list_secrets", "get_billing_summary"} {
 		if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
 			t.Errorf("missing remote tool %s", name)
 		}

@@ -22,7 +22,27 @@ type launchProfile struct {
 	ScratchSize        string            `yaml:"scratch_size"`
 	MountWorkspace     *bool             `yaml:"mount_workspace"`
 	Ports              []int             `yaml:"ports"`
+	OnIdle             string            `yaml:"on_idle"`
 	IdleTimeoutMinutes int               `yaml:"idle_timeout_minutes"`
+}
+
+func applyUserDefaults(cmd *cobra.Command, flavor, image *string) error {
+	useFlavor := *flavor == "" && !cmd.Flags().Changed("flavor")
+	useImage := *image == "" && !cmd.Flags().Changed("image")
+	if !useFlavor && !useImage {
+		return nil
+	}
+	cfg, err := loadUserConfig()
+	if err != nil {
+		return err
+	}
+	if useFlavor {
+		*flavor = cfg["default_flavor"]
+	}
+	if useImage {
+		*image = cfg["default_image"]
+	}
+	return nil
 }
 
 type profileMount struct {

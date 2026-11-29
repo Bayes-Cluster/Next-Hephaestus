@@ -112,7 +112,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	image, err := resolveImage(catalog.Images, req.Image, false)
+	image, err := resolveImage(catalog.Images, launchImage(catalog.Images, req.Image), false)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -250,6 +250,9 @@ func resolveFlavor(ctx context.Context, flavors []api.FlavorInfo, name, kind str
 		if profile := config.Governance(ctx).IsolationProfile; profile != "" && f.IsolationProfile != profile {
 			continue
 		}
+		if name == "" && kind != api.KindWorkflow && slices.Contains(f.SupportedKinds, kind) {
+			return f, nil
+		}
 		if f.Name == name {
 			if !slices.Contains(f.SupportedKinds, kind) {
 				return api.FlavorInfo{}, invalid("flavor %q does not support %q", name, kind)
@@ -258,6 +261,13 @@ func resolveFlavor(ctx context.Context, flavors []api.FlavorInfo, name, kind str
 		}
 	}
 	return api.FlavorInfo{}, invalid("flavor %q not found", name)
+}
+
+func launchImage(images []config.Image, name string) string {
+	if name == "" && len(images) > 0 {
+		return images[0].Name
+	}
+	return name
 }
 
 func resolveImage(images []config.Image, name string, allowReference bool) (config.Image, error) {

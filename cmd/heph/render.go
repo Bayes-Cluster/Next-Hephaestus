@@ -54,17 +54,21 @@ type terminalRenderer struct {
 }
 
 func newTerminalRenderer(out io.Writer, now time.Time) terminalRenderer {
-	file, isFile := out.(*os.File)
 	_, noColor := os.LookupEnv("NO_COLOR")
 	return terminalRenderer{out: out, styles: lipgloss.NewRenderer(out),
-		color: isFile && term.IsTerminal(int(file.Fd())) && !noColor, now: now}
+		color: isTerminal(out) && !noColor, now: now}
+}
+
+func isTerminal(stream any) bool {
+	file, ok := stream.(*os.File)
+	return ok && term.IsTerminal(int(file.Fd()))
 }
 
 func (r terminalRenderer) write(value any) error {
 	var output string
 	switch v := value.(type) {
 	case []api.FlavorInfo:
-		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
+		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "~$/month", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
 	case []api.ImageInfo:
 		output = r.list([]string{"Name", "Image", "Ports", "Description"}, "images", -1, rowsFor(v, func(i api.ImageInfo) []string {
 			return []string{i.Name, i.Image, ports(i.DefaultPorts), i.Description}
@@ -78,8 +82,25 @@ func (r terminalRenderer) write(value any) error {
 			return []string{j.Name, j.Kind, j.Flavor, j.Status, strconv.Itoa(len(j.Pods)), r.optionalAge(j.CreatedAt)}
 		}))
 	case []api.DevPodInfo:
-		output = r.list([]string{"Name", "Flavor", "Image", "Status", "Reason", "Ports", "Age"}, "devpods", 3, rowsFor(v, func(d api.DevPodInfo) []string {
-			return []string{d.Name, d.Flavor, d.Image, d.Status, d.StopReason, ports(d.Ports), r.age(d.CreatedAt)}
+		output = r.list([]string{"Name", "Flavor", "Image", "Status", "Idle", "Stop Reason", "Ports", "Age"}, "DevPods", 3, rowsFor(v, func(d api.DevPodInfo) []string {
+			return []string{d.Name, d.Flavor, d.Image, d.Status, idlePolicy(d), d.StopReason, ports(d.Ports), r.age(d.CreatedAt)}
+		}))
+	case userConfig:
+		var rows [][]string
+		for _, key := range userConfigKeys {
+			if val, ok := v[key]; ok {
+				rows = append(rows, []string{key, val})
+			}
+		}
+		if len(rows) == 0 {
+			for _, key := range userConfigKeys {
+				rows = append(rows, []string{key, ""})
+			}
+		}
+		output = r.list([]string{"Key", "Value"}, "defaults", -1, rows)
+	case []skillResult:
+		output = r.list([]string{"Agent", "Path", "Action"}, "skills", -1, rowsFor(v, func(item skillResult) []string {
+			return []string{item.Agent, item.Path, item.Action}
 		}))
 	case []api.VolumeInfo:
 		output = r.list([]string{"Name", "StorageClass", "Access", "Size", "Phase", "Mounted By"}, "volumes", 4, rowsFor(v, volumeRow))
@@ -118,7 +139,10 @@ func (r terminalRenderer) write(value any) error {
 	case api.JobInfo:
 		output = r.card("Job", "Name", v.Name, "Kind", v.Kind, "Flavor", v.Flavor, "Queue", v.Queue, "Status", v.Status)
 	case api.DevPodInfo:
-		output = r.card("DevPod", "Name", v.Name, "Flavor", v.Flavor, "Image", v.Image, "Status", v.Status, "Reason", v.StopReason, "Ports", ports(v.Ports))
+		output = r.devPod(v)
+	case devPodDetails:
+		output = r.devPod(v.DevPodInfo) + "\n\n" + r.heading("Metrics") + "\n" + r.list(
+			[]string{"Pod", "Status", "CPU", "Memory", "GPU", "Sampled"}, "metric samples", -1, rowsFor(v.Metrics.Pods, r.metricsRow))
 	case api.VolumeInfo:
 		row := volumeRow(v)
 		output = r.card("Volume", "Name", row[0], "StorageClass", row[1], "Access", row[2], "Size", row[3], "Phase", row[4], "Mounted By", row[5])
@@ -135,6 +159,38 @@ func (r terminalRenderer) write(value any) error {
 	}
 	_, err := fmt.Fprintln(r.out, output)
 	return err
+}
+
+func idlePolicy(d api.DevPodInfo) string {
+	if d.OnIdle == api.DevPodIdleOff {
+		return api.DevPodIdleOff
+	}
+	if d.IdleTimeoutMinutes > 0 {
+		return fmt.Sprintf("stop %dm", d.IdleTimeoutMinutes)
+	}
+	return api.DevPodIdleStop
+}
+
+func (r terminalRenderer) devPod(v api.DevPodInfo) string {
+	fields := []string{"Name", v.Name, "Flavor", v.Flavor, "Image", v.Image, "Status", v.Status, "Idle", idlePolicy(v),
+		"Ports", ports(v.Ports), "Pod", v.PodName, "Last Active", r.age(v.LastActiveAt)}
+	if v.StopReason != "" || v.Status == "Stopped" {
+		fields = append(fields, "Stop Reason", v.StopReason)
+	}
+	return r.card("DevPod", fields...)
+}
+
+func (r terminalRenderer) metricsRow(pod api.PodMetrics) []string {
+	cpu, memory, gpu, sampled := "", "", "", ""
+	if sample := pod.Sample; sample != nil {
+		cpu = fmt.Sprintf("%gm", sample.CPUMillicores)
+		memory = humanBytes(int64(sample.MemoryBytes))
+		if sample.GPUUtilizationPercent != nil {
+			gpu = fmt.Sprintf("%g%%", *sample.GPUUtilizationPercent)
+		}
+		sampled = r.age(sample.SampledAt)
+	}
+	return []string{pod.Pod, pod.Status, cpu, memory, gpu, sampled}
 }
 
 func (r terminalRenderer) billing(v api.BillingSummary) string {
@@ -219,7 +275,17 @@ func (r terminalRenderer) badge(text string) string {
 
 func (r terminalRenderer) list(headers []string, items string, statusColumn int, rows [][]string) string {
 	if len(rows) == 0 {
-		msg := "No " + items + " found."
+		msg := "No " + items + " yet."
+		hints := map[string]string{
+			"jobs":      "Submit one with 'heph run -- <command>'.",
+			"DevPods":   "Create one with 'heph dev create <name>'.",
+			"volumes":   "Create one with 'heph volume create <name> --size 10Gi'.",
+			"secrets":   "Add one with 'heph secret set <name> KEY=VALUE'.",
+			"workflows": "Submit one with 'heph workflow submit --manifest <file>'.",
+		}
+		if hint := hints[items]; hint != "" {
+			msg += " " + hint
+		}
 		if r.color {
 			return r.styles.NewStyle().Faint(true).Render(msg)
 		}
@@ -227,7 +293,7 @@ func (r terminalRenderer) list(headers []string, items string, statusColumn int,
 	}
 	for _, row := range rows {
 		for i, cell := range row {
-			row[i] = terminalText(cell)
+			row[i] = tableCell(cell)
 		}
 		if statusColumn >= 0 {
 			row[statusColumn] = r.badge(row[statusColumn])
@@ -239,33 +305,35 @@ func (r terminalRenderer) list(headers []string, items string, statusColumn int,
 func (r terminalRenderer) card(title string, fields ...string) string {
 	var rows [][]string
 	for i := 0; i < len(fields); i += 2 {
-		label, value := fields[i], terminalText(fields[i+1])
+		label, value := fields[i], tableCell(fields[i+1])
 		switch label {
 		case "State", "Phase", "Status":
 			value = r.badge(value)
 		}
 		rows = append(rows, []string{r.heading(label), value})
 	}
-	// Lip Gloss v1.1 drops the last row of a borderless table without headers.
-	_, body, _ := strings.Cut(r.grid([]string{"", ""}, rows), "\n")
-	return r.heading(title) + "\n" + body
+	return r.heading(title) + "\n" + r.grid(nil, rows)
 }
 
 func (r terminalRenderer) grid(headers []string, rows [][]string) string {
-	grid := table.New().Headers(headers...).Rows(rows...).BorderTop(false).BorderBottom(false).
-		BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
+	// Keep BorderHeader enabled so Lip Gloss includes the bottom border on headerless cards.
+	return table.New().Headers(headers...).Rows(rows...).Border(lipgloss.NormalBorder()).
+		BorderHeader(true).BorderColumn(true).
 		StyleFunc(func(row, col int) lipgloss.Style {
-			style := r.styles.NewStyle().PaddingRight(2)
+			style := r.styles.NewStyle().Padding(0, 1)
 			if row == table.HeaderRow && r.color {
 				style = style.Bold(true)
 			}
 			return style
-		})
-	lines := strings.Split(grid.Render(), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimRight(lines[i], " ")
+		}).Render()
+}
+
+func tableCell(value string) string {
+	value = terminalText(value)
+	if value == "" {
+		return "--"
 	}
-	return strings.Join(lines, "\n")
+	return value
 }
 
 func (r terminalRenderer) age(t time.Time) string {
@@ -301,11 +369,12 @@ func rowsFor[T any](items []T, row func(T) []string) [][]string {
 }
 
 func flavorRow(f api.FlavorInfo) []string {
-	rate := ""
+	rate, monthly := "", ""
 	if f.HourlyRateMicros != nil {
 		rate = currency(*f.HourlyRateMicros, "") + "/hr"
+		monthly = fmt.Sprintf("$%.0f/mo", float64(*f.HourlyRateMicros)*730/1e6)
 	}
-	return []string{f.Name, f.CPU, sizeQuantity(f.Memory), strconv.Itoa(f.GPU), rate, strings.Join(f.SupportedKinds, ", ")}
+	return []string{f.Name, f.CPU, sizeQuantity(f.Memory), strconv.Itoa(f.GPU), rate, monthly, strings.Join(f.SupportedKinds, ", ")}
 }
 
 func volumeRow(v api.VolumeInfo) []string {

@@ -15,6 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/term"
 )
 
@@ -23,25 +24,37 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var req api.CreateDevPodRequest
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
-	create := &cobra.Command{Use: "create", Short: "Create a development pod", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	create := &cobra.Command{Use: "create [name]", Short: "Create a development pod", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
 		input := req
+		if len(args) == 1 {
+			if cmd.Flags().Changed("name") {
+				return fmt.Errorf("specify the DevPod name as an argument or with --name")
+			}
+			input.Name = args[0]
+		}
 		profile, err := readProfile()
 		if err != nil {
 			return err
 		}
 		profile.apply(cmd, &input.Flavor, &input.Image, &input.Env, &input.WorkloadStorage)
+		if err := applyUserDefaults(cmd, &input.Flavor, &input.Image); err != nil {
+			return err
+		}
 		if !cmd.Flags().Changed("port") {
 			input.Ports = profile.Ports
 		}
-		if !cmd.Flags().Changed("idle-timeout") {
+		if !cmd.Flags().Changed("on-idle") {
+			input.OnIdle = profile.OnIdle
+		}
+		if !cmd.Flags().Changed("idle-timeout-minutes") {
 			input.IdleTimeoutMinutes = profile.IdleTimeoutMinutes
 		}
-		if input.Flavor == "" || input.Image == "" {
-			return fmt.Errorf("flavor and image are required")
+		if cmd.Flags().Changed("on-idle") && input.OnIdle == "" {
+			return fmt.Errorf("--on-idle must be stop or off")
 		}
 		if err := applyStorage(&input.WorkloadStorage); err != nil {
 			return err
@@ -59,7 +72,14 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringArrayVar(&req.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")
-	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout", 0, "idle timeout in minutes")
+	flags.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == "idle-timeout" {
+			name = "idle-timeout-minutes"
+		}
+		return pflag.NormalizedName(name)
+	})
+	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop or off)")
+	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout)")
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))

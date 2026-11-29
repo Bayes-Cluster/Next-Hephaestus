@@ -18,6 +18,13 @@ import (
 
 type Tokens func(context.Context) (bearer, git string, err error)
 
+type requestProgressKey struct{}
+
+// WithRequestProgress sets a callback around non-streaming API calls.
+func WithRequestProgress(ctx context.Context, start func() func()) context.Context {
+	return context.WithValue(ctx, requestProgressKey{}, start)
+}
+
 type Client struct {
 	base   string
 	http   *http.Client
@@ -26,7 +33,7 @@ type Client struct {
 
 func NewClient(server string, tokens Tokens) (*Client, error) {
 	u, err := url.Parse(server)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("server must be an HTTP(S) URL without credentials, query or fragment")
 	}
 	return &Client{base: strings.TrimRight(u.String(), "/"), http: &http.Client{
@@ -90,6 +97,9 @@ func (c *Client) json(ctx context.Context, method, path string, input, output an
 func (c *Client) jsonTimeout(ctx context.Context, method, path string, input, output any, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if start, ok := ctx.Value(requestProgressKey{}).(func() func()); ok {
+		defer start()()
+	}
 	resp, err := c.request(ctx, method, path, input)
 	if err != nil {
 		return err

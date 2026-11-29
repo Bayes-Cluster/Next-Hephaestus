@@ -27,6 +27,7 @@ func TestDevCreateProfileFlagPrecedence(t *testing.T) {
     scratch_size: 2Gi
     mount_workspace: false
     ports: [8888]
+    on_idle: off
     idle_timeout_minutes: 40
 `), 0600); err != nil {
 		t.Fatal(err)
@@ -47,13 +48,13 @@ func TestDevCreateProfileFlagPrecedence(t *testing.T) {
 	cmd := devCommand(func() (*heph.Client, error) { return heph.NewClient(server.URL, nil) })
 	cmd.SetArgs([]string{"create", "--profile", "notebook", "--profile-file", filename,
 		"--flavor", "flag-flavor", "--env", "LOG_LEVEL=info", "--port", "6006",
-		"--mount-workspace", "--env-secret", "flag-token", "--scratch-size", "4Gi"})
+		"--mount-workspace", "--env-secret", "flag-token", "--scratch-size", "4Gi", "--idle-timeout", "15"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
 	req := <-requests
 	if req.Flavor != "flag-flavor" || req.Image != "profile-image" || req.SHMSize != "1Gi" || req.ScratchSize != "4Gi" ||
-		req.MountWorkspace == nil || !*req.MountWorkspace || req.IdleTimeoutMinutes != 40 ||
+		req.MountWorkspace == nil || !*req.MountWorkspace || req.IdleTimeoutMinutes != 15 || req.OnIdle != "off" ||
 		!reflect.DeepEqual(req.Env, map[string]string{"CACHE": "enabled", "LOG_LEVEL": "info"}) ||
 		!reflect.DeepEqual(req.Ports, []int{6006}) || !reflect.DeepEqual(req.EnvSecrets, []string{"flag-token"}) ||
 		!reflect.DeepEqual(req.Mounts, []api.MountSpec{{Type: "vol", Name: "models", MountPath: "/models"}}) {

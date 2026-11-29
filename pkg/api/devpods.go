@@ -5,7 +5,15 @@ const (
 	MaxDevPodExecTimeoutSeconds     = 600
 	DefaultDevPodExecOutputBytes    = 64 << 10
 	MaxDevPodExecOutputBytes        = 256 << 10
+	DevPodIdleStop                  = "stop"
+	DevPodIdleOff                   = "off"
 )
+
+type UpdateDevPodRequest struct {
+	Flavor             string `json:"flavor,omitempty"`
+	OnIdle             string `json:"on_idle,omitempty" jsonschema:"Idle policy: stop or off"`
+	IdleTimeoutMinutes *int   `json:"idle_timeout_minutes,omitempty"`
+}
 
 type ResizeDevPodRequest struct {
 	Flavor string `json:"flavor"`

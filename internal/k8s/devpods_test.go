@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -14,6 +15,60 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
+
+func TestDevPodUpdateIdlePolicy(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns, name = "u-alice", "studio"
+	req := api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", IdleTimeoutMinutes: 15}
+	created, err := m.CreateDevPod(ctx, ns, nil, req)
+	if err != nil || created.OnIdle != "off" || created.IdleTimeoutMinutes != 0 {
+		t.Fatalf("create with idle off: %+v, %v", created, err)
+	}
+	deployments := client.AppsV1().Deployments(ns)
+	before, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even if an older writer leaves a positive timeout, the policy must win.
+	before.Annotations[idleTimeout] = "15"
+	touchDevPod(before, time.Now().Add(-time.Hour))
+	if _, err := deployments.Update(ctx, before, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReapIdleDevPods(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.GetDevPod(ctx, ns, name); err != nil || got.StopReason != "" {
+		t.Fatalf("reaper stopped DevPod with idle off: %+v, %v", got, err)
+	}
+	for _, patch := range []api.UpdateDevPodRequest{
+		{}, {OnIdle: "pause"}, {OnIdle: "off", IdleTimeoutMinutes: ptr.To(-1)},
+		{Flavor: "unavailable", OnIdle: "stop"},
+	} {
+		if _, err := m.UpdateDevPod(ctx, ns, name, patch); err == nil {
+			t.Fatalf("accepted update %+v", patch)
+		}
+	}
+	if got, err := m.GetDevPod(ctx, ns, name); err != nil || got.OnIdle != "off" {
+		t.Fatalf("failed update changed DevPod policy: %+v, %v", got, err)
+	}
+	updated, err := m.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{OnIdle: "stop", IdleTimeoutMinutes: ptr.To(0)})
+	if err != nil || updated.OnIdle != "stop" || updated.IdleTimeoutMinutes != cfg.Server.DevPodIdleTimeoutMinutes ||
+		!updated.LastActiveAt.After(time.Now().Add(-time.Minute)) {
+		t.Fatalf("enable auto-stop: %+v, %v", updated, err)
+	}
+	after, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil || !reflect.DeepEqual(before.Spec, after.Spec) {
+		t.Fatalf("idle-only update changed Deployment spec: %v", err)
+	}
+}
 
 func TestDevPodImageDefaults(t *testing.T) {
 	for _, tc := range []struct {
@@ -77,6 +132,9 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 	d, err := deployments.Get(ctx, "studio", meta.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := d.Annotations["next-hephaestus.io/idle-action"]; got != "stop" {
+		t.Fatalf("default idle-action annotation = %q, want stop", got)
 	}
 	spec := d.Spec.Template.Spec
 	security := spec.Containers[0].SecurityContext

@@ -24,10 +24,22 @@ func (c *Client) StartDevPod(ctx context.Context, name string) (out api.DevPodIn
 	return
 }
 
-func (c *Client) ResizeDevPod(ctx context.Context, name, flavor string) (out api.DevPodInfo, err error) {
+func (c *Client) ResizeDevPod(ctx context.Context, name, flavor string) (api.DevPodInfo, error) {
+	return c.UpdateDevPod(ctx, name, api.UpdateDevPodRequest{Flavor: flavor})
+}
+
+func (c *Client) UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error) {
 	path, err := resourcePath(devPodsPath, name)
 	if err == nil {
-		err = c.json(ctx, http.MethodPatch, path, api.ResizeDevPodRequest{Flavor: flavor}, &out)
+		err = c.json(ctx, http.MethodPatch, path, req, &out)
+	}
+	return
+}
+
+func (c *Client) DevPodMetrics(ctx context.Context, name string) (out api.WorkloadMetrics, err error) {
+	path, err := resourcePath(devPodsPath, name)
+	if err == nil {
+		err = c.json(ctx, http.MethodGet, path+"/metrics", nil, &out)
 	}
 	return
 }

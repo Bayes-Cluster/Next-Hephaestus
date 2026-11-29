@@ -26,8 +26,8 @@ type SubmitInput struct {
 }
 
 func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) {
-	if s.WorkingDir == "" || s.Flavor == "" || s.Image == "" || len(s.Command) == 0 {
-		return api.SubmitJobRequest{}, fmt.Errorf("working_dir, flavor, image and command are required")
+	if s.WorkingDir == "" || len(s.Command) == 0 {
+		return api.SubmitJobRequest{}, fmt.Errorf("working_dir and command are required")
 	}
 	git, err := GitContext(ctx, s.WorkingDir, s.IncludeDirtyDiff)
 	if err != nil {

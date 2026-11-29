@@ -23,9 +23,9 @@ func TestTerminalRendering(t *testing.T) {
 	}{
 		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job, jobset"}},
 		{"jobs", []api.JobInfo{{Name: "example", Status: "Running", CreatedAt: &created, Pods: []api.PodStatusInfo{{Phase: "Running"}}}}, []string{"Pods", "example", "Running", "12s ago"}},
-		{"devpods empty", []api.DevPodInfo{}, []string{"No devpods found."}},
+		{"devpods empty", []api.DevPodInfo{}, []string{"No DevPods yet.", "heph dev create <name>"}},
 		{"job summary", api.JobInfo{Name: "example", Kind: "jobset", Status: "Queued"}, []string{"Job", "example", "jobset", "Status", "Queued"}},
-		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BalanceMicros: 10_000_000, BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "$10.00", "Billing Mode", "showback"}},
+		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BalanceMicros: 10_000_000, BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "$10.00", "Billing Mode", "showback", "└"}},
 		{"data", api.DataListing{Objects: []api.DataObject{{Path: "models/run.json", Size: 1229}}, Prefixes: []string{"models/archive/"}}, []string{"Type/Size", "models/run.json", "1.2 KiB", "models/archive/"}},
 		{"volume", api.VolumeInfo{Name: "workspace", Size: "20Gi", Phase: "Bound"}, []string{"Volume", "workspace", "20 GiB", "Bound", "Mounted By"}},
 		{"workflow nodes", api.WorkflowInfo{Name: "pipeline", Status: "Succeeded", Nodes: []api.WorkflowNode{{Name: "training", Phase: "Succeeded"}}}, []string{"Workflow", "pipeline", "Nodes", "training", "Succeeded"}},
@@ -57,8 +57,11 @@ func Example_terminalRenderer() {
 	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}})
 	fmt.Print(out.String())
 	// Output:
-	// Name       CPU  Memory  GPU  Rate/hr   Kinds
-	// cpu-small  2    4 GiB   0    $0.07/hr  job, jobset
+	// ┌───────────┬─────┬────────┬─────┬──────────┬──────────┬─────────────┐
+	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~$/month │ Kinds       │
+	// ├───────────┼─────┼────────┼─────┼──────────┼──────────┼─────────────┤
+	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51/mo   │ job, jobset │
+	// └───────────┴─────┴────────┴─────┴──────────┴──────────┴─────────────┘
 }
 
 func TestSourceHelpShowsSecretKeys(t *testing.T) {

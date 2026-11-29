@@ -55,7 +55,7 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 		info := devInfo(d)
 		minutes := info.IdleTimeoutMinutes
 		if !strings.HasPrefix(d.Namespace, "u-") || d.Labels[devPodLabel] != d.Name || d.DeletionTimestamp != nil ||
-			info.StopReason != "" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() {
+			info.OnIdle != api.DevPodIdleStop || info.StopReason != "" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() {
 			continue
 		}
 		timeout := time.Duration(minutes) * time.Minute

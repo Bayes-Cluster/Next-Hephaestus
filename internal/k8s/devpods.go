@@ -28,6 +28,7 @@ const (
 	devPodLabel  = "next-hephaestus.io/devpod"
 	lastActive   = "next-hephaestus.io/last-active"
 	idleTimeout  = "next-hephaestus.io/idle-timeout-minutes"
+	idleAction   = "next-hephaestus.io/idle-action"
 	stopReason   = "next-hephaestus.io/stop-reason"
 	stopIdle     = "idle"
 	stopManual   = "manual"
@@ -58,7 +59,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	img, err := resolveImage(catalog.Images, req.Image, true)
+	img, err := resolveImage(catalog.Images, launchImage(catalog.Images, req.Image), true)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -66,14 +67,13 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	minutes := req.IdleTimeoutMinutes
-	switch {
-	case minutes < 0:
-		return api.DevPodInfo{}, invalid("idle_timeout_minutes must be non-negative")
-	case minutes == 0:
-		minutes = m.cfg.Server.DevPodIdleTimeoutMinutes
-	default:
-		minutes = min(minutes, m.cfg.Server.DevPodMaxIdleTimeoutMinutes)
+	action := req.OnIdle
+	if action == "" {
+		action = api.DevPodIdleStop
+	}
+	minutes, err := m.idleMinutes(action, req.IdleTimeoutMinutes)
+	if err != nil {
+		return api.DevPodInfo{}, err
 	}
 	command := []string{"/bin/sh", "-c", "exec sleep infinity"}
 	if len(img.DevPodCommand) > 0 {
@@ -101,7 +101,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
 	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name})
 	t.Annotations = rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
-	annotations := map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleTimeout: strconv.Itoa(minutes), stopReason: ""}
+	annotations := map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleAction: action, idleTimeout: strconv.Itoa(minutes), stopReason: ""}
 	for key, value := range t.Annotations {
 		annotations[key] = value
 	}
@@ -123,11 +123,32 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	return devInfo(d), nil
 }
 
+func (m *Manager) idleMinutes(action string, minutes int) (int, error) {
+	if minutes < 0 {
+		return 0, invalid("idle_timeout_minutes must be non-negative")
+	}
+	switch action {
+	case api.DevPodIdleOff:
+		return 0, nil
+	case api.DevPodIdleStop:
+		if minutes == 0 {
+			minutes = m.cfg.Server.DevPodIdleTimeoutMinutes
+		}
+		return min(minutes, m.cfg.Server.DevPodMaxIdleTimeoutMinutes), nil
+	default:
+		return 0, invalid("on_idle must be stop or off")
+	}
+}
+
 func devInfo(d *apps.Deployment) api.DevPodInfo {
 	out := api.DevPodInfo{Name: d.Name, Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StopReason = devStopReason(d)
+	out.OnIdle = d.Annotations[idleAction]
+	if out.OnIdle == "" {
+		out.OnIdle = api.DevPodIdleStop
+	}
 	out.IdleTimeoutMinutes, _ = strconv.Atoi(d.Annotations[idleTimeout])
 	if len(d.Spec.Template.Spec.Containers) > 0 {
 		c := &d.Spec.Template.Spec.Containers[0]

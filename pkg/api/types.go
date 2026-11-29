@@ -160,6 +160,7 @@ type CreateDevPodRequest struct {
 	Datasets           []string          `json:"datasets,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	Ports              []int             `json:"ports,omitempty"`
+	OnIdle             string            `json:"on_idle,omitempty" jsonschema:"Idle policy: stop or off"`
 	IdleTimeoutMinutes int               `json:"idle_timeout_minutes,omitempty"`
 }
 
@@ -174,6 +175,7 @@ type DevPodInfo struct {
 	Ports              []int          `json:"ports"`
 	CreatedAt          time.Time      `json:"created_at"`
 	LastActiveAt       time.Time      `json:"last_active_at"`
+	OnIdle             string         `json:"on_idle,omitempty"`
 	IdleTimeoutMinutes int            `json:"idle_timeout_minutes"`
 	Admission          *AdmissionInfo `json:"admission,omitempty"`
 }

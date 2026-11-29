@@ -32,7 +32,7 @@ func (s server) registerPhases(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/devpods/{name}/stop", s.protected(s.stopDevPod))
 	mux.HandleFunc("POST /api/v1/devpods/{name}/start", s.protected(s.startDevPod))
 	mux.HandleFunc("POST /api/v1/devpods/{name}/sync", s.protected(s.syncDevPod))
-	mux.HandleFunc("PATCH /api/v1/devpods/{name}", s.protected(s.resizeDevPod))
+	mux.HandleFunc("PATCH /api/v1/devpods/{name}", s.protected(s.updateDevPod))
 	mux.HandleFunc("/api/v1/devpods/{name}/proxy/{port}", s.protected(s.proxyDevPod))
 	mux.HandleFunc("/api/v1/devpods/{name}/proxy/{port}/{rest...}", s.protected(s.proxyDevPod))
 	mux.HandleFunc("POST /api/v1/workflows", s.protected(s.submitWorkflow))

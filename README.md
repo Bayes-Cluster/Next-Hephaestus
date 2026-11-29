@@ -27,3 +27,22 @@ Built on CNCF and Kubernetes primitives — **Gitea** (Git + OIDC), **Kueue** (q
 make build
 make test
 ```
+
+## CLI and Agent Setup
+
+Run `heph login [url]` to sign in. Bare hostnames use HTTPS. The CLI saves the server URL locally, and `heph logout` clears local credentials. View defaults with `heph config get`, set them with `heph config set default_flavor=cpu-small default_image=pytorch-cpu`, or remove them with `heph config unset default_image`. For launches, explicit flags override `.heph.yaml` profiles, which override user config. The server uses the first compatible flavor and first configured image in the catalog for any remaining defaults.
+
+```bash
+heph dev create studio --on-idle off
+heph dev get studio --show-metrics
+heph dev update studio --on-idle stop --idle-timeout-minutes 15
+heph skills install -a claude-code,codex,gemini
+```
+
+Use `heph skills uninstall` to remove the embedded skill. Both skill commands detect installed agents when `--agent` is omitted.
+
+Run `heph mcp` for local stdio MCP. A server with an OAuth issuer configured publishes issuer discovery metadata for remote HTTP MCP.
+
+```bash
+claude mcp add --transport http next-hephaestus 'https://<server>/mcp'
+```

@@ -101,6 +101,12 @@ func addPhaseTools(s *sdk.Server, c *Client) {
 	}) (api.DevPodInfo, error) {
 		return c.ResizeDevPod(ctx, in.Name, in.Flavor)
 	})
+	addTool(s, "update_devpod", "Update a DevPod's compute flavor or idle policy and retain its workspace", func(ctx context.Context, in struct {
+		jobInput
+		api.UpdateDevPodRequest
+	}) (api.DevPodInfo, error) {
+		return c.UpdateDevPod(ctx, in.Name, in.UpdateDevPodRequest)
+	})
 	addTool(s, "exec_in_devpod", "Run a non-interactive argv command and return bounded stdout, stderr, exit code and timing", func(ctx context.Context, in struct {
 		jobInput
 		api.DevPodExecRequest

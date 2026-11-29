@@ -28,12 +28,12 @@ func (s server) startDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 	return err
 }
 
-func (s server) resizeDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	var req api.ResizeDevPodRequest
+func (s server) updateDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req api.UpdateDevPodRequest
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
-	out, err := s.jobs.ResizeDevPod(r.Context(), u.Namespace, r.PathValue("name"), req.Flavor)
+	out, err := s.jobs.UpdateDevPod(r.Context(), u.Namespace, r.PathValue("name"), req)
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}
