@@ -279,3 +279,22 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Export embedded `skills/next-hephaestus/SKILL.md` via `go:embed` and add `heph skills install` / `heph skills uninstall` (`-a/--agent claude-code,codex,gemini` or auto-detection of installed local agents) writing/removing the skill in the user's workstation agent directories.
   - Add RFC 9728 OAuth 2.0 Protected Resource Metadata endpoints (`GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp`) and advertise `resource_metadata="..."` in `/mcp`'s `401 WWW-Authenticate` header for zero-install Streamable HTTP MCP discovery.
   - Update `skills/next-hephaestus/SKILL.md` and `README.md` to document `heph login [url]`, `heph config`, `heph dev get/update --on-idle`, `heph skills install`, and remote HTTP `/mcp` onboarding.
+
+---
+
+## Phase 10: Minimal Account Portal & `studio-admin` Admin Console
+
+### T32. `studio-admin` Visual System, Role-Separated Shells & Removal of Web Workload IDE
+- **Status**: `[ ]`
+- **Packages**: `web/`
+- **Scope**:
+  - Adopt the `arhamkhnz/next-shadcn-admin-dashboard` (`studio-admin`) OKLCH design tokens (`web/src/index.css`), collapsible inset shadcn `Sidebar` (`SidebarProvider`, `SidebarInset`, `variant="inset"`, `collapsible="icon"`), `h-12` sticky blurred header, `NavUser`, and gradient KPI `MetricCards` directly in the Vite + React 19 + Tailwind v4 SPA (no Next.js or unused demo libraries).
+  - Separate standard-user and admin layouts: standard users see a no-sidebar centered portal (`Account` with KPI cards, one-click copy `Connect` commands for `heph login <origin>`, `heph skills install`, and `<origin>/mcp`, plus Kueue quota bars; and `Billing`); admins land directly on `/admin/cluster` with the inset sidebar (`Admin` + `My Account` groups).
+  - Delete `web/src/pages/workloads.tsx`, `web/src/components/terminal-dialog.tsx`, and `web/src/components/log-dialog.tsx`, and remove `@xterm/xterm` and `@xterm/addon-fit` from `web/package.json` while keeping all backend workload & DevPod proxy APIs untouched.
+
+### T33. Admin Console Polish, Tests & Embedded Build Verification
+- **Status**: `[ ]`
+- **Packages**: `web/`, `internal/webui/`, `docs/`
+- **Scope**:
+  - Enhance Admin pages with `studio-admin` cards/tables: add top cluster KPI `MetricCards` on `Cluster & GPUs`; add search/status filter and `Balance` / `Billing` columns on `Users & Tenants`; align `Catalog` Flavor `supported_kinds` defaults with `job, jobset, devpod, workflow` and display `$/hr` and `~$/mo` pricing; add keyword filtering on `Audit`.
+  - Update Vitest test suite (`web/src/dashboard.test.tsx`) to cover standard-user portal isolation, Connect snippets, admin default routing to `/admin/cluster`, and enhanced admin tables; verify `npm test`, `npm run build`, `go test -count=1 ./...`, and live dev k3s deployment.

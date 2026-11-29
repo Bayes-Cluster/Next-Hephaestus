@@ -514,7 +514,36 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
   - Exposes `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` advertising the protected MCP `resource` URL, `authorization_servers` (from `auth.issuer_url`), and `bearer_methods_supported: ["header"]`.
   - Adds `resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"` to the `401 WWW-Authenticate` challenge returned by `/mcp`, allowing zero-install MCP clients (`claude mcp add --transport http next-hephaestus https://<server>/mcp`) to discover and run OAuth automatically alongside local stdio `heph mcp`.
 
-## 13. Repository Layout
+---
+
+## 13. Phase 10 Architecture: Minimal Account Portal & `studio-admin` Admin Console
+
+Because interactive coding, job submission, log streaming, and DevPod workflows belong in `heph` CLI, MCP, and Codeg, the embedded Web UI is refactored into a strict **Account Portal + Admin Console** adopting the design system and shell of [`arhamkhnz/next-shadcn-admin-dashboard`](https://github.com/arhamkhnz/next-shadcn-admin-dashboard) (`studio-admin`) directly within the Vite + React 19 + Tailwind v4 + shadcn/ui SPA (`go:embed`, with zero Next.js or demo bloat).
+
+### 13.1 Role-Separated Layouts & Removal of Web Workload IDE
+
+- **Standard User — Minimal Account Portal (No Sidebar)**:
+  - Sticky `h-12` blurred top bar with only `Account` and `Billing` tabs, theme toggle, refresh, and sign-out menu; centered single-column content (`max-w-5xl`).
+  - **`Account` (`/`)**: 4 KPI `MetricCards` (`Namespace`, `Credit Balance`, `Monthly Spend`, `Active Workloads` count), a **Connect** card with one-click copy commands (`heph login <origin>`, `heph skills install`, remote MCP `<origin>/mcp`), and Kueue quota progress bars.
+  - **`Billing` (`/billing`)**: credit balance, monthly spend, billing mode/arrears banner, Flavor × Kind breakdown, paginated ledger, and CSV export.
+  - Accessing `/admin/*` as a non-admin resolves safely back to `/`.
+- **Administrator — Collapsible Inset `studio-admin` Console**:
+  - Uses shadcn `SidebarProvider` + `SidebarInset` (`variant="inset"`, `collapsible="icon"`) with `NavUser` footer and sticky `h-12` blurred header.
+  - Defaults on login directly to **`Cluster & GPUs` (`/admin/cluster`)**.
+  - Sidebar groups: **Admin** (`Cluster & GPUs`, `Users & Tenants`, `Catalog`, `Billing Admin`, `Audit`) and **My Account** (`Account`, `Billing`).
+- **Removed Web Workload Management**:
+  - Permanently removes `Jobs`, `DevPods`, and `Workflows` web pages (`web/src/pages/workloads.tsx`), browser `xterm.js` terminal (`terminal-dialog.tsx`), `log-dialog.tsx`, and `@xterm/xterm` / `@xterm/addon-fit` dependencies.
+  - All backend REST/SSE/WebSocket workload APIs and cookie-isolated DevPod HTTP proxies (`/api/v1/devpods/{name}/proxy/{port}`) remain unchanged for `heph`, MCP, Codeg, and direct browser access to TensorBoard/Jupyter URLs.
+
+### 13.2 `studio-admin` Design System & Admin Page Polish
+
+- **Design Tokens (`web/src/index.css`)**: OKLCH neutral monochrome palette (`--radius: 0.625rem`, `--sidebar*`, `--chart-1..5`, crisp light/dark surfaces) and `studio-admin` gradient KPI `MetricCards` (`bg-linear-to-t from-primary/5 to-card shadow-xs`, icon badge, `text-3xl tabular-nums`).
+- **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `GPU / vGPU Allocation`, `Pending Workloads`, `Active Tenants`) above Nodes, Kueue ClusterQueues, and HAMi vGPU tables.
+- **`Users & Tenants`**: search input and status filter toolbar, plus `Balance` and `Billing` columns joined from `/api/v1/admin/billing` alongside approval/suspension, governance editing, local-user CRUD, and Gitea Auth Sources link.
+- **`Catalog`**: aligned with `job, jobset, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
+- **`Billing Admin` & `Audit`**: `studio-admin` KPI cards, card-framed tables, and client-side keyword search on `Audit`.
+
+## 14. Repository Layout
 
 ```text
 next-hephaestus/
@@ -559,7 +588,7 @@ next-hephaestus/
 
 ---
 
-## 14. Phased Delivery Roadmap
+## 15. Phased Delivery Roadmap
 
 - **Phase 1 (End-to-End MVP — Completed)**: Built-in Gitea OIDC + Control Plane (tenant onboarding, `batch/Job` & `PyTorchJob`, Kueue quota, SSE logs) + `heph` CLI & stdio MCP + `dev-k3s-cpu` & `prod-k8s-hami` manifests.
 - **Phase 2 (Interactive Dev & Pipelines — Completed)**:
@@ -594,3 +623,7 @@ next-hephaestus/
   - Interactive self-hosted `heph login [url]` + `heph logout`, `heph config get/set/unset`, domain-grouped `heph --help`, box-framed tables with `~$/month` & actionable empty states, and TTY-only spinners.
   - Explicit per-DevPod idle policy (`--on-idle stop|off`, `--idle-timeout-minutes`), `PATCH /api/v1/devpods/{name}` policy updates, `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
   - Embedded `heph skills install/uninstall` for local Claude Code / Codex / Gemini CLI and RFC 9728 OAuth Protected Resource Metadata discovery for remote Streamable HTTP `/mcp`.
+- **Phase 10 (Minimal Account Portal & `studio-admin` Admin Console)**:
+  - Refactor embedded Web UI into a role-separated Account Portal (standard users: `Account` + `Billing`, no sidebar, one-click CLI/MCP connect snippets) and `studio-admin`-styled collapsible inset Admin Console (defaulting to `Cluster & GPUs`).
+  - Remove Kubeflow-style web workload pages (`Jobs`, `DevPods`, `Workflows`), `xterm.js` terminal, and `LogDialog` while keeping all backend workload and DevPod proxy APIs intact.
+  - Upgrade Admin pages with `studio-admin` OKLCH design tokens, gradient KPI `MetricCards`, Users search/filter + balance/billing status columns, Catalog `jobset` alignment + `$/hr` / `~$/mo` display, and Audit search.
