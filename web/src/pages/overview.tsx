@@ -1,5 +1,8 @@
-import { Box, Coins, GitBranch, Layers3, ListTodo, Wallet } from "lucide-react"
-import { Metric, numeric, QueryState, Section } from "@/components/dashboard"
+import { useState } from "react"
+import { Activity, Check, Coins, Copy, Layers3, Wallet } from "lucide-react"
+import { ErrorAlert, MetricCards, numeric, QueryState, Section } from "@/components/dashboard"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { useQuery } from "@/lib/api"
 import { formatCredits, quantity } from "@/lib/format"
@@ -10,7 +13,7 @@ export interface PageProps { revision: number; refresh: () => void }
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
     Object.entries(resources).map(([name, limit]) => ({ flavor, name, limit, used: queue.usage?.[flavor]?.[name] ?? "0" })))
-  return <div className="grid gap-4 rounded-lg border bg-card p-4">
+  return <Card className="gap-4 rounded-lg p-4 shadow-xs">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <span className="font-mono text-sm font-medium">{queue.name}</span>
       <span className="text-xs text-muted-foreground"><span className={numeric}>{queue.admitted_workloads}</span> admitted{queue.reserving_workloads != null && <> · <span className={numeric}>{queue.reserving_workloads}</span> reserving</>} · <span className={numeric}>{queue.pending_workloads}</span> pending</span>
@@ -27,34 +30,87 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         </div>
       })}
     </div>
-  </div>
+  </Card>
 }
 
 const activeStates = new Set(["queued", "pending", "running"])
 
-export function Overview({ revision, me }: PageProps & { me: MeResponse }) {
+function copyOnHTTP(value: string) {
+  const active = document.activeElement
+  const input = document.createElement("textarea")
+  input.value = value
+  input.readOnly = true
+  input.className = "fixed opacity-0"
+  document.body.append(input)
+  try {
+    input.select()
+    return document.execCommand("copy")
+  } finally {
+    input.remove()
+    if (active instanceof HTMLElement) active.focus()
+  }
+}
+
+function Connect() {
+  const [copied, setCopied] = useState("")
+  const [error, setError] = useState("")
+  const origin = window.location.origin
+  const snippets = [
+    { label: "CLI login", value: `heph login ${origin}` },
+    { label: "Agent skills", value: "heph skills install" },
+    { label: "Remote MCP", value: `${origin}/mcp` },
+  ]
+
+  async function copy(label: string, value: string) {
+    setCopied("")
+    setError("")
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value)
+      else if (!copyOnHTTP(value)) throw new Error("Copy unavailable")
+      setCopied(label)
+    } catch {
+      setError("Clipboard access failed. Select the text to copy it manually.")
+    }
+  }
+
+  return <Card className="gap-3 py-4 shadow-xs">
+    <CardHeader className="px-4"><h2 className="text-base font-semibold">Connect</h2></CardHeader>
+    <CardContent className="space-y-2 px-4">
+      {snippets.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto]">
+        <span className="col-span-2 text-xs font-medium text-muted-foreground sm:col-span-1">{label}</span>
+        <code className="select-all text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
+        <Button size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} title={copied === label ? "Copied" : "Copy"} onClick={() => void copy(label, value)}>
+          {copied === label ? <Check /> : <Copy />}
+        </Button>
+      </div>)}
+      <span role="status" className="sr-only">{copied && `${copied} copied`}</span>
+      {error && <ErrorAlert>{error}</ErrorAlert>}
+    </CardContent>
+  </Card>
+}
+
+export function Account({ revision, me }: PageProps & { me: MeResponse }) {
   const quota = useQuery<Quota>("/api/v1/quota", revision)
   const billing = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
   const jobs = useQuery<JobInfo[] | null>("/api/v1/jobs", revision)
   const devpods = useQuery<DevPodInfo[] | null>("/api/v1/devpods", revision)
   const workflows = useQuery<WorkflowInfo[] | null>("/api/v1/workflows", revision)
 
-  function active(items?: { status: string }[] | null) {
-    return items === undefined ? "—" : (items ?? []).filter((item) => activeStates.has(item.status.toLowerCase())).length
-  }
+  const workloads: ({ status: string }[] | null | undefined)[] = [jobs.data, devpods.data, workflows.data]
+  const active = workloads.some((items) => items === undefined) ? "—"
+    : workloads.flatMap((items) => items ?? []).filter((item) => activeStates.has(item.status.toLowerCase())).length
 
   return <>
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-      <Metric label="Namespace" value={me.namespace || "—"} icon={<Layers3 />} />
-      <Metric label="Credit balance" value={formatCredits(billing.data?.balance_micros ?? me.balance_micros, billing.data?.currency)} icon={<Wallet />} />
-      <Metric label="Monthly spend" value={formatCredits(billing.data?.month_spend_micros, billing.data?.currency)} icon={<Coins />} />
-      <Metric label="Active jobs" value={active(jobs.data)} icon={<ListTodo />} />
-      <Metric label="Active DevPods" value={active(devpods.data)} icon={<Box />} />
-      <Metric label="Active workflows" value={active(workflows.data)} icon={<GitBranch />} />
-    </div>
+    <MetricCards metrics={[
+      { label: "Namespace", value: me.namespace || "—", icon: <Layers3 /> },
+      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros ?? me.balance_micros, billing.data?.currency), icon: <Wallet /> },
+      { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
+      { label: "Active Workloads", value: active, icon: <Activity /> },
+    ]} />
     {([["Billing", billing], ["Jobs", jobs], ["DevPods", devpods], ["Workflows", workflows]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}
-    <Section title="Kueue quota">
+    <Connect />
+    <Section title="Kueue Quota">
       <QueryState query={quota}>{quota.data && <div className="grid gap-3">
         {quota.data.local_queue && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="text-muted-foreground">Local queue</span><span className={numeric}>{quota.data.local_queue.name}</span></div>}
         {quota.data.cluster_queue && <QueueBars queue={quota.data.cluster_queue} />}

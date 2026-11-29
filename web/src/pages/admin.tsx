@@ -1,13 +1,14 @@
 import { useRef, useState } from "react"
-import { ExternalLink, Plus } from "lucide-react"
-import { Choice, ErrorAlert, FormDialog, formText, GridTable, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Cpu, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
+import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, resource, useQuery } from "@/lib/api"
-import { date, number, parseCredits } from "@/lib/format"
-import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, ClusterNode, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
+import { date, formatCredits, number, parseCredits, quantity } from "@/lib/format"
+import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, ClusterNode, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
 import { type PageProps, QueueBars } from "./overview"
 
 const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
@@ -70,11 +71,19 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
 
 export function Users({ me, revision, refresh }: PageProps & { me: MeResponse }) {
   const data = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
+  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
+  const [search, setSearch] = useState("")
+  const [status, setStatus] = useState("")
   const [dialog, setDialog] = useState<TenantDialog>()
   const [error, setError] = useState("")
   const pending = useRef(new Set<string>())
   const [busy, setBusy] = useState<string[]>([])
   const url = data.data?.gitea_auth_sources_url || me.gitea_auth_sources_url
+  const term = search.trim().toLowerCase()
+  const tenants = (data.data?.tenants ?? []).filter((tenant) =>
+    (!status || tenant.status === status) && [tenant.username, tenant.email, tenant.namespace].some((value) => value?.toLowerCase().includes(term)),
+  )
+  const tenantBilling = new Map((billing.data?.tenants ?? []).map((tenant) => [tenant.tenant_id, tenant]))
 
   async function updateStatus(tenant: AdminTenantInfo, status: AccountStatus) {
     if (pending.current.has(tenant.id)) return
@@ -93,17 +102,29 @@ export function Users({ me, revision, refresh }: PageProps & { me: MeResponse })
   }
 
   return <>
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <Input type="search" aria-label="Search users" placeholder="Search users…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 w-full sm:w-56" />
+      <select aria-label="Account status" value={status} onChange={(event) => setStatus(event.target.value)}
+        className="h-8 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring">
+        <option value="">All</option>
+        <option value="active">Active</option>
+        <option value="pending_approval">Pending</option>
+        <option value="suspended">Suspended</option>
+      </select>
+      <div className="flex-1" />
       {url && /^https?:\/\//i.test(url) && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink />Gitea Auth Sources</a></Button>}
       {data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>}
     </div>
     {error && <ErrorAlert>{error}</ErrorAlert>}
-    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Actions"]} empty="No tenants">
-      {data.data?.tenants?.length ? data.data.tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
+    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Balance", "Billing", "Actions"]}
+      empty={term || status ? "No matching tenants" : "No tenants"}>
+      {tenants.length ? tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
         <TableCell><div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div></TableCell>
         <TableCell><Badge variant={tenant.auth_source === "external_sso" ? "secondary" : "outline"}>{tenant.auth_source === "external_sso" ? "External SSO" : "Local"}</Badge></TableCell>
         <TableCell><Status value={tenant.role} /></TableCell><TableCell><Status value={tenant.status} />{!tenant.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</TableCell>
         <TableCell className={numeric}>{tenant.cluster_queue || "—"}</TableCell><TableCell>{tenant.cohort || "—"}</TableCell>
+        <TableCell className={numeric}>{formatCredits(tenantBilling.get(tenant.id)?.balance_micros, billing.data?.currency)}</TableCell>
+        <TableCell><Status value={tenantBilling.get(tenant.id)?.billing_state} /></TableCell>
         <TableCell><div className="flex justify-end gap-1.5">
           {tenant.status === "active"
             ? <Button size="sm" variant="outline" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => void updateStatus(tenant, "suspended")}>Suspend</Button>
@@ -133,8 +154,20 @@ function GPUBar({ label, value, detail }: { label: string; value?: number; detai
 
 export function Cluster({ revision }: PageProps) {
   const query = useQuery<ClusterInfo>("/api/v1/admin/cluster", revision)
+  const tenants = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
   const data = query.data
+  const nodes = data?.nodes ?? []
+  const queues = data?.queues ?? []
+  const pending = queues.reduce((total, queue) => total + queue.pending_workloads, 0)
+  const queued = queues.reduce((total, queue) => total + Math.max(queue.reserving_workloads ?? 0, queue.admitted_workloads), pending)
+  const gpuSlots = nodes.reduce((total, node) => total + (node.gpu_allocatable ? quantity(node.gpu_allocatable) : 0), 0)
   return <QueryState query={query}>
+    <MetricCards metrics={[
+      { label: "Ready Nodes", value: `${nodes.filter((node) => node.ready).length} / ${nodes.length}`, icon: <Server /> },
+      { label: "GPU / vGPU", value: number(gpuSlots), icon: <Cpu />, subtitle: data?.hami?.enabled ? `Allocatable · ${data.hami.gpus?.length ?? 0} HAMi devices` : "Allocatable" },
+      { label: "Queue Workloads", value: number(queued), icon: <ListTodo />, subtitle: `${pending} pending` },
+      { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—", icon: <UsersRound /> },
+    ]} />
     <Section title="Nodes"><GridTable columns={["Node", "Status", "Roles", "Taints", "CPU", "RAM", "GPU"]} empty="No nodes">
       {data?.nodes?.length ? data.nodes.map((node) => <TableRow key={node.name}>
         <TableCell className="font-medium">{node.name}</TableCell><TableCell><Status value={node.ready ? "Ready" : "Not ready"} /></TableCell>
@@ -152,8 +185,8 @@ export function Cluster({ revision }: PageProps) {
     </GridTable>
     {data?.queues?.filter((queue) => queue.nominal_quota && Object.keys(queue.nominal_quota).length > 0).map((queue) => <QueueBars key={queue.name} queue={queue} />)}
     </Section>
-    {data?.hami?.enabled && <Section title="HAMi vGPUs"><GridTable columns={["GPU", "Node", "Allocation", "Real utilization"]} empty="No GPU metrics">
-      {data.hami.gpus?.length ? data.hami.gpus.map((gpu) => {
+    <Section title="HAMi vGPUs"><GridTable columns={["GPU", "Node", "Allocation", "Real utilization"]} empty={data?.hami?.enabled ? "No GPU metrics" : "HAMi is disabled"}>
+      {data?.hami?.enabled && data.hami.gpus?.length ? data.hami.gpus.map((gpu) => {
         const { memory_allocated_bytes: allocated, memory_total_bytes: total, memory_used_bytes: used } = gpu
         const memory = (value?: number) => value != null && total ? 100 * value / total : undefined
         const mib = (bytes: number) => number(bytes / (1024 * 1024))
@@ -166,7 +199,7 @@ export function Cluster({ revision }: PageProps) {
             {used != null && <div className="mt-2"><GPUBar label="Memory used" value={memory(used)} detail={total ? `${mib(used)} / ${mib(total)} MiB` : `${mib(used)} MiB`} /></div>}</TableCell>
         </TableRow>
       }) : null}
-    </GridTable></Section>}
+    </GridTable></Section>
   </QueryState>
 }
 
@@ -182,7 +215,8 @@ export function Audit({ revision }: PageProps) {
   const term = filter.trim().toLowerCase()
   const entries = (logs.data?.entries ?? []).filter((entry) => [entry.actor, entry.action, entry.target, auditDetail(entry)].some((value) => value?.toLowerCase().includes(term)))
   return <>
-    <div className="w-full max-w-sm"><TextField label="Filter this page" placeholder="Actor, action, target, or detail" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
+    <Input type="search" aria-label="Search audit entries" placeholder="Search this page…" value={filter}
+      onChange={(event) => setFilter(event.target.value)} className="h-8 w-full sm:w-64" />
     <QueryState query={logs}><GridTable columns={["Date", "Actor", "Action", "Target", "Detail"]} empty={term ? "No matching entries on this page" : "No audit entries"}>
       {entries.length ? entries.map((entry, index) => <TableRow key={entry.id ?? index}>
         <TableCell>{date(entry.created_at)}</TableCell><TableCell>{entry.actor}</TableCell>

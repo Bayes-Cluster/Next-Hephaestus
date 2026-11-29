@@ -46,17 +46,42 @@ export function Section({ title, actions, children }: { title: string; actions?:
   return <section className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
 }
 
-export function Metric({ label, value, icon }: { label: string; value: ReactNode; icon?: ReactNode }) {
-  return <Card className="gap-2 py-4 shadow-none"><CardHeader className="flex items-center justify-between gap-2 px-4"><CardTitle className="text-xs font-medium text-muted-foreground">{label}</CardTitle>{icon && <span className="text-muted-foreground [&>svg]:size-4">{icon}</span>}</CardHeader><CardContent className={cn("min-w-0 truncate px-4 text-lg font-semibold", numeric)} title={typeof value === "string" ? value : undefined}>{value}</CardContent></Card>
+interface Metric {
+  label: string
+  value: ReactNode
+  icon: ReactNode
+  subtitle?: string
+}
+
+function MetricCard({ label, value, icon, subtitle }: Metric) {
+  const labelId = useId()
+  return <Card role="group" aria-labelledby={labelId} className="min-w-0 gap-3 bg-linear-to-t from-primary/5 to-card py-4 shadow-xs dark:bg-card dark:bg-none">
+    <CardHeader className="flex items-center gap-2 px-4">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg border bg-background text-muted-foreground [&>svg]:size-4">{icon}</span>
+      <CardTitle id={labelId} className="text-sm leading-tight font-medium text-muted-foreground">{label}</CardTitle>
+    </CardHeader>
+    <CardContent className="min-w-0 space-y-2 px-4">
+      <div className="text-3xl leading-none font-medium tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</div>
+      {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+    </CardContent>
+  </Card>
+}
+
+export function MetricCards({ metrics }: { metrics: Metric[] }) {
+  return <div className="@container">
+    <div className={cn("grid min-w-0 gap-3 @sm:grid-cols-2", metrics.length > 2 && "@4xl:grid-cols-4")}>
+      {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
+    </div>
+  </div>
 }
 
 export function GridTable({ columns, empty, children }: { columns: string[]; empty: string; children?: ReactNode }) {
-  return <div className="min-w-0 rounded-lg border bg-card">
+  return <Card className="min-w-0 overflow-hidden rounded-lg py-0 shadow-xs">
     <Table>
       <TableHeader className="bg-muted/45"><TableRow>{columns.map((header) => <TableHead key={header} className={header === "Actions" ? "text-right" : undefined}>{header}</TableHead>)}</TableRow></TableHeader>
       <TableBody>{children ?? <TableRow><TableCell colSpan={columns.length} className="h-16 text-center text-muted-foreground">{empty}</TableCell></TableRow>}</TableBody>
     </Table>
-  </div>
+  </Card>
 }
 
 export function Pagination({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {

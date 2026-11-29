@@ -176,6 +176,7 @@ export interface AdminBilling {
     memory_gib_hour_micros: number
     gpu_hour_micros: number
     storage_gib_day_micros: number
+    flavor_rates?: { flavor: string; hourly_rate_micros: number }[]
   } | null
   tenants?: TenantBilling[] | null
 }

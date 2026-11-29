@@ -48,17 +48,18 @@ test("signed-out users can start OAuth2 with their current page as the return pa
   expect(link).toHaveAttribute("href", "/auth/login?next=%2Fjobs")
 })
 
-test("members can navigate workspace views", async () => {
-  mockAPI(member)
+test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("members opening %s land on their Account Portal", async (path) => {
+  history.replaceState({}, "", path)
+  const fetch = mockAPI(member)
   render(<App />)
-  const navigation = await screen.findByRole("navigation", { name: "Dashboard" })
-  for (const name of ["Overview", "Jobs", "DevPods", "Workflows", "Billing"]) {
-    fireEvent.click(within(navigation).getByRole("link", { name }))
-    expect(await screen.findByRole("heading", { level: 1, name })).toBeVisible()
-    await screen.findByRole("button", { name: "Refresh" })
-  }
-  expect(within(navigation).queryByText("Users & Tenants")).toBeNull()
-  expect(within(navigation).queryByText("Catalog")).toBeNull()
+  const navigation = await screen.findByRole("navigation", { name: "Account Portal" })
+  expect(location.pathname).toBe("/")
+  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing"])
+  expect(screen.queryByRole("complementary")).toBeNull()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
+  fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
+  expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
+  expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
 })
 
 test("admins can edit a catalog image", async () => {
@@ -75,45 +76,100 @@ test("admins can edit a catalog image", async () => {
   })))
 })
 
-test("Create DevPod fills and submits the selected image's default ports", async () => {
-  history.replaceState({}, "", "/devpods")
-  const fetch = mockAPI(member, {
-    "/api/v1/flavors": [{ name: "cpu-small", local_queue: "default", cpu: "2", memory: "4Gi", supported_kinds: ["devpod"] }],
-    "/api/v1/images": [
-      { name: "pytorch-cpu", image: "python:3.12-slim", description: "Python development", default_ports: [6006, 8080] },
-      { name: "jupyter-minimal", image: "quay.io/jupyter/minimal-notebook:python-3.12", description: "JupyterLab", default_ports: [8888] },
-    ],
+test("Connect copies commands for this origin and Account totals active workloads", async () => {
+  const writeText = vi.fn(async (_text: string) => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  mockAPI(member, {
+    "/api/v1/jobs": [{ status: "Queued" }, { status: "Succeeded" }],
+    "/api/v1/devpods": [{ status: "Running" }, { status: "Stopped" }],
+    "/api/v1/workflows": [{ status: "Pending" }, { status: "Failed" }],
   })
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
-  const dialog = within(screen.getByRole("dialog", { name: "Create DevPod" }))
-  const image = await dialog.findByRole("combobox", { name: "Container image" })
-  expect(image).toHaveTextContent("pytorch-cpu — python:3.12-slim")
-  const ports = dialog.getByRole("textbox", { name: "Ports (optional)" })
-  expect(ports).toHaveValue("6006, 8080")
-  fireEvent.change(ports, { target: { value: "9000" } })
-  expect(ports).toHaveValue("9000")
-
-  fireEvent.keyDown(image, { key: "Enter" })
-  const options = within(await screen.findByRole("listbox"))
-  expect(options.getByRole("option", { name: "pytorch-cpu — python:3.12-slim" })).toBeVisible()
-  fireEvent.click(options.getByRole("option", { name: /jupyter-minimal/ }))
-  expect(image).toHaveTextContent("jupyter-minimal")
-  expect(ports).toHaveValue("8888")
-
-  fireEvent.click(dialog.getByRole("button", { name: "Create DevPod" }))
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/devpods", expect.objectContaining({
-    method: "POST", credentials: "include", body: JSON.stringify({ flavor: "cpu-small", image: "jupyter-minimal", ports: [8888] }),
-  })))
+  expect(await screen.findByRole("heading", { name: "Connect" })).toBeVisible()
+  for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["Remote MCP", `${location.origin}/mcp`]]) {
+    expect(screen.getByText(value)).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }))
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
+  }
+  expect(await within(screen.getByRole("group", { name: "Active Workloads" })).findByText("3")).toBeVisible()
 })
 
-test("Create DevPod shows an empty state when no images are configured", async () => {
-  history.replaceState({}, "", "/devpods")
-  mockAPI(member, { "/api/v1/images": [] })
+test("admins land on Cluster & GPUs and can collapse and navigate the inset sidebar", async () => {
+  mockAPI(admin, {
+    "/api/v1/admin/cluster": {
+      nodes: [{ name: "worker", ready: true, gpu_allocatable: "4" }],
+      queues: [{ name: "default", pending_workloads: 2, reserving_workloads: 8, admitted_workloads: 5 }],
+      hami: { enabled: true, gpus: [{ device_uuid: "GPU-1" }] },
+    },
+    "/api/v1/admin/tenants": { tenants },
+  })
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
-  const dialog = within(screen.getByRole("dialog", { name: "Create DevPod" }))
-  expect(await dialog.findByText("No images configured")).toBeVisible()
+  expect(await screen.findByRole("heading", { level: 1, name: "Cluster & GPUs" })).toBeVisible()
+  expect(location.pathname).toBe("/admin/cluster")
+  expect(await within(screen.getByRole("group", { name: "Active Tenants" })).findByText("1")).toBeVisible()
+  expect(within(screen.getByRole("group", { name: "Queue Workloads" })).getByText("10")).toBeVisible()
+  expect(await screen.findByRole("row", { name: /GPU-1/ })).toBeVisible()
+  const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute("aria-expanded", "false")
+  const navigation = screen.getByRole("navigation", { name: "Admin Console" })
+  fireEvent.click(within(navigation).getByRole("link", { name: "Account" }))
+  expect(location.pathname).toBe("/account")
+  expect(await screen.findByRole("heading", { name: "Connect" })).toBeVisible()
+  cleanup()
+  render(<App />)
+  expect(await screen.findByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "false")
+})
+
+test("tenant search and account status filter keep billing aligned by tenant ID", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  mockAPI(admin, {
+    "/api/v1/admin/tenants": { tenants },
+    "/api/v1/admin/billing/summary": { currency: "USD", tenants: [{ tenant_id: "local", balance_micros: 1_250_000, billing_state: "warning" }] },
+  })
+  render(<App />)
+  const row = within(await screen.findByRole("row", { name: /riley.*Local/ }))
+  expect(await row.findByText("$1.25")).toBeVisible()
+  expect(row.getByText("Warning")).toBeVisible()
+  expect(within(screen.getByRole("row", { name: /lee.*External/ })).getAllByText("—")).toHaveLength(4)
+  const search = screen.getByRole("searchbox", { name: "Search users" })
+  fireEvent.change(search, { target: { value: "LEE" } })
+  expect(screen.queryByRole("row", { name: /riley.*Local/ })).toBeNull()
+  expect(screen.getByRole("row", { name: /lee.*External/ })).toBeVisible()
+  fireEvent.change(screen.getByRole("combobox", { name: "Account status" }), { target: { value: "active" } })
+  expect(screen.getByText("No matching tenants")).toBeVisible()
+})
+
+test("catalog shows hourly and monthly prices and defaults to supported workload kinds", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [
+      { name: "fixed", cpu: "2", memory: "1Gi", hourly_rate_micros: 250_000 },
+      { name: "unit", cpu: "2", memory: "1Gi" },
+    ] },
+    "/api/v1/admin/billing/summary": { currency: "USD", rate_card: { cpu_core_hour_micros: 100_000, memory_gib_hour_micros: 50_000, gpu_hour_micros: 0 } },
+  })
+  render(<App />)
+  for (const name of ["fixed", "unit"]) {
+    const row = within(await screen.findByRole("row", { name: new RegExp(name) }))
+    expect(await row.findByText("$0.25")).toBeVisible()
+    expect(row.getByText("$182.50")).toBeVisible()
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Add flavor" }))
+  expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
+})
+
+test("audit keywords filter events by actor, action, target, or detail", async () => {
+  history.replaceState({}, "", "/admin/audit")
+  mockAPI(admin, { "/api/v1/admin/audit?limit=50&offset=0": {
+    total: 2,
+    entries: [{ actor: "riley", action: "grant", target: "lee", detail_json: { note: "Research" } }, { actor: "lee", action: "login", target: "account" }],
+  } })
+  render(<App />)
+  expect(await screen.findByRole("row", { name: /lee login/ })).toBeVisible()
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search audit entries" }), { target: { value: "research" } })
+  expect(screen.queryByRole("row", { name: /lee login/ })).toBeNull()
+  expect(screen.getByRole("row", { name: /riley grant/ })).toBeVisible()
 })
 
 test("pending accounts get a status message without loading workspace tables", async () => {

@@ -1,39 +1,39 @@
-import { useEffect, useState, type MouseEvent } from "react"
-import { Activity, Box, CircleAlert, ClipboardList, Coins, GitBranch, Hammer, LayoutDashboard, LogOut, Menu, Moon, Package, RefreshCw, Server, Sun, UsersRound, Wallet } from "lucide-react"
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
+import { CircleAlert, CircleUserRound, ClipboardList, Coins, Hammer, Moon, Package, RefreshCw, Server, Sun, UsersRound, Wallet } from "lucide-react"
+import { AppSidebar, NavUser } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { messageOf, mutate, useQuery } from "@/lib/api"
 import type { MeResponse } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { Overview } from "@/pages/overview"
-import { Jobs, DevPods, Workflows } from "@/pages/workloads"
+import { Account } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
 import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
 
-const workspace = [
-  { path: "/", title: "Overview", icon: LayoutDashboard },
-  { path: "/jobs", title: "Jobs", icon: Activity },
-  { path: "/devpods", title: "DevPods", icon: Box },
-  { path: "/workflows", title: "Workflows", icon: GitBranch },
-  { path: "/billing", title: "Billing", icon: Wallet },
-]
 const administration = [
-  { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound },
-  { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server },
-  { path: "/admin/billing", title: "Billing Admin", icon: Coins },
-  { path: "/admin/catalog", title: "Catalog", icon: Package },
-  { path: "/admin/audit", title: "Audit", icon: ClipboardList },
+  { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
+  { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound, Page: Users },
+  { path: "/admin/catalog", title: "Catalog", icon: Package, Page: Catalog },
+  { path: "/admin/billing", title: "Billing Admin", icon: Coins, Page: BillingAdmin },
+  { path: "/admin/audit", title: "Audit", icon: ClipboardList, Page: Audit },
 ]
+const account = { path: "/account", title: "Account", icon: CircleUserRound, Page: Account }
+const billing = { path: "/billing", title: "Billing", icon: Wallet, Page: Billing }
+const adminAccount = [account, billing]
+const adminRoutes = [...administration, ...adminAccount]
+const portalRoutes = [{ ...account, path: "/" }, billing]
+const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
 function Brand() {
-  return <div className="flex items-center gap-2.5 font-semibold"><span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground"><Hammer className="size-4" /></span>Hephaestus</div>
+  return <div className="flex min-w-0 items-center gap-2 font-semibold">
+    <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground"><Hammer className="size-4" /></span>
+    <span className="max-[380px]:sr-only group-data-[state=collapsed]/sidebar:sr-only">Hephaestus</span>
+  </div>
 }
 
 function SignIn() {
@@ -58,97 +58,94 @@ export function App() {
   if (!session.data) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
     {session.error && <Button variant="outline" onClick={() => setSessionRevision((value) => value + 1)}>Retry</Button>}</main>
 
-  return <Workspace me={session.data} dark={dark} onTheme={() => setDark(!dark)}
+  return <Dashboard me={session.data} dark={dark} onTheme={() => setDark(!dark)}
     onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true) }}
     onRefresh={() => setSessionRevision((value) => value + 1)} />
 }
 
-function Workspace({ me, dark, onTheme, onLogout, onRefresh }: {
+function ThemeSwitcher({ dark, onTheme }: { dark: boolean; onTheme: () => void }) {
+  const label = dark ? "Use light theme" : "Use dark theme"
+  return <Button size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={onTheme}>{dark ? <Sun /> : <Moon />}</Button>
+}
+
+function Dashboard({ me, dark, onTheme, onLogout, onRefresh }: {
   me: MeResponse; dark: boolean; onTheme: () => void; onLogout: () => Promise<void>; onRefresh: () => void
 }) {
-  const [path, setPath] = useState(() => location.pathname.replace(/\/$/, "") || "/")
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const [path, setPath] = useState(() => location.pathname)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState("")
   const isAdmin = me.role === "admin"
   const blocked = me.status === "pending_approval" || me.status === "suspended"
-  const page = [...workspace, ...(isAdmin ? administration : [])].find((item) => item.path === path) ?? workspace[0]
+  const routes = isAdmin ? adminRoutes : portalRoutes
+  const page = routes.find((route) => route.path === (path.replace(/\/$/, "") || "/")) ?? routes[0]
+  const Page = page.Page
+
   useEffect(() => {
-    const pop = () => setPath(location.pathname.replace(/\/$/, "") || "/")
+    const pop = () => setPath(location.pathname)
     window.addEventListener("popstate", pop)
     return () => window.removeEventListener("popstate", pop)
   }, [])
+  useEffect(() => {
+    if (path !== page.path) history.replaceState(history.state, "", page.path)
+  }, [path, page.path])
 
   function navigate(event: MouseEvent<HTMLAnchorElement>, target: string) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
     event.preventDefault()
     if (location.pathname !== target) history.pushState({}, "", target)
     setPath(target)
-    setMobileOpen(false)
+    return true
   }
 
-  function navGroup(label: string, items: typeof workspace) {
-    return <div className="space-y-1"><div className="px-2 pb-1 text-xs font-medium text-muted-foreground">{label}</div>
-      {items.map((item) => <a key={item.path} href={item.path} onClick={(event) => navigate(event, item.path)} aria-current={page.path === item.path ? "page" : undefined}
-        className={cn("flex min-h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground", page.path === item.path && "bg-accent font-medium text-foreground")}>
-        <item.icon className="size-4" />{item.title}
-      </a>)}</div>
+  const refresh = () => setRevision((value) => value + 1)
+  const user = { me, onLogout: () => { onLogout().catch((err) => setError(messageOf(err))) } }
+  const controls = <>
+    <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
+    <ThemeSwitcher dark={dark} onTheme={onTheme} />
+    <NavUser {...user} />
+  </>
+  const heading = blocked ? "Account" : page.title
+  const title = <h1 className="min-w-0 truncate text-sm font-semibold">{heading}</h1>
+
+  function content(pageHeading?: ReactNode) {
+    return <main className={cn("grid w-full min-w-0 content-start gap-4 p-4 sm:p-6", !isAdmin && "mx-auto max-w-5xl")}>
+      {pageHeading}
+      {error && <ErrorAlert>{error}</ErrorAlert>}
+      {blocked ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert> : <>
+        {page.path !== "/billing" && (me.billing_state === "warning" || me.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={me.billing_state} /></AlertTitle></Alert>}
+        <div key={page.path} className="grid min-w-0 content-start gap-4"><Page me={me} revision={revision} refresh={refresh} /></div>
+      </>}
+    </main>
   }
 
-  function navigation() {
-    return <ScrollArea className="min-h-0 flex-1"><nav aria-label="Dashboard" className="space-y-5 p-3">
-      {navGroup("Workspace", workspace)}
-      {isAdmin && <><Separator />{navGroup("Admin", administration)}</>}
-    </nav></ScrollArea>
-  }
-
-  const props = { revision, refresh: () => setRevision((value) => value + 1) }
-  const pages = {
-    "/": <Overview {...props} me={me} />,
-    "/jobs": <Jobs {...props} />,
-    "/devpods": <DevPods {...props} />,
-    "/workflows": <Workflows {...props} />,
-    "/billing": <Billing {...props} />,
-    "/admin/tenants": <Users {...props} me={me} />,
-    "/admin/cluster": <Cluster {...props} />,
-    "/admin/billing": <BillingAdmin {...props} />,
-    "/admin/catalog": <Catalog {...props} />,
-    "/admin/audit": <Audit {...props} />,
-  }
-
-  return <div className="min-h-dvh md:grid md:grid-cols-[218px_minmax(0,1fr)]">
-    <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-card md:flex">
-      <div className="flex h-14 shrink-0 items-center border-b px-4"><Brand /></div>
-      {!blocked && navigation()}
-    </aside>
-    <div className="min-w-0">
-      <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-card px-4 sm:px-6">
-        {!blocked && <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetTrigger asChild><Button size="icon-sm" variant="ghost" className="md:hidden" aria-label="Open navigation"><Menu /></Button></SheetTrigger>
-          <SheetContent side="left" className="w-60 gap-0">
-            <SheetTitle className="border-b px-4 py-4"><Brand /></SheetTitle>
-            <SheetDescription className="sr-only">Dashboard navigation</SheetDescription>
-            {navigation()}
-          </SheetContent>
-        </Sheet>}
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{me.namespace || me.username}</span>
-        <Button size="icon-sm" variant="ghost" aria-label={dark ? "Use light theme" : "Use dark theme"} onClick={onTheme}>{dark ? <Sun /> : <Moon />}</Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm"><span className="max-w-28 truncate">{me.username}</span></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => { onLogout().catch((err) => setError(messageOf(err))) }}><LogOut />Sign out</DropdownMenuItem></DropdownMenuContent>
-        </DropdownMenu>
+  if (isAdmin) return <SidebarProvider>
+    <AppSidebar brand={<Brand />} groups={blocked ? [] : [{ label: "Admin", items: administration }, { label: "My Account", items: adminAccount }]}
+      current={page.path} navigate={navigate} user={user} />
+    <SidebarInset>
+      <header className={cn(headerClass, "px-4 md:rounded-t-xl")}>
+        <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
+        <div className="min-w-0 flex-1">{title}</div>
+        {controls}
       </header>
-      <main className="grid max-w-[1600px] min-w-0 gap-5 p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold">{blocked ? "Account" : page.title}</h1>
-          <Button size="icon-sm" variant="outline" aria-label="Refresh" title="Refresh" onClick={() => { props.refresh(); onRefresh() }}><RefreshCw /></Button>
-        </div>
-        {error && <ErrorAlert>{error}</ErrorAlert>}
-        {blocked ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert> : <>
-          {(me.billing_state === "warning" || me.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={me.billing_state} /></AlertTitle></Alert>}
-          <div key={page.path} className="grid min-w-0 gap-5">{pages[page.path as keyof typeof pages]}</div>
-        </>}
-      </main>
-    </div>
+      {content()}
+    </SidebarInset>
+  </SidebarProvider>
+
+  return <div className="min-h-dvh">
+    <header className={headerClass}>
+      <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-2 sm:gap-3 sm:px-6">
+        <Brand />
+        {!blocked && <nav aria-label="Account Portal" className="flex h-full items-stretch gap-1 sm:ml-3 sm:gap-3">
+          {portalRoutes.map((item) => <a key={item.path} href={item.path} onClick={(event) => navigate(event, item.path)}
+            aria-current={page.path === item.path ? "page" : undefined}
+            className="flex items-center border-b-2 border-transparent px-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground">
+            {item.title}
+          </a>)}
+        </nav>}
+        <div className="flex-1" />
+        {controls}
+      </div>
+    </header>
+    {content(<h1 className="text-xl font-semibold">{heading}</h1>)}
   </div>
 }

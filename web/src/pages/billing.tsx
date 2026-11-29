@@ -1,9 +1,9 @@
 import { useState } from "react"
-import { Coins, Download, Pencil, Wallet } from "lucide-react"
-import { Choice, FormDialog, formText, GridTable, Metric, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { CircleDollarSign, Coins, Download, Gauge, Pencil, Wallet } from "lucide-react"
+import { Choice, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { mutate, useQuery } from "@/lib/api"
 import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
 import type { AdminBilling, AdminTenants, BillingSummary, LedgerEntry, Page, TenantBilling } from "@/lib/types"
@@ -21,26 +21,26 @@ export function Billing({ revision }: PageProps) {
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
   return <>
-    <div className="flex items-center justify-between gap-2"><div className="flex gap-2"><Status value={data?.mode} /><Status value={data?.billing_state} /></div><ExportCSV href="/api/v1/billing/usage?format=csv" /></div>
     <QueryState query={summary}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <Metric label="Credit balance" value={credits(data?.balance_micros)} icon={<Wallet />} />
-        <Metric label="Monthly spend" value={credits(data?.month_spend_micros)} icon={<Coins />} />
-        <Metric label="Total spend" value={credits(data?.total_spend_micros)} />
-      </div>
+      <MetricCards metrics={[
+        { label: "Credit Balance", value: credits(data?.balance_micros), icon: <Wallet /> },
+        { label: "Monthly Spend", value: credits(data?.month_spend_micros), icon: <Coins /> },
+      ]} />
+      <Alert>
+        <Gauge />
+        <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} /></AlertTitle>
+      </Alert>
     </QueryState>
-    <Tabs defaultValue="usage" className="min-w-0">
-      <TabsList><TabsTrigger value="usage">Usage breakdown</TabsTrigger><TabsTrigger value="ledger">Ledger</TabsTrigger></TabsList>
-      <TabsContent value="usage" className="min-w-0">
-        <QueryState query={summary}><GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
+    <Section title="Usage breakdown" actions={<ExportCSV href="/api/v1/billing/usage?format=csv" />}>
+      {data && <GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
           {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
             <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
             <TableCell className={numeric}>{number(entry.cpu_core_hours)}</TableCell><TableCell className={numeric}>{number(entry.memory_gib_hours)}</TableCell>
             <TableCell className={numeric}>{number(entry.gpu_hours)}</TableCell><TableCell className={numeric}>{credits(entry.cost_micros)}</TableCell>
           </TableRow>) : null}
-        </GridTable></QueryState>
-      </TabsContent>
-      <TabsContent value="ledger" className="min-w-0 space-y-3">
+        </GridTable>}
+    </Section>
+    <Section title="Ledger">
         <QueryState query={ledger}><GridTable columns={["Date", "Type", "Amount", "Balance after", "Note"]} empty="No ledger entries">
           {ledger.data?.entries?.length ? ledger.data.entries.map((entry, index) => <TableRow key={entry.id ?? index}>
             <TableCell>{date(entry.created_at)}</TableCell><TableCell>{humanize(entry.entry_type)}</TableCell>
@@ -48,8 +48,7 @@ export function Billing({ revision }: PageProps) {
             <TableCell className="max-w-96 whitespace-normal">{entry.note || "—"}</TableCell>
           </TableRow>) : null}
         </GridTable><Pagination offset={offset} total={ledger.data?.total ?? 0} onChange={setOffset} /></QueryState>
-      </TabsContent>
-    </Tabs>
+    </Section>
   </>
 }
 
@@ -112,19 +111,17 @@ export function BillingAdmin({ revision, refresh }: PageProps) {
   for (const tenant of data?.tenants ?? []) options.set(tenant.tenant_id, tenantName(tenant))
   const rateCard = rates.data?.current
   return <>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      {data?.mode ? <Status value={data.mode} /> : <span />}
-      <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap justify-end gap-2">
         <ExportCSV href="/api/v1/admin/billing/summary?format=csv" />
         <Button size="sm" disabled={!options.size} onClick={() => setSelected("")}><Coins />Grant / Top Up Credits</Button>
-      </div>
     </div>
     <QueryState query={summary}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <Metric label="Total credit balance" value={credits(data?.total_balance_micros)} />
-        <Metric label="Monthly spend" value={credits(data?.month_spend_micros)} />
-        <Metric label="Total spend" value={credits(data?.total_spend_micros)} />
-      </div>
+      <MetricCards metrics={[
+        { label: "Total balance", value: credits(data?.total_balance_micros), icon: <Wallet /> },
+        { label: "Monthly spend", value: credits(data?.month_spend_micros), icon: <Coins /> },
+        { label: "Total spend", value: credits(data?.total_spend_micros), icon: <CircleDollarSign /> },
+        { label: "Mode", value: data?.mode ? humanize(data.mode) : "—", icon: <Gauge /> },
+      ]} />
       <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}
         actions={rateCard && <Button size="sm" variant="outline" onClick={() => setEditingRates(true)}><Pencil />Edit rates</Button>}>
         <QueryState query={rates}><GridTable columns={["Unit", "Rate"]} empty="No rates configured">

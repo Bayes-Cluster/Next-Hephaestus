@@ -285,7 +285,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 10: Minimal Account Portal & `studio-admin` Admin Console
 
 ### T32. `studio-admin` Visual System, Role-Separated Shells & Removal of Web Workload IDE
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `web/`
 - **Scope**:
   - Adopt the `arhamkhnz/next-shadcn-admin-dashboard` (`studio-admin`) OKLCH design tokens (`web/src/index.css`), collapsible inset shadcn `Sidebar` (`SidebarProvider`, `SidebarInset`, `variant="inset"`, `collapsible="icon"`), `h-12` sticky blurred header, `NavUser`, and gradient KPI `MetricCards` directly in the Vite + React 19 + Tailwind v4 SPA (no Next.js or unused demo libraries).
@@ -293,7 +293,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Delete `web/src/pages/workloads.tsx`, `web/src/components/terminal-dialog.tsx`, and `web/src/components/log-dialog.tsx`, and remove `@xterm/xterm` and `@xterm/addon-fit` from `web/package.json` while keeping all backend workload & DevPod proxy APIs untouched.
 
 ### T33. Admin Console Polish, Tests & Embedded Build Verification
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `web/`, `internal/webui/`, `docs/`
 - **Scope**:
   - Enhance Admin pages with `studio-admin` cards/tables: add top cluster KPI `MetricCards` on `Cluster & GPUs`; add search/status filter and `Balance` / `Billing` columns on `Users & Tenants`; align `Catalog` Flavor `supported_kinds` defaults with `job, jobset, devpod, workflow` and display `$/hr` and `~$/mo` pricing; add keyword filtering on `Audit`.
