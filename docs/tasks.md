@@ -251,3 +251,31 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Promote `--json` to a global persistent flag on the root `heph` command and remove duplicate per-subcommand `--json` flags; update `scripts/verify-prod-gpu.sh` and tests accordingly.
   - Introduce a unified terminal renderer using `github.com/charmbracelet/lipgloss` (respecting TTY detection and `NO_COLOR`) for human-readable tables (`flavors`, `images`, `datasets`, `ps`, `dev ls`, `volume list`, `secret list`, `data ls/exports/source list`, `workflow ls`, `events`) and key-value summary cards (`whoami`, `billing`, `quota`, `usage`, `workflow get`, create/mutate responses) with colored status badges, human-formatted currency/bytes/relative time, and clear empty-state output.
   - Fill in missing `--help` descriptions (`heph dev create`, `heph workflow submit`, `heph data source add` secret key requirements).
+
+---
+
+## Phase 9: Self-Hosted CLI UX, Per-DevPod Idle Policy & Zero-Friction Agent Onboarding
+
+### T29. Self-Hosted `heph login`, Local `heph config` & Machine0-Style CLI Polish
+- **Status**: `[ ]`
+- **Packages**: `cmd/heph/`, `internal/auth/`, `docs/`
+- **Scope**:
+  - Upgrade `heph login [url]` to accept an optional positional URL, interactively prompt in TTY mode (showing any saved server URL as default and normalizing bare hostnames to `https://`), fail fast in non-TTY without a URL, print an identity summary card on success, and add `heph logout`.
+  - Add `heph config get / set / unset` persisting user defaults (`server`, `default_flavor`, `default_image`) under `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` with precedence `CLI flags > .heph.yaml profile > user config > server defaults`.
+  - Group root `heph --help` subcommands by workflow domain (`cobra.Group`) with examples; polish `cmd/heph/render.go` with thin box-framed tables, `~$/month` pricing on `heph flavors`, `--` empty placeholders, actionable empty-state hints, and strictly TTY-only progress spinners.
+
+### T30. Per-DevPod Idle Auto-Stop Policy, Live Update & `heph dev get`
+- **Status**: `[ ]`
+- **Packages**: `pkg/api/`, `internal/k8s/`, `internal/server/`, `internal/mcp/`, `cmd/heph/`, `docs/`
+- **Scope**:
+  - Add explicit `on_idle` (`"stop"` | `"off"`) policy support alongside `idle_timeout_minutes` on DevPod creation and `PATCH /api/v1/devpods/{name}` (allowing users to update flavor, idle action, or idle timeout on existing DevPods and genuinely disable reaping with `--on-idle off`).
+  - Update `devpod_reaper.go` to honor `on_idle=off` and continue metrics-aware auto-stop with `/workspace` preservation and `devpod.idle_stopped` event emission for `on_idle=stop`.
+  - Add `heph dev get <name>` (with optional `--show-metrics` rendering live telemetry from `/api/v1/devpods/{name}/metrics`), `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`), `--on-idle` / `--idle-timeout-minutes` on `heph dev create`, idle policy display in `dev ls`/`dev get`, and MCP `update_devpod`.
+
+### T31. Zero-Friction Agent Onboarding (`heph skills` & RFC 9728 Remote HTTP `/mcp`)
+- **Status**: `[ ]`
+- **Packages**: `skills/`, `cmd/heph/`, `internal/server/`, `internal/auth/`, `README.md`, `docs/`
+- **Scope**:
+  - Export embedded `skills/next-hephaestus/SKILL.md` via `go:embed` and add `heph skills install` / `heph skills uninstall` (`-a/--agent claude-code,codex,gemini` or auto-detection of installed local agents) writing/removing the skill in the user's workstation agent directories.
+  - Add RFC 9728 OAuth 2.0 Protected Resource Metadata endpoints (`GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp`) and advertise `resource_metadata="..."` in `/mcp`'s `401 WWW-Authenticate` header for zero-install Streamable HTTP MCP discovery.
+  - Update `skills/next-hephaestus/SKILL.md` and `README.md` to document `heph login [url]`, `heph config`, `heph dev get/update --on-idle`, `heph skills install`, and remote HTTP `/mcp` onboarding.

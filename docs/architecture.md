@@ -478,7 +478,43 @@ Phase 8 removes the last Kubeflow dependency (`PyTorchJob` / `training-operator`
 
 ---
 
-## 12. Repository Layout
+---
+
+## 12. Phase 9 Architecture: Self-Hosted CLI UX, Per-DevPod Idle Policy & Zero-Friction Agent Onboarding
+
+Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes DevPod idle governance from a static creation-only default to an explicit per-DevPod lifecycle policy, and removes manual setup friction for local coding agents.
+
+### 12.1 Self-Hosted Login, User Config & Domain-Grouped CLI
+
+- **Self-Hosted `heph login [url]` & `heph logout`**:
+  - `heph login` accepts an optional positional `[url]` argument (precedence: positional arg → `--server` → `HEPH_SERVER` → saved config `server` → saved credentials `server_url`).
+  - When invoked without a URL in an interactive TTY, `heph login` prompts for the server URL (showing any previously saved URL as default, and defaulting bare hostnames to `https://` while preserving explicit `http://`). Non-TTY invocations without a URL fail fast with actionable usage text.
+  - On success, `heph login` persists the server URL, prints an identity summary card (or JSON with `--json`), and pairs with `heph logout` to remove local credentials cleanly.
+- **Persistent User Defaults (`heph config get / set / unset`)**:
+  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `.heph.yaml` launch profile > user config > server defaults).
+- **Machine0-Inspired Information Hierarchy**:
+  - Root `heph --help` groups subcommands by workflow domain (`Core Workloads`, `Interactive Dev`, `Storage & Data`, `Pipelines & Secrets`, `Agent & Account`, `Configuration`) with concise usage examples.
+  - Lip Gloss rendering adds thin box-framed tables, estimated monthly pricing (`~$/month`) on `heph flavors`, `--` empty placeholders, actionable empty-state hints (suggesting the next command), and a strictly TTY-only progress indicator (never emitted in pipes or `--json`).
+
+### 12.2 Explicit Per-DevPod Idle Policy & Live Inspection
+
+- **Explicit `on_idle` Policy (`stop` | `off`)**:
+  - Extends `CreateDevPodRequest` and `PATCH /api/v1/devpods/{name}` (`UpdateDevPodRequest`) so users can explicitly enable (`--on-idle stop --idle-timeout-minutes N`) or disable (`--on-idle off`) idle auto-stop at creation time or on an existing DevPod without `0` silently falling back to the server default.
+  - The existing metrics-aware idle reaper (`internal/k8s/devpod_reaper.go`) skips DevPods marked `on_idle=off` and stops idle DevPods marked `on_idle=stop` after `idle_timeout_minutes` while preserving `/workspace` and emitting `devpod.idle_stopped` platform events.
+- **DevPod Detail & Update Commands**:
+  - Adds `heph dev get <name>` (with optional `--show-metrics` surfacing live CPU/memory/GPU telemetry from `/api/v1/devpods/{name}/metrics`) and `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`), while keeping `heph dev resize` as a convenience command backed by the same `PATCH` endpoint.
+  - Exposes `update_devpod` (and `on_idle` on `create_devpod`) over MCP.
+
+### 12.3 Zero-Friction Agent Onboarding (`heph skills` & RFC 9728 Remote `/mcp`)
+
+- **Embedded Skill Distribution (`heph skills install / uninstall`)**:
+  - Embeds `skills/next-hephaestus/SKILL.md` directly into the `heph` binary via `go:embed` (single source of truth).
+  - Installs or removes the skill into local coding-agent directories on the user's workstation (`claude-code`: `~/.claude/skills/next-hephaestus/SKILL.md`, `codex`: `~/.codex/skills/next-hephaestus/SKILL.md`, `gemini`: `~/.gemini/config/skills/next-hephaestus/SKILL.md`) via `-a/--agent` or automatic detection of installed local agents.
+- **RFC 9728 Protected Resource Metadata for Remote Streamable HTTP `/mcp`**:
+  - Exposes `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` advertising the protected MCP `resource` URL, `authorization_servers` (from `auth.issuer_url`), and `bearer_methods_supported: ["header"]`.
+  - Adds `resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"` to the `401 WWW-Authenticate` challenge returned by `/mcp`, allowing zero-install MCP clients (`claude mcp add --transport http next-hephaestus https://<server>/mcp`) to discover and run OAuth automatically alongside local stdio `heph mcp`.
+
+## 13. Repository Layout
 
 ```text
 next-hephaestus/
@@ -523,7 +559,7 @@ next-hephaestus/
 
 ---
 
-## 13. Phased Delivery Roadmap
+## 14. Phased Delivery Roadmap
 
 - **Phase 1 (End-to-End MVP — Completed)**: Built-in Gitea OIDC + Control Plane (tenant onboarding, `batch/Job` & `PyTorchJob`, Kueue quota, SSE logs) + `heph` CLI & stdio MCP + `dev-k3s-cpu` & `prod-k8s-hami` manifests.
 - **Phase 2 (Interactive Dev & Pipelines — Completed)**:
@@ -554,3 +590,7 @@ next-hephaestus/
   - Replace `PyTorchJob` / `training-operator` with Kubernetes SIG `JobSet` (`jobset.x-k8s.io/v1alpha2`) + framework-agnostic distributed env vars (`RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `COORDINATOR_ADDR`).
   - Route managed Gitea clones over an in-cluster ClusterIP Service with narrow standard `NetworkPolicy` egress and bound private-repo OAuth auth (CNI-agnostic).
   - Add global `--json` and Machine0-style `lipgloss` terminal rendering across all `heph` CLI commands.
+- **Phase 9 (Self-Hosted CLI UX, Per-DevPod Idle Policy & Zero-Friction Agent Onboarding)**:
+  - Interactive self-hosted `heph login [url]` + `heph logout`, `heph config get/set/unset`, domain-grouped `heph --help`, box-framed tables with `~$/month` & actionable empty states, and TTY-only spinners.
+  - Explicit per-DevPod idle policy (`--on-idle stop|off`, `--idle-timeout-minutes`), `PATCH /api/v1/devpods/{name}` policy updates, `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
+  - Embedded `heph skills install/uninstall` for local Claude Code / Codex / Gemini CLI and RFC 9728 OAuth Protected Resource Metadata discovery for remote Streamable HTTP `/mcp`.
