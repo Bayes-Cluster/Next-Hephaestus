@@ -200,7 +200,7 @@ func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *we
 }
 
 func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
-	command := &cobra.Command{Use: "workflow", Short: "Submit and inspect Argo pipelines"}
+	command := &cobra.Command{Use: "workflow", Short: "Manage Argo pipelines"}
 	var req api.SubmitWorkflowRequest
 	var applyStorage func(*api.WorkloadStorage) error
 	var manifest, specFile, workdir string
@@ -278,13 +278,21 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "follow logs as they arrive")
 	logs.Flags().StringVar(&node, "node", "", "node ID, name, or display name")
 	logs.Flags().IntVar(&tail, "tail", api.DefaultTailLines, "number of lines to read per node")
-	command.AddCommand(submit, logs, jsonCommand(client, "ls", "List workflows", (*heph.Client).ListWorkflows),
+	list := jsonCommand(client, "ps", "List workflows", (*heph.Client).ListWorkflows)
+	list.Aliases = []string{"ls"}
+	command.AddCommand(submit, logs, list,
 		namedCommand(client, "get", "Show workflow and node status", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 			result, err := c.GetWorkflow(ctx, name)
 			if err != nil {
 				return err
 			}
 			return printOutput(cmd, result)
+		}),
+		namedCommand(client, "cancel", "Terminate a workflow and retain its record", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+			if err := c.CancelWorkflow(ctx, name); err != nil {
+				return err
+			}
+			return printStatus(cmd, "Termination requested for "+name+".", map[string]string{"name": name, "status": "termination_requested"})
 		}),
 		namedCommand(client, "delete", "Delete a workflow", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 			return printDeletion(cmd, "name", name, c.DeleteWorkflow(ctx, name))

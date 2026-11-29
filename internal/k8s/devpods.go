@@ -238,7 +238,13 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	}
 	switch pod.Status.Phase {
 	case core.PodRunning:
-		out.Status = "Running"
+		out.Status = "Pending"
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == core.PodReady && condition.Status == core.ConditionTrue {
+				out.Status = "Running"
+				break
+			}
+		}
 	case core.PodFailed:
 		out.Status = "Failed"
 	default:

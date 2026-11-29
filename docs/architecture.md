@@ -208,6 +208,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `POST`, `GET` | `/api/v1/workflows` | Submit or list Argo Workflows |
 | `GET`, `DELETE` | `/api/v1/workflows/{name}` | Inspect nodes or delete a workflow |
 | `GET` | `/api/v1/workflows/{name}/logs` | Fetch or stream logs by node ID, name, or display name (`node`, `follow`, `tail_lines`) |
+| `POST` | `/api/v1/workflows/{name}/terminate` | Request Argo termination and retain the workflow record |
 | `GET` | `/api/v1/usage` | Report tenant active workload counts, default queue quota, cohort, and configured isolation profiles |
 
 ### 7.1 Interactive DevPods
@@ -241,7 +242,7 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 - `heph run --flavor <f> --image <img> [--kind job|jobset] [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
 - `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
-- `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ls` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow delete <name>`
+- `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ps` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow cancel <name>` / `heph workflow delete <name>`
 - `heph usage` — Show active workload counts, quota, cohort, and configured isolation profiles
 - `heph mcp` — Start the stdio MCP server
 
@@ -258,7 +259,7 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 | `get_job_logs` | Fetch recent logs for diagnostics (OOM, NCCL/gloo, dependency errors) | `name`, `pod?`, `tail_lines?` |
 | `cancel_job` | Cancel and delete a job | `name` |
 | `create_devpod`, `list_devpods`, `get_devpod`, `delete_devpod` | Create and manage interactive development environments | `flavor`, `image`, `name?`, `ports?` on create. `name` on get and delete. |
-| `submit_workflow`, `list_workflows`, `get_workflow`, `delete_workflow` | Submit and manage Argo pipelines | `manifest_yaml`, `steps`, or `dag` on submit. `name` on get and delete. |
+| `submit_workflow`, `list_workflows`, `get_workflow`, `cancel_workflow`, `delete_workflow` | Submit and manage Argo pipelines | `manifest_yaml`, `steps`, or `dag` on submit. `name` on get, cancel, and delete. |
 | `get_workflow_logs` | Read recent logs from workflow nodes | `name`, `node?`, `tail_lines?` |
 | `get_usage` | Inspect active workloads and mapped quota | none |
 

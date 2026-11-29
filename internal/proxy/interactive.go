@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -145,9 +146,22 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	})
 	defer stop()
 	resize := sizes{ctx: ctx, values: make(chan remotecommand.TerminalSize, 1)}
+	inputFrames := make(chan []byte, 8)
+	go func() {
+		defer input.Close()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case data := <-inputFrames:
+				if _, err := input.Write(data); err != nil {
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		defer cancel()
-		defer input.Close()
 		for {
 			var msg api.TerminalMessage
 			if conn.ReadJSON(&msg) != nil {
@@ -159,7 +173,10 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 					continue
 				}
 				touch()
-				if _, err := input.Write(msg.Data); err != nil {
+				// Keep receiving resize and close messages while the remote PTY is blocked.
+				select {
+				case inputFrames <- msg.Data:
+				default:
 					return
 				}
 			case "resize":
@@ -187,17 +204,22 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 
 // ProxyLocation maps redirects within a proxied application back onto its
 // public path. Relative URLs work against the browser's current URL.
-func ProxyLocation(resp *http.Response, upstream, prefix string) {
+func ProxyLocation(resp *http.Response, prefix string, hosts ...string) {
 	target, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || (target.Host != "" && target.Host != upstream) || (target.Host == "" && !hasAbsolutePath(target)) {
+	if err != nil || target.User != nil || (target.Host != "" && !slices.Contains(hosts, target.Host)) ||
+		(target.Host == "" && !hasAbsolutePath(target)) {
 		return
 	}
 	if target.Scheme != "" && target.Scheme != "http" && target.Scheme != "https" {
 		return
 	}
 	target.Scheme, target.Host = "", ""
+	if target.Path == "" {
+		target.Path = "/"
+	}
+	escaped := target.EscapedPath()
 	target.Path = prefix + target.Path
-	target.RawPath = ""
+	target.RawPath = prefix + escaped
 	resp.Header.Set("Location", target.String())
 }
 

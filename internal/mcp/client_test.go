@@ -124,6 +124,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, `[{"name":"dev"}]`)
 		case "DELETE /api/v1/devpods/dev", "DELETE /api/v1/workflows/pipe":
 			w.WriteHeader(204)
+		case "POST /api/v1/workflows/pipe/terminate":
+			w.WriteHeader(204)
 		case "POST /api/v1/workflows":
 			body, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(body), `"dag":[{"name":"train","command":["true"]}]`) {
@@ -201,6 +203,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"list_workflows", "pipe", nil},
 		{"get_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_workflow_logs", "node-output", map[string]any{"name": "pipe", "node": "train", "tail_lines": 7}},
+		{"cancel_workflow", `"status":"termination_requested"`, map[string]any{"name": "pipe"}},
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_usage", "u-alice", nil},
 		{"get_billing_summary", `"balance_micros":50`, nil},

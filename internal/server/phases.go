@@ -39,6 +39,7 @@ func (s server) registerPhases(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/workflows", s.protected(s.listWorkflows))
 	mux.HandleFunc("GET /api/v1/workflows/{name}", s.protected(s.getWorkflow))
 	mux.HandleFunc("GET /api/v1/workflows/{name}/logs", s.protected(s.workflowLogs))
+	mux.HandleFunc("POST /api/v1/workflows/{name}/terminate", s.protected(s.terminateWorkflow))
 	mux.HandleFunc("DELETE /api/v1/workflows/{name}", s.protected(s.deleteWorkflow))
 	mux.HandleFunc("GET /api/v1/usage", s.protected(s.usage))
 }
@@ -196,11 +197,13 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			return activityConn{Conn: conn, touch: refresh}, nil
 		}}
 	target := &url.URL{Scheme: "http", Host: address}
+	// The port-forward listener is request-scoped. Give the app a stable local authority.
+	appHost := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	p := httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
-			p.Out.Host = p.In.Host
+			p.Out.Host = appHost
 			p.Out.URL.Path = "/" + r.PathValue("rest")
 			if raw, ok := strings.CutPrefix(p.In.URL.EscapedPath(), prefix); ok && raw != "" {
 				p.Out.URL.RawPath = raw
@@ -209,9 +212,21 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			}
 			proxy.StripAuthHeaders(p.Out)
 			p.Out.Header.Set("X-Forwarded-Prefix", prefix)
+			for _, header := range []string{"Origin", "Referer"} {
+				source, err := url.Parse(p.In.Header.Get(header))
+				if err != nil || source.User != nil || !strings.EqualFold(source.Host, p.In.Host) ||
+					(source.Scheme != "http" && source.Scheme != "https") {
+					continue
+				}
+				if header == "Referer" && prefix != "" && !strings.HasPrefix(source.Path, prefix+"/") {
+					continue
+				}
+				source.Scheme, source.Host = "http", appHost
+				p.Out.Header.Set(header, source.String())
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			proxy.ProxyLocation(resp, r.Host, prefix)
+			proxy.ProxyLocation(resp, prefix, appHost, address, r.Host)
 			resp.Header.Del("Clear-Site-Data")
 			resp.Header.Del("Service-Worker-Allowed")
 			cookies := resp.Cookies()
@@ -271,6 +286,14 @@ func (s server) getWorkflow(w http.ResponseWriter, r *http.Request, u api.UserIn
 		write(w, http.StatusOK, result)
 	}
 	return err
+}
+
+func (s server) terminateWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.jobs.TerminateWorkflow(r.Context(), u.Namespace, r.PathValue("name")); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (s server) deleteWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
 
@@ -154,6 +158,22 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 		!main.VolumeMounts[2].ReadOnly || main.VolumeMounts[2].MountPath != "/data/demo-data" {
 		t.Fatalf("unsafe workflow container = %+v", main)
 	}
+	if !slices.Contains(main.Env, core.EnvVar{Name: "UV_CACHE_DIR", Value: "/workspace/.cache/uv"}) ||
+		!slices.Contains(main.VolumeMounts, core.VolumeMount{Name: "workspace", MountPath: "/workspace"}) {
+		t.Errorf("main container is missing the workspace or cache settings: %+v", main)
+	}
+	volumes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "volumes")
+	claims := map[string]bool{}
+	for _, v := range volumes {
+		claim, found, _ := unstructured.NestedString(v.(map[string]any), "persistentVolumeClaim", "claimName")
+		if found {
+			readOnly, _, _ := unstructured.NestedBool(v.(map[string]any), "persistentVolumeClaim", "readOnly")
+			claims[claim] = readOnly
+		}
+	}
+	if readOnly, found := claims["workspace-pvc"]; !found || readOnly || !claims["dataset-demo-data"] {
+		t.Errorf("workflow PVC access = %v, want writable workspace and read-only dataset", claims)
+	}
 	secrets, err := fakeK8s.CoreV1().Secrets("u-alice").List(ctx, meta.ListOptions{})
 	if err != nil || len(secrets.Items) != 1 || len(secrets.Items[0].OwnerReferences) != 1 ||
 		secrets.Items[0].OwnerReferences[0].Name != "analysis" {
@@ -162,6 +182,71 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 	suspend, _, _ := unstructured.NestedBool(obj.Object, "spec", "suspend")
 	if suspend {
 		t.Fatal("workflow remained suspended after Git inputs were installed")
+	}
+}
+
+func TestTerminateWorkflowRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		uid          types.UID
+		phase        string
+		wantShutdown string
+		wantCode     string
+	}{
+		{name: "status update", uid: "original", phase: "Running", wantShutdown: "Terminate"},
+		{name: "workflow completed", uid: "original", phase: "Succeeded", wantCode: "CONFLICT"},
+		{name: "same name replacement", uid: "replacement", phase: "Running", wantCode: "NOT_FOUND"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": workflowVersion, "kind": "Workflow"}}
+			obj.SetName("pipe")
+			obj.SetNamespace("u-alice")
+			obj.SetUID("original")
+			obj.SetResourceVersion("1")
+			obj.SetLabels(map[string]string{managedLabel: managedValue})
+			dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
+			dyn.PrependReactor("update", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+				if action.(ktesting.UpdateAction).GetObject().(*unstructured.Unstructured).GetResourceVersion() == "2" {
+					return false, nil, nil
+				}
+				current := obj.DeepCopy()
+				current.SetUID(tc.uid)
+				current.SetResourceVersion("2")
+				current.Object["status"] = map[string]any{"phase": tc.phase}
+				if err := dyn.Tracker().Update(Workflows, current, "u-alice"); err != nil {
+					t.Fatal(err)
+				}
+				return true, nil, apie.NewConflict(Workflows.GroupResource(), "pipe", errors.New("resource version changed"))
+			})
+			manager := New(fake.NewSimpleClientset(), dyn, nil)
+			err := manager.TerminateWorkflow(ctx, "u-alice", "pipe")
+			var detail api.Error
+			switch tc.wantCode {
+			case "NOT_FOUND":
+				if !apie.IsNotFound(err) {
+					t.Fatalf("terminate error = %v, want not found", err)
+				}
+			case "CONFLICT":
+				if !errors.As(err, &detail) || detail.Code != tc.wantCode {
+					t.Fatalf("terminate error = %v, want conflict", err)
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			current, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "pipe", meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shutdown, _, _ := unstructured.NestedString(current.Object, "spec", "shutdown")
+			phase, _, _ := unstructured.NestedString(current.Object, "status", "phase")
+			if shutdown != tc.wantShutdown || current.GetUID() != tc.uid || phase != tc.phase {
+				t.Errorf("workflow UID, phase, shutdown = %q, %q, %q, want %q, %q, %q",
+					current.GetUID(), phase, shutdown, tc.uid, tc.phase, tc.wantShutdown)
+			}
+		})
 	}
 }
 

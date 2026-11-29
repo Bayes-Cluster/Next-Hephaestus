@@ -98,6 +98,14 @@ func (c *Client) PortForward(ctx context.Context, name string, local, remote int
 			if p.In.Header.Get("Origin") == localOrigin {
 				p.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}
+			referer, err := url.Parse(p.In.Referer())
+			if err == nil && referer.Scheme == "http" && referer.Host == localAddress && referer.User == nil {
+				escaped := target.EscapedPath() + referer.EscapedPath()
+				referer.Scheme, referer.Host = target.Scheme, target.Host
+				referer.Path = target.Path + referer.Path
+				referer.RawPath = escaped
+				p.Out.Header.Set("Referer", referer.String())
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if redirect := resp.Header.Get("Location"); strings.HasPrefix(redirect, target.Path+"/") {

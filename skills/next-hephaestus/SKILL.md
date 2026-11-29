@@ -50,7 +50,7 @@ Use `--profile <name>` with `heph run` or `heph dev create` to apply a named ent
 
 ## Argo Pipelines
 
-Call `submit_workflow` with sequential `steps`, a `dag` of tasks and dependencies, or `manifest_yaml` containing an Argo Workflow with local container, steps, and DAG templates. Choose a flavor supporting `workflow` and allowed images. For example, pass this DAG to the tool:
+Call `submit_workflow` with sequential `steps`, a `dag` of named tasks and dependencies, or `manifest_yaml` containing an Argo Workflow with local container, steps, and DAG templates. Choose a flavor supporting `workflow` and an allowed image. Pass this DAG to the tool or save it as JSON for `heph workflow submit --spec pipeline.json`.
 
 ```json
 {
@@ -64,7 +64,9 @@ Call `submit_workflow` with sequential `steps`, a `dag` of tasks and dependencie
 }
 ```
 
-For code in Git, supply an authorized `repo_url` and the full `commit` hash. The optional `patch` is a bounded unified diff. Use `/workspace` for data passed between nodes. Inspect `get_workflow` for node status, then pass the node ID from its response to `get_workflow_logs`. Use `list_workflows` for discovery and `delete_workflow` to remove an obsolete workflow.
+For Git-backed code, set an authorized `repo_url` and the full `commit` hash. The optional `patch` is a bounded unified diff. Each task gets its own checkout. Write shared outputs under `/workspace` and use `datasets` for authorized read-only inputs.
+
+Use `list_workflows` or `heph workflow ps` to find runs. Get a node ID from `get_workflow` or `heph workflow get <name>`, then pass it to `get_workflow_logs` or run `heph workflow logs <name> --node <id> --follow`. Use `cancel_workflow` or `heph workflow cancel <name>` to terminate a run and keep its record. Use `delete_workflow` or `heph workflow delete <name>` to remove it.
 
 ## Workload Storage
 

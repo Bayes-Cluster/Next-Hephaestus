@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
@@ -460,6 +461,35 @@ func workflowPodPatch(p core.PodSpec) (string, error) {
 func workflowDeleteOptions(obj *unstructured.Unstructured) meta.DeleteOptions {
 	uid := obj.GetUID()
 	return meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}, PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}
+}
+
+func (m *Manager) TerminateWorkflow(ctx context.Context, ns, name string) error {
+	client := m.dynamic.Resource(Workflows).Namespace(ns)
+	var uid types.UID
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		obj, err := m.workflow(ctx, ns, name)
+		if err != nil {
+			return err
+		}
+		if uid != "" && obj.GetUID() != uid {
+			return apie.NewNotFound(Workflows.GroupResource(), name)
+		}
+		uid = obj.GetUID()
+		shutdown, _, _ := unstructured.NestedString(obj.Object, "spec", "shutdown")
+		if shutdown == "Terminate" {
+			return nil
+		}
+		phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
+		switch phase {
+		case "Succeeded", "Failed", "Error":
+			return api.Error{Code: "CONFLICT", Message: "workflow has already completed"}
+		}
+		if err := unstructured.SetNestedField(obj.Object, "Terminate", "spec", "shutdown"); err != nil {
+			return err
+		}
+		_, err = client.Update(ctx, obj, meta.UpdateOptions{})
+		return err
+	})
 }
 
 func (m *Manager) DeleteWorkflow(ctx context.Context, ns, name string) error {

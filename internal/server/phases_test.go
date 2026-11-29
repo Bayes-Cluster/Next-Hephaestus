@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -75,7 +76,15 @@ func TestPhaseEndpoints(t *testing.T) {
 		{"GET", "workflows/pipe", "bob", "", "NOT_FOUND", 404},
 		{"GET", "workflows/pipe/logs?node=unrelated", "alice", "", "NOT_FOUND", 404},
 		{"GET", "usage", "alice", "", `"active_devpods":1,"active_workflows":1`, 200},
+		{"POST", "workflows/pipe/terminate", "", "", "UNAUTHENTICATED", 401},
+		{"POST", "workflows/pipe/terminate", "bob", "", "NOT_FOUND", 404},
+		{"POST", "workflows/pipe/terminate", "alice", "", "", 204},
+		{"POST", "workflows/pipe/terminate", "alice", "", "", 204},
+		{"GET", "workflows", "alice", "", `"name":"pipe"`, 200},
+		{"GET", "workflows", "bob", "", "[]", 200},
+		{"GET", "workflows/pipe", "alice", "", `"name":"pipe"`, 200},
 		{"DELETE", "workflows/pipe", "alice", "", "", 204},
+		{"GET", "workflows/pipe", "alice", "", "NOT_FOUND", 404},
 		{"DELETE", "devpods/dev", "alice", "", "", 204},
 	} {
 		req := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.request))
@@ -86,6 +95,16 @@ func TestPhaseEndpoints(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.response) {
 			t.Errorf("%s %s as %s = %d %s, want %d containing %q", tc.method, tc.path, tc.user, w.Code, w.Body.String(), tc.status, tc.response)
+		}
+		if tc.path == "workflows/pipe/terminate" && tc.status == http.StatusNoContent {
+			obj, err := dyn.Resource(workflow).Namespace("u-alice").Get(t.Context(), "pipe", meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shutdown, _, _ := unstructured.NestedString(obj.Object, "spec", "shutdown")
+			if shutdown != "Terminate" {
+				t.Errorf("workflow shutdown = %q, want Terminate", shutdown)
+			}
 		}
 	}
 }
@@ -236,6 +255,14 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	client := fake.NewSimpleClientset(d, rs, p)
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "127.0.0.1:8888" {
+			t.Errorf("application Host = %q", r.Host)
+		}
+		if r.URL.Path == "/redirect" {
+			w.Header().Set("Location", "http://"+r.Host+"/notebooks/a%2Fb?view=1")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		if r.URL.Path != "/lab" || r.URL.Query().Get("path") != "notebook" ||
 			r.Header.Get("Authorization") != "" || r.Header.Get("X-Heph-Git-Token") != "" {
 			t.Errorf("unexpected proxied request %s with credential headers present = %v", r.URL, r.Header.Get("Authorization") != "")
@@ -249,6 +276,9 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 			t.Error("app cookie missing upstream")
 		}
 		if websocket.IsWebSocketUpgrade(r) {
+			if r.Header.Get("Origin") != "http://"+r.Host {
+				t.Errorf("application Origin = %q", r.Header.Get("Origin"))
+			}
 			upgrader := websocket.Upgrader{}
 			ws, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
@@ -317,6 +347,23 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	headers := http.Header{"Authorization": {"Bearer alice-token"}, "X-Heph-Git-Token": {"test-git-token"}}
 	headers.Set("Cookie", "heph_session=fixture; heph_app_token=fixture; heph_login=fixture; app_session=fixture")
 	base := "/api/v1/devpods/studio"
+	waiting, err := http.NewRequest(http.MethodGet, h.URL+base+"/proxy/8888/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting.Header = headers
+	waitingResponse, err := h.Client().Do(waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitingResponse.Body.Close()
+	if waitingResponse.StatusCode != http.StatusConflict {
+		t.Errorf("proxy with an unready running Pod = %d, want 409", waitingResponse.StatusCode)
+	}
+	p.Status.Conditions = []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}
+	if _, err := client.CoreV1().Pods(p.Namespace).UpdateStatus(t.Context(), p, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		body               string
 		stdout, stderr     string
@@ -373,11 +420,30 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	if resp.StatusCode != 200 || string(body) != "notebook" || !strings.Contains(resp.Header.Get("Set-Cookie"), "Path="+base+"/proxy/8888/") {
 		t.Fatalf("proxy status/body/cookie = %d %q %q", resp.StatusCode, body, resp.Header.Get("Set-Cookie"))
 	}
+	redirect, err := http.NewRequest(http.MethodGet, h.URL+base+"/proxy/8888/redirect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirect.Header = headers
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	redirectResponse, err := noRedirect.Do(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirectResponse.Body.Close()
+	if got, want := redirectResponse.Header.Get("Location"), base+"/proxy/8888/notebooks/a%2Fb?view=1"; got != want {
+		t.Errorf("proxied redirect = %q, want %q", got, want)
+	}
+	headers = headers.Clone()
+	headers.Set("Origin", h.URL)
 	socket, _, err := websocket.DefaultDialer.Dial(address+path, headers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer socket.Close()
+	if err := socket.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if err := socket.WriteMessage(websocket.TextMessage, []byte("kernel")); err != nil {
 		t.Fatal(err)
 	}
@@ -424,22 +490,39 @@ func TestWorkflowNodeLogsRequirePodOwnership(t *testing.T) {
 	client := fake.NewSimpleClientset(fakePod("pipe-train", "node-id", true), fakePod("unrelated", "fake-id", false))
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
 	logs := logSource(func(_ context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
-		if ns != "u-alice" || pod != "pipe-train" || opts.Container != "main" || *opts.TailLines != 5 || !opts.Follow {
+		if ns != "u-alice" || pod != "pipe-train" || opts.Container != "main" || *opts.TailLines != 5 {
 			t.Errorf("unexpected log target %s/%s, %+v", ns, pod, opts)
 		}
 		return io.NopCloser(strings.NewReader("trained\n")), nil
 	})
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil)
 	for _, tc := range []struct {
-		node, want string
-		status     int
-	}{{"train", `data: {"pod":"pipe-train","line":"trained"}`, 200}, {"foreign", "NOT_FOUND", 404}} {
-		req := httptest.NewRequest("GET", "/api/v1/workflows/pipe/logs?follow=true&tail_lines=5&node="+tc.node, nil)
+		query, contentType, want string
+		status                   int
+	}{
+		{"follow=true&node=train", "text/event-stream", `data: {"pod":"pipe-train","line":"trained"}`, 200},
+		{"node=node-id", "text/plain", "trained\n", 200},
+		{"follow=true&node=foreign", "application/json", "NOT_FOUND", 404},
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/workflows/pipe/logs?tail_lines=5&"+tc.query, nil)
 		req.Header.Set("Authorization", "Bearer alice-token")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
-			t.Errorf("logs for %s = %d %s", tc.node, w.Code, w.Body.String())
+		if w.Code != tc.status || !strings.HasPrefix(w.Header().Get("Content-Type"), tc.contentType) || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("logs for %s = %d %s %s", tc.query, w.Code, w.Header().Get("Content-Type"), w.Body.String())
 		}
+	}
+	req := httptest.NewRequest("GET", "/api/v1/workflows/pipe", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var info api.WorkflowInfo
+	if err := json.NewDecoder(w.Body).Decode(&info); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("get workflow = %d, %v", w.Code, err)
+	}
+	if info.Status != "Running" || !slices.Contains(info.Nodes, api.WorkflowNode{
+		ID: "node-id", DisplayName: "train", Type: "Pod", Phase: "Running", PodName: "pipe-train",
+	}) {
+		t.Errorf("get workflow returned %+v", info)
 	}
 }

@@ -57,6 +57,14 @@ func (c *Client) GetWorkflow(ctx context.Context, name string) (out api.Workflow
 	return
 }
 
+func (c *Client) CancelWorkflow(ctx context.Context, name string) error {
+	path, err := resourcePath(workflowsPath, name)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodPost, path+"/terminate", nil, nil)
+}
+
 func (c *Client) DeleteWorkflow(ctx context.Context, name string) error {
 	path, err := resourcePath(workflowsPath, name)
 	if err != nil {
@@ -116,6 +124,12 @@ func addPhaseTools(s *sdk.Server, c *Client) {
 	addTool(s, "submit_workflow", "Submit an Argo container workflow with sequential steps, a DAG, or a manifest", c.SubmitWorkflow)
 	addTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) ([]api.WorkflowInfo, error) { return c.ListWorkflows(ctx) })
 	addTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
+	addTool(s, "cancel_workflow", "Request termination of an Argo workflow and retain its record", func(ctx context.Context, in jobInput) (map[string]string, error) {
+		if err := c.CancelWorkflow(ctx, in.Name); err != nil {
+			return nil, err
+		}
+		return map[string]string{"name": in.Name, "status": "termination_requested"}, nil
+	})
 	addTool(s, "delete_workflow", "Delete an Argo workflow and its pods", deleteTool(c.DeleteWorkflow))
 	addTool(s, "get_usage", "Read active workload counts, quotas, and isolation profiles", func(ctx context.Context, _ empty) (api.UsageSummary, error) { return c.Usage(ctx) })
 	sdk.AddTool(s, &sdk.Tool{Name: "get_workflow_logs", Description: "Read recent logs from Argo workflow nodes"}, func(ctx context.Context, _ *sdk.CallToolRequest, in workflowLogsInput) (*sdk.CallToolResult, any, error) {
