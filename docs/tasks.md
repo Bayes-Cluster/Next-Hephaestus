@@ -223,3 +223,31 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Scope**:
   - Author a production-ready `deploy/overlays/prod-gpu/` overlay covering HTTPS/TLS Ingress, wildcard app proxy, built-in/external S3, external PostgreSQL, Prometheus/DCGM metrics, HAMi vGPU + whole-GPU flavors, and `StorageClass` allowlists.
   - Author `scripts/verify-prod-gpu.sh` supporting `--cpu-only` (verified live on dev k3s) and full GPU acceptance (HAMi fractional vGPU `nvidia-smi` limits, multi-GPU NCCL PyTorchJob with `/dev/shm`, Kueue queueing, GPU billing/arrears/`billing_hold`, and event-stream delivery).
+
+---
+
+## Phase 8: Full Kubeflow Decoupling (`JobSet`), CNI-Agnostic In-Cluster Git & Rendered `heph` CLI
+
+### T26. Replace `PyTorchJob` with Kubernetes SIG `JobSet` (Zero Kubeflow)
+- **Status**: `[ ]`
+- **Packages**: `pkg/api/`, `internal/k8s/`, `internal/server/`, `internal/proxy/`, `internal/mcp/`, `cmd/heph/`, `deploy/`, `configs/`, `scripts/verify-prod-gpu.sh`, `skills/next-hephaestus/`, `docs/`
+- **Scope**:
+  - Remove `KindPyTorch`, `--workers`, `kubeflow.org/pytorchjobs` RBAC, and all Kubeflow `training-operator` dependencies; replace with `KindJobSet = "jobset"` (`jobset.x-k8s.io/v1alpha2`) and `--replicas N` (CLI alias `heph jobset`).
+  - Generate Kueue-managed (`spec.suspend: true`) Indexed `JobSet` workloads with headless DNS (`enableDNSHostnames`, `publishNotReadyAddresses`), `coordinator: worker-0-0`, main container name `workload`, and framework-agnostic distributed env vars (`WORLD_SIZE`, `NNODES`, `RANK`, `NODE_RANK`, `MASTER_ADDR`, `COORDINATOR_ADDR`, `MASTER_PORT`, `COORDINATOR_PORT`).
+  - Update workload listing/status, pod logs, volume reference tracking, metering, terminal event scanning, MCP `submit_job`, `SKILL.md`, overlays, and `scripts/verify-prod-gpu.sh`.
+
+### T27. Managed Gitea In-Cluster ClusterIP Cloning & CNI-Agnostic Tenant NetworkPolicy
+- **Status**: `[ ]`
+- **Packages**: `internal/config/`, `internal/tenant/`, `internal/server/`, `internal/k8s/`, `deploy/overlays/`, `docs/`
+- **Scope**:
+  - Add explicit managed Gitea in-cluster clone configuration (`internal_clone_url`, `service_namespace`, `service_pod_labels`, `service_port`) in `git` config and dev/prod overlays.
+  - Reconcile a narrow standard `networking.k8s.io/v1` `NetworkPolicy` egress rule allowing tenant Pods to reach managed Gitea Pods on their target port (CNI-agnostic; no Cilium/Istio CRDs, no Ingress VIP hairpinning).
+  - Map submitted public managed-Gitea repo URLs to the internal clone endpoint for `Job`, `JobSet`, and `Workflow` submissions while binding private-repo OAuth token forwarding strictly to the authorized managed Gitea route (keeping redirects disabled and init-only Secret mounts).
+
+### T28. Machine0-Style Rendered `heph` CLI & Global `--json`
+- **Status**: `[ ]`
+- **Packages**: `cmd/heph/`, `scripts/verify-prod-gpu.sh`, `go.mod`
+- **Scope**:
+  - Promote `--json` to a global persistent flag on the root `heph` command and remove duplicate per-subcommand `--json` flags; update `scripts/verify-prod-gpu.sh` and tests accordingly.
+  - Introduce a unified terminal renderer using `github.com/charmbracelet/lipgloss` (respecting TTY detection and `NO_COLOR`) for human-readable tables (`flavors`, `images`, `datasets`, `ps`, `dev ls`, `volume list`, `secret list`, `data ls/exports/source list`, `workflow ls`, `events`) and key-value summary cards (`whoami`, `billing`, `quota`, `usage`, `workflow get`, create/mutate responses) with colored status badges, human-formatted currency/bytes/relative time, and clear empty-state output.
+  - Fill in missing `--help` descriptions (`heph dev create`, `heph workflow submit`, `heph data source add` secret key requirements).

@@ -441,7 +441,44 @@ Key contracts and guardrails:
 
 ---
 
-## 11. Repository Layout
+---
+
+## 11. Phase 8 Architecture: Full Kubeflow Decoupling (`JobSet`), CNI-Agnostic In-Cluster Git & Rendered `heph` CLI
+
+Phase 8 removes the last Kubeflow dependency (`PyTorchJob` / `training-operator`), makes managed Gitea cloning reliable across any CNI, and elevates `heph` from raw JSON dumps to a polished, human-first terminal interface.
+
+### 11.1 Distributed Workloads via Kubernetes SIG `JobSet` (Zero Kubeflow)
+
+- Replace `kubeflow.org/v1` `PyTorchJob` with Kubernetes SIG-Apps **`jobset.x-k8s.io/v1alpha2` `JobSet`** (`kind: "jobset"`).
+- **Zero backward compatibility**: remove `KindPyTorch`, `--workers`, `kubeflow.org/pytorchjobs` RBAC, and `training-operator` prerequisites from API, CLI, MCP, overlays, and acceptance scripts.
+- **Unified replica model**: `replicas` (`--replicas N`, default `1`) creates a single `replicatedJob: worker` with `completionMode: Indexed`, `parallelism: N`, `completions: N`, `spec.suspend: true` (for native Kueue Gang Scheduling via `kueue.x-k8s.io/queue-name`), `network.enableDNSHostnames: true`, `network.publishNotReadyAddresses: true`, and `coordinator: {replicatedJob: worker, jobIndex: 0, podIndex: 0}`.
+- **Framework-agnostic container & env contract**:
+  - Main container name is `workload` across `Job`, `JobSet`, and `DevPod`.
+  - Every `JobSet` Pod receives standard distributed env vars via Downward API:
+    - `WORLD_SIZE`, `NNODES` = `N`
+    - `RANK`, `NODE_RANK` = `metadata.annotations['batch.kubernetes.io/job-completion-index']` (`0..N-1`)
+    - `MASTER_ADDR`, `COORDINATOR_ADDR` = `<name>-worker-0-0.<name>.<ns>.svc.cluster.local`
+    - `MASTER_PORT`, `COORDINATOR_PORT` = `29500`
+  - Works identically for PyTorch (`torchrun`), JAX (`jax.distributed.initialize`), DeepSpeed, Megatron-LM, MPI, and arbitrary multi-node scripts.
+
+### 11.2 CNI-Agnostic Networking & Managed Gitea In-Cluster Cloning
+
+- The framework depends **only** on standard Kubernetes `networking.k8s.io/v1` `NetworkPolicy` and standard `Ingress` (never Cilium/Calico/Istio CRDs).
+- To eliminate Ingress VIP hairpinning failures under Cilium, Calico, MetalLB, or cloud load balancers, managed Gitea configures an explicit **in-cluster clone endpoint** (e.g., `http://gitea.hephaestus-system.svc.cluster.local:3000` in dev, TLS-enabled internal Service in prod) alongside its `service_namespace`, `service_pod_labels`, and `service_port`:
+  - `internal/tenant/network.go` automatically adds a narrow tenant `NetworkPolicy` egress rule to the managed Gitea Service Pods and port (mirroring RustFS `:9000`).
+  - Users keep the public Gitea URL as their local Git `origin`; on `Job`, `JobSet`, and `Workflow` submission, the server validates the public origin, maps it to the internal clone endpoint, and binds OAuth private-repo token forwarding strictly to the authorized managed Gitea route (with `http.followRedirects=false` and init-only Secret mount).
+
+### 11.3 Machine0-Style Rendered `heph` CLI & Global `--json`
+
+- Promote `--json` to a **global persistent flag** on the root `heph` command so scripts, CI (`scripts/verify-prod-gpu.sh`), and automation can request raw JSON on any subcommand.
+- Render all default outputs cleanly for humans using `github.com/charmbracelet/lipgloss` (automatic TTY color profile + `NO_COLOR` support, clean plain-text fallback when piped):
+  - **Tables** for list commands (`flavors`, `images`, `datasets`, `ps`, `dev ls`, `volume list`, `secret list`, `data ls`, `data exports`, `data source list`, `workflow ls`, `events`) with aligned columns, colored status badges, human-formatted prices (`$0.07/hr`), sizes (`20 GiB`), relative timestamps, and clean empty-state messages.
+  - **Key-value summary cards** for detail & mutation commands (`whoami`, `billing`, `quota`, `usage`, `workflow get`, `run`, `dev create/stop/start/resize`, `volume create/resize`, `secret set`, `data export`).
+- Ensure every subcommand (`dev create`, `workflow submit`, `data source add`, etc.) has concise, accurate `--help` descriptions.
+
+---
+
+## 12. Repository Layout
 
 ```text
 next-hephaestus/
@@ -453,7 +490,7 @@ next-hephaestus/
 │   ├── billing/                # 1-minute HAMi-aware metering loop, ledger, rate card & arrears engine
 │   ├── config/                 # Control-plane YAML config loader & validator
 │   ├── directory/              # Pluggable Gitea Admin user directory adapter (Local vs External SSO)
-│   ├── k8s/                    # Job, PyTorchJob, DevPod, Argo Workflow & cluster inspection
+│   ├── k8s/                    # Job, JobSet, DevPod, Argo Workflow & cluster inspection
 │   ├── mcp/                    # HTTP client, local Git extractor, stdio MCP server
 │   ├── proxy/                  # Pod logs SSE, DevPod exec WS & cookie-isolated port-forward proxy
 │   ├── server/                 # HTTP router, auth/RBAC middleware, user & admin API handlers
@@ -486,7 +523,7 @@ next-hephaestus/
 
 ---
 
-## 12. Phased Delivery Roadmap
+## 13. Phased Delivery Roadmap
 
 - **Phase 1 (End-to-End MVP — Completed)**: Built-in Gitea OIDC + Control Plane (tenant onboarding, `batch/Job` & `PyTorchJob`, Kueue quota, SSE logs) + `heph` CLI & stdio MCP + `dev-k3s-cpu` & `prod-k8s-hami` manifests.
 - **Phase 2 (Interactive Dev & Pipelines — Completed)**:
@@ -513,3 +550,7 @@ next-hephaestus/
   - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
   - Protect stock `codeg-ios`/`codeg-android` protocol compatibility (`web/router.rs`), repoint fork updater, and add dual-repo CI/CD.
   - Ship `deploy/overlays/prod-gpu/` and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
+- **Phase 8 (Kubeflow Decoupling via `JobSet`, CNI-Agnostic In-Cluster Git & Rendered `heph` CLI)**:
+  - Replace `PyTorchJob` / `training-operator` with Kubernetes SIG `JobSet` (`jobset.x-k8s.io/v1alpha2`) + framework-agnostic distributed env vars (`RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `COORDINATOR_ADDR`).
+  - Route managed Gitea clones over an in-cluster ClusterIP Service with narrow standard `NetworkPolicy` egress and bound private-repo OAuth auth (CNI-agnostic).
+  - Add global `--json` and Machine0-style `lipgloss` terminal rendering across all `heph` CLI commands.
