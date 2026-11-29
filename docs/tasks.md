@@ -201,7 +201,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 7: Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness
 
 ### T23. Codeg SRN Replacement, Unified Credentials & Chat Channel Event Bridge (in `codeg` fork)
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Paths**: `src-tauri/src/commands/hephaestus.rs`, `src-tauri/src/acp/connection.rs`, `src-tauri/src/chat_channel/`, `src/components/`
 - **Scope**:
   - Review latest upstream `spacering-net/codeg` changes, then replace the bottom-left SRN account entry with **Hephaestus Account** (cluster/login/balance/quotas/profiles) via isolated modules and thin UI mount points to keep upstream merges clean.
@@ -210,7 +210,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Extend the minimalist Compute panel with Volumes, metadata-only Secrets, DevPod stop/start/resize, and one-click app proxy launch.
 
 ### T24. Stock Mobile App Protocol Compatibility, Fork Updater & Dual-Repo CI/CD
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Paths**: `codeg` (`src-tauri/tauri.conf.json`, `src-tauri/src/web/router.rs`, `.github/workflows/`), `Next-Hephaestus` (`.github/workflows/`, `Makefile`)
 - **Scope**:
   - Protect `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests ensuring stock `codeg-ios` and `codeg-android` clients remain fully compatible with customized desktop and `codeg-server` deployments.
@@ -218,7 +218,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Add GitHub Actions CI/CD workflows for `Next-Hephaestus` (`go test`, lint, web build, multi-arch server image & `heph` release binaries) and `codeg` (frontend lint/test/build + Rust desktop & `codeg-server` checks).
 
 ### T25. Production GPU Cluster Overlay & End-to-End Verification Script
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Paths**: `deploy/overlays/prod-gpu/`, `scripts/verify-prod-gpu.sh`, `docs/operations.md`
 - **Scope**:
   - Author a production-ready `deploy/overlays/prod-gpu/` overlay covering HTTPS/TLS Ingress, wildcard app proxy, built-in/external S3, external PostgreSQL, Prometheus/DCGM metrics, HAMi vGPU + whole-GPU flavors, and `StorageClass` allowlists.

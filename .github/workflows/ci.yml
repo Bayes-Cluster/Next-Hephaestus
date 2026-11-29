@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test and build web
+        run: npm --prefix web ci && npm --prefix web test && npm --prefix web run build
+      - name: Test, vet and build Go
+        run: |
+          go test ./...
+          go vet ./...
+          go build ./cmd/server ./cmd/heph
+      - name: Render Kustomize overlays
+        run: |
+          go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
+          for overlay in dev-k3s-cpu prod-k8s-hami prod-gpu; do
+            echo "Rendering $overlay"
+            "$(go env GOPATH)/bin/kustomize" build "deploy/overlays/$overlay" >/dev/null
+          done

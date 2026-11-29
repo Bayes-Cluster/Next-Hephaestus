@@ -1,4 +1,4 @@
-.PHONY: build build-server build-web build-heph test vet fmt clean
+.PHONY: build build-server build-web build-heph test vet verify-cpu fmt clean
 
 BIN_DIR := bin
 
@@ -21,6 +21,9 @@ test:
 
 vet:
 	go vet ./...
+
+verify-cpu: build-heph
+	./scripts/verify-prod-gpu.sh --cpu-only --heph ./$(BIN_DIR)/heph $(VERIFY_ARGS)
 
 fmt:
 	gofmt -w ./cmd ./internal ./pkg

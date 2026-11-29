@@ -1,0 +1,155 @@
+server:
+  listen_addr: ':8080'
+  max_patch_bytes: 1048576
+  max_shm_size: 32Gi
+  max_scratch_size: 100Gi
+storage:
+  driver: postgres
+  # HEPH_STORAGE_DSN supplies the connection string.
+web:
+  public_url: https://heph.example.com
+  proxy_wildcard_domain: '*.apps.heph.example.com'
+  # Set to the in-cluster metrics endpoints for the installed HAMi chart.
+  hami_scheduler_metrics_url: ''
+  hami_device_metrics_url: ''
+directory:
+  gitea:
+    url: https://gitea.example.com
+auth:
+  issuer_url: https://gitea.example.com
+  client_id: next-hephaestus-cli
+  audience: next-hephaestus-cli
+  username_claim: preferred_username
+  groups_claim: groups
+  admin_usernames: [platform-admin]
+git:
+  init_image: alpine/git:2.47.2
+  allowed_hosts: [gitea.example.com, github.com]
+object_storage:
+  enabled: true
+  endpoint: http://rustfs.hephaestus-system.svc:9000
+  public_endpoint: https://s3.heph.example.com
+  bucket: hephaestus
+  region: us-east-1
+  force_path_style: true
+  service_namespace: hephaestus-system
+  service_pod_labels:
+    app.kubernetes.io/name: rustfs
+  service_port: 9000
+metrics:
+  enabled: true
+  prometheus_url: http://prometheus.monitoring.svc:9090
+  idle_cpu_threshold: 25
+  idle_gpu_threshold: 5
+billing:
+  mode: prepaid
+  currency: credits
+  grace_period_minutes: 60
+  block_during_warning: true
+  # Match the physical card memory in the shared HAMi pool.
+  card_memory_mib: 24576
+  rate_card:
+    cpu_core_hour_micros: 10000
+    memory_gib_hour_micros: 1000
+    gpu_hour_micros: 1000000
+tenant:
+  auto_approve: false
+  namespace_prefix: u-
+  default_local_queue: cpu
+  default_cluster_queue: cpu-cq
+  kueue_api_version: kueue.x-k8s.io/v1beta2
+  local_queues:
+    gpu-shared: gpu-shared-cq
+    gpu-exclusive: gpu-exclusive-cq
+  network_policy:
+    enabled: true
+    # Set Pod, Service, node and internal ingress CIDRs for this cluster.
+    cluster_cidrs: []
+    allowed_egress_cidrs: []
+    api_server_cidrs: []
+  workspace_pvc:
+    name: workspace-pvc
+    storage_class: shared-rwx
+    size: 20Gi
+    access_mode: ReadWriteMany
+  max_storage: 200Gi
+  max_volumes: 10
+  # Provision these CSI classes with allowVolumeExpansion: true.
+  storage_classes:
+    - name: shared-rwx
+      access_modes: [ReadWriteMany]
+      allow_expansion: true
+      default: true
+    - name: fast-nvme
+      access_modes: [ReadWriteOnce]
+      allow_expansion: true
+images:
+  - name: ubuntu-dev
+    image: ubuntu:24.04
+    description: General-purpose CPU development image
+  - name: pytorch-cu124
+    image: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+    description: PyTorch CUDA 12.4 runtime
+flavors:
+  - name: cpu-small
+    local_queue: cpu
+    cpu: '2'
+    memory: 4Gi
+    max_shm_size: 1Gi
+    max_scratch_size: 10Gi
+    supported_kinds: [job, pytorch, devpod, workflow]
+  - name: cpu-medium
+    local_queue: cpu
+    cpu: '4'
+    memory: 8Gi
+    max_shm_size: 2Gi
+    max_scratch_size: 20Gi
+    supported_kinds: [job, pytorch, devpod, workflow]
+  - name: gpu-quarter
+    local_queue: gpu-shared
+    cpu: '4'
+    memory: 16Gi
+    gpu: 1
+    gpu_mem_mib: 6144
+    gpu_cores: 25
+    isolation_profile: shared-vgpu
+    max_shm_size: 4Gi
+    max_scratch_size: 30Gi
+    node_selector:
+      next-hephaestus.io/gpu-pool: shared
+    supported_kinds: [job, devpod, workflow]
+  - name: gpu-half
+    local_queue: gpu-shared
+    cpu: '8'
+    memory: 32Gi
+    gpu: 1
+    gpu_mem_mib: 12288
+    gpu_cores: 50
+    isolation_profile: shared-vgpu
+    max_shm_size: 8Gi
+    max_scratch_size: 50Gi
+    node_selector:
+      next-hephaestus.io/gpu-pool: shared
+    supported_kinds: [job, devpod, workflow]
+  - name: gpu-1x
+    local_queue: gpu-exclusive
+    cpu: '8'
+    memory: 32Gi
+    gpu: 1
+    isolation_profile: exclusive-gpu
+    max_shm_size: 8Gi
+    max_scratch_size: 50Gi
+    node_selector:
+      next-hephaestus.io/gpu-pool: exclusive
+    supported_kinds: [job, pytorch, devpod, workflow]
+  - name: gpu-4x
+    local_queue: gpu-exclusive
+    cpu: '32'
+    memory: 128Gi
+    gpu: 4
+    isolation_profile: exclusive-gpu
+    max_shm_size: 32Gi
+    max_scratch_size: 100Gi
+    node_selector:
+      next-hephaestus.io/gpu-pool: exclusive
+    supported_kinds: [job, pytorch, devpod, workflow]

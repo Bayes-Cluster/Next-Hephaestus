@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -96,4 +97,25 @@ func (t oidcFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	w := httptest.NewRecorder()
 	t.handler.ServeHTTP(w, r)
 	return w.Result(), nil
+}
+
+func TestCredentialsPathXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/custom-xdg")
+	got, err := CredentialsPath()
+	if err != nil {
+		t.Fatalf("CredentialsPath() error = %v", err)
+	}
+	want := filepath.Join("/tmp/custom-xdg", "next-hephaestus", "credentials.json")
+	if got != want {
+		t.Fatalf("CredentialsPath() = %q, want %q", got, want)
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", "")
+	gotDefault, err := CredentialsPath()
+	if err != nil {
+		t.Fatalf("CredentialsPath() default error = %v", err)
+	}
+	if !filepath.IsAbs(gotDefault) || filepath.Base(gotDefault) != "credentials.json" {
+		t.Fatalf("unexpected default credentials path %q", gotDefault)
+	}
 }

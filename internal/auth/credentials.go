@@ -28,6 +28,9 @@ type Credentials struct {
 }
 
 func CredentialsPath() (string, error) {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "next-hephaestus", "credentials.json"), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
