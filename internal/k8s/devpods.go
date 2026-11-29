@@ -3,13 +3,13 @@ package k8s
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
@@ -28,6 +28,10 @@ const (
 	devPodLabel  = "next-hephaestus.io/devpod"
 	lastActive   = "next-hephaestus.io/last-active"
 	idleTimeout  = "next-hephaestus.io/idle-timeout-minutes"
+	stopReason   = "next-hephaestus.io/stop-reason"
+	stopIdle     = "idle"
+	stopManual   = "manual"
+	stopBilling  = "billing_hold"
 )
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
@@ -46,11 +50,15 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if !config.IsLabel(req.Name) {
 		return api.DevPodInfo{}, invalid("invalid DevPod name")
 	}
-	f, err := m.flavor(ctx, req.Flavor, api.KindDevPod)
+	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	img, err := m.resolveImage(req.Image, true)
+	f, err := resolveFlavor(ctx, catalog.Flavors, req.Flavor, api.KindDevPod)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	img, err := resolveImage(catalog.Images, req.Image, true)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -92,9 +100,14 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	}
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
 	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name})
+	t.Annotations = rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
+	annotations := map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleTimeout: strconv.Itoa(minutes), stopReason: ""}
+	for key, value := range t.Annotations {
+		annotations[key] = value
+	}
 	d, err := m.client.AppsV1().Deployments(ns).Create(ctx, &apps.Deployment{
 		ObjectMeta: meta.ObjectMeta{Name: req.Name, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, queueLabel: f.LocalQueue}),
-			Annotations: map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleTimeout: strconv.Itoa(minutes)}},
+			Annotations: annotations},
 		Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(1)), Selector: &meta.LabelSelector{MatchLabels: selector},
 			Strategy: apps.DeploymentStrategy{Type: apps.RecreateDeploymentStrategyType}, Template: t},
 	}, meta.CreateOptions{})
@@ -114,6 +127,7 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 	out := api.DevPodInfo{Name: d.Name, Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
+	out.StopReason = devStopReason(d)
 	out.IdleTimeoutMinutes, _ = strconv.Atoi(d.Annotations[idleTimeout])
 	if len(d.Spec.Template.Spec.Containers) > 0 {
 		c := &d.Spec.Template.Spec.Containers[0]
@@ -122,7 +136,7 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 			out.Ports = append(out.Ports, int(p.ContainerPort))
 		}
 	}
-	if ptr.Deref(d.Spec.Replicas, 1) == 0 {
+	if out.StopReason != "" {
 		out.Status = "Stopped"
 	}
 	return out
@@ -173,26 +187,9 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	if out.Status == "Stopped" {
 		return out, nil
 	}
-	opts := meta.ListOptions{LabelSelector: labels.Set{devPodLabel: d.Name}.String()}
-	sets, err := m.client.AppsV1().ReplicaSets(ns).List(ctx, opts)
+	pod, err := m.currentDevPod(ctx, d)
 	if err != nil {
 		return out, err
-	}
-	pods, err := m.client.CoreV1().Pods(ns).List(ctx, opts)
-	if err != nil {
-		return out, err
-	}
-	var pod *core.Pod
-	for i := range pods.Items {
-		p := &pods.Items[i]
-		if p.DeletionTimestamp != nil || !slices.ContainsFunc(sets.Items, func(rs apps.ReplicaSet) bool {
-			return meta.IsControlledBy(p, &rs) && meta.IsControlledBy(&rs, d)
-		}) {
-			continue
-		}
-		if pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp) {
-			pod = p
-		}
 	}
 	if pod == nil {
 		for _, c := range d.Status.Conditions {
@@ -231,6 +228,31 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	return out, nil
 }
 
+func (m *Manager) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
+	opts := meta.ListOptions{LabelSelector: labels.Set{devPodLabel: d.Name}.String()}
+	sets, err := m.client.AppsV1().ReplicaSets(d.Namespace).List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	pods, err := m.client.CoreV1().Pods(d.Namespace).List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	var pod *core.Pod
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.DeletionTimestamp != nil || !slices.ContainsFunc(sets.Items, func(rs apps.ReplicaSet) bool {
+			return meta.IsControlledBy(p, &rs) && meta.IsControlledBy(&rs, d)
+		}) {
+			continue
+		}
+		if pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp) {
+			pod = p
+		}
+	}
+	return pod, nil
+}
+
 func (m *Manager) DeleteDevPod(ctx context.Context, ns, name string) error {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
@@ -246,88 +268,98 @@ func (m *Manager) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 	if err != nil {
 		return "", nil, err
 	}
-	if port != 0 && !slices.Contains(devInfo(d).Ports, port) {
-		return "", nil, api.Error{Code: "FORBIDDEN", Message: "port was not declared on this DevPod"}
-	}
-	update := func(ctx context.Context, resume bool) error {
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			current, err := m.devDeployment(ctx, ns, name)
-			if err != nil {
-				return err
+	update := func(ctx context.Context, resume bool) (*apps.Deployment, bool, error) {
+		waking := false
+		current, err := m.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
+			waking = false
+			if err := m.checkDevPodBilling(ctx, current, false); err != nil {
+				return false, err
 			}
-			if current.UID != d.UID {
-				return apie.NewNotFound(apps.Resource("deployments"), name)
+			if port != 0 && !slices.Contains(devInfo(current).Ports, port) {
+				return false, api.Error{Code: "FORBIDDEN", Message: "port was not declared on this DevPod"}
 			}
-			stopped := ptr.Deref(current.Spec.Replicas, 1) == 0
-			if stopped {
+			switch devStopReason(current) {
+			case stopManual:
+				return false, api.Error{Code: "DEV_POD_STOPPED", Message: "DevPod was stopped manually. Run heph dev start " + name + " to resume."}
+			case stopIdle:
 				if !resume {
-					return api.Error{Code: "NOT_READY", Message: "DevPod is stopped"}
+					return false, api.Error{Code: "NOT_READY", Message: "DevPod is idle-stopped"}
 				}
-				current.Spec.Replicas = ptr.To(int32(1))
+				setDevStopReason(current, "")
+				waking = true
 			}
 			now := time.Now().UTC()
-			if current.Annotations == nil {
-				current.Annotations = map[string]string{}
+			if !waking && now.Sub(devInfo(current).LastActiveAt) < 10*time.Second {
+				return false, nil
 			}
-			if !stopped && now.Sub(devInfo(current).LastActiveAt) < 10*time.Second {
-				return nil
-			}
-			current.Annotations[lastActive] = now.Format(time.RFC3339Nano)
-			_, err = m.client.AppsV1().Deployments(ns).Update(ctx, current, meta.UpdateOptions{})
-			return err
+			touchDevPod(current, now)
+			return true, nil
 		})
+		return current, waking, err
 	}
-	if err := update(ctx, true); err != nil {
+	current, waking, err := update(ctx, true)
+	if err != nil {
 		return "", nil, err
 	}
-	if ptr.Deref(d.Spec.Replicas, 1) == 0 {
+	if waking {
 		return "", nil, api.Error{Code: "NOT_READY", Message: "DevPod is resuming"}
 	}
-	info, err := m.describeDevPod(ctx, ns, d, false)
+	info, err := m.describeDevPod(ctx, ns, current, false)
 	if err != nil {
 		return "", nil, err
 	}
 	if info.Status != "Running" {
 		return "", nil, api.Error{Code: "NOT_READY", Message: "DevPod is " + info.Status}
 	}
-	return info.PodName, func(ctx context.Context) error { return update(ctx, false) }, nil
+	return info.PodName, func(ctx context.Context) error { _, _, err := update(ctx, false); return err }, nil
 }
 
-func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
-	client := m.client.AppsV1()
-	list, err := client.Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
-	if err != nil {
-		return err
+func devStopReason(d *apps.Deployment) string {
+	if d.Annotations[stopReason] == stopBilling {
+		return stopBilling
 	}
-	for i := range list.Items {
-		d := &list.Items[i]
-		info := devInfo(d)
-		minutes := info.IdleTimeoutMinutes
-		if !strings.HasPrefix(d.Namespace, "u-") || d.Labels[devPodLabel] != d.Name || d.DeletionTimestamp != nil ||
-			info.Status == "Stopped" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() ||
-			now.Sub(info.LastActiveAt) <= time.Duration(minutes)*time.Minute {
-			continue
-		}
-		d.Spec.Replicas = ptr.To(int32(0))
-		// The list resource version prevents scaling down a concurrently touched Deployment.
-		if _, err := client.Deployments(d.Namespace).Update(ctx, d, meta.UpdateOptions{}); err != nil && !apie.IsConflict(err) && !apie.IsNotFound(err) {
-			slog.Error("scale down idle DevPod", "namespace", d.Namespace, "name", d.Name, "error", err)
-		}
+	if ptr.Deref(d.Spec.Replicas, 1) != 0 {
+		return ""
 	}
-	return nil
+	if d.Annotations[stopReason] == stopIdle {
+		return stopIdle
+	}
+	// Legacy zero-replica Deployments lack any reliable reason for the stop.
+	return stopManual
 }
 
-func (m *Manager) RunDevPodReaper(ctx context.Context) {
-	ticker := time.NewTicker(m.cfg.Server.DevPodReaperInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			if err := m.ReapIdleDevPods(ctx, now); err != nil && ctx.Err() == nil {
-				slog.Error("reap DevPods", "error", err)
-			}
-		}
+func setDevStopReason(d *apps.Deployment, reason string) {
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
 	}
+	d.Annotations[stopReason] = reason
+	d.Spec.Replicas = ptr.To(int32(0))
+	if reason == "" {
+		d.Spec.Replicas = ptr.To(int32(1))
+	}
+}
+
+func touchDevPod(d *apps.Deployment, now time.Time) {
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
+	}
+	d.Annotations[lastActive] = now.UTC().Format(time.RFC3339Nano)
+}
+
+func (m *Manager) changeDevPod(ctx context.Context, d *apps.Deployment, change func(*apps.Deployment) (bool, error)) (current *apps.Deployment, err error) {
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err = m.devDeployment(ctx, d.Namespace, d.Name)
+		if err != nil {
+			return err
+		}
+		if current.UID != d.UID {
+			return apie.NewNotFound(apps.Resource("deployments"), d.Name)
+		}
+		update, changeErr := change(current)
+		if changeErr == nil && update {
+			current, changeErr = m.client.AppsV1().Deployments(d.Namespace).Update(ctx, current, meta.UpdateOptions{})
+		}
+		return changeErr
+	})
+	return current, err
 }

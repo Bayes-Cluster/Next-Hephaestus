@@ -82,7 +82,11 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		t, groups, err = s.db.Session(r.Context(), c.Value)
 		u = s.user(t, groups)
 	} else {
-		u, token, err = s.auth.Authenticate(r)
+		if remote, ok := r.Context().Value(mcpIdentityKey{}).(api.UserInfo); ok {
+			u = remote
+		} else {
+			u, token, err = s.auth.Authenticate(r)
+		}
 		if err == nil && s.db != nil {
 			t, err = s.identify(r, u)
 			if err != nil {
@@ -103,7 +107,8 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	if admin && u.Role != "admin" {
 		return denied("FORBIDDEN", "administrator role required")
 	}
-	compute := p != "/api/v1/me" && !admin && !strings.HasPrefix(p, "/api/v1/billing/")
+	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
+		!admin && !strings.HasPrefix(p, "/api/v1/billing/")
 	if compute {
 		if err := tenantActive(u.Status); err != nil {
 			return err
@@ -135,7 +140,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 
 func (s server) auditWorkload(r *http.Request, u api.UserInfo) {
 	switch r.Method {
-	case http.MethodPost, http.MethodDelete:
+	case http.MethodPost, http.MethodDelete, http.MethodPatch:
 	default:
 		return
 	}
@@ -149,6 +154,18 @@ func (s server) auditWorkload(r *http.Request, u api.UserInfo) {
 	action := "workload.create"
 	if r.Method == http.MethodDelete {
 		action = "workload.delete"
+	}
+	if kind == "devpods" {
+		switch {
+		case r.Method == http.MethodPatch:
+			action = "workload.resize"
+		case strings.HasSuffix(path, "/start"):
+			action = "workload.start"
+		case strings.HasSuffix(path, "/stop"):
+			action = "workload.stop"
+		case r.Method == http.MethodPost && path != "devpods":
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 	defer cancel()
@@ -373,5 +390,6 @@ func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	r.SetPathValue("name", grant.Name)
 	r.SetPathValue("port", grant.Port)
 	r.SetPathValue("rest", strings.TrimPrefix(r.URL.Path, "/"))
+	r = r.WithContext(config.WithGovernance(r.Context(), t))
 	return s.proxyDevPod(w, r, s.user(t, nil), "")
 }

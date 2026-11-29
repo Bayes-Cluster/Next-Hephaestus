@@ -21,6 +21,7 @@ type Verifier struct {
 	cfg      config.Auth
 	oidc     *oidc.IDTokenVerifier
 	browser  *oidc.IDTokenVerifier
+	mcp      *oidc.IDTokenVerifier
 	endpoint oauth2.Endpoint
 }
 
@@ -29,8 +30,13 @@ func NewVerifier(ctx context.Context, cfg config.Auth) (*Verifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Verifier{cfg: cfg, oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
-		browser: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}), endpoint: provider.Endpoint()}, nil
+	v := &Verifier{cfg: cfg, oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
+		browser: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}), endpoint: provider.Endpoint()}
+	v.mcp = v.oidc
+	if cfg.MCPAudience != "" && cfg.MCPAudience != cfg.Audience {
+		v.mcp = provider.Verifier(&oidc.Config{ClientID: cfg.MCPAudience})
+	}
+	return v, nil
 }
 
 // NewStaticVerifier is for explicitly configured offline development.
@@ -55,21 +61,31 @@ func SanitizeUsername(raw string) (string, error) {
 }
 
 func (v *Verifier) Authenticate(r *http.Request) (api.UserInfo, string, error) {
+	return v.authenticate(r, v.oidc, true)
+}
+
+func (v *Verifier) AuthenticateMCP(r *http.Request) (api.UserInfo, string, error) {
+	return v.authenticate(r, v.mcp, v.oidc == nil)
+}
+
+func (v *Verifier) authenticate(r *http.Request, verifier *oidc.IDTokenVerifier, devTokens bool) (api.UserInfo, string, error) {
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		return api.UserInfo{}, "", errors.New("missing bearer token")
 	}
 	bearer := parts[1]
-	for token, username := range v.cfg.DevStaticTokens {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(bearer)) == 1 {
-			name, err := SanitizeUsername(username)
-			return api.UserInfo{Username: name, Groups: []string{}, Issuer: "heph:dev-static", Subject: name}, bearer, err
+	if devTokens {
+		for token, username := range v.cfg.DevStaticTokens {
+			if subtle.ConstantTimeCompare([]byte(token), []byte(bearer)) == 1 {
+				name, err := SanitizeUsername(username)
+				return api.UserInfo{Username: name, Groups: []string{}, Issuer: "heph:dev-static", Subject: name}, bearer, err
+			}
 		}
 	}
-	if v.oidc == nil {
+	if verifier == nil {
 		return api.UserInfo{}, "", errors.New("invalid bearer token")
 	}
-	token, err := v.oidc.Verify(r.Context(), bearer)
+	token, err := verifier.Verify(r.Context(), bearer)
 	if err != nil {
 		return api.UserInfo{}, "", err
 	}

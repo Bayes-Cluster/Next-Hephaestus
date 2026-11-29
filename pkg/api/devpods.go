@@ -1,0 +1,28 @@
+package api
+
+const (
+	DefaultDevPodExecTimeoutSeconds = 60
+	MaxDevPodExecTimeoutSeconds     = 600
+	DefaultDevPodExecOutputBytes    = 64 << 10
+	MaxDevPodExecOutputBytes        = 256 << 10
+)
+
+type ResizeDevPodRequest struct {
+	Flavor string `json:"flavor"`
+}
+
+type DevPodExecRequest struct {
+	Command        []string `json:"command"`
+	Workdir        string   `json:"workdir,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	MaxOutputBytes int      `json:"max_output_bytes,omitempty"`
+}
+
+type DevPodExecResult struct {
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	ExitCode   int    `json:"exit_code"`
+	TimedOut   bool   `json:"timed_out"`
+	Truncated  bool   `json:"truncated"`
+	DurationMS int64  `json:"duration_ms"`
+}

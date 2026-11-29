@@ -58,6 +58,21 @@ test("members can navigate workspace views", async () => {
     await screen.findByRole("button", { name: "Refresh" })
   }
   expect(within(navigation).queryByText("Users & Tenants")).toBeNull()
+  expect(within(navigation).queryByText("Catalog")).toBeNull()
+})
+
+test("admins can edit a catalog image", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  const fetch = mockAPI(admin, {
+    "/api/v1/admin/catalog": { images: [{ name: "studio", image: "alpine:3" }], flavors: [] },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit studio" }))
+  fireEvent.change(screen.getByRole("textbox", { name: "Container image" }), { target: { value: "alpine:edge" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save image" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/images/studio", expect.objectContaining({
+    method: "PUT", body: expect.stringContaining("alpine:edge"),
+  })))
 })
 
 test("Create DevPod fills and submits the selected image's default ports", async () => {

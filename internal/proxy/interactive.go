@@ -27,15 +27,23 @@ type Interactive interface {
 	Forward(context.Context, string, string, int) (string, error)
 }
 
+type NonInteractive interface {
+	Run(context.Context, string, string, []string, remotecommand.StreamOptions) error
+}
+
 type KubernetesInteractive struct {
 	Client kubernetes.Interface
 	Config *rest.Config
 }
 
 func (k KubernetesInteractive) Exec(ctx context.Context, ns, pod string, opts remotecommand.StreamOptions) error {
+	return k.Run(ctx, ns, pod, []string{"/bin/sh", "-i"}, opts)
+}
+
+func (k KubernetesInteractive) Run(ctx context.Context, ns, pod string, command []string, opts remotecommand.StreamOptions) error {
 	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("exec").
-		VersionedParams(&core.PodExecOptions{Container: DevContainer, Command: []string{"/bin/sh", "-i"},
-			Stdin: true, Stdout: true, TTY: true}, scheme.ParameterCodec).URL()
+		VersionedParams(&core.PodExecOptions{Container: DevContainer, Command: command,
+			Stdin: opts.Stdin != nil, Stdout: opts.Stdout != nil, Stderr: opts.Stderr != nil, TTY: opts.Tty}, scheme.ParameterCodec).URL()
 	executor, err := remotecommand.NewSPDYExecutor(k.Config, http.MethodPost, address)
 	if err != nil {
 		return err

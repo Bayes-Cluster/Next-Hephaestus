@@ -2,16 +2,20 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
@@ -24,6 +28,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/remotecommand"
+	utilexec "k8s.io/client-go/util/exec"
 	"k8s.io/utils/ptr"
 )
 
@@ -60,6 +65,8 @@ func TestPhaseEndpoints(t *testing.T) {
 		{"GET", "devpods", "", "", "UNAUTHENTICATED", 401},
 		{"POST", "devpods", "alice", `{"name":"dev","flavor":"cpu-small","image":"pytorch-cpu","ports":[8888]}`, `"status":"Queued"`, 201},
 		{"GET", "devpods/dev", "bob", "", "NOT_FOUND", 404},
+		{"GET", "devpods/dev/metrics", "bob", "", "NOT_FOUND", 404},
+		{"GET", "devpods/dev/metrics", "alice", "", `"name":"dev","pods":[]`, 200},
 		{"GET", "devpods/dev/exec", "bob", "", "NOT_FOUND", 404},
 		{"GET", "devpods/dev/proxy/8888/", "bob", "", "NOT_FOUND", 404},
 		{"GET", "devpods/dev/proxy/6006/", "alice", "", "FORBIDDEN", 403},
@@ -83,9 +90,116 @@ func TestPhaseEndpoints(t *testing.T) {
 	}
 }
 
+func TestDevPodWakePolicy(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = nil
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	cfg.Billing.Mode = "prepaid"
+	v, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.Context(), "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg.Tenant.AutoApprove = true
+	u, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	manager := k8s.New(client, dyn, cfg)
+	h := New(cfg, v, tenant.New(client, dyn, cfg), manager, nil, nil, Options{Store: db})
+	if _, err := manager.CreateDevPod(t.Context(), u.Namespace, nil, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deployments := client.AppsV1().Deployments(u.Namespace)
+	for _, state := range []string{"idle", "manual", "billing_hold", "legacy", "suspended", "warning"} {
+		if state == "suspended" {
+			if _, err := db.Credit(t.Context(), u.ID, "adjustment", -10, "", "test"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.AdvanceArrears(t.Context(), u.CreatedAt.AddDate(1, 0, 0), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if state == "warning" {
+			for _, amount := range []int64{10, -10} {
+				if _, err := db.Credit(t.Context(), u.ID, "adjustment", amount, "", "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, route := range []struct {
+			method, path, body string
+			explicit           bool
+		}{
+			{"GET", "/proxy/8888/", "", false},
+			{"GET", "/exec", "", false},
+			{"POST", "/exec", `{"command":["true"]}`, false},
+			{"POST", "/start", "", true},
+			{"PATCH", "", `{"flavor":"cpu-small"}`, true},
+		} {
+			t.Run(state+" "+route.method+route.path, func(t *testing.T) {
+				d, err := deployments.Get(t.Context(), "studio", meta.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				reason := state
+				switch state {
+				case "legacy":
+					reason = ""
+				case "suspended", "warning":
+					reason = "idle"
+				}
+				d.Annotations["next-hephaestus.io/stop-reason"] = reason
+				d.Spec.Replicas = ptr.To(int32(0))
+				if _, err := deployments.Update(t.Context(), d, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(route.method, "/api/v1/devpods/studio"+route.path, strings.NewReader(route.body))
+				req.Header.Set("Authorization", "Bearer alice-token")
+				if route.method == "GET" && route.path == "/exec" {
+					req.Header.Set("Connection", "Upgrade")
+					req.Header.Set("Upgrade", "websocket")
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				want, code, replicas := 409, "DEV_POD_STOPPED", int32(0)
+				switch {
+				case state == "billing_hold" || state == "suspended":
+					want, code = 402, "BILLING_HOLD"
+				case state == "warning" && route.method == "PATCH":
+					want, code = 402, "INSUFFICIENT_BALANCE"
+				case route.explicit:
+					want, code = 200, ""
+					if route.path == "/start" {
+						replicas = 1
+					}
+				case reason == "idle":
+					want, code, replicas = 409, "NOT_READY", 1
+				}
+				actual, err := deployments.Get(t.Context(), "studio", meta.GetOptions{})
+				if err != nil || w.Code != want || !strings.Contains(w.Body.String(), code) || ptr.Deref(actual.Spec.Replicas, -1) != replicas {
+					t.Fatalf("response = %d %s, deployment lookup err = %v; want %d %s with %d replicas", w.Code, w.Body, err, want, code, replicas)
+				}
+			})
+		}
+	}
+}
+
 type interactiveBackend struct {
 	exec    func(context.Context, string, string, remotecommand.StreamOptions) error
 	forward func(context.Context, string, string, int) (string, error)
+	run     func(context.Context, string, string, []string, remotecommand.StreamOptions) error
 }
 
 func (b interactiveBackend) Exec(ctx context.Context, ns, pod string, opts remotecommand.StreamOptions) error {
@@ -94,6 +208,10 @@ func (b interactiveBackend) Exec(ctx context.Context, ns, pod string, opts remot
 
 func (b interactiveBackend) Forward(ctx context.Context, ns, pod string, port int) (string, error) {
 	return b.forward(ctx, ns, pod, port)
+}
+
+func (b interactiveBackend) Run(ctx context.Context, ns, pod string, argv []string, opts remotecommand.StreamOptions) error {
+	return b.run(ctx, ns, pod, argv, opts)
 }
 
 func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
@@ -152,6 +270,25 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	defer app.Close()
 	appURL, _ := url.Parse(app.URL)
 	backend := interactiveBackend{
+		run: func(ctx context.Context, ns, pod string, argv []string, opts remotecommand.StreamOptions) error {
+			if ns != "u-alice" || pod != "studio-pod" || opts.Tty || opts.Stdin != nil || opts.Stdout == nil || opts.Stderr == nil {
+				t.Error("non-interactive command did not use independent output streams")
+				return errors.New("wrong exec target or options")
+			}
+			switch {
+			case slices.Equal(argv, []string{"wait"}):
+				_, _ = io.WriteString(opts.Stdout, "ok")
+				<-ctx.Done()
+				return ctx.Err()
+			case len(argv) == 7 && argv[0] == "/bin/sh" && argv[4] == "/workspace/test dir" && slices.Equal(argv[5:], []string{"test-command", "; literal"}):
+				_, _ = io.Copy(opts.Stdout, io.LimitReader(strings.NewReader("output"), 6))
+				_, _ = io.WriteString(opts.Stderr, "err")
+				return utilexec.CodeExitError{Err: errors.New("failed"), Code: 7}
+			default:
+				t.Errorf("unexpected argv %q", argv)
+				return errors.New("unexpected argv")
+			}
+		},
 		exec: func(ctx context.Context, ns, pod string, opts remotecommand.StreamOptions) error {
 			if ns != "u-alice" || pod != "studio-pod" || !opts.Tty {
 				t.Errorf("invalid terminal session: %s/%s", ns, pod)
@@ -180,6 +317,32 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	headers := http.Header{"Authorization": {"Bearer alice-token"}, "X-Heph-Git-Token": {"test-git-token"}}
 	headers.Set("Cookie", "heph_session=fixture; heph_app_token=fixture; heph_login=fixture; app_session=fixture")
 	base := "/api/v1/devpods/studio"
+	for _, tc := range []struct {
+		body               string
+		stdout, stderr     string
+		exit               int
+		timeout, truncated bool
+	}{
+		{`{"command":["test-command","; literal"],"workdir":"/workspace/test dir","max_output_bytes":4}`, "outp", "err", 7, false, true},
+		{`{"command":["wait"],"timeout_seconds":1}`, "ok", "", -1, true, false},
+	} {
+		req, err := http.NewRequest(http.MethodPost, h.URL+base+"/exec", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer alice-token")
+		resp, err := h.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out api.DevPodExecResult
+		err = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || out.Stdout != tc.stdout || out.Stderr != tc.stderr ||
+			out.ExitCode != tc.exit || out.TimedOut != tc.timeout || out.Truncated != tc.truncated || (tc.timeout && out.DurationMS < 1000) {
+			t.Fatalf("exec %s: HTTP %d, output %+v, err %v", tc.body, resp.StatusCode, out, err)
+		}
+	}
 	address := "ws" + strings.TrimPrefix(h.URL, "http")
 	terminal, _, err := websocket.DefaultDialer.Dial(address+base+"/exec", headers)
 	if err != nil {

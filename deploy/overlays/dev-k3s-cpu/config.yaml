@@ -14,6 +14,11 @@ server:
   max_scratch_size: 100Gi
   listen_addr: ":8080"
   max_patch_bytes: 1048576
+metrics:
+  enabled: true
+  prometheus_url: ""
+  idle_cpu_threshold: 25
+  idle_gpu_threshold: 5
 storage:
   driver: sqlite
   dsn: /var/lib/hephaestus/hephaestus.db
@@ -29,6 +34,7 @@ auth:
   issuer_url: http://gitea.dev.test
   client_id: next-hephaestus-cli
   audience: next-hephaestus-cli
+  # mcp_audience: next-hephaestus-mcp
   username_claim: preferred_username
   groups_claim: groups
   dev_static_tokens: {}

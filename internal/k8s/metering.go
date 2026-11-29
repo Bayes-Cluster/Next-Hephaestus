@@ -4,17 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
-	"k8s.io/utils/ptr"
 )
 
-const meterNameLabel = "next-hephaestus.io/workload"
+const (
+	meterNameLabel       = "next-hephaestus.io/workload"
+	cardMemoryAnnotation = "next-hephaestus.io/card-memory-mib"
+)
+
+func rateAnnotations(version int64, f api.FlavorInfo, defaultCardMemory int64) map[string]string {
+	if version == 0 {
+		return nil
+	}
+	cardMemory := f.CardMemoryMiB
+	if cardMemory == 0 {
+		cardMemory = defaultCardMemory
+	}
+	return map[string]string{api.RateVersionAnnotation: strconv.FormatInt(version, 10), cardMemoryAnnotation: strconv.FormatInt(cardMemory, 10)}
+}
 
 func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) {
 	pods, err := m.client.CoreV1().Pods("").List(ctx, meta.ListOptions{FieldSelector: "status.phase=Running"})
@@ -24,6 +41,15 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 	cards := map[string]int64{}
 	for _, f := range m.cfg.Flavors {
 		cards[f.Name] = f.CardMemoryMiB
+	}
+	if m.dataStore != nil {
+		catalog, catalogErr := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
+		if catalogErr != nil {
+			return nil, catalogErr
+		}
+		for _, f := range catalog.Flavors {
+			cards[f.Name] = f.CardMemoryMiB
+		}
 	}
 	out := []billing.Sample{}
 	for _, p := range pods.Items {
@@ -53,6 +79,9 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 		if card == 0 {
 			card = m.cfg.Billing.CardMemoryMiB
 		}
+		if pinned, parseErr := strconv.ParseInt(p.Annotations[cardMemoryAnnotation], 10, 64); parseErr == nil {
+			card = pinned
+		}
 		b := api.UsageBucket{WorkloadUID: string(p.UID), WorkloadKind: kind, WorkloadName: name, Flavor: flavor}
 		var valid = true
 		for _, c := range p.Spec.Containers {
@@ -76,7 +105,7 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 			}
 		}
 		if valid {
-			out = append(out, billing.Sample{Namespace: p.Namespace, Bucket: b})
+			out = append(out, billing.Sample{Namespace: p.Namespace, Bucket: b, RateVersion: p.Annotations[api.RateVersionAnnotation]})
 		}
 	}
 	return out, err
@@ -109,25 +138,43 @@ func (m *Manager) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, 
 	return kind, owner.Name, labels[flavorLabel]
 }
 
-func (m *Manager) SuspendDevPods(ctx context.Context, ns string) error {
-	client := m.client.AppsV1().Deployments(ns)
-	list, err := client.List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
+func (m *Manager) ReconcileDevPodBilling(ctx context.Context, db *store.Store, suspended []string) error {
+	list, err := m.client.AppsV1().Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return err
 	}
-	for _, d := range list.Items {
-		err = errors.Join(err, retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			current, e := m.devDeployment(ctx, ns, d.Name)
+	for i := range list.Items {
+		d := &list.Items[i]
+		if d.DeletionTimestamp != nil || !slices.Contains(suspended, d.Namespace) && devStopReason(d) != stopBilling {
+			continue
+		}
+		current, changeErr := m.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
+			t, e := db.TenantByNamespace(ctx, current.Namespace)
 			if e != nil {
-				return e
+				return false, e
 			}
-			if ptr.Deref(current.Spec.Replicas, 1) == 0 {
-				return nil
+			switch {
+			case t.BillingState == "suspended":
+				if devStopReason(current) == stopBilling && current.Spec.Replicas != nil && *current.Spec.Replicas == 0 {
+					return false, nil
+				}
+				if err := m.recordDevPodStop(ctx, db, current); err != nil {
+					return false, err
+				}
+				markDevPodStop(current, stopBilling)
+			case t.BalanceMicros >= 0 && devStopReason(current) == stopBilling:
+				setDevStopReason(current, stopManual)
+			default:
+				return false, nil
 			}
-			current.Spec.Replicas = ptr.To(int32(0))
-			_, e = client.Update(ctx, current, meta.UpdateOptions{})
-			return e
-		}))
+			return true, nil
+		})
+		if changeErr == nil {
+			_, changeErr = m.flushDevPodStop(ctx, db, current)
+		}
+		if !apie.IsNotFound(changeErr) {
+			err = errors.Join(err, changeErr)
+		}
 	}
 	return err
 }

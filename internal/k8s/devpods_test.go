@@ -12,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 )
 
 func TestDevPodImageDefaults(t *testing.T) {
@@ -62,6 +63,7 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Server.DevPodMaxIdleTimeoutMinutes = 90
+	cfg.Metrics.Enabled = ptr.To(false)
 	client := fake.NewSimpleClientset()
 	m := New(client, nil, cfg)
 	ctx := context.Background()
@@ -93,7 +95,7 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped, err := m.GetDevPod(ctx, ns, "studio")
-	if err != nil || stopped.Status != "Stopped" || stopped.LastActiveAt != created.LastActiveAt {
+	if err != nil || stopped.Status != "Stopped" || stopped.StopReason != "idle" || stopped.LastActiveAt != created.LastActiveAt {
 		t.Fatalf("idle DevPod = %+v, %v", stopped, err)
 	}
 	for _, tc := range []struct {

@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 func TestVerifierJWKS(t *testing.T) {
@@ -21,8 +21,8 @@ func TestVerifierJWKS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var issuer string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const issuer = "https://issuer.example"
+	provider := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
@@ -32,22 +32,29 @@ func TestVerifierJWKS(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer srv.Close()
-	issuer = srv.URL
-	v, err := NewVerifier(context.Background(), config.Auth{IssuerURL: issuer, Audience: "heph", UsernameClaim: "preferred_username", GroupsClaim: "groups"})
+	})
+	ctx := oidc.ClientContext(t.Context(), &http.Client{Transport: oidcFixtureTransport{provider}})
+	cfg := config.Auth{IssuerURL: issuer, Audience: "heph", UsernameClaim: "preferred_username", GroupsClaim: "groups"}
+	v, err := NewVerifier(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MCPAudience = "heph-mcp"
+	scoped, err := NewVerifier(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		name, user, aud string
 		expiry          time.Time
-		valid           bool
+		valid, mcpValid bool
 	}{
-		{"valid", "Alice", "heph", time.Now().Add(time.Minute), true},
-		{"expired", "Alice", "heph", time.Now().Add(-time.Minute), false},
-		{"invalid username", "../bob", "heph", time.Now().Add(time.Minute), false},
-		{"wrong audience", "alice", "other", time.Now().Add(time.Minute), false},
+		{"API audience", "Alice", "heph", time.Now().Add(time.Minute), true, false},
+		{"dedicated MCP audience", "Alice", "heph-mcp", time.Now().Add(time.Minute), false, true},
+		{"expired API token", "Alice", "heph", time.Now().Add(-time.Minute), false, false},
+		{"expired MCP token", "Alice", "heph-mcp", time.Now().Add(-time.Minute), false, false},
+		{"invalid username", "../bob", "heph", time.Now().Add(time.Minute), false, false},
+		{"wrong audience", "alice", "other", time.Now().Add(time.Minute), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test"}`))
@@ -68,6 +75,25 @@ func TestVerifierJWKS(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("accepted invalid token")
 			}
+			if _, _, err := v.AuthenticateMCP(req); (err == nil) != tc.valid {
+				t.Errorf("default MCP audience validation: %v", err)
+			}
+			if _, _, err := scoped.AuthenticateMCP(req); (err == nil) != tc.mcpValid {
+				t.Errorf("dedicated MCP audience validation: %v", err)
+			}
+			if _, _, err := scoped.Authenticate(req); (err == nil) != tc.valid {
+				t.Errorf("API audience validation with dedicated MCP audience: %v", err)
+			}
 		})
 	}
+}
+
+type oidcFixtureTransport struct {
+	handler http.Handler
+}
+
+func (t oidcFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	t.handler.ServeHTTP(w, r)
+	return w.Result(), nil
 }

@@ -107,6 +107,9 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer db.Close()
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		return fmt.Errorf("seed catalog: %w", err)
+	}
 	if err := manager.ConfigureData(db); err != nil {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
@@ -131,7 +134,16 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		billing.Engine{Store: db, Source: manager, Config: cfg}.Run(cleanupCtx)
 	}()
 	defer func() { stopCleanup(); <-billingDone }()
-	go manager.RunDevPodReaper(cleanupCtx)
+	reaperDone, eventsDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(reaperDone)
+		manager.RunDevPodReaper(cleanupCtx)
+	}()
+	go func() {
+		defer close(eventsDone)
+		manager.RunPlatformEvents(cleanupCtx)
+	}()
+	defer func() { stopCleanup(); <-reaperDone; <-eventsDone }()
 	webFS, err := web.DistFS()
 	if err != nil {
 		return fmt.Errorf("load embedded web dashboard: %w", err)

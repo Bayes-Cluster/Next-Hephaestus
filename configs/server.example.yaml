@@ -18,11 +18,19 @@ server:
   listen_addr: ":8080"
   max_patch_bytes: 1048576 # 1 MiB
 
+metrics:
+  enabled: true # Set false to use request activity alone for DevPod reaping.
+  prometheus_url: "" # Optional Prometheus base URL. Falls back to Kubernetes pod metrics.
+  idle_cpu_threshold: 25 # Millicores used per DevPod.
+  idle_gpu_threshold: 5 # Percent usage on the busiest GPU.
+
 auth:
   # Built-in Gitea or external OIDC provider
   issuer_url: "http://gitea.hephaestus-system.svc.cluster.local:3000"
   client_id: "next-hephaestus-cli"
   audience: "next-hephaestus-cli"
+  # Optional dedicated OAuth Bearer JWT audience for /mcp. Defaults to audience.
+  # mcp_audience: "next-hephaestus-mcp"
   username_claim: "preferred_username"
   groups_claim: "groups"
   admin_usernames: []

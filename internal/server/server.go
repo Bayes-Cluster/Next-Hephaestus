@@ -67,7 +67,10 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
 	s.registerPhases(mux)
+	s.registerMetrics(mux)
+	s.registerRemoteMCP(mux)
 	s.registerPhase4(mux)
+	s.registerPlatform(mux)
 	s.registerData(mux)
 	mux.HandleFunc("GET /api/v1/volumes", s.protected(s.listVolumes))
 	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
@@ -109,14 +112,22 @@ func (s server) me(w http.ResponseWriter, _ *http.Request, user api.UserInfo, _ 
 	return nil
 }
 
-func (s server) flavors(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, _ string) error {
-	write(w, http.StatusOK, s.cfg.Flavors)
+func (s server) flavors(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	catalog, err := store.ResolveCatalog(r.Context(), s.db, s.cfg)
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, catalog.Flavors)
 	return nil
 }
 
-func (s server) images(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, _ string) error {
-	values := make([]api.ImageInfo, len(s.cfg.Images))
-	for i, image := range s.cfg.Images {
+func (s server) images(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	catalog, err := store.ResolveCatalog(r.Context(), s.db, s.cfg)
+	if err != nil {
+		return err
+	}
+	values := make([]api.ImageInfo, len(catalog.Images))
+	for i, image := range catalog.Images {
 		values[i] = api.ImageInfo{Name: image.Name, Image: image.Image, Description: image.Description, DefaultPorts: slices.Clone(image.DefaultPorts)}
 	}
 	write(w, http.StatusOK, values)
@@ -261,13 +272,13 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusForbidden
 		case "UNAUTHENTICATED":
 			status = http.StatusUnauthorized
-		case "PAYMENT_REQUIRED":
+		case "PAYMENT_REQUIRED", "INSUFFICIENT_BALANCE", "BILLING_HOLD":
 			status = http.StatusPaymentRequired
 		case "UNAVAILABLE":
 			status = http.StatusServiceUnavailable
 		case "NOT_FOUND":
 			status = http.StatusNotFound
-		case "ALREADY_EXISTS", "NOT_READY", "CONFLICT":
+		case "ALREADY_EXISTS", "NOT_READY", "CONFLICT", "DEV_POD_STOPPED":
 			status = http.StatusConflict
 		case "BAD_GATEWAY":
 			status = http.StatusBadGateway

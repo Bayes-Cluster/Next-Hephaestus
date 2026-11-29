@@ -2,10 +2,13 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -14,13 +17,14 @@ import (
 )
 
 type Sample struct {
-	Namespace string
-	Bucket    api.UsageBucket
+	Namespace   string
+	Bucket      api.UsageBucket
+	RateVersion string
 }
 
 type Source interface {
 	BillingSamples(context.Context) ([]Sample, error)
-	SuspendDevPods(context.Context, string) error
+	ReconcileDevPodBilling(context.Context, *store.Store, []string) error
 }
 
 type Engine struct {
@@ -76,10 +80,11 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 	}
 	cfg := e.Config.Billing
 	prepaid := cfg.Mode == "prepaid"
-	rates := make(map[string]*int64, len(e.Config.Flavors))
-	for _, f := range e.Config.Flavors {
-		rates[f.Name] = f.HourlyRateMicros
+	type rateResult struct {
+		card api.RateCardVersion
+		err  error
 	}
+	rates := map[int64]rateResult{}
 	err = sampleErr
 	for _, sample := range samples {
 		id := byNamespace[sample.Namespace]
@@ -88,7 +93,33 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 		}
 		b := sample.Bucket
 		b.BucketStart = now.UTC().Truncate(time.Minute)
-		amount, priceErr := Price(b, rates[b.Flavor], cfg.RateCard)
+		var version int64
+		if sample.RateVersion != "" {
+			var parseErr error
+			version, parseErr = strconv.ParseInt(sample.RateVersion, 10, 64)
+			if parseErr != nil || version < 1 {
+				err = errors.Join(err, fmt.Errorf("pod %s has invalid rate version %q", b.WorkloadUID, sample.RateVersion))
+				continue
+			}
+		}
+		rate, cached := rates[version]
+		if !cached {
+			rate.card, rate.err = e.Store.RateVersion(ctx, version)
+			if version == 0 && errors.Is(rate.err, sql.ErrNoRows) {
+				rate.err = nil
+				rate.card.UnitRates = cfg.RateCard
+				rate.card.FlavorRates = make(map[string]*int64, len(e.Config.Flavors))
+				for _, f := range e.Config.Flavors {
+					rate.card.FlavorRates[f.Name] = f.HourlyRateMicros
+				}
+			}
+			rates[version] = rate
+		}
+		if rate.err != nil {
+			err = errors.Join(err, fmt.Errorf("pod %s rate version %d: %w", b.WorkloadUID, version, rate.err))
+			continue
+		}
+		amount, priceErr := Price(b, rate.card.FlavorRates[b.Flavor], rate.card.UnitRates)
 		if priceErr != nil {
 			err = errors.Join(err, priceErr)
 			continue
@@ -99,8 +130,8 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 	if prepaid {
 		namespaces, arrearsErr := e.Store.AdvanceArrears(ctx, now, time.Duration(cfg.GracePeriodMinutes)*time.Minute)
 		err = errors.Join(err, arrearsErr)
-		for _, ns := range namespaces {
-			err = errors.Join(err, e.Source.SuspendDevPods(ctx, ns))
+		if arrearsErr == nil {
+			err = errors.Join(err, e.Source.ReconcileDevPodBilling(ctx, e.Store, namespaces))
 		}
 	}
 	return err

@@ -89,6 +89,24 @@ func addPhaseTools(s *sdk.Server, c *Client) {
 	addTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
 	addTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })
 	addTool(s, "delete_devpod", "Delete a development pod and retain its workspace", deleteTool(c.DeleteDevPod))
+	addTool(s, "stop_devpod", "Stop a DevPod and retain its workspace", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
+		return c.StopDevPod(ctx, in.Name)
+	})
+	addTool(s, "start_devpod", "Start a stopped DevPod", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
+		return c.StartDevPod(ctx, in.Name)
+	})
+	addTool(s, "resize_devpod", "Change a DevPod's compute flavor and retain its storage and settings", func(ctx context.Context, in struct {
+		jobInput
+		api.ResizeDevPodRequest
+	}) (api.DevPodInfo, error) {
+		return c.ResizeDevPod(ctx, in.Name, in.Flavor)
+	})
+	addTool(s, "exec_in_devpod", "Run a non-interactive argv command and return bounded stdout, stderr, exit code and timing", func(ctx context.Context, in struct {
+		jobInput
+		api.DevPodExecRequest
+	}) (api.DevPodExecResult, error) {
+		return c.ExecDevPod(ctx, in.Name, in.DevPodExecRequest)
+	})
 	addTool(s, "submit_workflow", "Submit an Argo container workflow with sequential steps, a DAG, or a manifest", c.SubmitWorkflow)
 	addTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) ([]api.WorkflowInfo, error) { return c.ListWorkflows(ctx) })
 	addTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,11 @@ func (s server) billingSummary(w http.ResponseWriter, r *http.Request, u api.Use
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, api.BillingSummary{Mode: s.billingMode(), Currency: s.currency(), BillingState: t.BillingState,
+	rates, err := s.activeRates(r)
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, api.BillingSummary{Mode: s.billingMode(), Currency: rates.Currency, BillingState: t.BillingState,
 		BalanceMicros: t.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: t.WarningSince, Breakdown: breakdown})
 	return nil
 }
@@ -193,16 +198,22 @@ func (s server) adminBilling(w http.ResponseWriter, r *http.Request, _ api.UserI
 		Flavor string `json:"flavor"`
 		Hourly int64  `json:"hourly_rate_micros"`
 	}
+	active, err := s.activeRates(r)
+	if err != nil {
+		return err
+	}
 	rateCard := struct {
 		api.UnitRates
+		Version     int64        `json:"version"`
 		FlavorRates []flavorRate `json:"flavor_rates"`
-	}{UnitRates: s.cfg.Billing.RateCard, FlavorRates: []flavorRate{}}
-	for _, f := range s.cfg.Flavors {
-		if f.HourlyRateMicros != nil {
-			rateCard.FlavorRates = append(rateCard.FlavorRates, flavorRate{f.Name, *f.HourlyRateMicros})
+	}{UnitRates: active.UnitRates, Version: active.Version, FlavorRates: []flavorRate{}}
+	for name, hourly := range active.FlavorRates {
+		if hourly != nil {
+			rateCard.FlavorRates = append(rateCard.FlavorRates, flavorRate{name, *hourly})
 		}
 	}
-	write(w, http.StatusOK, map[string]any{"mode": s.billingMode(), "currency": s.currency(), "total_spend_micros": total, "month_spend_micros": month,
+	slices.SortFunc(rateCard.FlavorRates, func(a, b flavorRate) int { return strings.Compare(a.Flavor, b.Flavor) })
+	write(w, http.StatusOK, map[string]any{"mode": s.billingMode(), "currency": active.Currency, "total_spend_micros": total, "month_spend_micros": month,
 		"total_balance_micros": balance, "rate_card": rateCard, "tenants": results})
 	return nil
 }

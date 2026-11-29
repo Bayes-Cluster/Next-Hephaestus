@@ -1,0 +1,118 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+)
+
+type launchProfile struct {
+	Flavor             string            `yaml:"flavor"`
+	Image              string            `yaml:"image"`
+	Mounts             []profileMount    `yaml:"mounts"`
+	EnvSecrets         []string          `yaml:"env_secrets"`
+	Env                map[string]string `yaml:"env"`
+	SHMSize            string            `yaml:"shm_size"`
+	ScratchSize        string            `yaml:"scratch_size"`
+	MountWorkspace     *bool             `yaml:"mount_workspace"`
+	Ports              []int             `yaml:"ports"`
+	IdleTimeoutMinutes int               `yaml:"idle_timeout_minutes"`
+}
+
+type profileMount struct {
+	Type      string `yaml:"type"`
+	Name      string `yaml:"name"`
+	MountPath string `yaml:"mount_path"`
+	ReadOnly  bool   `yaml:"read_only"`
+}
+
+func (m *profileMount) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+		mount, err := api.ParseMount(node.Value)
+		*m = profileMount(mount)
+		return err
+	}
+	type fields profileMount
+	if node.Kind != yaml.MappingNode {
+		return errors.New("profile mount must be a mount string or mapping")
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		switch key := node.Content[i].Value; key {
+		case "type", "name", "mount_path", "read_only":
+		default:
+			return fmt.Errorf("unknown profile mount field %q", key)
+		}
+	}
+	return node.Decode((*fields)(m))
+}
+
+func profileFlags(cmd *cobra.Command) func() (launchProfile, error) {
+	flags := cmd.Flags()
+	name := flags.String("profile", "", "launch profile name")
+	filename := flags.String("profile-file", ".heph.yaml", "launch profile YAML file")
+	return func() (launchProfile, error) {
+		if *name == "" {
+			if flags.Changed("profile") || flags.Changed("profile-file") {
+				return launchProfile{}, errors.New("specify a non-empty --profile name")
+			}
+			return launchProfile{}, nil
+		}
+		return loadProfile(*filename, *name)
+	}
+}
+
+func loadProfile(filename, name string) (launchProfile, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		return launchProfile{}, err
+	}
+	defer file.Close()
+	var doc struct {
+		Profiles map[string]launchProfile `yaml:"profiles"`
+	}
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&doc); err != nil {
+		return launchProfile{}, fmt.Errorf("read launch profiles from %s: %w", filename, err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return launchProfile{}, fmt.Errorf("%s must contain one YAML document", filename)
+	}
+	profile, ok := doc.Profiles[name]
+	if !ok {
+		return launchProfile{}, fmt.Errorf("profile %q not found in %s", name, filename)
+	}
+	return profile, nil
+}
+
+func (p launchProfile) apply(cmd *cobra.Command, flavor, image *string, env *map[string]string, opts *api.WorkloadStorage) {
+	flags := cmd.Flags()
+	if !flags.Changed("flavor") {
+		*flavor = p.Flavor
+	}
+	if !flags.Changed("image") {
+		*image = p.Image
+	}
+	if len(p.Env) > 0 {
+		merged := maps.Clone(p.Env)
+		maps.Copy(merged, *env)
+		*env = merged
+	}
+	opts.SHMSize = p.SHMSize
+	opts.ScratchSize = p.ScratchSize
+	opts.MountWorkspace = p.MountWorkspace
+	if !flags.Changed("mount") {
+		for _, mount := range p.Mounts {
+			opts.Mounts = append(opts.Mounts, api.MountSpec(mount))
+		}
+	}
+	if !flags.Changed("env-secret") {
+		opts.EnvSecrets = p.EnvSecrets
+	}
+}

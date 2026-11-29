@@ -173,7 +173,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ## Phase 6: Agentic-Native Compute Loop, Lifecycle Hardening & Dynamic Governance
 
 ### T20. DevPod Three-State Stop/Wake Fix, Resize & Non-TTY `exec_in_devpod`
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/k8s/devpods.go`, `internal/proxy/`, `internal/billing/`, `internal/server/`, `internal/mcp/`, `cmd/heph/`, `pkg/api/`
 - **Scope**:
   - Fix the billing wake bypass by splitting DevPod stop reasons into `idle`, `manual`, and `billing_hold`: only `idle` auto-wakes on proxy/exec; `manual` requires explicit `start`; `billing_hold` blocks all wake, exec, proxy, start, and resize routes until balance recovery.
@@ -181,7 +181,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Implement non-TTY `argv` command execution (`POST /api/v1/devpods/{name}/exec`, `heph devpod exec -- <cmd>`, MCP `exec_in_devpod`) separate from interactive TTY WebSockets, returning structured `stdout`, `stderr`, `exit_code`, timeout, and output-truncation metadata.
 
 ### T21. Metrics-Aware Safe Idle Reaper, `heph sync`, Profiles & Remote `/mcp`
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/metrics/`, `internal/k8s/`, `internal/mcp/`, `internal/auth/`, `internal/server/`, `cmd/heph/`, `skills/next-hephaestus/`
 - **Scope**:
   - Add workload telemetry collection (Prometheus / metrics-server CPU & RAM, plus DCGM/HAMi GPU utilization when available) and update the DevPod idle reaper to mark inactive pods `idle` only on confirmed below-threshold samples (missing/errored scrapes never reap).
@@ -189,7 +189,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Expose remote Streamable HTTP `/mcp` on `hephaestus-server` protected by resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`, and update `skills/next-hephaestus/SKILL.md`.
 
 ### T22. Versioned Dynamic Catalog/Pricing & Deduplicated Platform Event Stream
-- **Status**: `[ ]`
+- **Status**: `[x]`
 - **Packages**: `internal/store/`, `internal/billing/`, `internal/server/`, `web/src/pages/`, `pkg/api/`
 - **Scope**:
   - Store dynamic Images, Flavors, and versioned Rate Cards in `internal/store/` (seeding/falling back from YAML config), pinning each workload's rate version ID at admission and `resize` so live price updates never distort active workloads or historical reconciliation.

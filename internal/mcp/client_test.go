@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +11,37 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestOpenTerminalReturnsStopReason(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{{409, "DEV_POD_STOPPED"}, {402, "BILLING_HOLD"}} {
+		t.Run(tc.code, func(t *testing.T) {
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, `{"error":{"code":"`+tc.code+`","message":"DevPod unavailable"}}`)
+			}))
+			defer h.Close()
+			client, err := NewClient(h.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err = client.OpenTerminal(ctx, "studio")
+			var detail api.Error
+			if !errors.As(err, &detail) || detail.Code != tc.code {
+				t.Fatalf("terminal returned %v, want %s", err, tc.code)
+			}
+		})
+	}
+}
 
 func makeRepo(t *testing.T) string {
 	t.Helper()

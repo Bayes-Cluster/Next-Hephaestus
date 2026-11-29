@@ -173,6 +173,7 @@ type DevPodInfo struct {
 	Image              string         `json:"image"`
 	Queue              string         `json:"queue"`
 	Status             string         `json:"status"`
+	StopReason         string         `json:"stop_reason"`
 	PodName            string         `json:"pod_name"`
 	Ports              []int          `json:"ports"`
 	CreatedAt          time.Time      `json:"created_at"`

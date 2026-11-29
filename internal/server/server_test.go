@@ -117,6 +117,8 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		{"GET", "/api/v1/me", "alice-token", "u-alice", 200},
 		{"GET", "/api/v1/jobs?namespace=u-alice", "bob-token", "[]", 200},
 		{"GET", "/api/v1/jobs/alice-job", "bob-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/metrics", "bob-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/metrics", "alice-token", `"pods":[{"pod":"alice-pod","status":"unavailable"}]`, 200},
 		{"DELETE", "/api/v1/jobs/alice-job", "bob-token", "NOT_FOUND", 404},
 		{"GET", "/api/v1/jobs/alice-job/logs", "bob-token", "NOT_FOUND", 404},
 		{"GET", "/api/v1/jobs/alice-job/logs?pod=unrelated", "alice-token", "NOT_FOUND", 404},

@@ -7,6 +7,14 @@ description: Use Next-Hephaestus via MCP to run jobs and distributed PyTorch tra
 
 When a user asks to run local code, experiments, or model training on the remote Kubernetes cluster, use the `heph` MCP tools rather than asking the user for a `kubeconfig`.
 
+## MCP Transports
+
+Use local stdio `heph mcp` for jobs that need Git checkout inspection or local patch extraction. Run `heph sync <devpod> [local_dir] [--watch]` from the CLI to send local workspace changes.
+
+Sync defaults to `/workspace` and accepts a subdirectory with `--dest`. It respects `.gitignore` and skips `.git`. Watch mode uploads new and modified files and preserves remote copies when local files are deleted. The DevPod image needs a shell, tar, and standard Linux file utilities.
+
+The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
+
 ## Standard Workflow
 
 1. **Inspect Available Resources**:
@@ -18,7 +26,7 @@ When a user asks to run local code, experiments, or model training on the remote
 2. **Submit Workloads**:
    - Ensure dependencies are declared (`pyproject.toml` for `uv` or `requirements.txt`).
    - Call `submit_job`:
-     - For rapid iteration with uncommitted local edits, pass `include_dirty_diff: true` (keep diffs small — never include checkpoints or large data files).
+     - In local stdio MCP, pass `include_dirty_diff: true` to iterate on uncommitted local edits. Keep diffs small and omit checkpoints and large data files.
      - For reproducible training runs, prefer a clean committed `HEAD`.
      - Use `kind: "job"` for single-node scripts and `kind: "pytorch"` with `workers` for distributed PyTorch training.
      - Prefer `uv run ...` so jobs reuse the persistent cluster dependency cache.
@@ -30,7 +38,11 @@ When a user asks to run local code, experiments, or model training on the remote
 
 ## Interactive DevPods
 
-Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. Open the URL printed by the command. Use `/workspace` for persistent files. Idle DevPods scale to zero and the next shell or proxy request resumes them. Use `delete_devpod` when the environment is no longer needed.
+Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. For bounded non-interactive commands, call `exec_in_devpod` with an argument array. Use `/workspace` for persistent files.
+
+An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `resize_devpod` to change flavor and `delete_devpod` when the environment is no longer needed.
+
+Use `--profile <name>` with `heph run` or `heph dev create` to apply a named entry under `profiles:` in `.heph.yaml`. Use `--profile-file <path>` to select a different file. Explicit flags override profile values, and `--env` overrides matching keys.
 
 ## Argo Pipelines
 
@@ -75,3 +87,5 @@ Use `--shm-size 1Gi` for memory-backed `/dev/shm` and `--scratch-size 10Gi` for 
 Use `get_usage` or `heph usage` to check active jobs, DevPods, and workflows alongside the tenant's default ClusterQueue, Cohort, and quota. Use `list_flavors` to find workloads and node isolation supported by each flavor.
 
 Use `get_billing_summary` or `heph billing` to check the tenant's balance, spending, and usage breakdown. Amounts are integer micro-units, with 1,000,000 micro-units per currency unit. In prepaid mode, a suspended billing state blocks new workload submissions until the balance is restored.
+
+Use `list_events` or `heph events --after <id> --json` to read tenant workload completions, DevPod stops, and billing transitions in ascending cursor order. Save the last processed `id` and pass it as `after` on the next call. Use `heph events --after <id> --follow --json` to receive one JSON event per line as events arrive.

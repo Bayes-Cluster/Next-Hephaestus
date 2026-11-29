@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react"
-import { Activity, Box, CircleAlert, ClipboardList, Coins, GitBranch, Hammer, LayoutDashboard, LogOut, Menu, Moon, RefreshCw, Server, Sun, UsersRound, Wallet } from "lucide-react"
+import { Activity, Box, CircleAlert, ClipboardList, Coins, GitBranch, Hammer, LayoutDashboard, LogOut, Menu, Moon, Package, RefreshCw, Server, Sun, UsersRound, Wallet } from "lucide-react"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ import { Overview } from "@/pages/overview"
 import { Jobs, DevPods, Workflows } from "@/pages/workloads"
 import { Billing, BillingAdmin } from "@/pages/billing"
 import { Users, Cluster, Audit } from "@/pages/admin"
+import { Catalog } from "@/pages/catalog"
 
 const workspace = [
   { path: "/", title: "Overview", icon: LayoutDashboard },
@@ -27,6 +28,7 @@ const administration = [
   { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound },
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server },
   { path: "/admin/billing", title: "Billing Admin", icon: Coins },
+  { path: "/admin/catalog", title: "Catalog", icon: Package },
   { path: "/admin/audit", title: "Audit", icon: ClipboardList },
 ]
 
@@ -110,6 +112,7 @@ function Workspace({ me, dark, onTheme, onLogout, onRefresh }: {
     "/admin/tenants": <Users {...props} me={me} />,
     "/admin/cluster": <Cluster {...props} />,
     "/admin/billing": <BillingAdmin {...props} />,
+    "/admin/catalog": <Catalog {...props} />,
     "/admin/audit": <Audit {...props} />,
   }
 

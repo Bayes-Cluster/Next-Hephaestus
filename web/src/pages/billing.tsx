@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Coins, Download, Wallet } from "lucide-react"
+import { Coins, Download, Pencil, Wallet } from "lucide-react"
 import { Choice, FormDialog, formText, GridTable, Metric, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -8,6 +8,7 @@ import { mutate, useQuery } from "@/lib/api"
 import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
 import type { AdminBilling, AdminTenants, BillingSummary, LedgerEntry, Page, TenantBilling } from "@/lib/types"
 import type { PageProps } from "./overview"
+import { optionalInteger } from "./catalog"
 
 function ExportCSV({ href }: { href: string }) {
   return <Button asChild size="sm" variant="outline"><a href={href} download><Download />Export CSV</a></Button>
@@ -59,6 +60,21 @@ const rateLabels = {
   gpu_hour_micros: "GPU-hour",
   storage_gib_day_micros: "Storage GiB-day",
 } as const
+type RateField = keyof typeof rateLabels
+type RateVersion = Record<RateField, number> & { version: number; currency: string }
+const rateFields = Object.keys(rateLabels) as RateField[]
+
+function EditRates({ current, onClose, refresh }: { current: RateVersion; onClose: () => void; refresh: () => void }) {
+  return <FormDialog title="Update rate card" description="Save a new rate version." submit="Publish rates" onClose={onClose}
+    onSubmit={async (form) => {
+      const rates = Object.fromEntries(rateFields.map((key) => [key, optionalInteger(form, key)]))
+      await mutate("/api/v1/admin/billing/rates", "PUT", { ...rates, currency: formText(form, "currency") })
+      refresh()
+    }}>
+    <TextField label="Currency" name="currency" required pattern="[A-Z]{3}" defaultValue={current.currency} />
+    {rateFields.map((key) => <TextField key={key} label={`${rateLabels[key]} (micros)`} name={key} type="number" min="0" step="1" required defaultValue={current[key]} />)}
+  </FormDialog>
+}
 
 function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
   selected: string; tenants: { value: string; label: string }[]; currency?: string; onClose: () => void; refresh: () => void
@@ -83,7 +99,9 @@ function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
 export function BillingAdmin({ revision, refresh }: PageProps) {
   const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
   const directory = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
+  const rates = useQuery<{ current: RateVersion }>("/api/v1/admin/billing/rates", revision)
   const [selected, setSelected] = useState<string>()
+  const [editingRates, setEditingRates] = useState(false)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
   const names = new Map((directory.data?.tenants ?? []).filter((tenant) => tenant.id).map((tenant) => [tenant.id, tenant.username]))
@@ -92,7 +110,7 @@ export function BillingAdmin({ revision, refresh }: PageProps) {
   }
   const options = new Map(names)
   for (const tenant of data?.tenants ?? []) options.set(tenant.tenant_id, tenantName(tenant))
-  const rateCard = data?.rate_card
+  const rateCard = rates.data?.current
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       {data?.mode ? <Status value={data.mode} /> : <span />}
@@ -107,9 +125,12 @@ export function BillingAdmin({ revision, refresh }: PageProps) {
         <Metric label="Monthly spend" value={credits(data?.month_spend_micros)} />
         <Metric label="Total spend" value={credits(data?.total_spend_micros)} />
       </div>
-      <Section title="Rate card"><GridTable columns={["Unit", "Rate"]} empty="No rates configured">
-        {rateCard && (Object.keys(rateLabels) as (keyof typeof rateLabels)[]).map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{credits(rateCard[key])}</TableCell></TableRow>)}
-      </GridTable></Section>
+      <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}
+        actions={rateCard && <Button size="sm" variant="outline" onClick={() => setEditingRates(true)}><Pencil />Edit rates</Button>}>
+        <QueryState query={rates}><GridTable columns={["Unit", "Rate"]} empty="No rates configured">
+          {rateCard && rateFields.map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{formatCredits(rateCard[key], rateCard.currency)}</TableCell></TableRow>)}
+        </GridTable></QueryState>
+      </Section>
       <Section title="Tenant balances"><GridTable columns={["Tenant", "Billing state", "Balance", "Monthly spend", "Total spend", "Actions"]} empty="No tenant balances">
         {data?.tenants?.length ? data.tenants.map((tenant) => <TableRow key={tenant.tenant_id}>
           <TableCell className="font-medium">{tenantName(tenant)}</TableCell><TableCell><Status value={tenant.billing_state} /></TableCell>
@@ -119,5 +140,6 @@ export function BillingAdmin({ revision, refresh }: PageProps) {
       </GridTable></Section>
     </QueryState>
     {selected !== undefined && <CreditDialog selected={selected} tenants={[...options].map(([value, label]) => ({ value, label }))} currency={data?.currency} onClose={() => setSelected(undefined)} refresh={refresh} />}
+    {editingRates && rateCard && <EditRates current={rateCard} onClose={() => setEditingRates(false)} refresh={refresh} />}
   </>
 }

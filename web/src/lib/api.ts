@@ -18,7 +18,7 @@ export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await request(path, { signal })).json()
 }
 
-export async function mutate(path: string, method: "POST" | "PATCH" | "DELETE", data?: object) {
+export async function mutate(path: string, method: "POST" | "PUT" | "PATCH" | "DELETE", data?: object) {
   await request(path, {
     method,
     ...(data && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),

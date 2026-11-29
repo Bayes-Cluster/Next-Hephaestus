@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	yamlv3 "gopkg.in/yaml.v3"
@@ -243,15 +244,21 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	if !config.IsLabel(name) {
 		return api.WorkflowInfo{}, invalid("invalid workflow name")
 	}
+	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
+	if err != nil {
+		return api.WorkflowInfo{}, err
+	}
 	if req.Flavor == "" {
-		for _, f := range m.cfg.Flavors {
-			if f.LocalQueue == m.cfg.Tenant.DefaultLocalQueue && f.GPU == 0 && slices.Contains(f.SupportedKinds, api.KindWorkflow) {
+		for _, f := range catalog.Flavors {
+			profile := config.Governance(ctx).IsolationProfile
+			if f.LocalQueue == m.cfg.Tenant.DefaultLocalQueue && f.GPU == 0 && slices.Contains(f.SupportedKinds, api.KindWorkflow) &&
+				(profile == "" || profile == f.IsolationProfile) {
 				req.Flavor = f.Name
 				break
 			}
 		}
 	}
-	f, err := m.flavor(ctx, req.Flavor, api.KindWorkflow)
+	f, err := resolveFlavor(ctx, catalog.Flavors, req.Flavor, api.KindWorkflow)
 	if err != nil {
 		return api.WorkflowInfo{}, err
 	}
@@ -283,7 +290,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			if requestedImage == "" {
 				requestedImage = req.Image
 			}
-			image, err := m.image(requestedImage, true)
+			image, err := resolveImage(catalog.Images, requestedImage, true)
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
@@ -303,7 +310,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			}
 			opts := req.WorkloadStorage
 			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
-			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image, input, token != "", datasets).Spec
+			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
 			if err := m.applyStorage(ctx, ns, groups, opts, f, false, &p); err != nil {
 				return api.WorkflowInfo{}, err
 			}
@@ -334,9 +341,18 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 		volumeList = append(volumeList, raw)
 	}
 	withInputs := req.Patch != "" || token != "" || len(*prefetch) > 0
+	podMetadata := map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: name}}
+	rates := rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
+	if rates != nil {
+		annotations := make(map[string]any, len(rates))
+		for key, value := range rates {
+			annotations[key] = value
+		}
+		podMetadata["annotations"] = annotations
+	}
 	spec := map[string]any{"entrypoint": manifest.Spec.Entrypoint, "templates": templates, "volumes": volumeList,
 		"suspend": withInputs, "archiveLogs": false, "serviceAccountName": tenant.WorkflowExecutor,
-		"podMetadata": map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: req.Name}}}
+		"podMetadata": podMetadata}
 	if manifest.Spec.Parallelism > 0 {
 		spec["parallelism"] = int64(manifest.Spec.Parallelism)
 	}
@@ -344,6 +360,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	obj.SetName(name)
 	obj.SetNamespace(ns)
 	obj.SetLabels(map[string]string{queueLabel: f.LocalQueue, flavorLabel: f.Name, managedLabel: managedValue})
+	obj.SetAnnotations(rates)
 	client := m.dynamic.Resource(Workflows).Namespace(ns)
 	obj, err = client.Create(ctx, obj, meta.CreateOptions{})
 	if err != nil {

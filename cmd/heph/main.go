@@ -130,7 +130,9 @@ func newRoot() *cobra.Command {
 		jsonCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
 		jsonCommand(client, "usage", "Show active workloads and tenant quota", (*heph.Client).Usage),
 		jsonCommand(client, "billing", "Show the current balance and usage costs", (*heph.Client).BillingSummary),
+		eventsCommand(client),
 		devCommand(client),
+		syncCommand(client),
 		workflowCommand(client),
 		volumeCommand(client),
 		dataCommand(client),
@@ -139,6 +141,7 @@ func newRoot() *cobra.Command {
 	)
 	input := heph.SubmitInput{}
 	var applyStorage func(*api.WorkloadStorage) error
+	var readProfile func() (launchProfile, error)
 	var workers int32
 	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "pytorch"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
@@ -146,6 +149,11 @@ func newRoot() *cobra.Command {
 			return err
 		}
 		reqInput := input
+		profile, err := readProfile()
+		if err != nil {
+			return err
+		}
+		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Env, &reqInput.WorkloadStorage)
 		if cmd.CalledAs() == "pytorch" && !cmd.Flags().Changed("kind") {
 			reqInput.Kind = api.KindPyTorch
 		}
@@ -184,6 +192,7 @@ func newRoot() *cobra.Command {
 	flags.BoolVar(&input.IncludeDirtyDiff, "dirty", false, "include tracked staged and unstaged changes")
 	flags.StringVar(&input.WorkingDir, "working-dir", "", "local Git working directory")
 	applyStorage = workloadStorageFlags(run)
+	readProfile = profileFlags(run)
 	root.AddCommand(run)
 	var follow bool
 	var pod string

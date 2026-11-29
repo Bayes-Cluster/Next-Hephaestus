@@ -67,6 +67,7 @@ export interface DevPodInfo {
   image: string
   queue: string
   status: string
+  stop_reason?: "" | "idle" | "manual" | "billing_hold"
   pod_name: string
   ports: number[] | null
   created_at: string

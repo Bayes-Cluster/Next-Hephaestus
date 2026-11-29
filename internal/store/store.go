@@ -56,7 +56,10 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 				return err
 			}
 		}
-		return migrateTenantStorage(ctx, tx)
+		if err := migrateTenantStorage(ctx, tx); err != nil {
+			return err
+		}
+		return s.migrateEvents(ctx, tx)
 	}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate storage: %w", err)
@@ -142,6 +145,10 @@ func nullableTime(v sql.NullInt64) *time.Time {
 
 func (s *Store) Tenant(ctx context.Context, id string) (api.AdminTenantInfo, error) {
 	return scanTenant(s.db.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+" FROM tenants WHERE id=?"), id))
+}
+
+func (s *Store) TenantByNamespace(ctx context.Context, namespace string) (api.AdminTenantInfo, error) {
+	return scanTenant(s.db.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+" FROM tenants WHERE namespace=?"), namespace))
 }
 
 func (s *Store) Tenants(ctx context.Context) ([]api.AdminTenantInfo, error) {

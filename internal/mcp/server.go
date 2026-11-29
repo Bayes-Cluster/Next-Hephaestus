@@ -52,6 +52,10 @@ type jobInput struct {
 type listInput struct {
 	Limit int `json:"limit,omitempty"`
 }
+type eventsInput struct {
+	After int64 `json:"after,omitempty" jsonschema:"Return events with IDs greater than this cursor"`
+	Limit int   `json:"limit,omitempty"`
+}
 type logsInput struct {
 	Name      string `json:"name"`
 	Pod       string `json:"pod,omitempty"`
@@ -59,19 +63,30 @@ type logsInput struct {
 }
 
 func NewServer(c *Client) *sdk.Server {
+	return newServer(c, true)
+}
+
+func newServer(c *Client, localGit bool) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: "0.1.0"}, nil)
 	addTool(server, "get_quota", "Read the tenant's Kueue quota and usage", func(ctx context.Context, _ empty) (api.QuotaResponse, error) { return c.Quota(ctx) })
 	addTool(server, "get_billing_summary", "Read the tenant's billing balance and usage costs", func(ctx context.Context, _ empty) (api.BillingSummary, error) { return c.BillingSummary(ctx) })
+	addTool(server, "list_events", "List tenant platform events in cursor order", func(ctx context.Context, in eventsInput) ([]api.PlatformEvent, error) {
+		return c.Events(ctx, in.After, in.Limit)
+	})
 	addTool(server, "list_flavors", "List compute flavors and supported workload kinds", func(ctx context.Context, _ empty) ([]api.FlavorInfo, error) { return c.Flavors(ctx) })
 	addTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
 	addTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, _ empty) ([]api.DatasetInfo, error) { return c.Datasets(ctx) })
-	addTool(server, "submit_job", "Submit a workload using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {
-		req, err := in.Request(ctx)
-		if err != nil {
-			return api.JobInfo{}, err
-		}
-		return c.Submit(ctx, req)
-	})
+	if localGit {
+		addTool(server, "submit_job", "Submit a workload using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {
+			req, err := in.Request(ctx)
+			if err != nil {
+				return api.JobInfo{}, err
+			}
+			return c.Submit(ctx, req)
+		})
+	} else {
+		addTool(server, "submit_job", "Submit a workload with explicit Git repository, commit, and optional patch", c.Submit)
+	}
 	addTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in listInput) ([]api.JobInfo, error) { return c.Jobs(ctx, in.Limit) })
 	addTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInput) (api.JobInfo, error) { return c.GetJob(ctx, in.Name) })
 	sdk.AddTool(server, &sdk.Tool{Name: "get_job_logs", Description: "Read recent logs for a job or a specific pod"}, func(ctx context.Context, _ *sdk.CallToolRequest, in logsInput) (*sdk.CallToolResult, any, error) {

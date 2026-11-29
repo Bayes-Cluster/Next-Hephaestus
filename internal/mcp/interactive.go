@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
 )
 
@@ -49,9 +50,10 @@ func (c *Client) OpenTerminal(ctx context.Context, name string) (*websocket.Conn
 		if response == nil {
 			return nil, err
 		}
-		response.Body.Close()
-		if response.StatusCode != http.StatusConflict {
-			return nil, fmt.Errorf("opening DevPod terminal: HTTP %s", response.Status)
+		err = responseError(response)
+		var detail api.Error
+		if response.StatusCode != http.StatusConflict || !errors.As(err, &detail) || detail.Code != "NOT_READY" {
+			return nil, fmt.Errorf("opening DevPod terminal: %w", err)
 		}
 		select {
 		case <-ctx.Done():

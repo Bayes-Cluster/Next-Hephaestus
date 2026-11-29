@@ -109,13 +109,14 @@ export function DevPods(props: PageProps) {
   const [create, setCreate] = useState(false)
   const [terminal, setTerminal] = useState<string>()
   const [remove, setRemove] = useState<string>()
+  const stoppedStatus = { idle: "Idle stopped", manual: "Manually stopped", billing_hold: "Billing hold" }
   return <>
     <div className="flex justify-end"><Button size="sm" onClick={() => setCreate(true)}><Plus />Create DevPod</Button></div>
     <QueryState query={devpods}>
       <GridTable columns={["Name", "Flavor / Image", "Queue", "Status", "Admission", "Ports", "Last active", "Idle (min)", "Actions"]} empty="No DevPods">
         {devpods.data?.length ? devpods.data.map((pod) => <TableRow key={pod.name}>
           <TableCell className="font-medium">{pod.name}</TableCell><TableCell><div>{pod.flavor}</div><div title={pod.image} className="max-w-52 truncate text-xs text-muted-foreground">{pod.image}</div></TableCell>
-          <TableCell>{pod.queue || "—"}</TableCell><TableCell><Status value={pod.status} /></TableCell><TableCell><Admission info={pod.admission} /></TableCell>
+          <TableCell>{pod.queue || "—"}</TableCell><TableCell><Status value={pod.stop_reason ? stoppedStatus[pod.stop_reason] : pod.status} /></TableCell><TableCell><Admission info={pod.admission} /></TableCell>
           <TableCell><Ports pod={pod} /></TableCell><TableCell>{date(pod.last_active_at)}</TableCell><TableCell className={numeric}>{pod.idle_timeout_minutes}</TableCell>
           <TableCell><div className="flex justify-end gap-1.5">
             <Button size="sm" variant="outline" disabled={pod.status.toLowerCase() !== "running"} onClick={() => setTerminal(pod.name)}><SquareTerminal />Terminal</Button>

@@ -29,6 +29,7 @@ func (s *Store) appendCredit(ctx context.Context, tx *sql.Tx, id, kind string, a
 		return e, errors.New("balance would overflow")
 	}
 	e.BalanceAfterMicros = balance + amount
+	previous := state
 	if e.BalanceAfterMicros >= 0 {
 		state, warning = "normal", sql.NullInt64{}
 	} else if state == "normal" {
@@ -38,6 +39,9 @@ func (s *Store) appendCredit(ctx context.Context, tx *sql.Tx, id, kind string, a
 		return e, err
 	}
 	_, err := tx.ExecContext(ctx, s.bind("INSERT INTO ledger_entries (id,tenant_id,entry_type,amount_micros,balance_after_micros,reference_id,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)"), e.ID, id, kind, amount, e.BalanceAfterMicros, ref, note, actor, e.CreatedAt.Unix())
+	if err == nil && state != previous {
+		err = s.billingTransition(ctx, tx, id, state, e.ID, when)
+	}
 	return e, err
 }
 
@@ -69,7 +73,30 @@ func (s *Store) Meter(ctx context.Context, id string, b api.UsageBucket, prepaid
 }
 
 func (s *Store) AdvanceArrears(ctx context.Context, now time.Time, grace time.Duration) ([]string, error) {
-	if _, err := s.db.ExecContext(ctx, s.bind("UPDATE tenants SET billing_state='suspended' WHERE billing_state='warning' AND balance_micros<0 AND warning_since<=?"), now.Add(-grace).Unix()); err != nil {
+	if err := s.transaction(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, s.bind("UPDATE tenants SET billing_state='suspended' WHERE billing_state='warning' AND balance_micros<0 AND warning_since<=? RETURNING id"), now.Add(-grace).Unix())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var transitioned []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			transitioned = append(transitioned, id)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range transitioned {
+			if err := s.billingTransition(ctx, tx, id, "suspended", "", now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT namespace FROM tenants WHERE billing_state='suspended'")

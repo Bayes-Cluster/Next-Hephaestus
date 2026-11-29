@@ -58,6 +58,40 @@ var migrations = []string{
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
  )`,
 	`CREATE INDEX IF NOT EXISTS exports_status_updated ON data_exports (status,updated_at)`,
+	`CREATE TABLE IF NOT EXISTS catalog_images (
+  name TEXT PRIMARY KEY, image TEXT NOT NULL, description TEXT NOT NULL,
+  default_ports_json TEXT NOT NULL, devpod_command_json TEXT NOT NULL, updated_at BIGINT NOT NULL
+ )`,
+	`CREATE TABLE IF NOT EXISTS catalog_flavors (
+  name TEXT PRIMARY KEY, description TEXT NOT NULL, local_queue TEXT NOT NULL, cpu TEXT NOT NULL,
+  memory TEXT NOT NULL, gpu_count BIGINT NOT NULL, gpu_memory_mb BIGINT NOT NULL,
+  gpu_cores_pct BIGINT NOT NULL, gpu_resource TEXT NOT NULL, hourly_rate_micros BIGINT,
+  supported_kinds_json TEXT NOT NULL, max_shm_size TEXT NOT NULL, max_scratch_size TEXT NOT NULL,
+  card_memory_mib BIGINT NOT NULL, isolation_profile TEXT NOT NULL, runtime_class TEXT NOT NULL,
+  node_selector_json TEXT NOT NULL, tolerations_json TEXT NOT NULL, sort_order BIGINT NOT NULL, updated_at BIGINT NOT NULL
+ )`,
+	`CREATE TABLE IF NOT EXISTS rate_card_versions (
+  version BIGINT PRIMARY KEY, currency TEXT NOT NULL, cpu_core_hour_micros BIGINT NOT NULL,
+  memory_gib_hour_micros BIGINT NOT NULL, gpu_hour_micros BIGINT NOT NULL, storage_gib_day_micros BIGINT NOT NULL,
+  flavor_rates_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at BIGINT NOT NULL
+ )`,
+}
+
+func (s *Store) migrateEvents(ctx context.Context, tx *sql.Tx) error {
+	id := "INTEGER PRIMARY KEY AUTOINCREMENT"
+	if s.postgres {
+		id = "BIGSERIAL PRIMARY KEY"
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS platform_events (
+		id `+id+`, event_key TEXT NOT NULL UNIQUE, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+		kind TEXT NOT NULL, resource_kind TEXT NOT NULL, resource_name TEXT NOT NULL,
+		severity TEXT NOT NULL CHECK (severity IN ('info','warning','error')),
+		title TEXT NOT NULL, message TEXT NOT NULL, metadata_json TEXT NOT NULL, created_at BIGINT NOT NULL
+	)`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS events_tenant_id ON platform_events (tenant_id,id)")
+	return err
 }
 
 func migrateTenantStorage(ctx context.Context, tx *sql.Tx) error {

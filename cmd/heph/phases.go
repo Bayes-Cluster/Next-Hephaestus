@@ -22,12 +22,27 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	dev := &cobra.Command{Use: "dev", Aliases: []string{"devpod"}, Short: "Manage interactive development pods"}
 	var req api.CreateDevPodRequest
 	var applyStorage func(*api.WorkloadStorage) error
+	var readProfile func() (launchProfile, error)
 	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
 		input := req
+		profile, err := readProfile()
+		if err != nil {
+			return err
+		}
+		profile.apply(cmd, &input.Flavor, &input.Image, &input.Env, &input.WorkloadStorage)
+		if !cmd.Flags().Changed("port") {
+			input.Ports = profile.Ports
+		}
+		if !cmd.Flags().Changed("idle-timeout") {
+			input.IdleTimeoutMinutes = profile.IdleTimeoutMinutes
+		}
+		if input.Flavor == "" || input.Image == "" {
+			return fmt.Errorf("flavor and image are required")
+		}
 		if err := applyStorage(&input.WorkloadStorage); err != nil {
 			return err
 		}
@@ -46,8 +61,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout", 0, "idle timeout in minutes")
 	applyStorage = workloadStorageFlags(create)
-	_ = create.MarkFlagRequired("flavor")
-	_ = create.MarkFlagRequired("image")
+	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
 	dev.AddCommand(namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, _ *cobra.Command, name string) error {
 		return c.DeleteDevPod(ctx, name)
@@ -77,6 +91,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 			return c.PortForward(cmd.Context(), args[0], int(local), int(remote), cmd.OutOrStdout())
 		}})
+	addDevPodLifecycleCommands(dev, client)
 	return dev
 }
 

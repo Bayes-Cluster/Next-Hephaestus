@@ -59,12 +59,17 @@ spec:
               readOnly: true
             - name: billing-storage
               mountPath: /var/lib/hephaestus
+            - name: sync-scratch
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: hephaestus-server-config
         - name: billing-storage
           emptyDir: {}
+        - name: sync-scratch
+          emptyDir:
+            sizeLimit: 512Mi
 ---
 apiVersion: v1
 kind: Service

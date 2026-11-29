@@ -44,6 +44,8 @@ var (
 )
 
 type Manager struct {
+	reaperMu      sync.Mutex
+	metricsIdle   map[devPodIdentity]idleObservation
 	objectStorage *storage.S3
 	dataStore     *store.Store
 	syncImage     string
@@ -101,11 +103,15 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 			return api.JobInfo{}, invalid("invalid worker count for %s", req.Kind)
 		}
 	}
-	flavor, err := m.flavor(ctx, req.Flavor, req.Kind)
+	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	image, err := m.image(req.Image, false)
+	flavor, err := resolveFlavor(ctx, catalog.Flavors, req.Flavor, req.Kind)
+	if err != nil {
+		return api.JobInfo{}, err
+	}
+	image, err := resolveImage(catalog.Images, req.Image, false)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -124,7 +130,8 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	template := m.podTemplate(req, flavor, image, inputName, token != "", selected)
+	template := m.podTemplate(req, flavor, image.Image, inputName, token != "", selected)
+	template.Annotations = rateAnnotations(catalog.Version, flavor, m.cfg.Billing.CardMemoryMiB)
 	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindPyTorch && workers > 0, &template.Spec); err != nil {
 		return api.JobInfo{}, err
 	}
@@ -143,7 +150,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	}
 	labels := map[string]string{queueLabel: flavor.LocalQueue, flavorLabel: flavor.Name}
 	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name}
-	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels}
+	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
 	var object meta.Object
 	if req.Kind == api.KindJob {
 		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
@@ -169,6 +176,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		job.SetName(req.Name)
 		job.SetNamespace(namespace)
 		job.SetLabels(labels)
+		job.SetAnnotations(template.Annotations)
 		object, err = m.dynamic.Resource(PyTorchJobs).Namespace(namespace).Create(ctx, job, meta.CreateOptions{})
 	}
 	if err != nil {
@@ -210,8 +218,8 @@ func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, pat
 	return nil
 }
 
-func (m *Manager) flavor(ctx context.Context, name, kind string) (api.FlavorInfo, error) {
-	for _, f := range m.cfg.Flavors {
+func resolveFlavor(ctx context.Context, flavors []api.FlavorInfo, name, kind string) (api.FlavorInfo, error) {
+	for _, f := range flavors {
 		if profile := config.Governance(ctx).IsolationProfile; profile != "" && f.IsolationProfile != profile {
 			continue
 		}
@@ -225,18 +233,13 @@ func (m *Manager) flavor(ctx context.Context, name, kind string) (api.FlavorInfo
 	return api.FlavorInfo{}, invalid("flavor %q not found", name)
 }
 
-func (m *Manager) image(name string, allowReference bool) (string, error) {
-	img, err := m.resolveImage(name, allowReference)
-	return img.Image, err
-}
-
-func (m *Manager) resolveImage(name string, allowReference bool) (config.Image, error) {
-	for _, i := range m.cfg.Images {
+func resolveImage(images []config.Image, name string, allowReference bool) (config.Image, error) {
+	for _, i := range images {
 		if i.Name == name || (allowReference && i.Image == name) {
 			return i, nil
 		}
 	}
-	if !allowReference && len(m.cfg.Images) == 0 && name != "" && !strings.ContainsAny(name, " \t\n\r") {
+	if !allowReference && len(images) == 0 && name != "" && !strings.ContainsAny(name, " \t\n\r") {
 		return config.Image{Image: name}, nil
 	}
 	return config.Image{}, invalid("invalid or unavailable image %q", name)

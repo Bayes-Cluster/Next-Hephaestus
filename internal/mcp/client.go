@@ -60,6 +60,10 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 			req.Header.Set("X-Heph-Git-Token", git)
 		}
 	}
+	return c.do(req)
+}
+
+func (c *Client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -67,16 +71,24 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
 	}
+	return nil, responseError(resp)
+}
+
+func responseError(resp *http.Response) error {
 	defer resp.Body.Close()
 	var details api.ErrorResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&details); err == nil && details.Error.Code != "" {
-		return nil, details.Error
+		return details.Error
 	}
-	return nil, fmt.Errorf("server returned HTTP %s", resp.Status)
+	return fmt.Errorf("server returned HTTP %s", resp.Status)
 }
 
 func (c *Client) json(ctx context.Context, method, path string, input, output any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return c.jsonTimeout(ctx, method, path, input, output, 30*time.Second)
+}
+
+func (c *Client) jsonTimeout(ctx context.Context, method, path string, input, output any, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := c.request(ctx, method, path, input)
 	if err != nil {

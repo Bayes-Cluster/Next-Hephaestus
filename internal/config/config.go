@@ -22,6 +22,7 @@ import (
 const MaxConfigMapBytes = 1 << 20
 
 type Config struct {
+	Metrics       Metrics          `yaml:"metrics"`
 	ObjectStorage ObjectStorage    `yaml:"object_storage"`
 	Storage       Storage          `yaml:"storage"`
 	Web           Web              `yaml:"web"`
@@ -54,6 +55,7 @@ type Auth struct {
 	IssuerURL       string            `yaml:"issuer_url"`
 	ClientID        string            `yaml:"client_id"`
 	Audience        string            `yaml:"audience"`
+	MCPAudience     string            `yaml:"mcp_audience"`
 	UsernameClaim   string            `yaml:"username_claim"`
 	GroupsClaim     string            `yaml:"groups_claim"`
 	DevStaticTokens map[string]string `yaml:"dev_static_tokens"`
@@ -123,11 +125,11 @@ type StaticCSI struct {
 }
 
 type Image struct {
-	Name          string   `yaml:"name"`
-	Image         string   `yaml:"image"`
-	Description   string   `yaml:"description"`
-	DevPodCommand []string `yaml:"devpod_command,omitempty"`
-	DefaultPorts  []int    `yaml:"default_ports,omitempty"`
+	Name          string   `yaml:"name" json:"name"`
+	Image         string   `yaml:"image" json:"image"`
+	Description   string   `yaml:"description" json:"description"`
+	DevPodCommand []string `yaml:"devpod_command,omitempty" json:"devpod_command,omitempty"`
+	DefaultPorts  []int    `yaml:"default_ports,omitempty" json:"default_ports,omitempty"`
 }
 
 func (i *Image) UnmarshalYAML(node *yaml.Node) error {
@@ -174,6 +176,7 @@ func Load(file string) (*Config, error) {
 
 func Decode(r io.Reader) (*Config, error) {
 	cfg := Config{
+		Metrics: Metrics{IdleCPUThreshold: 25, IdleGPUThreshold: 5},
 		Storage: Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
 		Billing: Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
 		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second, MaxScratchSize: "100Gi",
@@ -200,6 +203,9 @@ func Decode(r io.Reader) (*Config, error) {
 }
 
 func (c *Config) Validate() error {
+	if err := c.Metrics.validate(); err != nil {
+		return err
+	}
 	if err := c.ObjectStorage.validate(); err != nil {
 		return err
 	}
@@ -284,64 +290,24 @@ func (c *Config) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, image := range c.Images {
-		if !IsLabel(image.Name) || seen[image.Name] || strings.TrimSpace(image.Image) == "" || strings.ContainsAny(image.Image, " \r\n\t") {
-			return fmt.Errorf("invalid or duplicate image %q", image.Name)
+		if seen[image.Name] {
+			return fmt.Errorf("duplicate image %q", image.Name)
+		}
+		if err := ValidateImage(image); err != nil {
+			return err
 		}
 		seen[image.Name] = true
-		ports := map[int]bool{}
-		for _, port := range image.DefaultPorts {
-			if port < 1024 || port > 65535 || ports[port] {
-				return fmt.Errorf("image %q default_ports must be unique integers between 1024 and 65535", image.Name)
-			}
-			ports[port] = true
-		}
 	}
 	if len(c.Flavors) == 0 {
 		return errors.New("at least one flavor is required")
 	}
 	seen = map[string]bool{}
 	for _, f := range c.Flavors {
-		if !validOptionalStorageSize(f.MaxSHMSize) || !validOptionalStorageSize(f.MaxScratchSize) {
-			return fmt.Errorf("invalid max_shm_size or max_scratch_size for flavor %q", f.Name)
+		if seen[f.Name] {
+			return fmt.Errorf("duplicate flavor %q", f.Name)
 		}
-		if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
-			return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
-		}
-		if !IsLabel(f.Name) || seen[f.Name] || !IsName(f.LocalQueue) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||
-			f.GPU < 0 || f.GPUMemMiB < 0 || f.GPUCores < 0 || f.GPUCores > 100 || (f.GPU == 0 && (f.GPUMemMiB > 0 || f.GPUCores > 0)) || len(f.SupportedKinds) == 0 {
-			return fmt.Errorf("invalid or duplicate flavor %q", f.Name)
-		}
-		for _, k := range f.SupportedKinds {
-			if k != api.KindJob && k != api.KindPyTorch && k != api.KindDevPod && k != api.KindWorkflow {
-				return fmt.Errorf("invalid workload kind %q in flavor %q", k, f.Name)
-			}
-		}
-		switch f.IsolationProfile {
-		case "", "shared-vgpu":
-		case "exclusive-gpu", "mig":
-			if f.GPU == 0 || f.GPUMemMiB != 0 || f.GPUCores != 0 || len(f.NodeSelector) == 0 {
-				return fmt.Errorf("flavor %q requires GPU units and a node selector without HAMi slicing", f.Name)
-			}
-		default:
-			return fmt.Errorf("invalid isolation profile in flavor %q", f.Name)
-		}
-		if (f.IsolationProfile == "mig" && (!strings.HasPrefix(f.MIGResource, "nvidia.com/mig-") || len(validation.IsQualifiedName(f.MIGResource)) != 0)) ||
-			(f.IsolationProfile != "mig" && f.MIGResource != "") || (f.RuntimeClass != "" && !IsName(f.RuntimeClass)) {
-			return fmt.Errorf("invalid MIG resource or runtime class in flavor %q", f.Name)
-		}
-		for key, value := range f.NodeSelector {
-			if len(validation.IsQualifiedName(key)) != 0 || len(validation.IsValidLabelValue(value)) != 0 {
-				return fmt.Errorf("invalid node selector in flavor %q", f.Name)
-			}
-		}
-		for _, tol := range f.Tolerations {
-			if (tol.Key != "" && len(validation.IsQualifiedName(tol.Key)) != 0) || (tol.Key == "" && tol.Operator != "Exists") ||
-				(tol.Operator != "" && tol.Operator != "Equal" && tol.Operator != "Exists") ||
-				(tol.Operator == "Exists" && tol.Value != "") || len(validation.IsValidLabelValue(tol.Value)) != 0 ||
-				(tol.Effect != "" && tol.Effect != "NoSchedule" && tol.Effect != "PreferNoSchedule" && tol.Effect != "NoExecute") ||
-				(tol.TolerationSeconds != nil && (tol.Effect != "NoExecute" || *tol.TolerationSeconds < 0)) {
-				return fmt.Errorf("invalid toleration in flavor %q", f.Name)
-			}
+		if err := ValidateFlavor(f); err != nil {
+			return err
 		}
 		seen[f.Name] = true
 	}
@@ -358,6 +324,66 @@ func (c *Config) Validate() error {
 			}
 		}
 		seen[d.Name], claims[d.PVCName] = true, true
+	}
+	return nil
+}
+
+func ValidateImage(image Image) error {
+	if !IsLabel(image.Name) || strings.TrimSpace(image.Image) == "" || strings.ContainsAny(image.Image, " \r\n\t") {
+		return fmt.Errorf("invalid image %q", image.Name)
+	}
+	ports := map[int]bool{}
+	for _, port := range image.DefaultPorts {
+		if port < 1024 || port > 65535 || ports[port] {
+			return fmt.Errorf("image %q default_ports must be unique integers between 1024 and 65535", image.Name)
+		}
+		ports[port] = true
+	}
+	return nil
+}
+
+func ValidateFlavor(f api.FlavorInfo) error {
+	if !validOptionalStorageSize(f.MaxSHMSize) || !validOptionalStorageSize(f.MaxScratchSize) {
+		return fmt.Errorf("invalid max_shm_size or max_scratch_size for flavor %q", f.Name)
+	}
+	if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
+		return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
+	}
+	if !IsLabel(f.Name) || !IsName(f.LocalQueue) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||
+		f.GPU < 0 || f.GPUMemMiB < 0 || f.GPUCores < 0 || f.GPUCores > 100 || (f.GPU == 0 && (f.GPUMemMiB > 0 || f.GPUCores > 0)) || len(f.SupportedKinds) == 0 {
+		return fmt.Errorf("invalid flavor %q", f.Name)
+	}
+	for _, k := range f.SupportedKinds {
+		if k != api.KindJob && k != api.KindPyTorch && k != api.KindDevPod && k != api.KindWorkflow {
+			return fmt.Errorf("invalid workload kind %q in flavor %q", k, f.Name)
+		}
+	}
+	switch f.IsolationProfile {
+	case "", "shared-vgpu":
+	case "exclusive-gpu", "mig":
+		if f.GPU == 0 || f.GPUMemMiB != 0 || f.GPUCores != 0 || len(f.NodeSelector) == 0 {
+			return fmt.Errorf("flavor %q requires GPU units and a node selector without HAMi slicing", f.Name)
+		}
+	default:
+		return fmt.Errorf("invalid isolation profile in flavor %q", f.Name)
+	}
+	if (f.IsolationProfile == "mig" && (!strings.HasPrefix(f.MIGResource, "nvidia.com/mig-") || len(validation.IsQualifiedName(f.MIGResource)) != 0)) ||
+		(f.IsolationProfile != "mig" && f.MIGResource != "") || (f.RuntimeClass != "" && !IsName(f.RuntimeClass)) {
+		return fmt.Errorf("invalid MIG resource or runtime class in flavor %q", f.Name)
+	}
+	for key, value := range f.NodeSelector {
+		if len(validation.IsQualifiedName(key)) != 0 || len(validation.IsValidLabelValue(value)) != 0 {
+			return fmt.Errorf("invalid node selector in flavor %q", f.Name)
+		}
+	}
+	for _, tol := range f.Tolerations {
+		if (tol.Key != "" && len(validation.IsQualifiedName(tol.Key)) != 0) || (tol.Key == "" && tol.Operator != "Exists") ||
+			(tol.Operator != "" && tol.Operator != "Equal" && tol.Operator != "Exists") ||
+			(tol.Operator == "Exists" && tol.Value != "") || len(validation.IsValidLabelValue(tol.Value)) != 0 ||
+			(tol.Effect != "" && tol.Effect != "NoSchedule" && tol.Effect != "PreferNoSchedule" && tol.Effect != "NoExecute") ||
+			(tol.TolerationSeconds != nil && (tol.Effect != "NoExecute" || *tol.TolerationSeconds < 0)) {
+			return fmt.Errorf("invalid toleration in flavor %q", f.Name)
+		}
 	}
 	return nil
 }
