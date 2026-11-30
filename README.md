@@ -20,6 +20,9 @@ English | [简体中文](README-zh.md)
 
 Next-Hephaestus lets engineers and AI agents run interactive GPU environments, single-node and distributed training jobs, and DAG pipelines directly from a local codebase — without distributing `kubeconfig` files or rebuilding container images on every code edit.
 
+> [!NOTE]
+> This repository is iterating rapidly, so expect potential breaking changes.
+
 ## Key Features
 
 ### Compute Workloads
