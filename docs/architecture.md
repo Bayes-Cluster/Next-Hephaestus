@@ -466,7 +466,7 @@ Phase 8 removes the last Kubeflow dependency (`PyTorchJob` / `training-operator`
 
 - The framework depends **only** on standard Kubernetes `networking.k8s.io/v1` `NetworkPolicy` and standard `Ingress` (never Cilium/Calico/Istio CRDs).
 - To eliminate Ingress VIP hairpinning failures under Cilium, Calico, MetalLB, or cloud load balancers, managed Gitea configures an explicit **in-cluster clone endpoint** (e.g., `http://gitea.hephaestus-system.svc.cluster.local:3000` in dev, TLS-enabled internal Service in prod) alongside its `service_namespace`, `service_pod_labels`, and `service_port`:
-  - `internal/tenant/network.go` automatically adds a narrow tenant `NetworkPolicy` egress rule to the managed Gitea Service Pods and port (mirroring RustFS `:9000`).
+  - `internal/tenant/network.go` automatically adds a narrow tenant `NetworkPolicy` egress rule to the managed Gitea Service Pods and port .
   - Users keep the public Gitea URL as their local Git `origin`; on `Job`, `JobSet`, and `Workflow` submission, the server validates the public origin, maps it to the internal clone endpoint, and binds OAuth private-repo token forwarding strictly to the authorized managed Gitea route (with `http.followRedirects=false` and init-only Secret mount).
 
 ### 11.3 Machine0-Style Rendered `heph` CLI & Global `--json`
