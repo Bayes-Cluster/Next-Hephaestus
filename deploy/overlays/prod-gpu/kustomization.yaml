@@ -3,10 +3,8 @@ kind: Kustomization
 resources:
   - ../../base/control-plane
   - ../../base/gitea
-  - ../../base/object-storage
   - ingress.yaml
   - queues.yaml
-  - rustfs-network-policy.yaml
 configMapGenerator:
   - name: gitea-config
     namespace: hephaestus-system
@@ -30,7 +28,7 @@ patches:
           value: https://heph.example.com/auth/callback
   - target:
       kind: PersistentVolumeClaim
-      name: (gitea-data|rustfs-data)
+      name: gitea-data
     patch: |-
       - op: add
         path: /spec/storageClassName

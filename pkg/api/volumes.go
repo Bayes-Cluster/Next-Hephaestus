@@ -7,11 +7,12 @@ import (
 )
 
 type WorkloadStorage struct {
-	EnvSecrets     []string    `json:"env_secrets,omitempty"`
-	MountWorkspace *bool       `json:"mount_workspace,omitempty"`
-	SHMSize        string      `json:"shm_size,omitempty"`
-	ScratchSize    string      `json:"scratch_size,omitempty"`
-	Mounts         []MountSpec `json:"mounts,omitempty"`
+	EnvSecrets     []string      `json:"env_secrets,omitempty"`
+	MountWorkspace *bool         `json:"mount_workspace,omitempty"`
+	SHMSize        string        `json:"shm_size,omitempty"`
+	ScratchSize    string        `json:"scratch_size,omitempty"`
+	Mounts         []MountSpec   `json:"mounts,omitempty"`
+	Bindings       []DataBinding `json:"bindings,omitempty"`
 }
 
 type MountSpec struct {

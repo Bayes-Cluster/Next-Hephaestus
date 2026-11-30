@@ -640,3 +640,47 @@ next-hephaestus/
   - Refactor embedded Web UI into a role-separated Account Portal (standard users: `Account` + `Billing`, no sidebar, one-click CLI/MCP connect snippets) and `studio-admin`-styled collapsible inset Admin Console (defaulting to `Cluster & GPUs`).
   - Remove Kubeflow-style web workload pages (`Jobs`, `DevPods`, `Workflows`), `xterm.js` terminal, and `LogDialog` while keeping all backend workload and DevPod proxy APIs intact.
   - Upgrade Admin pages with `studio-admin` OKLCH design tokens, gradient KPI `MetricCards`, Users search/filter + balance/billing status columns, Catalog `jobset` alignment + `$/hr` / `~$/mo` display, and Audit search.
+- **Phase 11 (Unified Artifact Storage, Three-Tier RWX PVC Model & Built-in RustFS Removal)**:
+  - Remove built-in RustFS (`deploy/base/object-storage/`) and demote `object_storage` to an optional external S3 integration (default `enabled: false`) for log archival and external import/export.
+  - Cap per-tenant RWX `workspace-pvc` at `<= 50Gi` for code and `.cache`, and introduce per-tenant `private-artifacts-pvc` plus a cluster-wide `public-artifacts-pvc` (mapped `ReadOnlyMany` into tenant namespaces).
+  - Unify private and public datasets/models under `Artifact` (`heph artifact --type dataset|model`), enforce strict `ro`/`rw` `--bind` rules (public artifacts and historical run directories are strictly `ro`), and require admin approval for public publishing by default (admin-toggleable).
+
+---
+
+## 16. Unified Artifact Storage Architecture (Phase 11)
+
+Next-Hephaestus decouples platform storage concepts from underlying cluster storage implementations by targeting standard Kubernetes `StorageClass` / PVC primitives (RWX where available) while treating S3 object storage as a strictly optional external layer.
+
+### 16.1 Three-Tier PVC Topology (StorageClass-Agnostic)
+
+1. **`workspace-pvc` (per-tenant RWX, hard cap `<= 50Gi`)**:
+   - Lives in `u-<username>`, mounted at `/workspace`.
+   - Holds user code, lightweight configs, and per-tenant `.cache` (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`) to prevent cross-tenant cache poisoning.
+   - Config validation rejects `tenant.workspace_pvc.size > 50Gi`.
+2. **`private-artifacts-pvc` (per-tenant RWX, quota-governed)**:
+   - Lives in `u-<username>`, counted against the tenant's `ResourceQuota`.
+   - Stores the user's private `dataset` and `model` artifacts under `datasets/<name>/v<N>/` and `models/<name>/v<N>/`, enabling same-PVC hardlink/reflink deduplication across versions and physical isolation from other tenants.
+3. **`public-artifacts-pvc` (cluster-wide RWX) & `public-artifacts-ro` (per-tenant ROX mapping)**:
+   - A single writable `public-artifacts-pvc` lives exclusively in `hephaestus-system` (writable only by the control plane).
+   - Each tenant namespace receives a `ReadOnlyMany` (`public-artifacts-ro`) reference PVC pointing to the same underlying volume.
+   - Stores approved `public` artifacts under `datasets/<owner>/<name>/v<N>/` and `models/<owner>/<name>/v<N>/`. Tenant Pods mount public artifacts strictly `readOnly: true` via `subPath` with zero copy latency and zero impact on the consumer's storage quota.
+
+### 16.2 Unified `Artifact` Model & Public Approval Workflow
+
+- Both datasets and models share a unified `Artifact` entity (`type: "dataset" | "model"`), exposed via `heph artifact` (`--type dataset|model`) and `/api/v1/artifacts`.
+- Publishing a private artifact version as `public` creates a publish request:
+  - **Default policy (`storage_pool.require_public_approval: true`)**: enters `pending_approval`; an admin approves or rejects it in Admin Console or via `/api/v1/admin/artifacts/{id}/approve|reject` (recorded in `audit_logs`).
+  - **Admin toggle**: admins can toggle global `require_public_approval` (persisted in `platform_settings`) or exempt specific tenants so publishing takes effect immediately.
+  - Once approved, the control plane runs a short-lived Copy Job in `hephaestus-system` to copy the version from the owner's `private-artifacts-pvc` into `public-artifacts-pvc`. Only the publisher (or an admin) can publish new versions or delete/unpublish the public artifact through control-plane APIs.
+
+### 16.3 Strict Data Binding Rules (`--bind`)
+
+- `artifact:me/<name>@vN:/path[:ro|:rw]`: mounts the caller's `private-artifacts-pvc` at `subPath`; owner may bind `rw` or `ro`.
+- `artifact:<owner>/<name>@vN:/path:ro`: mounts `public-artifacts-ro` at `subPath` with `ReadOnly: true`; requesting `rw` returns `403 FORBIDDEN`.
+- `run:<job-id>:/path:ro`: mounts a historical run's working directory via `subPath` with `ReadOnly: true`; requesting `rw` returns `403 FORBIDDEN`.
+- Existing `config.yaml` static `datasets:` remain readable as approved `artifact:public/<name>@v1` (`type: dataset`) entries, and `heph volume` / `heph data source` / `--mount` remain backward-compatible.
+
+### 16.4 Optional External S3 (Built-in RustFS Removed)
+
+- `deploy/base/object-storage/` (built-in RustFS) is removed from the repository and overlays.
+- `object_storage.enabled` defaults to `false`. Operators who want external S3 (self-hosted RustFS, MinIO, AWS S3, OSS, or R2) can enable it in `config.yaml` for long-term compressed log archival and `import`/`export` transfers.

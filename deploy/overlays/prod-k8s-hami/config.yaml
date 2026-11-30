@@ -57,7 +57,7 @@ tenant:
   workspace_pvc:
     name: workspace-pvc
     storage_class: shared-rwx
-    size: 20Gi
+    size: 50Gi
     access_mode: ReadWriteMany
   max_storage: 200Gi
   max_volumes: 10

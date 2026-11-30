@@ -3,9 +3,7 @@ kind: Kustomization
 resources:
   - ../../base/control-plane
   - ../../base/gitea
-  - ../../base/object-storage
   - gitea-ingress.yaml
-  - object-storage-ingress.yaml
   - server-ingress.yaml
   - queues.yaml
   - server-storage.yaml
@@ -22,7 +20,6 @@ configMapGenerator:
       - server.yaml=config.yaml
 patches:
   - path: server-storage-patch.yaml
-  - path: object-storage-patch.yaml
   - target:
       kind: Job
       name: gitea-oauth-bootstrap
@@ -34,7 +31,7 @@ patches:
           value: http://heph.dev.test/auth/callback
   - target:
       kind: PersistentVolumeClaim
-      name: (gitea-data|rustfs-data)
+      name: gitea-data
     patch: |-
       - op: add
         path: /spec/storageClassName

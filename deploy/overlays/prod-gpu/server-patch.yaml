@@ -19,16 +19,6 @@ spec:
                 secretKeyRef:
                   name: hephaestus-server-secrets
                   key: HEPH_WEB_SIGNING_KEY
-            - name: HEPH_S3_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-credentials
-                  key: access-key
-            - name: HEPH_S3_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-credentials
-                  key: secret-key
           volumeMounts:
             - name: billing-storage
               mountPath: /var/lib/hephaestus

@@ -17,19 +17,22 @@ import { Account } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
 import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
+import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
 
 const administration = [
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
   { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound, Page: Users },
   { path: "/admin/catalog", title: "Catalog", icon: Package, Page: Catalog },
+  { path: "/admin/artifacts", title: "Artifact Approvals", icon: ClipboardList, Page: ArtifactApprovals },
   { path: "/admin/billing", title: "Billing Admin", icon: Coins, Page: BillingAdmin },
   { path: "/admin/audit", title: "Audit", icon: ClipboardList, Page: Audit },
 ]
 const account = { path: "/account", title: "Account", icon: CircleUserRound, Page: Account }
 const billing = { path: "/billing", title: "Billing", icon: Wallet, Page: Billing }
-const adminAccount = [account, billing]
+const artifacts = { path: "/artifacts", title: "Artifacts", icon: Package, Page: Artifacts }
+const adminAccount = [account, billing, artifacts]
 const adminRoutes = [...administration, ...adminAccount]
-const portalRoutes = [{ ...account, path: "/" }, billing]
+const portalRoutes = [{ ...account, path: "/" }, billing, artifacts]
 const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
 export function App() {

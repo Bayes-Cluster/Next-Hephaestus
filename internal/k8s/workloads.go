@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -133,6 +134,14 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	}
 	template := m.podTemplate(req, flavor, image.Image, inputName, token != "", selected)
 	template.Annotations = rateAnnotations(catalog.Version, flavor, m.cfg.Billing.CardMemoryMiB)
+	if m.cfg.StoragePool.SharedStorageClass != "" && ptr.Deref(req.MountWorkspace, true) {
+		dir := path.Join("runs", req.Name, strings.TrimPrefix(inputName, "heph-git-"))
+		if template.Annotations == nil {
+			template.Annotations = map[string]string{}
+		}
+		template.Annotations[runDirectoryAnnotation] = dir
+		m.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "", replicas > 1)
+	}
 	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec); err != nil {
 		return api.JobInfo{}, err
 	}

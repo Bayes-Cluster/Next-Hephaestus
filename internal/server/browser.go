@@ -114,7 +114,8 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		if err := tenantActive(u.Status); err != nil {
 			return err
 		}
-		if r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods") &&
+		if r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods" ||
+			r.Pattern == "POST /api/v1/artifacts/{id}/import") &&
 			s.billingMode() == "prepaid" && (u.BillingState == "suspended" || u.BillingState == "warning" && s.cfg.Billing.BlockDuringWarning) {
 			return denied("PAYMENT_REQUIRED", "tenant has an outstanding balance")
 		}

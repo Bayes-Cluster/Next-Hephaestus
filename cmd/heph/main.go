@@ -108,6 +108,7 @@ func newRoot() *cobra.Command {
 		syncCommand(client),
 		workflowCommand(client),
 		volumeCommand(client),
+		artifactCommand(client),
 		dataCommand(client),
 		secretCommand(client),
 		jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) { return c.Jobs(ctx, 0) }),
@@ -217,7 +218,7 @@ func groupCommands(root *cobra.Command) {
 	for _, group := range []struct{ id, title, commands string }{
 		{"core", "CORE WORKLOADS", "run ps logs cancel flavors images datasets"},
 		{"dev", "INTERACTIVE DEV", "dev sync"},
-		{"storage", "STORAGE & DATA", "volume data"},
+		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},
 		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout billing quota usage events"},
 		{"config", "CONFIGURATION", "config"},

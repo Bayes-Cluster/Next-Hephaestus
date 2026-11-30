@@ -125,7 +125,12 @@ func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, 
 		digest := sha256.Sum256([]byte(claimName))
 		addClaim(fmt.Sprintf("claim-%x", digest[:20]), claimName, target, mount.ReadOnly)
 	}
-	return nil
+	return m.addBindings(ctx, ns, groups, opts.Bindings, paths, multi, pod)
+}
+
+func bindingVolumeName(key string) string {
+	digest := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("bind-%x", digest[:20])
 }
 
 func pathOverlap(a, b string) bool {

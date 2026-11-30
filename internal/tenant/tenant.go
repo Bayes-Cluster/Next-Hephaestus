@@ -144,6 +144,9 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 	if err := r.ensureClaim(ctx, ns, ws.Name, ws.StorageClass, ws.Size, core.PersistentVolumeAccessMode(ws.AccessMode), ws.CSI, labels); err != nil {
 		return "", err
 	}
+	if err := r.ensureArtifactClaims(ctx, ns, labels); err != nil {
+		return "", err
+	}
 	for _, d := range datasets {
 		if d.CSI == nil && d.StorageClass == "" {
 			claim, err := r.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, d.PVCName, meta.GetOptions{})

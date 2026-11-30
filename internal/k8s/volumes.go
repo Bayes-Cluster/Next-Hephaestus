@@ -67,7 +67,8 @@ func (m *Manager) CreateVolume(ctx context.Context, ns string, req api.CreateVol
 	if !config.IsName(req.Name) {
 		return api.VolumeInfo{}, invalid("invalid volume name")
 	}
-	if req.Name == m.cfg.Tenant.Workspace.Name || slices.ContainsFunc(m.cfg.Datasets, func(d config.Dataset) bool { return d.PVCName == req.Name }) {
+	if config.ReservedArtifactPVC(req.Name) || req.Name == m.cfg.Tenant.Workspace.Name ||
+		slices.ContainsFunc(m.cfg.Datasets, func(d config.Dataset) bool { return d.PVCName == req.Name }) {
 		return api.VolumeInfo{}, invalid("volume name %q is reserved", req.Name)
 	}
 	size, err := config.StorageQuantity(req.Size)
@@ -163,6 +164,14 @@ func (m *Manager) checkVolumeQuota(ctx context.Context, ns, replacing string, re
 		return err
 	}
 	count := 1
+	if m.cfg.StoragePool.SharedStorageClass != "" {
+		private, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, tenant.PrivateArtifacts, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		count++
+		total.Add(*private.Spec.Resources.Requests.Storage())
+	}
 	for _, claim := range claims.Items {
 		if claim.Name != replacing {
 			count++

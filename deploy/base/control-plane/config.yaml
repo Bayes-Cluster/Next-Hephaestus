@@ -28,7 +28,7 @@ tenant:
   workspace_pvc:
     name: workspace-pvc
     storage_class: local-path
-    size: 20Gi
+    size: 50Gi
     access_mode: ReadWriteOnce
 images:
   - name: pytorch-cpu

@@ -3,8 +3,28 @@ package config
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 )
+
+func TestWorkspaceSizeDefaultsAndCap(t *testing.T) {
+	data, err := os.ReadFile("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := bytes.Replace(data, []byte("    size: 50Gi\n"), nil, 1)
+	cfg, err := Decode(bytes.NewReader(defaults))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tenant.Workspace.Size != "50Gi" {
+		t.Fatalf("workspace size = %s, want 50Gi", cfg.Tenant.Workspace.Size)
+	}
+	overCap := bytes.Replace(data, []byte("    size: 50Gi\n"), []byte("    size: 51Gi\n"), 1)
+	if _, err := Decode(bytes.NewReader(overCap)); err == nil || !strings.Contains(err.Error(), "must be at most 50Gi") {
+		t.Fatalf("over-cap config error = %v", err)
+	}
+}
 
 func TestExampleAndInvalidConfig(t *testing.T) {
 	const path = "../../configs/server.example.yaml"

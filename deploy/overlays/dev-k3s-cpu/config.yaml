@@ -1,14 +1,5 @@
 object_storage:
-  enabled: true
-  endpoint: http://rustfs.hephaestus-system.svc:9000
-  public_endpoint: http://s3.heph.dev.test
-  bucket: hephaestus
-  region: us-east-1
-  force_path_style: true
-  service_namespace: hephaestus-system
-  service_pod_labels:
-    app.kubernetes.io/name: rustfs
-  service_port: 9000
+  enabled: false
 
 server:
   max_scratch_size: 100Gi
@@ -59,7 +50,7 @@ tenant:
   workspace_pvc:
     name: workspace-pvc
     storage_class: local-path
-    size: 20Gi
+    size: 50Gi
     access_mode: ReadWriteOnce
   max_storage: 200Gi
   max_volumes: 10

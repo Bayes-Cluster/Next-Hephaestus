@@ -1,0 +1,220 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+func (s server) registerArtifacts(mux *http.ServeMux) {
+	routes := map[string]handler{
+		"GET /api/v1/artifacts":                             s.listArtifacts,
+		"POST /api/v1/artifacts":                            s.createArtifact,
+		"GET /api/v1/artifacts/{id}":                        s.getArtifact,
+		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
+		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
+		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
+		"DELETE /api/v1/artifacts/{id}":                     s.deleteArtifact,
+		"GET /api/v1/admin/artifacts/pending":               s.pendingArtifacts,
+		"POST /api/v1/admin/artifacts/{id}/approve":         s.decideArtifact(api.ApprovalDecision{Approve: true}),
+		"POST /api/v1/admin/artifacts/{id}/reject":          s.decideArtifact(api.ApprovalDecision{}),
+		"GET /api/v1/admin/storage/settings":                s.storageSettings,
+		"PATCH /api/v1/admin/storage/settings":              s.updateStorageSettings,
+		"PATCH /api/v1/admin/storage/settings/tenants/{id}": s.updateTenantStorageSettings,
+	}
+	for pattern, next := range routes {
+		mux.HandleFunc(pattern, s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+			if s.db == nil {
+				return denied("UNAVAILABLE", "persistent storage is unavailable")
+			}
+			err := next(w, r, u, token)
+			if errors.Is(err, sql.ErrNoRows) {
+				return denied("NOT_FOUND", "artifact or version is unavailable")
+			}
+			return err
+		}))
+	}
+}
+
+func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	kind := r.URL.Query().Get("type")
+	if kind != "" && !k8s.ValidArtifactType(kind) {
+		return invalid("type must be dataset or model")
+	}
+	items, err := s.db.Artifacts(r.Context(), u.TenantID, kind)
+	if err != nil {
+		return err
+	}
+	if kind != "model" {
+		items = append(items, s.jobs.StaticArtifacts(r.Context(), u.Groups)...)
+	}
+	write(w, http.StatusOK, items)
+	return nil
+}
+
+func (s server) getArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	list, err := s.db.Artifacts(r.Context(), u.TenantID, "")
+	if err != nil {
+		return err
+	}
+	list = append(list, s.jobs.StaticArtifacts(r.Context(), u.Groups)...)
+	i := slices.IndexFunc(list, func(a api.Artifact) bool { return a.ID == r.PathValue("id") })
+	if i < 0 {
+		return sql.ErrNoRows
+	}
+	write(w, http.StatusOK, list[i])
+	return nil
+}
+
+func (s server) requireStoragePool() error {
+	if s.cfg.StoragePool.SharedStorageClass == "" {
+		return denied("UNAVAILABLE", "artifact storage requires storage_pool.shared_storage_class")
+	}
+	return nil
+}
+
+func (s server) createArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireStoragePool(); err != nil {
+		return err
+	}
+	var req api.CreateArtifactRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
+		return invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+	}
+	a, _, err := s.db.CreateArtifact(r.Context(), u.TenantID, s.jobs.ArtifactOwner(u.Namespace), req.Type, req.Name)
+	if err == nil {
+		write(w, http.StatusCreated, a)
+	}
+	return err
+}
+
+func (s server) createArtifactVersion(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireStoragePool(); err != nil {
+		return err
+	}
+	v, err := s.db.AddArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"))
+	if err == nil {
+		write(w, http.StatusCreated, v)
+	}
+	return err
+}
+
+func (s server) publishArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireStoragePool(); err != nil {
+		return err
+	}
+	var req api.PublishArtifactRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	if req.Version < 1 {
+		return invalid("version must be positive")
+	}
+	if u.Role == "admin" {
+		u.TenantID = ""
+	}
+	v, err := s.db.RequestPublication(r.Context(), u.TenantID, r.PathValue("id"), req.Version, s.cfg.StoragePool.ApprovalRequired())
+	if err == nil {
+		write(w, http.StatusAccepted, v)
+	}
+	return err
+}
+
+func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireStoragePool(); err != nil {
+		return err
+	}
+	var req api.ImportArtifactRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	v, err := s.db.PrivateArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"), req.Version)
+	if err != nil {
+		return err
+	}
+	name, err := s.jobs.ImportArtifact(r.Context(), u.TenantID, u.Namespace, req.Source, v)
+	if err == nil {
+		write(w, http.StatusAccepted, api.ArtifactImport{Job: name, Version: v})
+	}
+	return err
+}
+
+func (s server) deleteArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	err := s.db.DeleteArtifact(r.Context(), u.TenantID, r.PathValue("id"), u.Role == "admin")
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+	}
+	return err
+}
+
+func (s server) pendingArtifacts(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	pending, err := s.db.ArtifactCopies(r.Context(), "pending_approval")
+	if err != nil {
+		return err
+	}
+	versions := make([]api.ArtifactVersion, 0, len(pending))
+	for _, request := range pending {
+		versions = append(versions, request.ArtifactVersion)
+	}
+	write(w, http.StatusOK, versions)
+	return nil
+}
+
+func (s server) decideArtifact(decision api.ApprovalDecision) handler {
+	return func(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+		v, err := s.db.DecidePublication(r.Context(), r.PathValue("id"), u.Username, decision.Approve)
+		if err == nil {
+			write(w, http.StatusOK, v)
+		}
+		return err
+	}
+}
+
+func (s server) storageSettings(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	required, err := s.db.PublicApproval(r.Context(), s.cfg.StoragePool.ApprovalRequired())
+	if err == nil {
+		write(w, http.StatusOK, api.StorageSettings{RequirePublicApproval: required})
+	}
+	return err
+}
+
+func (s server) updateTenantStorageSettings(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req struct {
+		PublicApprovalExempt *bool `json:"public_approval_exempt"`
+	}
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	if req.PublicApprovalExempt == nil {
+		return invalid("public_approval_exempt is required")
+	}
+	if err := s.db.SetTenantApprovalExempt(r.Context(), r.PathValue("id"), *req.PublicApprovalExempt, u.Username); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s server) updateStorageSettings(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req struct {
+		RequirePublicApproval *bool `json:"require_public_approval"`
+	}
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	if req.RequirePublicApproval == nil {
+		return invalid("require_public_approval is required")
+	}
+	if err := s.db.SetPublicApproval(r.Context(), *req.RequirePublicApproval, u.Username); err != nil {
+		return err
+	}
+	write(w, http.StatusOK, api.StorageSettings{RequirePublicApproval: *req.RequirePublicApproval})
+	return nil
+}

@@ -24,6 +24,7 @@ const MaxConfigMapBytes = 1 << 20
 type Config struct {
 	Metrics       Metrics          `yaml:"metrics"`
 	ObjectStorage ObjectStorage    `yaml:"object_storage"`
+	StoragePool   StoragePool      `yaml:"storage_pool"`
 	Storage       Storage          `yaml:"storage"`
 	Web           Web              `yaml:"web"`
 	Directory     Directory        `yaml:"directory"`
@@ -187,6 +188,7 @@ func Decode(r io.Reader) (*Config, error) {
 			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
 		Auth: Auth{GroupsClaim: "groups"},
 		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
+			Workspace:     Workspace{Name: "workspace-pvc", StorageClass: "local-path", Size: "50Gi"},
 			NetworkPolicy: NetworkPolicy{APIServerPort: 443}},
 	}
 	d := yaml.NewDecoder(r)
@@ -200,6 +202,13 @@ func Decode(r io.Reader) (*Config, error) {
 	}
 	cfg.phase4Env()
 	cfg.ObjectStorage.loadEnv()
+	if cfg.Tenant.Workspace.AccessMode == "" {
+		cfg.Tenant.Workspace.AccessMode = "ReadWriteOnce"
+		if class, ok := cfg.Tenant.StorageClass(cfg.Tenant.Workspace.StorageClass); ok && slices.Contains(class.AccessModes, "ReadWriteMany") ||
+			cfg.StoragePool.SharedStorageClass != "" && cfg.StoragePool.SharedStorageClass == cfg.Tenant.Workspace.StorageClass {
+			cfg.Tenant.Workspace.AccessMode = "ReadWriteMany"
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -286,6 +295,12 @@ func (c *Config) Validate() error {
 		return errors.New("invalid network policy API server port")
 	}
 	w := t.Workspace
+	if size, err := StorageQuantity(w.Size); err == nil && size.Cmp(resource.MustParse("50Gi")) > 0 {
+		return errors.New("tenant.workspace_pvc.size must be at most 50Gi")
+	}
+	if err := c.StoragePool.validate(); err != nil {
+		return err
+	}
 	if !IsName(w.Name) || (!IsName(w.StorageClass) && (w.StorageClass != "" || w.CSI == nil)) || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
 		return errors.New("invalid tenant.workspace_pvc")
 	}
@@ -320,6 +335,12 @@ func (c *Config) Validate() error {
 	}
 	seen = map[string]bool{}
 	claims := map[string]bool{w.Name: true}
+	if c.StoragePool.SharedStorageClass != "" {
+		if ReservedArtifactPVC(w.Name) {
+			return errors.New("tenant.workspace_pvc.name is reserved for artifacts")
+		}
+		claims[PrivateArtifactsPVC], claims[PublicArtifactsReadOnlyPVC] = true, true
+	}
 	for _, d := range c.Datasets {
 		if !IsLabel(d.Name) || seen[d.Name] || !IsName(d.PVCName) || claims[d.PVCName] || d.MountPath != "/data/"+d.Name || len(d.AllowedGroups) == 0 ||
 			!validOptionalStorageSize(d.Size) || (d.StorageClass != "" && !IsName(d.StorageClass)) || !validCSI(d.CSI) {

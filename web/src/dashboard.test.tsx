@@ -59,12 +59,42 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   render(<App />)
   const navigation = await screen.findByRole("navigation", { name: "Account Portal" })
   expect(location.pathname).toBe("/")
-  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing"])
+  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing", "Artifacts"])
   expect(screen.queryByRole("complementary")).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
   expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
+})
+
+test("members can switch from datasets to models", async () => {
+  history.replaceState({}, "", "/artifacts")
+  mockAPI(member, {
+    "/api/v1/artifacts?type=dataset": [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }],
+    "/api/v1/artifacts?type=model": [{ id: "2", name: "weights", owner: "riley", versions: [{ id: "v2", version: 1, status: "approved" }] }],
+  })
+  render(<App />)
+  expect(await screen.findByText("training")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Model" }))
+  expect(await screen.findByText("weights")).toBeVisible()
+  expect(screen.queryByText("training")).toBeNull()
+})
+
+test("admins can decide a public request and change approval policy", async () => {
+  history.replaceState({}, "", "/admin/artifacts")
+  const fetch = mockAPI(admin, {
+    "/api/v1/admin/artifacts/pending": [{ id: "v1", name: "training", owner: "riley", version: 1, type: "dataset" }],
+    "/api/v1/admin/storage/settings": { require_public_approval: true },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Approve training v1" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/artifacts/v1/approve", expect.objectContaining({ method: "POST" })))
+  const toggle = await screen.findByRole("switch", { name: "Require approval for public publishing" })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  fireEvent.click(toggle)
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/storage/settings", expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ require_public_approval: false }),
+  })))
 })
 
 test("admins can edit a catalog image", async () => {
@@ -111,7 +141,7 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   render(<App />)
   expect(await screen.findByRole("heading", { level: 1, name: "Cluster & GPUs" })).toBeVisible()
   expect(location.pathname).toBe("/admin/cluster")
-  expect(await within(screen.getByRole("group", { name: "Active Tenants" })).findByText("1")).toBeVisible()
+  expect(within(await screen.findByRole("group", { name: "Active Tenants" })).getByText("1")).toBeVisible()
   expect(within(screen.getByRole("group", { name: "Queue Workloads" })).getByText("10")).toBeVisible()
   expect(await screen.findByRole("row", { name: /GPU-1/ })).toBeVisible()
   const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })

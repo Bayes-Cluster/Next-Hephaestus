@@ -1,0 +1,175 @@
+package k8s
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"log/slog"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+)
+
+func (m *Manager) RunArtifactCopies(ctx context.Context, reconciler *tenant.Reconciler) {
+	if m.dataStore == nil || m.cfg.StoragePool.SharedStorageClass == "" {
+		return
+	}
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		copies, err := m.dataStore.ArtifactCopies(ctx, "copying")
+		if err != nil {
+			slog.Error("list artifact copies", "error", err)
+		}
+		for _, copy := range copies {
+			if err := m.reconcileArtifactCopy(ctx, reconciler, copy); err != nil {
+				slog.Error("reconcile artifact copy", "version_id", copy.ID, "error", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Manager) reconcileArtifactCopy(ctx context.Context, reconciler *tenant.Reconciler, copy store.ArtifactCopy) error {
+	ns := tenant.ArtifactNamespace
+	name := fmt.Sprintf("artifact-copy-%s-%d", copy.ID, copy.Attempt)
+	jobs := m.client.BatchV1().Jobs(ns)
+	job, err := jobs.Get(ctx, name, meta.GetOptions{})
+	if apie.IsNotFound(err) {
+		alias := "artifact-source-" + copy.Namespace
+		if len(alias) > 63 {
+			alias = bindingVolumeName(alias)
+		}
+		ready, err := reconciler.EnsureArtifactAlias(ctx, copy.Namespace, tenant.PrivateArtifacts, ns, alias, resource.MustParse("1Mi"))
+		if err != nil || !ready {
+			return err
+		}
+		source := artifactPath(copy.Type, "", copy.Name, copy.Version)
+		target := path.Join("/public", artifactPath(copy.Type, copy.Owner, copy.Name, copy.Version))
+		previous := ""
+		if copy.Predecessor > 0 {
+			previous = path.Join("/public", artifactPath(copy.Type, copy.Owner, copy.Name, copy.Predecessor))
+		}
+		_, err = jobs.Create(ctx, m.artifactJob(ns, name, []string{"artifact-copy", "/private", source, target, previous},
+			artifactClaim{"input", alias, "/private", "", true}, artifactClaim{"output", tenant.PublicArtifacts, "/public", "", false}), meta.CreateOptions{})
+		if apie.IsAlreadyExists(err) {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+			return m.dataStore.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, c.Type == batch.JobComplete)
+		}
+	}
+	return nil
+}
+
+type artifactClaim struct {
+	name, claim, mount, subPath string
+	readOnly                    bool
+}
+
+func (m *Manager) artifactJob(ns, name string, args []string, claims ...artifactClaim) *batch.Job {
+	resources := core.ResourceList{
+		core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("256Mi"),
+	}
+	container := core.Container{Name: "transfer", Image: m.syncImage, Command: []string{syncBinary},
+		Args: append([]string{"storage-helper"}, args...), SecurityContext: syncSecurity(),
+		Resources: core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()}}
+	spec := core.PodSpec{AutomountServiceAccountToken: ptr.To(false), RestartPolicy: core.RestartPolicyNever,
+		SecurityContext: &core.PodSecurityContext{FSGroup: ptr.To(int64(65532)), FSGroupChangePolicy: ptr.To(core.FSGroupChangeOnRootMismatch)}}
+	for _, c := range claims {
+		spec.Volumes = append(spec.Volumes, core.Volume{Name: c.name, VolumeSource: core.VolumeSource{
+			PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: c.claim, ReadOnly: c.readOnly},
+		}})
+		container.VolumeMounts = append(container.VolumeMounts, core.VolumeMount{Name: c.name, MountPath: c.mount, SubPath: c.subPath, ReadOnly: c.readOnly})
+	}
+	spec.Containers = []core.Container{container}
+	return &batch.Job{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns}, Spec: batch.JobSpec{
+		BackoffLimit: ptr.To(int32(0)), ActiveDeadlineSeconds: ptr.To(int64(1800)), TTLSecondsAfterFinished: ptr.To(int32(3600)),
+		Template: core.PodTemplateSpec{Spec: spec},
+	}}
+}
+
+func (m *Manager) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
+	name := "artifact-import-" + version.ID
+	var job *batch.Job
+	target := artifactPath(version.Type, "", version.Name, version.Version)
+	output := artifactClaim{"output", tenant.PrivateArtifacts, "/private", target, false}
+	switch {
+	case strings.HasPrefix(source, "ext-s3://"):
+		spec, env, err := m.externalTransfer(ctx, tenantID, ns, strings.TrimPrefix(source, "ext-s3://"))
+		if err != nil {
+			return "", err
+		}
+		job = m.artifactJob(ns, name, []string{"prefetch-external", spec, "/private"}, output)
+		job.Spec.Template.Spec.Containers[0].Env = env
+	case strings.HasPrefix(source, "workspace:"):
+		dir := strings.TrimPrefix(source, "workspace:")
+		if dir == "." || path.Clean(dir) != dir || strings.HasPrefix(dir, "/") || dir == ".." || strings.HasPrefix(dir, "../") {
+			return "", invalid("workspace source must be a relative directory")
+		}
+		output.subPath = ""
+		job = m.artifactJob(ns, name, []string{"artifact-import-workspace", "/workspace", dir, path.Join("/private", target)}, output,
+			artifactClaim{"input", m.cfg.Tenant.Workspace.Name, "/workspace", "", true})
+	default:
+		return "", invalid("source must be workspace:relative/path or ext-s3://source/prefix")
+	}
+	const sourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
+	job.Annotations = map[string]string{sourceAnnotation: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
+	job.Labels = map[string]string{queueLabel: m.cfg.Tenant.DefaultLocalQueue}
+	job.Spec.Suspend = ptr.To(true)
+	jobs := m.client.BatchV1().Jobs(ns)
+	_, err := jobs.Create(ctx, job, meta.CreateOptions{})
+	if apie.IsAlreadyExists(err) {
+		existing, err := jobs.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			return "", err
+		}
+		if existing.Annotations[sourceAnnotation] == job.Annotations[sourceAnnotation] {
+			return name, nil
+		}
+		return "", api.Error{Code: "CONFLICT", Message: "this version already has an import from another source"}
+	}
+	if err != nil {
+		return "", fmt.Errorf("create artifact import job: %w", err)
+	}
+	return name, nil
+}
+
+func (m *Manager) StaticArtifacts(ctx context.Context, groups []string) []api.Artifact {
+	out := []api.Artifact{}
+	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
+		id := "static-" + d.Name
+		v := api.ArtifactVersion{ID: id + "-v1", ArtifactID: id, Owner: "public", Name: d.Name, Type: "dataset", Version: 1, Status: "approved"}
+		out = append(out, api.Artifact{ID: id, Owner: v.Owner, Name: d.Name, Type: v.Type, Versions: []api.ArtifactVersion{v}})
+	}
+	return out
+}
+
+func (m *Manager) ArtifactOwner(namespace string) string {
+	return strings.TrimPrefix(namespace, m.cfg.Tenant.NamespacePrefix)
+}
+
+func ValidArtifactType(kind string) bool { return kind == "dataset" || kind == "model" }
+
+func ValidArtifactName(name string) bool { return config.IsLabel(name) }

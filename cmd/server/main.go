@@ -113,6 +113,13 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err := manager.ConfigureData(db); err != nil {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
+	tenants := tenant.New(client, dyn, cfg)
+	artifactDone := make(chan struct{})
+	go func() {
+		defer close(artifactDone)
+		manager.RunArtifactCopies(cleanupCtx, tenants)
+	}()
+	defer func() { stopCleanup(); <-artifactDone }()
 	dataDone := make(chan struct{})
 	go func() {
 		defer close(dataDone)
@@ -148,7 +155,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err != nil {
 		return fmt.Errorf("load embedded web dashboard: %w", err)
 	}
-	handler := server.New(cfg, verifier, tenant.New(client, dyn, cfg), manager, proxy.KubernetesLogs{Client: client},
+	handler := server.New(cfg, verifier, tenants, manager, proxy.KubernetesLogs{Client: client},
 		proxy.KubernetesInteractive{Client: client, Config: restCfg}, server.Options{Store: db, Directory: users, WebFS: webFS})
 	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return cleanupCtx }}
@@ -180,6 +187,10 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		return nil
 	case len(args) == 2 && args[0] == "archive":
 		return storage.ExportArchive(args[1], os.Stdout)
+	case len(args) == 5 && args[0] == "artifact-copy":
+		return storage.CopyArtifact(args[1], args[2], args[3], args[4], true)
+	case len(args) == 4 && args[0] == "artifact-import-workspace":
+		return storage.CopyArtifact(args[1], args[2], args[3], "", false)
 	case len(args) == 3 && args[0] == "prefetch":
 		return storage.Prefetch(ctx, args[1], args[2])
 	case len(args) == 3 && args[0] == "prefetch-external":

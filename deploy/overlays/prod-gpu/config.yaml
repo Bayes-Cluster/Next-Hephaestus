@@ -32,16 +32,9 @@ git:
   service_pod_labels: {app.kubernetes.io/name: gitea}
   service_port: 3000
 object_storage:
-  enabled: true
-  endpoint: http://rustfs.hephaestus-system.svc:9000
-  public_endpoint: https://s3.heph.example.com
-  bucket: hephaestus
-  region: us-east-1
-  force_path_style: true
-  service_namespace: hephaestus-system
-  service_pod_labels:
-    app.kubernetes.io/name: rustfs
-  service_port: 9000
+  enabled: false
+storage_pool:
+  shared_storage_class: shared-rwx
 metrics:
   enabled: true
   prometheus_url: http://prometheus.monitoring.svc:9090
@@ -76,7 +69,7 @@ tenant:
   workspace_pvc:
     name: workspace-pvc
     storage_class: shared-rwx
-    size: 20Gi
+    size: 50Gi
     access_mode: ReadWriteMany
   max_storage: 200Gi
   max_volumes: 10

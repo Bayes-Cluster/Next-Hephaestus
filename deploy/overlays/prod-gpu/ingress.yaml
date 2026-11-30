@@ -27,30 +27,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: rustfs
-  namespace: hephaestus-system
-  annotations:
-    traefik.ingress.kubernetes.io/router.tls: 'true'
-spec:
-  ingressClassName: traefik
-  tls:
-    - hosts: [s3.heph.example.com]
-      secretName: heph-s3-tls
-  rules:
-    - host: s3.heph.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: rustfs
-                port:
-                  name: s3
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
   name: gitea
   namespace: hephaestus-system
   annotations:

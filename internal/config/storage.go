@@ -21,6 +21,39 @@ type StorageClass struct {
 	Description    string   `yaml:"description"`
 }
 
+type StoragePool struct {
+	SharedStorageClass          string `yaml:"shared_storage_class"`
+	PrivateArtifactsDefaultSize string `yaml:"private_artifacts_default_size"`
+	RequirePublicApproval       *bool  `yaml:"require_public_approval"`
+}
+
+const (
+	PrivateArtifactsPVC        = "private-artifacts-pvc"
+	PublicArtifactsReadOnlyPVC = "public-artifacts-ro"
+)
+
+func ReservedArtifactPVC(name string) bool {
+	return name == PrivateArtifactsPVC || name == PublicArtifactsReadOnlyPVC
+}
+
+func (p StoragePool) PrivateSize() string {
+	if p.PrivateArtifactsDefaultSize == "" {
+		return "50Gi"
+	}
+	return p.PrivateArtifactsDefaultSize
+}
+
+func (p StoragePool) ApprovalRequired() bool {
+	return ptr.Deref(p.RequirePublicApproval, true)
+}
+
+func (p StoragePool) validate() error {
+	if p.SharedStorageClass != "" && !IsName(p.SharedStorageClass) || !validStorageSize(p.PrivateSize()) {
+		return errors.New("invalid storage_pool")
+	}
+	return nil
+}
+
 func StorageQuantity(value string) (resource.Quantity, error) {
 	invalid := errors.New("size must represent a positive whole number of bytes")
 	// Bound the work done by the quantity parser on untrusted decimal exponents.

@@ -16,6 +16,21 @@ var migrations = []string{
   balance_micros BIGINT NOT NULL DEFAULT 0, warning_since BIGINT,
   created_at BIGINT NOT NULL, last_seen_at BIGINT, UNIQUE (issuer,subject)
  )`,
+	`CREATE TABLE IF NOT EXISTS artifacts (
+		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+		owner TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('dataset','model')),
+		deleted BOOLEAN NOT NULL DEFAULT FALSE, UNIQUE(owner,name)
+	)`,
+	`CREATE TABLE IF NOT EXISTS artifact_versions (
+		id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+		version INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN
+		('private','pending_approval','rejected','copying','approved','failed')),
+		predecessor INTEGER NOT NULL DEFAULT 0,
+		copy_attempt INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(artifact_id,version)
+	)`,
+	`CREATE INDEX IF NOT EXISTS artifact_versions_status ON artifact_versions(status)`,
+	`CREATE TABLE IF NOT EXISTS platform_settings (name TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS tenants_preprovision ON tenants (issuer,username) WHERE subject IS NULL`,
 	`CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),

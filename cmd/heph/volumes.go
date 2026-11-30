@@ -11,12 +11,13 @@ import (
 
 func workloadStorageFlags(cmd *cobra.Command) func(*api.WorkloadStorage) error {
 	var shm, scratch string
-	var mounts, secrets []string
+	var mounts, secrets, bindings []string
 	var workspace, noWorkspace bool
 	flags := cmd.Flags()
 	flags.StringVar(&shm, "shm-size", "", "memory-backed /dev/shm size (e.g. 1Gi)")
 	flags.StringVar(&scratch, "scratch-size", "", "pod-local /scratch size (e.g. 10Gi)")
 	flags.StringArrayVar(&mounts, "mount", nil, "volume, dataset, s3:// or ext-s3:// mount (repeatable)")
+	flags.StringArrayVar(&bindings, "bind", nil, "bind artifact:owner/name@vN:/path[:ro|:rw] or run:name:/path:ro (repeatable)")
 	flags.StringArrayVar(&secrets, "env-secret", nil, "inject a tenant vault secret (repeatable)")
 	flags.BoolVar(&workspace, "mount-workspace", true, "mount the tenant workspace")
 	flags.BoolVar(&noWorkspace, "no-workspace", false, "skip mounting the tenant workspace")
@@ -41,6 +42,13 @@ func workloadStorageFlags(cmd *cobra.Command) func(*api.WorkloadStorage) error {
 				return err
 			}
 			opts.Mounts = append(opts.Mounts, mount)
+		}
+		for _, raw := range bindings {
+			binding, err := api.ParseBinding(raw)
+			if err != nil {
+				return err
+			}
+			opts.Bindings = append(opts.Bindings, binding)
 		}
 		return nil
 	}

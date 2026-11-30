@@ -306,3 +306,41 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Adopt the centered `login-page-01` layout, theme-aware geometry, and shared theme switcher for the OAuth2-only sign-in page.
   - Persist immutable tenant avatar seeds and sources, prefer Gravatar, and bundle deterministic DiceBear Notionists for offline use.
   - Initialize avatars silently on sign-in or local account creation and upload the first accepted PNG once to managed Gitea.
+
+---
+
+## Phase 11: Unified Artifact Storage (`heph artifact`), Three-Tier RWX PVC Model & Built-in RustFS Removal
+
+### T35. Remove Built-in RustFS & Demote Object Storage to Optional External S3
+- **Status**: `[x]`
+- **Paths**: `deploy/base/object-storage/`, `deploy/overlays/dev-k3s-cpu/`, `deploy/overlays/prod-gpu/`, `docs/operations.md`
+- **Scope**:
+  - Delete `deploy/base/object-storage/` (`rustfs.yaml`, `kustomization.yaml`, `secret.example.yaml`) and remove built-in RustFS resources, Ingresses, NetworkPolicies, and PVC patches from `dev-k3s-cpu` and `prod-gpu` overlays.
+  - Set `object_storage.enabled: false` by default in overlay configs while documenting optional external S3 setup (self-hosted RustFS, MinIO, AWS S3, OSS, R2).
+  - Verify all Kustomize overlays render cleanly with `kustomize build`.
+
+### T36. 50Gi Workspace Cap, `storage_pool` Config, Artifact DTOs & DB Schema
+- **Status**: `[x]`
+- **Packages**: `internal/config/`, `pkg/api/`, `internal/store/`
+- **Scope**:
+  - Enforce a hard `<= 50Gi` validation cap on `tenant.workspace_pvc.size` (defaulting to `50Gi`, `ReadWriteMany` when backed by an RWX StorageClass) while keeping `.cache` (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`) inside `/workspace`.
+  - Add StorageClass-agnostic `storage_pool` config (`shared_storage_class`, `private_artifacts_default_size`, `require_public_approval` defaulting to `true`).
+  - Define `Artifact` (`type: "dataset" | "model"`), `ArtifactVersion`, `DataBinding` (`artifact:`, `run:`), `PublishArtifactRequest`, and `ApprovalDecision` DTOs in `pkg/api/artifacts.go`.
+  - Add idempotent DB migrations (`artifacts`, `artifact_versions`, `platform_settings`) and store methods with unit tests covering default approval flow, admin approval/rejection, and admin toggle to auto-approve.
+
+### T37. Three-Tier PVC Reconciler, Strict `--bind` Permissions & Publish Copy Job
+- **Status**: `[x]`
+- **Packages**: `internal/tenant/`, `internal/k8s/`, `internal/server/`
+- **Scope**:
+  - Reconcile per-tenant `workspace-pvc` (`<= 50Gi`), `private-artifacts-pvc` (RWX, quota-counted), and `public-artifacts-ro` (ROX mapping to `hephaestus-system/public-artifacts-pvc`, not quota-counted).
+  - Extend `internal/k8s/storage.go` to resolve `--bind` across Jobs, JobSets, DevPods, and Workflows: allow `rw`/`ro` for an owner's private artifacts; enforce `ReadOnly: true` and return `403` on `rw` requests for any public artifact or `run:<job-id>` historical working directory.
+  - Implement `/api/v1/artifacts` CRUD (`?type=dataset|model`), publish workflow (copying approved versions from tenant `private-artifacts-pvc` into `public-artifacts-pvc` via a short-lived control-plane Copy Job with hardlink/reflink dedup for new versions), and `/api/v1/admin/artifacts/pending`, `/approve`, `/reject`, and `/api/v1/admin/storage/settings`.
+
+### T38. `heph artifact` CLI, MCP Tools, Admin Approval UI & Live Cluster Verification
+- **Status**: `[x]`
+- **Packages**: `cmd/heph/`, `internal/mcp/`, `web/`, `skills/`
+- **Scope**:
+  - Add `heph artifact create|ls|import|publish|delete` (`--type dataset|model`) and `--bind` support on `heph run`, `heph dev create`, and `heph workflow submit`.
+  - Expose corresponding MCP tools (`list_artifacts`, `create_artifact`, `publish_artifact`, `delete_artifact`) and update `skills/next-hephaestus/SKILL.md`.
+  - Add Admin Console public artifact approval panel + global `require_public_approval` toggle, and user portal Artifact listing (`Dataset` / `Model` filter).
+  - Verify full Go + Web test suites and end-to-end live testing on `terenceliu@100.88.135.20`.

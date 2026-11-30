@@ -21,6 +21,11 @@ func datasetSize(d config.Dataset) string {
 func (r *Reconciler) ensureStorageQuota(ctx context.Context, ns string, ws config.Workspace, datasets []config.Dataset) error {
 	size, count := r.cfg.Tenant.StorageLimits(config.Governance(ctx))
 	reserved := map[string]resource.Quantity{ws.Name: resource.MustParse(ws.Size)}
+	if r.cfg.StoragePool.SharedStorageClass != "" {
+		// The read-only alias consumes Kubernetes quota counters but no tenant
+		// capacity. Reserve its exact request separately from the tenant budget.
+		reserved[PublicArtifactsRO] = resource.MustParse(publicPoolSize)
+	}
 	for _, d := range datasets {
 		reserved[d.PVCName] = resource.MustParse(datasetSize(d))
 	}
@@ -29,7 +34,7 @@ func (r *Reconciler) ensureStorageQuota(ctx context.Context, ns string, ws confi
 		return err
 	}
 	for _, claim := range claims.Items {
-		if claim.Labels[VolumeManagerLabel] == UserVolume {
+		if claim.Labels[VolumeManagerLabel] == UserVolume || claim.Name == PrivateArtifacts {
 			continue
 		}
 		requested := claim.Spec.Resources.Requests.Storage()

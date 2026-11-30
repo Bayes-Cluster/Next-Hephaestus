@@ -105,6 +105,7 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 	})
 	addPhaseTools(server, c)
 	addVolumeTools(server, c)
+	addArtifactTools(server, c)
 	addDataTools(server, c)
 	return server
 }

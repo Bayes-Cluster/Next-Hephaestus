@@ -104,6 +104,14 @@ func (r terminalRenderer) write(value any) error {
 		}))
 	case []api.VolumeInfo:
 		output = r.list([]string{"Name", "StorageClass", "Access", "Size", "Phase", "Mounted By"}, "volumes", 4, rowsFor(v, volumeRow))
+	case []api.Artifact:
+		var rows [][]string
+		for _, artifact := range v {
+			for _, version := range artifact.Versions {
+				rows = append(rows, []string{artifact.Owner + "/" + artifact.Name, artifact.Type, fmt.Sprintf("v%d", version.Version), version.Status, artifact.ID})
+			}
+		}
+		output = r.list([]string{"Artifact", "Type", "Version", "Status", "ID"}, "artifacts", 3, rows)
 	case []api.SecretInfo:
 		output = r.list([]string{"Name", "Keys", "Updated"}, "secrets", -1, rowsFor(v, func(s api.SecretInfo) []string {
 			return []string{s.Name, strings.Join(s.Keys, ", "), r.age(s.UpdatedAt)}
@@ -146,6 +154,18 @@ func (r terminalRenderer) write(value any) error {
 	case api.VolumeInfo:
 		row := volumeRow(v)
 		output = r.card("Volume", "Name", row[0], "StorageClass", row[1], "Access", row[2], "Size", row[3], "Phase", row[4], "Mounted By", row[5])
+	case api.Artifact:
+		fields := []string{"Name", v.Owner + "/" + v.Name, "Type", v.Type, "ID", v.ID}
+		for _, version := range v.Versions {
+			fields = append(fields, fmt.Sprintf("v%d", version.Version), version.Status)
+		}
+		output = r.card("Artifact", fields...)
+	case api.ArtifactVersion:
+		output = r.card("Artifact Version", "Name", v.Owner+"/"+v.Name, "Type", v.Type,
+			"Version", fmt.Sprintf("v%d", v.Version), "Status", v.Status, "ID", v.ID)
+	case api.ArtifactImport:
+		output = r.card("Artifact Import", "Name", v.Version.Owner+"/"+v.Version.Name,
+			"Version", fmt.Sprintf("v%d", v.Version.Version), "Job", v.Job)
 	case api.SecretInfo:
 		output = r.card("Secret", "Name", v.Name, "Keys", strings.Join(v.Keys, ", "), "Updated", r.age(v.UpdatedAt))
 	case api.DataExport:
