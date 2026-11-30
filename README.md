@@ -34,10 +34,10 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 - **Remote Streamable HTTP MCP**: Exposes `/mcp` directly on the control plane with OAuth 2.0 Protected Resource Metadata discovery for zero-install agent onboarding.
 - **Embedded Agent Skill**: Ships with `heph skills install` to automatically install platform guidance into local AI coding agents (Claude Code, Codex, Gemini, and more).
 
-### Storage, Data & Secrets
-- **Self-Service Persistent Volumes**: Create, resize, mount, and delete tenant-owned persistent volumes under operator-defined storage classes and quotas.
-- **S3-Compatible Object Storage**: Built-in or external S3 support with strict per-tenant prefix isolation, presigned direct uploads/downloads (`heph data`), read-only workload prefetch (`s3://`, `ext-s3://`), and durable workspace/volume exports.
-- **Unified Mount Protocol**: Mount user volumes (`vol:`), shared read-only datasets (`dataset:`), and S3 prefixes consistently across jobs, DevPods, and pipelines.
+### Storage, Artifacts & Secrets
+- **Unified Artifact Management (`heph artifact`)**: Create, version, mount, and share `dataset` and `model` artifacts across a StorageClass-agnostic three-tier persistent storage model — a lightweight per-user `/workspace` (capped at `<= 50Gi` for code and dependency caches), isolated per-user private artifacts, and a cluster-wide zero-copy read-only public artifact pool (not counted against consumer quotas).
+- **Strict Data Binding & Public Approval**: Bind your own private artifacts read-write or read-only (`--bind artifact:me/<name>@v1:/path:rw`), while public artifacts and historical run directories are strictly read-only. Publishing artifacts to `public` goes through an admin approval workflow by default (toggleable to auto-approve in the Admin Console).
+- **Self-Service Volumes & Optional External S3**: Create and resize persistent volumes under operator quotas (`heph volume`), and optionally connect external S3-compatible object storage for imports, exports, and archival without bundling an object store in the cluster.
 - **Tenant Secrets Vault**: Manage encrypted environment secrets (`heph secret`) and inject them into workloads without exposing plaintext values to AI agents.
 
 ### Multi-Tenancy, Governance & Billing
@@ -58,7 +58,7 @@ The repository includes Kustomize bases and environment overlays under `deploy/`
 | --- | --- | --- |
 | `deploy/overlays/dev-k3s-cpu` | Single/multi-node CPU dev cluster | [Dev Deployment Guide](deploy/overlays/dev-k3s-cpu/README.md) |
 | `deploy/overlays/prod-k8s-hami` | Production GPU cluster (SQLite PVC) | [Production Deployment Guide](deploy/overlays/prod-k8s-hami/README.md) |
-| `deploy/overlays/prod-gpu` | Production GPU cluster (PostgreSQL + TLS + S3) | [Operations Guide](docs/operations.md) |
+| `deploy/overlays/prod-gpu` | Production GPU cluster (PostgreSQL + TLS + optional external S3) | [Operations Guide](docs/operations.md) |
 
 ```bash
 # Render and apply an overlay after configuring domains, storage classes, and secrets
@@ -90,11 +90,17 @@ heph quota
 heph config set default_flavor=cpu-small default_image=pytorch-cpu
 ```
 
-### 4. Run Workloads & DevPods
+### 4. Run Workloads, DevPods & Artifacts
 
 ```bash
-# Submit a batch job from the current Git repo (including uncommitted local edits)
-heph run --dirty -- python train.py
+# Create a private model artifact and train a batch job from the current Git repo
+heph artifact create my-model --type model
+heph run --dirty \
+  --bind artifact:me/my-model@v1:/outputs/model:rw \
+  -- python train.py --out-dir /outputs/model
+
+# Request public release (admin-approved by default) and reuse read-only
+heph artifact publish my-model --type model --version 1
 
 # Submit a distributed training job
 heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py

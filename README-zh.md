@@ -34,10 +34,10 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 - **远程 Streamable HTTP MCP**：控制面直接暴露 `/mcp` 端点，支持 OAuth 2.0 Protected Resource Metadata 自动发现，AI 客户端可零安装直接接入。
 - **内置 Agent Skill**：通过 `heph skills install` 一键将平台操作技能安装到本地 AI 编程助手（Claude Code、Codex、Gemini 等）。
 
-### 存储、数据与凭据管理
-- **自助持久化卷**：在管理员配置的存储类与容量配额内，支持用户自主创建、扩容、挂载和删除持久化卷，并防止误删仍在使用的卷。
-- **S3 兼容对象存储**：支持内置或外部 S3 存储，按不可变租户 ID 严格隔离前缀，提供预签名直传/下载（`heph data`）、任务启动前只读预取（`s3://`、`ext-s3://`）以及可靠的结果导出归档。
-- **统一挂载协议**：在训练任务、DevPod 和工作流中统一通过 `--mount` 语法挂载用户卷（`vol:`）、只读共享数据集（`dataset:`）与 S3 路径。
+### 存储、Artifact 与凭据管理
+- **统一 Artifact 管理（`heph artifact`）**：基于 StorageClass 无关的三层持久化存储模型统一管理 `dataset` 与 `model`——每用户轻量级代码工作区 `/workspace`（上限 `≤ 50Gi`，含个人 `.cache` 缓存）、隔离的私有 Artifact 池，以及全集群零拷贝只读公共 Artifact 池（不计入使用者存储配额）。
+- **严格数据绑定与公开审批**：本人私有 Artifact 支持读写或只读挂载（`--bind artifact:me/<name>@v1:/path:rw`），他人公开 Artifact 与历史执行工作目录强制只读；公开发布默认需管理员审批，管理员可在控制台切换为免审批。
+- **自助持久化卷与可选外部 S3**：支持在配额内自助创建/扩容持久化卷（`heph volume`），并可按需接入外部 S3 兼容对象存储用于数据导入导出，无需在集群内强制部署内置对象存储。
 - **租户密钥保险箱**：支持管理加密环境变量密钥（`heph secret`）并注入工作负载，向 AI Agent 仅暴露键名元数据，避免明文泄漏。
 
 ### 多租户治理、计费与 Web 控制台
@@ -58,7 +58,7 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 | --- | --- | --- |
 | `deploy/overlays/dev-k3s-cpu` | 开发/测试 CPU 集群 | [开发环境部署指南](deploy/overlays/dev-k3s-cpu/README.md) |
 | `deploy/overlays/prod-k8s-hami` | 生产 GPU 集群（SQLite 持久卷） | [生产环境部署指南](deploy/overlays/prod-k8s-hami/README.md) |
-| `deploy/overlays/prod-gpu` | 生产 GPU 集群（PostgreSQL + TLS + 对象存储） | [生产运维手册](docs/operations.md) |
+| `deploy/overlays/prod-gpu` | 生产 GPU 集群（PostgreSQL + TLS + 可选外部对象存储） | [生产运维手册](docs/operations.md) |
 
 ```bash
 # 按环境配置域名、存储类与 Secret 后直接部署
@@ -90,11 +90,17 @@ heph quota
 heph config set default_flavor=cpu-small default_image=pytorch-cpu
 ```
 
-### 4. 提交任务与使用 DevPod
+### 4. 提交任务、DevPod 与 Artifact
 
 ```bash
-# 基于当前 Git 仓库提交批处理任务（--dirty 包含未提交的本地修改）
-heph run --dirty -- python train.py
+# 创建私有模型 Artifact，并基于当前 Git 仓库提交训练任务（--dirty 包含未提交修改）
+heph artifact create my-model --type model
+heph run --dirty \
+  --bind artifact:me/my-model@v1:/outputs/model:rw \
+  -- python train.py --out-dir /outputs/model
+
+# 申请公开模型版本（默认需管理员审批，通过后全平台零拷贝只读复用）
+heph artifact publish my-model --type model --version 1
 
 # 提交多节点分布式训练任务
 heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py

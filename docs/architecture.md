@@ -573,7 +573,7 @@ next-hephaestus/
 │   ├── proxy/                  # Pod logs SSE, DevPod exec WS & cookie-isolated port-forward proxy
 │   ├── server/                 # HTTP router, auth/RBAC middleware, user & admin API handlers
 │   ├── metrics/                # Prometheus / metrics-server workload telemetry & safe idle reaper
-│   ├── storage/                # Built-in RustFS / external S3 client, tenant.ID isolation & presigning
+│   ├── storage/                # Optional external S3 client, tenant.ID isolation, presigning & artifact sync
 │   ├── store/                  # SQLite (pure Go) & PostgreSQL persistence + migrations
 │   ├── tenant/                 # Idempotent Namespace / LocalQueue / PVC / NetworkPolicy reconciler
 │   └── webui/                  # go:embed SPA handler serving compiled shadcn/ui Web Dashboard
@@ -585,11 +585,11 @@ next-hephaestus/
 ├── deploy/
 │   ├── base/
 │   │   ├── gitea/              # Built-in Gitea deployment + idempotent OAuth2 bootstrap
-│   │   ├── object-storage/     # Built-in RustFS S3 deployment + idempotent bootstrap
 │   │   └── control-plane/      # Control-plane Deployment, Service, scoped RBAC
 │   └── overlays/
 │       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
-│       └── prod-k8s-hami/      # Prod K8s v1.33.7 (Classic HAMi + Kueue + JuiceFS)
+│       ├── prod-k8s-hami/      # Prod K8s v1.33.7 (Classic HAMi + Kueue)
+│       └── prod-gpu/           # Prod GPU (PostgreSQL + TLS + optional external S3)
 ├── skills/
 │   └── next-hephaestus/
 │       └── SKILL.md            # Agent skill instructions
