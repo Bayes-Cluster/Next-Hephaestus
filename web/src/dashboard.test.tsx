@@ -20,7 +20,8 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
     const path = String(input)
     if (init?.method && init.method !== "GET") return new Response(null, { status: 204 })
     if (path === "/api/v1/me" && !me) return new Response(null, { status: 401 })
-    return Response.json(path === "/api/v1/me" ? me : routes[path] ?? [])
+    const fallback = path === "/api/v1/usage" ? { active_jobs: 0, active_devpods: 0, active_workflows: 0 } : []
+    return Response.json(path === "/api/v1/me" ? me : routes[path] ?? fallback)
   })
   vi.stubGlobal("fetch", fetch)
   return fetch
@@ -158,10 +159,8 @@ test("admins can edit a catalog image", async () => {
 test("Connect copies commands for this origin and Account totals active workloads", async () => {
   const writeText = vi.fn(async (_text: string) => {})
   vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
-  mockAPI(member, {
-    "/api/v1/jobs": [{ status: "Queued" }, { status: "Succeeded" }],
-    "/api/v1/devpods": [{ status: "Running" }, { status: "Stopped" }],
-    "/api/v1/workflows": [{ status: "Pending" }, { status: "Failed" }],
+  const fetch = mockAPI(member, {
+    "/api/v1/usage": { active_jobs: 1, active_devpods: 1, active_workflows: 1 },
   })
   render(<App />)
   expect(await screen.findByRole("heading", { name: "Connect" })).toBeVisible()
@@ -171,6 +170,9 @@ test("Connect copies commands for this origin and Account totals active workload
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
   }
   expect(await within(screen.getByRole("group", { name: "Active Workloads" })).findByText("3")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs")
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/devpods")
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/workflows")
 })
 
 test("admins land on Cluster & GPUs and can collapse and navigate the inset sidebar", async () => {

@@ -58,6 +58,18 @@ func addArtifactTools(s *sdk.Server, c *Client) {
 		return c.ListArtifacts(ctx, in.Type)
 	})
 	addTool(s, "create_artifact", "Register a private dataset or model with an initial version", c.CreateArtifact)
+	type artifactID struct {
+		ID string `json:"id"`
+	}
+	addTool(s, "new_artifact_version", "Create a private artifact version", func(ctx context.Context, in artifactID) (api.ArtifactVersion, error) {
+		return c.NewArtifactVersion(ctx, in.ID)
+	})
+	addTool(s, "import_artifact", "Import data into an artifact version", func(ctx context.Context, in struct {
+		artifactID
+		api.ImportArtifactRequest
+	}) (api.ArtifactImport, error) {
+		return c.ImportArtifact(ctx, in.ID, in.ImportArtifactRequest)
+	})
 	type publishInput struct {
 		ID string `json:"id"`
 		api.PublishArtifactRequest

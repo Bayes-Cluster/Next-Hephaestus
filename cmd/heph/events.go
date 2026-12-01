@@ -14,9 +14,13 @@ import (
 func eventsCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var after int64
 	var follow bool
+	var limit int
 	cmd := &cobra.Command{Use: "events", Short: "Read tenant platform events", Long: "Read tenant platform events. With --follow --json, each event is written as one JSON object per line.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if after < 0 {
 			return fmt.Errorf("--after must be non-negative")
+		}
+		if limit < 0 || follow && cmd.Flags().Changed("limit") {
+			return fmt.Errorf("--limit requires a non-negative value and cannot be used with --follow")
 		}
 		c, err := client()
 		if err != nil {
@@ -42,13 +46,14 @@ func eventsCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 			return err
 		}
-		events, err := c.Events(ctx, after, 0)
+		events, err := c.Events(ctx, after, limit)
 		if err != nil {
 			return err
 		}
 		return printOutput(cmd, events)
 	}}
 	cmd.Flags().Int64Var(&after, "after", 0, "read events with IDs greater than this cursor")
+	cmd.Flags().IntVar(&limit, "limit", 0, "maximum number of events")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "stream events as they arrive")
 	return cmd
 }

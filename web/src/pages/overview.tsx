@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { useQuery } from "@/lib/api"
 import { formatCredits, quantity } from "@/lib/format"
-import type { BillingSummary, DevPodInfo, JobInfo, MeResponse, QueueInfo, Quota, WorkflowInfo } from "@/lib/types"
+import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
 
 export interface PageProps { revision: number; refresh: () => void }
 
@@ -33,8 +33,6 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
     </div>
   </Card>
 }
-
-const activeStates = new Set(["queued", "pending", "running"])
 
 function copyOnHTTP(value: string) {
   const active = document.activeElement
@@ -93,13 +91,8 @@ function Connect() {
 export function Account({ revision, me }: PageProps & { me: MeResponse }) {
   const quota = useQuery<Quota>("/api/v1/quota", revision)
   const billing = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
-  const jobs = useQuery<JobInfo[] | null>("/api/v1/jobs", revision)
-  const devpods = useQuery<DevPodInfo[] | null>("/api/v1/devpods", revision)
-  const workflows = useQuery<WorkflowInfo[] | null>("/api/v1/workflows", revision)
-
-  const workloads: ({ status: string }[] | null | undefined)[] = [jobs.data, devpods.data, workflows.data]
-  const active = workloads.some((items) => items === undefined) ? "—"
-    : workloads.flatMap((items) => items ?? []).filter((item) => activeStates.has(item.status.toLowerCase())).length
+  const usage = useQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage", revision)
+  const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
 
   return <>
     <div className="flex min-w-0 items-center gap-3">
@@ -115,7 +108,7 @@ export function Account({ revision, me }: PageProps & { me: MeResponse }) {
       { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
       { label: "Active Workloads", value: active, icon: <Activity /> },
     ]} />
-    {([["Billing", billing], ["Jobs", jobs], ["DevPods", devpods], ["Workflows", workflows]] as const).map(([label, query]) =>
+    {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}
     <Connect />
     <Section title="Kueue Quota">

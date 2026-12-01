@@ -72,12 +72,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringArrayVar(&req.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")
-	flags.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-		if name == "idle-timeout" {
-			name = "idle-timeout-minutes"
-		}
-		return pflag.NormalizedName(name)
-	})
+	flags.SetNormalizeFunc(normalizeIdleTimeout)
 	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop or off)")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout)")
 	applyStorage = workloadStorageFlags(create)
@@ -205,6 +200,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var applyStorage func(*api.WorkloadStorage) error
 	var manifest, specFile, workdir string
 	var dirty bool
+	var readProfile func() (launchProfile, error)
 	submit := &cobra.Command{Use: "submit", Short: "Submit a workflow from a manifest or spec", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if (manifest == "") == (specFile == "") {
 			return fmt.Errorf("specify exactly one of --manifest or --spec")
@@ -230,6 +226,56 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 			if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 				return fmt.Errorf("workflow spec must contain one JSON object")
 			}
+		}
+		flags := cmd.Flags()
+		if flags.Changed("name") {
+			input.Name = req.Name
+		}
+		if flags.Changed("flavor") {
+			input.Flavor = req.Flavor
+		}
+		if flags.Changed("image") {
+			input.Image = req.Image
+		}
+		if flags.Changed("dataset") {
+			input.Datasets = req.Datasets
+		}
+		profile, err := readProfile()
+		if err != nil {
+			return err
+		}
+		if input.Flavor != "" {
+			profile.Flavor = input.Flavor
+		}
+		if input.Image != "" {
+			profile.Image = input.Image
+		}
+		if input.SHMSize != "" {
+			profile.SHMSize = input.SHMSize
+		}
+		if input.ScratchSize != "" {
+			profile.ScratchSize = input.ScratchSize
+		}
+		if input.MountWorkspace != nil {
+			profile.MountWorkspace = input.MountWorkspace
+		}
+		if input.Mounts != nil {
+			profile.Mounts = nil
+		}
+		if input.EnvSecrets != nil && !flags.Changed("env-secret") {
+			profile.EnvSecrets = input.EnvSecrets
+		}
+		profile.apply(cmd, &input.Flavor, &input.Image, &input.Env, &input.WorkloadStorage)
+		if flags.Changed("env") {
+			if input.Env == nil {
+				input.Env = make(map[string]string)
+			}
+			for key, value := range req.Env {
+				input.Env[key] = value
+			}
+		}
+		if err := applyUserDefaults(cmd, &input.Flavor, &input.Image); err != nil {
+			return err
 		}
 		if dirty && workdir == "" {
 			return fmt.Errorf("--dirty requires --working-dir")
@@ -271,6 +317,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringVar(&workdir, "working-dir", "", "local Git working directory")
 	flags.BoolVar(&dirty, "dirty", false, "include tracked staged and unstaged changes")
 	applyStorage = workloadStorageFlags(submit)
+	readProfile = profileFlags(submit)
 	var follow bool
 	var node string
 	var tail int
@@ -305,6 +352,13 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}),
 	)
 	return command
+}
+
+func normalizeIdleTimeout(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+	if name == "idle-timeout" {
+		return "idle-timeout-minutes"
+	}
+	return pflag.NormalizedName(name)
 }
 
 func namedCommand(client func() (*heph.Client, error), use, short string, run func(context.Context, *heph.Client, *cobra.Command, string) error) *cobra.Command {

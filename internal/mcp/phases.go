@@ -104,11 +104,8 @@ func addPhaseTools(s *sdk.Server, c *Client, localGit bool) {
 	addTool(s, "start_devpod", "Start a stopped DevPod", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
 		return c.StartDevPod(ctx, in.Name)
 	})
-	addTool(s, "resize_devpod", "Change a DevPod's compute flavor and retain its storage and settings", func(ctx context.Context, in struct {
-		jobInput
-		api.ResizeDevPodRequest
-	}) (api.DevPodInfo, error) {
-		return c.ResizeDevPod(ctx, in.Name, in.Flavor)
+	addTool(s, "get_devpod_metrics", "Read DevPod metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) {
+		return c.DevPodMetrics(ctx, in.Name)
 	})
 	addTool(s, "update_devpod", "Update a DevPod's compute flavor or idle policy and retain its workspace", func(ctx context.Context, in struct {
 		jobInput
@@ -126,15 +123,19 @@ func addPhaseTools(s *sdk.Server, c *Client, localGit bool) {
 	if localGit {
 		addTool(s, "submit_workflow", workflowDescription, func(ctx context.Context, in struct {
 			api.SubmitWorkflowRequest
+			IncludeDirtyDiff      bool   `json:"include_dirty_diff,omitempty"`
 			WorkingDir            string `json:"working_dir,omitempty" jsonschema:"Local Git checkout for repository and commit"`
 			UseLocalGitCredential bool   `json:"use_local_git_credential,omitempty" jsonschema:"Look up a credential using the local Git helper for this checkout"`
 		}) (api.WorkflowInfo, error) {
 			req := in.SubmitWorkflowRequest
+			if in.IncludeDirtyDiff && in.WorkingDir == "" {
+				return api.WorkflowInfo{}, fmt.Errorf("include_dirty_diff requires working_dir")
+			}
 			if in.UseLocalGitCredential && in.WorkingDir == "" {
 				return api.WorkflowInfo{}, fmt.Errorf("use_local_git_credential requires working_dir")
 			}
 			if in.WorkingDir != "" {
-				git, err := GitContext(ctx, in.WorkingDir, false)
+				git, err := GitContext(ctx, in.WorkingDir, in.IncludeDirtyDiff)
 				if err != nil {
 					return api.WorkflowInfo{}, err
 				}

@@ -70,20 +70,21 @@ func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin b
 }
 
 func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Artifact, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" WHERE NOT a.deleted AND (a.tenant_id=? OR v.status='approved') AND (?='' OR a.type=?) ORDER BY a.owner,a.name,v.version"), tenantID, kind, kind)
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",a.tenant_id"+artifactVersionJoin+
+		" WHERE NOT a.deleted AND (a.tenant_id=? OR v.status='approved') AND (?='' OR a.type=?) ORDER BY a.owner,a.name,a.id,v.version"), tenantID, kind, kind)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []api.Artifact{}
 	for rows.Next() {
-		v, err := scanArtifactVersion(rows)
-		if err != nil {
+		var v api.ArtifactVersion
+		var ownerTenant string
+		if err := rows.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &ownerTenant); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != v.ArtifactID {
-			out = append(out, api.Artifact{ID: v.ArtifactID, Owner: v.Owner, Name: v.Name, Type: v.Type})
+			out = append(out, api.Artifact{ID: v.ArtifactID, Owner: v.Owner, Owned: ownerTenant == tenantID, Name: v.Name, Type: v.Type})
 		}
 		a := &out[len(out)-1]
 		a.Versions = append(a.Versions, v)

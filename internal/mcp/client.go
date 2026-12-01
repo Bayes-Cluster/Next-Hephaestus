@@ -175,6 +175,14 @@ func (c *Client) Jobs(ctx context.Context, limit int) (out []api.JobInfo, err er
 	return
 }
 
+func (c *Client) JobMetrics(ctx context.Context, name string) (out api.WorkloadMetrics, err error) {
+	path, err := resourcePath("/jobs", name)
+	if err == nil {
+		err = c.json(ctx, http.MethodGet, path+"/metrics", nil, &out)
+	}
+	return
+}
+
 func (c *Client) GetJob(ctx context.Context, name string) (out api.JobInfo, err error) {
 	path, err := jobPath(name)
 	if err == nil {
