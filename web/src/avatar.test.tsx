@@ -3,22 +3,16 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, expect, test, vi } from "vitest"
 import { UserAvatar } from "./components/user-avatar"
-import { gravatarURL, useAvatarInit } from "./lib/avatar"
+import { useAvatarInit } from "./lib/avatar"
 
-const account = { id: "alice-id", username: "alice", email: " ALICE@example.com ", avatar_seed: "permanent" }
 const gravatar = "https://www.gravatar.com/avatar/ff8d9819fc0e12bf0d24892e45987e249a28dce836a85cad60e28eaaa8c6d976?d=404&s=256"
+const account = { id: "alice-id", username: "alice", email: " ALICE@example.com ", gravatar_url: gravatar, avatar_seed: "permanent" }
+
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-test("uses SHA-256 without Web Crypto and skips missing and noreply email addresses", () => {
-  vi.stubGlobal("crypto", undefined)
-  expect(gravatarURL(account.email)).toBe(gravatar)
-  expect(gravatarURL("")).toBeUndefined()
-  expect(gravatarURL("alice@noreply.example.com")).toBeUndefined()
 })
 
 test("shows Gravatar first and uses the same bundled Notionists image on error and after locking", () => {

@@ -9,7 +9,7 @@ import { useQuery } from "@/lib/api"
 import { formatCredits, quantity } from "@/lib/format"
 import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
 
-export interface PageProps { revision: number; refresh: () => void }
+export interface PageProps { refresh: () => void }
 
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
@@ -88,10 +88,10 @@ function Connect() {
   </Card>
 }
 
-export function Account({ revision, me }: PageProps & { me: MeResponse }) {
-  const quota = useQuery<Quota>("/api/v1/quota", revision)
-  const billing = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
-  const usage = useQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage", revision)
+export function Account({ me }: PageProps & { me: MeResponse }) {
+  const quota = useQuery<Quota>("/api/v1/quota")
+  const billing = useQuery<BillingSummary>("/api/v1/billing/summary")
+  const usage = useQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage")
   const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
 
   return <>

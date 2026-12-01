@@ -4,7 +4,7 @@ import (
 	"net/http"
 )
 
-func (s server) registerComputeRoutes(mux *http.ServeMux) {
+func (s server) registerComputeRoutes(mux *routes) {
 	mux.HandleFunc("POST /api/v1/devpods", s.protected(s.createDevPod))
 	mux.HandleFunc("GET /api/v1/devpods", s.protected(s.listDevPods))
 	mux.HandleFunc("GET /api/v1/devpods/{name}", s.protected(s.getDevPod))

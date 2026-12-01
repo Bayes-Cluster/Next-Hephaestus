@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "./app"
@@ -170,23 +171,31 @@ test("admins can edit a catalog image", async () => {
   })))
 })
 
-test("a failed refresh keeps the prior result and displays the error", async () => {
-  function Result({ revision }: { revision: number }) {
-    const query = useQuery<string>("/result", revision)
-    return <QueryState query={query}><p>{query.data}</p></QueryState>
+test("refresh keeps data on server errors and hides it on client errors", async () => {
+  function Result() {
+    const query = useQuery<string>("/result")
+    return <>
+      <button onClick={() => void query.refetch()}>Refresh result</button>
+      <QueryState query={query}><p>{query.data}</p></QueryState>
+    </>
   }
   vi.stubGlobal("fetch", vi.fn()
     .mockResolvedValueOnce(Response.json("Earlier result"))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
     .mockResolvedValueOnce(Response.json("Recovered result")))
-  const { rerender } = render(<Result revision={0} />)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><Result /></QueryClientProvider>)
   expect(await screen.findByText("Earlier result")).toBeVisible()
-  rerender(<Result revision={1} />)
+  fireEvent.click(screen.getByRole("button", { name: "Refresh result" }))
   expect(await screen.findByText("Request failed (503).")).toBeVisible()
   expect(screen.getByText("Earlier result")).toBeVisible()
-  rerender(<Result revision={2} />)
+  fireEvent.click(screen.getByRole("button", { name: "Refresh result" }))
+  expect(await screen.findByText("Request failed (403).")).toBeVisible()
+  expect(screen.queryByText("Earlier result")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Refresh result" }))
   expect(await screen.findByText("Recovered result")).toBeVisible()
-  expect(screen.queryByText("Request failed (503).")).toBeNull()
+  expect(screen.queryByText("Request failed (403).")).toBeNull()
 })
 
 test("Connect copies commands for this origin and Account totals active workloads", async () => {

@@ -7,8 +7,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -49,8 +53,8 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		opts = options[0]
 	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
-		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey)}
-	mux := http.NewServeMux()
+		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+	mux := &routes{chi.NewRouter()}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -79,20 +83,30 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
 	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protected(s.resizeVolume))
 	mux.HandleFunc("DELETE /api/v1/volumes/{name}", s.protected(s.deleteVolume))
-	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
-		// Recognize method errors while preserving the API error envelope.
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodPut} {
-			copy := r.Clone(r.Context())
-			copy.Method = method
-			_, pattern := mux.Handler(copy)
-			if pattern != "" && pattern != "/api/v1/" {
-				writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
-				return
+	web := webui.NewHandler(opts.WebFS)
+	mux.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found")
+			return
+		}
+		web.ServeHTTP(w, r)
+	})
+	mux.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+			if mux.Match(chi.NewRouteContext(), method, r.URL.EscapedPath()) {
+				w.Header().Add("Allow", method)
 			}
 		}
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found")
+		if len(w.Header().Values("Allow")) == 0 {
+			mux.NotFoundHandler().ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
 	})
-	mux.Handle("/", webui.NewHandler(opts.WebFS))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.appHost(r.Host) {
 			s.serveApp(w, r)
@@ -110,7 +124,44 @@ func (s server) protected(next handler) http.HandlerFunc {
 	}
 }
 
+type routes struct{ *chi.Mux }
+
+func (m *routes) HandleFunc(pattern string, handler http.HandlerFunc) {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		path = pattern
+	}
+	wildcard := strings.HasSuffix(path, "/{rest...}")
+	if wildcard {
+		path = strings.TrimSuffix(path, "{rest...}") + "*"
+	}
+	handle := func(w http.ResponseWriter, r *http.Request) {
+		r.Pattern = pattern
+		params := chi.RouteContext(r.Context()).URLParams
+		for i, key := range params.Keys {
+			value := params.Values[i]
+			if r.URL.RawPath != "" {
+				value, _ = url.PathUnescape(value)
+			}
+			if key == "*" {
+				key = "rest"
+			}
+			r.SetPathValue(key, value)
+		}
+		handler(w, r)
+	}
+	if !ok {
+		m.Handle(path, http.HandlerFunc(handle))
+		return
+	}
+	m.MethodFunc(method, path, handle)
+	if method == http.MethodGet {
+		m.MethodFunc(http.MethodHead, path, handle)
+	}
+}
+
 func (s server) me(w http.ResponseWriter, _ *http.Request, user api.UserInfo, _ string) error {
+	user.GravatarURL = gravatarURL(user.Email)
 	write(w, http.StatusOK, user)
 	return nil
 }

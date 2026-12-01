@@ -1,11 +1,12 @@
 package config
 
 type Web struct {
-	PublicURL               string `yaml:"public_url"`
-	ProxyWildcardDomain     string `yaml:"proxy_wildcard_domain"`
-	SigningKey              string `yaml:"signing_key"`
-	HAMiSchedulerMetricsURL string `yaml:"hami_scheduler_metrics_url"`
-	HAMiDeviceMetricsURL    string `yaml:"hami_device_metrics_url"`
+	PublicURL               string   `yaml:"public_url"`
+	ProxyWildcardDomain     string   `yaml:"proxy_wildcard_domain"`
+	SigningKey              string   `yaml:"signing_key"`
+	PreviousSigningKeys     []string `yaml:"previous_signing_keys"`
+	HAMiSchedulerMetricsURL string   `yaml:"hami_scheduler_metrics_url"`
+	HAMiDeviceMetricsURL    string   `yaml:"hami_device_metrics_url"`
 }
 
 type Directory struct {

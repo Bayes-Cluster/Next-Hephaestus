@@ -15,7 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerPhase4(mux *http.ServeMux) {
+func (s server) registerPhase4(mux *routes) {
 	wrap := func(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if s.db == nil {
@@ -87,6 +87,9 @@ func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserI
 					AuthSource: source, GiteaSourceID: user.SourceID, Status: "pending_approval", Role: "member", BillingState: "normal", AllowedDatasets: []string{}})
 			}
 		}
+	}
+	for i := range tenants {
+		tenants[i].GravatarURL = gravatarURL(tenants[i].Email)
 	}
 	write(w, http.StatusOK, map[string]any{"tenants": tenants, "directory_enabled": s.directory != nil, "gitea_auth_sources_url": s.authSourcesURL()})
 	return nil
@@ -178,6 +181,7 @@ func (s server) createUser(w http.ResponseWriter, r *http.Request, u api.UserInf
 	if err != nil {
 		return err
 	}
+	t.GravatarURL = gravatarURL(t.Email)
 	write(w, http.StatusCreated, t)
 	return nil
 }

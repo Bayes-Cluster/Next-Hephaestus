@@ -47,6 +47,7 @@ type UserInfo struct {
 }
 
 type AvatarState struct {
+	GravatarURL       string `json:"gravatar_url,omitempty"`
 	AvatarSeed        string `json:"avatar_seed"`
 	AvatarSource      string `json:"avatar_source"`
 	AvatarGiteaSynced bool   `json:"avatar_gitea_synced"`

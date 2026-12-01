@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useQuery as useCachedQuery } from "@tanstack/react-query"
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -33,31 +33,14 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Request failed."
 }
 
-export function useQuery<T>(path: string, revision = 0) {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: string; status?: number }>()
-  const [settled, setSettled] = useState<number>()
-  useEffect(() => {
-    const controller = new AbortController()
-    get<T>(path, controller.signal).then(
-      (data) => {
-        if (controller.signal.aborted) return
-        setResult({ path, data })
-        setSettled(revision)
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return
-        const status = error instanceof ApiError ? error.status : undefined
-        setResult((previous) => ({
-          path,
-          data: previous?.path === path && (status === undefined || status >= 500) ? previous.data : undefined,
-          error: messageOf(error),
-          status,
-        }))
-        setSettled(revision)
-      },
-    )
-    return () => controller.abort()
-  }, [path, revision])
-  const current = result?.path === path ? result : undefined
-  return { ...current, loading: !current || settled !== revision }
+export function useQuery<T>(path: string) {
+  const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => get<T>(path, signal) })
+  const status = query.error instanceof ApiError ? query.error.status : undefined
+  return {
+    data: status === undefined || status >= 500 ? query.data : undefined,
+    loading: query.isPending || query.isFetching,
+    error: query.error ? messageOf(query.error) : undefined,
+    status,
+    refetch: query.refetch,
+  }
 }

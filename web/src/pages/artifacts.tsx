@@ -25,12 +25,12 @@ type Artifact = {
 
 type Settings = { require_public_approval: boolean }
 
-export function Artifacts({ revision, refresh }: { revision: number; refresh: () => void }) {
+export function Artifacts({ refresh }: { refresh: () => void }) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
   const [importing, setImporting] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`, revision)
+  const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`)
 
   async function update(path: string, method: "POST" | "DELETE", data?: object) {
     setBusy(true)
@@ -95,9 +95,9 @@ export function Artifacts({ revision, refresh }: { revision: number; refresh: ()
   </section>
 }
 
-export function ArtifactApprovals({ revision, refresh }: { revision: number; refresh: () => void }) {
-  const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending", revision)
-  const settings = useQuery<Settings>("/api/v1/admin/storage/settings", revision)
+export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
+  const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending")
+  const settings = useQuery<Settings>("/api/v1/admin/storage/settings")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 

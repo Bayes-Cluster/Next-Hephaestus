@@ -80,7 +80,7 @@ func TestPrometheusPodSampleUsesSourceTime(t *testing.T) {
 	}
 	cpuAt, memAt := now.Add(-20*time.Second), now.Add(-30*time.Second)
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query().Get("query")
+		query := r.FormValue("query")
 		if r.URL.Path != "/api/v1/query" || !strings.Contains(query, `namespace="u-alice",pod="worker"`) {
 			t.Errorf("unexpected metrics request %s, query %s", r.URL.Path, query)
 		}

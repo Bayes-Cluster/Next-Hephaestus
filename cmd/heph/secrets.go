@@ -1,13 +1,14 @@
 package main
 
 import (
-	"bufio"
 	"errors"
-	"fmt"
+	"io"
+	"maps"
 	"os"
 	"strings"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 )
 
@@ -43,7 +44,7 @@ func secretCommand(client commandClient) *cobra.Command {
 		}
 		return printOutput(cmd, item)
 	})
-	set.Flags().StringVar(&filename, "from-env-file", "", "read KEY=VAL assignments from a file")
+	set.Flags().StringVar(&filename, "from-env-file", "", "read assignments from a dotenv file")
 	root.AddCommand(set)
 	return root
 }
@@ -54,19 +55,18 @@ func loadSecretEnv(filename string, values map[string]string) error {
 		return err
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 512<<10)
-	for number := 1; scanner.Scan(); number++ {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(scanner.Text(), "=")
-		key = strings.TrimSpace(key)
-		if !ok || key == "" {
-			return fmt.Errorf("invalid env-file assignment at line %d", number)
-		}
-		values[key] = value
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return err
 	}
-	return scanner.Err()
+	if len(data) > limit {
+		return errors.New("dotenv file exceeds 1 MiB")
+	}
+	parsed, err := godotenv.UnmarshalBytes(data)
+	if _, emptyKey := parsed[""]; err != nil || emptyKey {
+		return errors.New("invalid dotenv file")
+	}
+	maps.Copy(values, parsed)
+	return nil
 }

@@ -57,6 +57,7 @@ web:
   proxy_wildcard_domain: "" # Example DNS pattern: "*.apps.heph.example.com"
   # Postgres requires HEPH_WEB_SIGNING_KEY or signing_key (at least 32 bytes).
   # Use the same secret on every replica.
+  # previous_signing_keys: [] # Up to three previous keys for verifying browser tokens during rotation.
   hami_scheduler_metrics_url: ""
   hami_device_metrics_url: ""
 

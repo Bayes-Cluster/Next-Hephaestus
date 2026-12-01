@@ -2,10 +2,8 @@ package auth
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/coreos/go-oidc/v3/oidc"
+	jose "github.com/go-jose/go-jose/v4"
 	"golang.org/x/oauth2"
 )
 
@@ -22,21 +21,28 @@ const SessionCookie = "heph_session"
 const AppCookie = "heph_app_token"
 const LoginCookie = "heph_login"
 
-type Signer struct{ key []byte }
-
-func NewSigner(key string) *Signer {
-	if key != "" {
-		return &Signer{key: []byte(key)}
-	}
-	var secret [32]byte
-	rand.Read(secret[:])
-	return &Signer{key: secret[:]}
+type Signer struct {
+	signer jose.Signer
+	keys   [][]byte
 }
 
-func (s *Signer) mac(purpose, body string) []byte {
-	m := hmac.New(sha256.New, s.key)
-	m.Write([]byte(purpose + "." + body))
-	return m.Sum(nil)
+func NewSigner(key string, previous ...string) *Signer {
+	active := sha256.Sum256([]byte(key))
+	if key == "" {
+		if _, err := rand.Read(active[:]); err != nil {
+			panic(err)
+		}
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: active[:]}, nil)
+	if err != nil {
+		panic(err)
+	}
+	keys := [][]byte{active[:]}
+	for _, key := range previous {
+		digest := sha256.Sum256([]byte(key))
+		keys = append(keys, digest[:])
+	}
+	return &Signer{signer: signer, keys: keys}
 }
 
 func (s *Signer) Seal(purpose string, value any) string {
@@ -44,21 +50,30 @@ func (s *Signer) Seal(purpose string, value any) string {
 	if err != nil {
 		panic(err)
 	}
-	body := base64.RawURLEncoding.EncodeToString(data)
-	return body + "." + base64.RawURLEncoding.EncodeToString(s.mac(purpose, body))
+	signed, err := s.signer.Sign(append([]byte(purpose+"."), data...))
+	if err != nil {
+		panic(err)
+	}
+	token, err := signed.CompactSerialize()
+	if err != nil {
+		panic(err)
+	}
+	return token
 }
 
 func (s *Signer) Open(purpose, value string, out any) bool {
-	body, signature, ok := strings.Cut(value, ".")
-	if !ok {
+	signed, err := jose.ParseSignedCompact(value, []jose.SignatureAlgorithm{jose.HS256})
+	if err != nil {
 		return false
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(signature)
-	if err != nil || !hmac.Equal(sig, s.mac(purpose, body)) {
-		return false
+	for _, key := range s.keys {
+		data, err := signed.Verify(key)
+		if err == nil {
+			body, ok := strings.CutPrefix(string(data), purpose+".")
+			return ok && json.Unmarshal([]byte(body), out) == nil
+		}
 	}
-	data, err := base64.RawURLEncoding.DecodeString(body)
-	return err == nil && json.Unmarshal(data, out) == nil
+	return false
 }
 
 type LoginState struct {

@@ -19,7 +19,7 @@ type remoteCallerKey struct{}
 
 const protectedResourcePath = "/.well-known/oauth-protected-resource"
 
-func (s server) registerRemoteMCP(mux *http.ServeMux) {
+func (s server) registerRemoteMCP(mux *routes) {
 	metadata := func(w http.ResponseWriter, r *http.Request) {
 		origin := s.mcpOrigin(r)
 		if origin == "" {

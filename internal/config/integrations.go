@@ -72,5 +72,13 @@ func (c *Config) validateIntegrations() error {
 	if c.Web.SigningKey != "" && len(c.Web.SigningKey) < 32 {
 		return errors.New("web.signing_key must contain at least 32 bytes")
 	}
+	if len(c.Web.PreviousSigningKeys) > 3 || (len(c.Web.PreviousSigningKeys) > 0 && c.Web.SigningKey == "") {
+		return errors.New("web.previous_signing_keys requires an active signing key and supports at most three keys")
+	}
+	for _, key := range c.Web.PreviousSigningKeys {
+		if len(key) < 32 {
+			return errors.New("web.previous_signing_keys entries must contain at least 32 bytes")
+		}
+	}
 	return nil
 }

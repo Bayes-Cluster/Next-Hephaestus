@@ -54,8 +54,8 @@ function SettingDialog({ action, onClose, refresh }: { action: Action; onClose: 
   </FormDialog>
 }
 
-export function PlatformSettings({ revision, refresh }: { revision: number; refresh: () => void }) {
-  const query = useQuery<Setting[]>("/api/v1/" + collection, revision)
+export function PlatformSettings({ refresh }: { refresh: () => void }) {
+  const query = useQuery<Setting[]>("/api/v1/" + collection)
   const [action, setAction] = useState<Action>()
   const settings = query.data?.filter(({ key }) => Object.hasOwn(fields, key))
   return <QueryState query={query}>

@@ -6,6 +6,7 @@ export type AuthSource = "local" | "external_sso"
 
 export type AvatarSource = "gravatar" | "notionists"
 export interface AvatarState {
+  gravatar_url?: string
   avatar_seed?: string
   avatar_source?: AvatarSource | ""
   avatar_gitea_synced?: boolean
@@ -44,6 +45,7 @@ export interface Quota { local_queue: QueueInfo; cluster_queue: QueueInfo }
 
 export interface FlavorInfo {
   name: string
+  hourly_rate_micros?: number
   description?: string
   local_queue: string
   cpu: string
@@ -84,6 +86,7 @@ export interface DevPodInfo {
   created_at: string
   last_active_at: string
   idle_timeout_minutes: number
+  on_idle?: string
   admission?: AdmissionInfo
 }
 export interface WorkflowNode {

@@ -138,9 +138,9 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
   </Section>
 }
 
-export function Catalog({ revision, refresh }: PageProps) {
-  const query = useQuery<{ images: CatalogImage[]; flavors: CatalogFlavor[] }>("/api/v1/admin/catalog", revision)
-  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
+export function Catalog({ refresh }: PageProps) {
+  const query = useQuery<{ images: CatalogImage[]; flavors: CatalogFlavor[] }>("/api/v1/admin/catalog")
+  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const currency = billing.data?.currency
   function price(flavor: CatalogFlavor, hours: number) {
     const hourly = hourlyPrice(flavor, billing.data?.rate_card)

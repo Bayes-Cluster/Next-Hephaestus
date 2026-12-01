@@ -2,22 +2,22 @@ package metrics
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	promapi "github.com/prometheus/client_golang/api"
+	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
 	core "k8s.io/api/core/v1"
 )
 
-var promClient = &http.Client{Timeout: requestTimeout}
+var promClient = &http.Client{Timeout: requestTimeout, Transport: boundedPrometheusTransport{}}
 
 func (c Collector) prometheus(ctx context.Context, pod *core.Pod, now time.Time) (*api.MetricsSample, error) {
 	match := fmt.Sprintf(`{namespace=%q,pod=%q,container!="",container!="POD"}`, pod.Namespace, pod.Name)
@@ -37,11 +37,6 @@ func (c Collector) prometheus(ctx context.Context, pod *core.Pod, now time.Time)
 		at = memoryTime
 	}
 	return &api.MetricsSample{Source: "prometheus", SampledAt: at, CPUMillicores: cpuMillis, MemoryBytes: memoryBytes}, nil
-}
-
-type promPoint struct {
-	Metric map[string]string `json:"metric"`
-	Value  []json.RawMessage `json:"value"`
 }
 
 func (c Collector) containerMetrics(ctx context.Context, pod *core.Pod, values, selector string, now time.Time) (float64, time.Time, error) {
@@ -103,47 +98,45 @@ func gpuQuery(pod *core.Pod) string {
 	return withSourceTime("max("+strings.Join(values, " or ")+")", "min("+strings.Join(times, " or ")+")")
 }
 
-func (c Collector) query(ctx context.Context, expression string, now time.Time) ([]promPoint, error) {
-	args := url.Values{"query": {expression}, "time": {now.Format(time.RFC3339Nano)}}
-	endpoint := strings.TrimRight(c.Config.PrometheusURL, "/") + "/api/v1/query?" + args.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+type boundedPrometheusTransport struct{}
+
+func (boundedPrometheusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(resp.Body, 1<<20), resp.Body}
+	}
+	return resp, err
+}
+
+func (c Collector) query(ctx context.Context, expression string, now time.Time) (model.Vector, error) {
+	client, err := promapi.NewClient(promapi.Config{Address: c.Config.PrometheusURL, Client: promClient})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := promClient.Do(req)
+	value, warnings, err := promv1.NewAPI(client).Query(ctx, expression, now)
 	if err != nil {
 		return nil, fmt.Errorf("Prometheus query: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Prometheus query returned HTTP %d", resp.StatusCode)
-	}
-	var reply struct {
-		Status   string   `json:"status"`
-		Warnings []string `json:"warnings"`
-		Data     struct {
-			ResultType string      `json:"resultType"`
-			Result     []promPoint `json:"result"`
-		} `json:"data"`
-	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&reply)
-	if err != nil || reply.Status != "success" || len(reply.Warnings) > 0 || reply.Data.ResultType != "vector" ||
-		len(reply.Data.Result) == 0 {
+	points, ok := value.(model.Vector)
+	if !ok || len(points) == 0 || len(warnings) > 0 {
 		return nil, errors.New("Prometheus query returned missing or invalid samples")
 	}
-	return reply.Data.Result, nil
+	return points, nil
 }
 
-func readPromMetric(points []promPoint, container string, now time.Time) (float64, time.Time, error) {
+func readPromMetric(points model.Vector, container string, now time.Time) (float64, time.Time, error) {
 	var value *float64
 	var at time.Time
 	for _, point := range points {
-		if point.Metric["container"] != container {
+		if point == nil || string(point.Metric["container"]) != container {
 			continue
 		}
-		number, err := point.number(now)
-		if err != nil {
-			return 0, time.Time{}, err
+		number := float64(point.Value)
+		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || !fresh(point.Timestamp.Time(), now) {
+			return 0, time.Time{}, errors.New("Prometheus sample is invalid or stale")
 		}
 		switch point.Metric["hephaestus_metric"] {
 		case "timestamp":
@@ -162,18 +155,4 @@ func readPromMetric(points []promPoint, container string, now time.Time) (float6
 		return 0, time.Time{}, errors.New("Prometheus sample is missing or stale")
 	}
 	return *value, at, nil
-}
-
-func (p promPoint) number(now time.Time) (float64, error) {
-	var epoch float64
-	var rawValue string
-	if len(p.Value) != 2 || json.Unmarshal(p.Value[0], &epoch) != nil || json.Unmarshal(p.Value[1], &rawValue) != nil {
-		return 0, errors.New("invalid Prometheus sample format")
-	}
-	at := time.UnixMilli(int64(epoch * 1000)).UTC()
-	value, err := strconv.ParseFloat(rawValue, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || !fresh(at, now) {
-		return 0, errors.New("Prometheus sample is invalid or stale")
-	}
-	return value, nil
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerPlatform(mux *http.ServeMux) {
+func (s server) registerPlatform(mux *routes) {
 	protect := func(next handler) http.HandlerFunc {
 		return s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
