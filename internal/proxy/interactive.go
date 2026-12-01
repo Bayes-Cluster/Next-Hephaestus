@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/httpstream"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -50,11 +51,27 @@ func (k KubernetesInteractive) Run(ctx context.Context, ns, pod string, command 
 	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("exec").
 		VersionedParams(&core.PodExecOptions{Container: container, Command: command,
 			Stdin: opts.Stdin != nil, Stdout: opts.Stdout != nil, Stderr: opts.Stderr != nil, TTY: opts.Tty}, scheme.ParameterCodec).URL()
-	executor, err := remotecommand.NewSPDYExecutor(k.Config, http.MethodPost, address)
+	executor, err := NewExecExecutor(k.Config, address)
 	if err != nil {
 		return err
 	}
 	return executor.StreamWithContext(ctx, opts)
+}
+
+func NewExecExecutor(config *rest.Config, address *url.URL) (remotecommand.Executor, error) {
+	ws, err := remotecommand.NewWebSocketExecutor(config, http.MethodGet, address.String())
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := remotecommand.NewSPDYExecutor(config, http.MethodPost, address)
+	if err != nil {
+		return nil, err
+	}
+	return remotecommand.NewFallbackExecutor(ws, legacy, streamFallback)
+}
+
+func streamFallback(err error) bool {
+	return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
 }
 
 func workloadContainer(ctx context.Context, client kubernetes.Interface, ns, name string) (string, error) {
@@ -76,7 +93,16 @@ func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port
 	}
 	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("portforward").URL()
 	// Set a finite upgrade deadline. The context owns the forwarded connection.
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport, Timeout: 15 * time.Second}, http.MethodPost, address)
+	legacy := spdy.NewDialer(upgrader, &http.Client{Transport: transport, Timeout: 15 * time.Second}, http.MethodPost, address)
+	cfg := rest.CopyConfig(k.Config)
+	cfg.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return forwardHandshake{ctx: ctx, next: next}
+	})
+	ws, err := portforward.NewSPDYOverWebsocketDialer(address, cfg)
+	if err != nil {
+		return "", err
+	}
+	dialer := portforward.NewFallbackDialer(ws, legacy, streamFallback)
 	ready := make(chan struct{})
 	forwarder, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:" + strconv.Itoa(port)},
 		ctx.Done(), ready, io.Discard, io.Discard)
@@ -97,6 +123,17 @@ func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port
 		}
 		return "127.0.0.1:" + strconv.Itoa(int(ports[0].Local)), nil
 	}
+}
+
+type forwardHandshake struct {
+	ctx  context.Context
+	next http.RoundTripper
+}
+
+func (h forwardHandshake) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithTimeout(h.ctx, 15*time.Second)
+	defer cancel()
+	return h.next.RoundTrip(req.WithContext(ctx))
 }
 
 type sizes struct {

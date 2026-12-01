@@ -1,7 +1,6 @@
 package k8s
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"database/sql"
@@ -10,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
-	"path"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
@@ -93,6 +92,18 @@ func (m *Manager) exportDestination(ctx context.Context, ns string, v api.DataEx
 }
 
 func (m *Manager) RunExports(ctx context.Context, restConfig *rest.Config) {
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			m.runExportWorker(ctx, restConfig)
+		}()
+	}
+	workers.Wait()
+}
+
+func (m *Manager) runExportWorker(ctx context.Context, restConfig *rest.Config) {
 	for ctx.Err() == nil {
 		v, err := m.dataStore.ClaimExport(ctx, time.Now(), 2*time.Minute)
 		if err == nil {
@@ -222,44 +233,36 @@ func (m *Manager) transferExport(ctx context.Context, restConfig *rest.Config, v
 	if sourceArg == "" {
 		sourceArg = "."
 	}
-	command := []string{syncBinary, "storage-helper", "archive", sourceArg}
-	if external {
-		command = []string{syncBinary, "storage-helper", "export-external", destination, sourceArg}
+	mode := "export-external"
+	var stdin io.Reader
+	if !external {
+		var input []byte
+		destination, input, err = m.objectStorage.ExportTarget(ctx, v.TenantID, destination)
+		if err != nil {
+			return api.DataUsage{}, err
+		}
+		stdin = bytes.NewReader(input)
+		mode = "export-platform"
 	}
+	command := []string{syncBinary, "storage-helper", mode, destination, sourceArg}
 	address := m.client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("exec").
-		VersionedParams(&core.PodExecOptions{Container: "export", Command: command, Stdout: true, Stderr: true}, scheme.ParameterCodec).URL()
-	executor, err := remotecommand.NewSPDYExecutor(restConfig, http.MethodPost, address)
+		VersionedParams(&core.PodExecOptions{Container: "export", Command: command, Stdin: stdin != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec).URL()
+	executor, err := proxy.NewExecExecutor(restConfig, address)
 	if err != nil {
 		return api.DataUsage{}, errors.New("initialize export stream failed")
 	}
-	if external {
-		var result bytes.Buffer
-		execErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &result, Stderr: io.Discard})
-		var usage api.DataUsage
-		if err := json.Unmarshal(result.Bytes(), &usage); err != nil || execErr != nil {
-			return usage, errors.New("external S3 export failed")
+	var result, diagnostics exportOutput
+	execErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &result, Stderr: &diagnostics})
+	var usage api.DataUsage
+	if err := json.Unmarshal(result.Bytes(), &usage); err != nil || execErr != nil {
+		message := "S3 export failed"
+		for _, reason := range []string{"AccessDenied", "ExpiredToken", "NoSuchBucket", "SignatureDoesNotMatch"} {
+			if strings.Contains(diagnostics.String(), "S3 upload failed ("+reason+")") {
+				message += " (" + reason + ")"
+				break
+			}
 		}
-		return usage, nil
-	}
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	stream, cancel := context.WithCancel(ctx)
-	defer cancel()
-	finished := make(chan error, 1)
-	go func() {
-		err := executor.StreamWithContext(stream, remotecommand.StreamOptions{Stdout: writer, Stderr: io.Discard})
-		writer.CloseWithError(err)
-		finished <- err
-	}()
-	usage, err := m.uploadArchive(ctx, reader, v.TenantID, destination)
-	reader.Close()
-	if err != nil {
-		cancel()
-	}
-	execErr := <-finished
-	if err != nil || execErr != nil {
-		slog.Warn("platform export transfer failed", "id", v.ID, "upload_err", err, "exec_err", execErr)
-		return usage, errors.New("PVC read or platform S3 upload failed")
+		return usage, errors.New(message)
 	}
 	return usage, nil
 }
@@ -300,26 +303,10 @@ func (m *Manager) exportPod(ctx context.Context, ns, name string, job *batch.Job
 	}
 }
 
-func (m *Manager) uploadArchive(ctx context.Context, reader io.Reader, tenant, prefix string) (api.DataUsage, error) {
-	var usage api.DataUsage
-	archive := tar.NewReader(reader)
-	for {
-		header, err := archive.Next()
-		if errors.Is(err, io.EOF) {
-			_, err = io.Copy(io.Discard, reader)
-			return usage, err
-		}
-		if err != nil {
-			return usage, err
-		}
-		name, err := storage.Relative(header.Name)
-		if err != nil || name == "" || name != header.Name || header.Typeflag != tar.TypeReg {
-			return usage, errors.New("invalid export archive entry")
-		}
-		if err := m.objectStorage.Upload(ctx, tenant, path.Join(prefix, name), archive, header.Size); err != nil {
-			return usage, err
-		}
-		usage.ObjectCount++
-		usage.TotalBytes += header.Size
-	}
+type exportOutput struct{ bytes.Buffer }
+
+func (b *exportOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	_, _ = b.Buffer.Write(p[:min(n, (8<<10)-b.Len())])
+	return n, nil
 }

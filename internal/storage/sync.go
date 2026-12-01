@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -220,8 +219,31 @@ func ExportExternal(ctx context.Context, input, source string) (api.DataUsage, e
 	if err != nil {
 		return api.DataUsage{}, err
 	}
+	return exportFiles(ctx, spec, client, source)
+}
+
+type exportCredentials struct {
+	Access, Secret, Token string
+}
+
+func ExportPlatform(ctx context.Context, input, source string, stdin io.Reader) (api.DataUsage, error) {
+	var spec ExternalTransfer
+	var session exportCredentials
+	if json.Unmarshal([]byte(input), &spec) != nil ||
+		json.NewDecoder(io.LimitReader(stdin, 64<<10)).Decode(&session) != nil ||
+		session.Access == "" || session.Secret == "" || session.Token == "" {
+		return api.DataUsage{}, errors.New("invalid platform export settings")
+	}
+	client, err := newClient(spec.Source.Endpoint, spec.Source.Region, session.Access, session.Secret, spec.Source.ForcePathStyle, session.Token)
+	if err != nil {
+		return api.DataUsage{}, errors.New("initialize platform S3 client failed")
+	}
+	return exportFiles(ctx, spec, client, source)
+}
+
+func exportFiles(ctx context.Context, spec ExternalTransfer, client *minio.Client, source string) (api.DataUsage, error) {
 	var result api.DataUsage
-	err = walkExport(source, func(name string, size int64, file io.Reader) error {
+	err := walkExport(source, func(name string, size int64, file io.Reader) error {
 		key := path.Join(spec.Source.Prefix, spec.Prefix, name)
 		if _, err := Relative(key); err != nil {
 			return err
@@ -231,21 +253,12 @@ func ExportExternal(ctx context.Context, input, source string) (api.DataUsage, e
 			result.ObjectCount++
 			result.TotalBytes += size
 		}
-		return err
+		if err != nil {
+			return fmt.Errorf("S3 upload failed (%s)", minio.ToErrorResponse(err).Code)
+		}
+		return nil
 	})
 	return result, err
-}
-
-func ExportArchive(source string, output io.Writer) error {
-	writer := tar.NewWriter(output)
-	err := walkExport(source, func(name string, size int64, file io.Reader) error {
-		if err := writer.WriteHeader(&tar.Header{Name: name, Size: size, Mode: 0644, Typeflag: tar.TypeReg}); err != nil {
-			return err
-		}
-		_, err := io.CopyN(writer, file, size)
-		return err
-	})
-	return errors.Join(err, writer.Close())
 }
 
 func walkExport(source string, upload func(string, int64, io.Reader) error) error {

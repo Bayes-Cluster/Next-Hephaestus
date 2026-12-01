@@ -66,7 +66,15 @@ func (s server) listData(w http.ResponseWriter, r *http.Request, u api.UserInfo,
 	if err != nil {
 		return err
 	}
-	out, err := client.List(r.Context(), u.TenantID, r.URL.Query().Get("prefix"), recursive)
+	prefix := r.URL.Query().Get("prefix")
+	if r.URL.Query().Get("shallow") == "true" {
+		if recursive {
+			return invalid("shallow and recursive cannot both be true")
+		}
+		out, err := client.ListShallow(r.Context(), u.TenantID, prefix)
+		return storageResult(w, http.StatusOK, out, err)
+	}
+	out, err := client.List(r.Context(), u.TenantID, prefix, recursive)
 	return storageResult(w, http.StatusOK, out, err)
 }
 

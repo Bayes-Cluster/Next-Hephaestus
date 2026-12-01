@@ -15,6 +15,27 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 )
 
+func TestShallowListing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			return
+		}
+		if r.URL.Query().Get("delimiter") != "/" {
+			t.Error("missing S3 delimiter")
+		}
+		fmt.Fprint(w, "<ListBucketResult><CommonPrefixes><Prefix>tenants/1/sub/</Prefix></CommonPrefixes></ListBucketResult>")
+	}))
+	defer server.Close()
+	s, err := New(config.ObjectStorage{Enabled: true, Endpoint: server.URL, PublicEndpoint: server.URL, Bucket: "hephaestus", AccessKey: "test", SecretKey: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.ListShallow(context.Background(), "1", "")
+	if err != nil || len(out.Prefixes) != 1 || out.Prefixes[0] != "sub/" || len(out.Objects) != 0 {
+		t.Fatalf("got %+v, %v", out, err)
+	}
+}
+
 func TestTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
