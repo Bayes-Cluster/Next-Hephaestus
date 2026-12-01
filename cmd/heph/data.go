@@ -346,6 +346,9 @@ func downloadData(ctx context.Context, c *heph.Client, remote, local string, pro
 		})
 	}
 	err = batch.group.Wait()
+	if err == nil {
+		err = ctx.Err()
+	}
 	return batch.usage, err
 }
 
