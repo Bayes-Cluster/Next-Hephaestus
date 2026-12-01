@@ -34,6 +34,48 @@ beforeEach(() => {
   })
 })
 
+test("members cannot open platform settings", async () => {
+  history.replaceState({}, "", "/admin/settings")
+  const fetch = mockAPI(member)
+  render(<App />)
+  await screen.findByRole("heading", { name: "Account" })
+  expect(screen.queryByRole("link", { name: "Platform settings" })).toBeNull()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/settings")
+})
+
+test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and reset %s", async (key) => {
+  history.replaceState({}, "", "/admin/settings")
+  const base = "/api/v1/admin/settings"
+  const initial = { key, default: ["default.example"], effective: ["default.example"], override: null }
+  let setting = initial
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${base}/${key}` && init?.method === "PATCH") {
+      const { value } = JSON.parse(String(init.body))
+      if (value.includes("invalid")) return Response.json({ error: { message: "Invalid host" } }, { status: 400 })
+      setting = { ...initial, effective: value, override: value }
+      return Response.json(setting)
+    }
+    if (String(input) === `${base}/${key}` && init?.method === "DELETE") {
+      setting = initial
+      return Response.json(setting)
+    }
+    return Response.json(String(input) === base ? [setting] : admin)
+  })
+  vi.stubGlobal("fetch", fetch)
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
+  fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "invalid" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  expect(await screen.findByText("Invalid host")).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "one.example\ntwo.example" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  expect(await screen.findByText("two.example")).toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: `Reset ${key}` }))
+  fireEvent.click(screen.getByRole("button", { name: "Reset to YAML default" }))
+  await waitFor(() => expect(screen.getByRole("button", { name: `Reset ${key}` })).toBeDisabled())
+  expect(screen.queryByText("two.example")).toBeNull()
+})
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

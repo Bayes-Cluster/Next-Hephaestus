@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleAlert, CircleUserRound, ClipboardList, Coins, Package, RefreshCw, Server, UsersRound, Wallet } from "lucide-react"
+import { CircleAlert, CircleUserRound, ClipboardList, Coins, Package, RefreshCw, Server, Settings, UsersRound, Wallet } from "lucide-react"
 import { AppSidebar, NavUser } from "@/components/app-sidebar"
 import { Brand } from "@/components/brand"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
@@ -17,12 +17,14 @@ import { Account } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
 import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
+import { PlatformSettings } from "@/pages/platform-settings"
 import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
 
 const administration = [
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
   { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound, Page: Users },
   { path: "/admin/catalog", title: "Catalog", icon: Package, Page: Catalog },
+  { path: "/admin/settings", title: "Platform settings", icon: Settings, Page: PlatformSettings },
   { path: "/admin/artifacts", title: "Artifact Approvals", icon: ClipboardList, Page: ArtifactApprovals },
   { path: "/admin/billing", title: "Billing Admin", icon: Coins, Page: BillingAdmin },
   { path: "/admin/audit", title: "Audit", icon: ClipboardList, Page: Audit },
