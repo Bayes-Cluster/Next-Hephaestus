@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -32,21 +33,25 @@ func (s server) currency() string {
 }
 
 func (s server) billingSummary(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	breakdown, month, total, err := s.db.Spend(r.Context(), u.TenantID, monthStart(time.Now()))
+	out, err := s.doBillingSummary(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doBillingSummary(ctx context.Context, u api.UserInfo) (api.BillingSummary, error) {
+	breakdown, month, total, err := s.db.Spend(ctx, u.TenantID, monthStart(time.Now()))
 	if err != nil {
-		return err
+		return *new(api.BillingSummary), err
 	}
-	t, err := s.db.Tenant(r.Context(), u.TenantID)
+	t, err := s.db.Tenant(ctx, u.TenantID)
 	if err != nil {
-		return err
+		return *new(api.BillingSummary), err
 	}
-	rates, err := s.activeRates(r)
+	rates, err := s.activeRates(ctx)
 	if err != nil {
-		return err
+		return *new(api.BillingSummary), err
 	}
-	write(w, http.StatusOK, api.BillingSummary{Mode: s.billingMode(), Currency: rates.Currency, BillingState: t.BillingState,
-		BalanceMicros: t.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: t.WarningSince, Breakdown: breakdown})
-	return nil
+	return api.BillingSummary{Mode: s.billingMode(), Currency: rates.Currency, BillingState: t.BillingState,
+		BalanceMicros: t.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: t.WarningSince, Breakdown: breakdown}, nil
 }
 
 func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -198,7 +203,7 @@ func (s server) adminBilling(w http.ResponseWriter, r *http.Request, _ api.UserI
 		Flavor string `json:"flavor"`
 		Hourly int64  `json:"hourly_rate_micros"`
 	}
-	active, err := s.activeRates(r)
+	active, err := s.activeRates(r.Context())
 	if err != nil {
 		return err
 	}

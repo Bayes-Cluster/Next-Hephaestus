@@ -1,0 +1,560 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+type remoteService struct{ server }
+
+var _ mcp.Service = remoteService{}
+
+func (s remoteService) prepare(ctx context.Context, compute, submit bool) (context.Context, api.UserInfo, error) {
+	caller, ok := ctx.Value(remoteCallerKey{}).(remoteCaller)
+	if !ok {
+		return ctx, api.UserInfo{}, denied("UNAUTHENTICATED", "valid bearer token required")
+	}
+	user := caller.user
+	var tenant api.AdminTenantInfo
+	if s.db != nil {
+		var err error
+		tenant, err = s.identify(ctx, user)
+		if err != nil {
+			return ctx, user, denied("UNAVAILABLE", "tenant is unavailable")
+		}
+		user = s.user(tenant, user.Groups)
+	}
+	return s.prepareOperation(ctx, user, tenant, false, compute, submit, false)
+}
+
+func remoteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return publicError(err)
+}
+
+func validRemoteName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\")
+}
+
+func (s remoteService) BillingSummary(ctx context.Context) (out api.BillingSummary, err error) {
+	ctx, u, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return *new(api.BillingSummary), err
+	}
+
+	out, err = s.doBillingSummary(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Cancel(ctx context.Context, name string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doCancel(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "DELETE", "jobs/"+name)
+	}
+	return remoteError(err)
+}
+
+func (s remoteService) CancelWorkflow(ctx context.Context, name string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doCancelWorkflow(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "workflows/"+name+"/terminate")
+	}
+	return remoteError(err)
+}
+
+func (s remoteService) CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.Artifact), err
+	}
+
+	out, err = s.doCreateArtifact(ctx, u, req)
+	return out, remoteError(err)
+}
+
+func (s remoteService) CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, true)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+
+	out, err = s.doCreateDevPod(ctx, u, req)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "devpods")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) CreateVolume(ctx context.Context, req api.CreateVolumeRequest) (out api.VolumeInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.VolumeInfo), err
+	}
+
+	out, err = s.doCreateVolume(ctx, u, req)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Datasets(ctx context.Context) (out []api.DatasetInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.DatasetInfo), err
+	}
+
+	out, err = s.doDatasets(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) DeleteArtifact(ctx context.Context, id string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(id) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doDeleteArtifact(ctx, u, id)
+	return remoteError(err)
+}
+
+func (s remoteService) DeleteData(ctx context.Context, path string, recursive bool) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+
+	err = s.doDeleteData(ctx, u, path, recursive)
+	return remoteError(err)
+}
+
+func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doDeleteDevPod(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "DELETE", "devpods/"+name)
+	}
+	return remoteError(err)
+}
+
+func (s remoteService) DeleteVolume(ctx context.Context, name string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doDeleteVolume(ctx, u, name)
+	return remoteError(err)
+}
+
+func (s remoteService) DeleteWorkflow(ctx context.Context, name string) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+
+	err = s.doDeleteWorkflow(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "DELETE", "workflows/"+name)
+	}
+	return remoteError(err)
+}
+
+func (s remoteService) Events(ctx context.Context, after int64, limit int) (out []api.PlatformEvent, err error) {
+	ctx, u, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return *new([]api.PlatformEvent), err
+	}
+	if after < 0 {
+		return nil, invalid("event cursor must be a non-negative integer")
+	}
+	if limit == 0 {
+		limit = 100
+	}
+	if limit < 1 || limit > 500 {
+		return nil, invalid("limit must be between 1 and 500")
+	}
+
+	out, err = s.doEvents(ctx, u, after, limit)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ExecDevPod(ctx context.Context, name string, input api.DevPodExecRequest) (out api.DevPodExecResult, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodExecResult), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodExecResult), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doExecDevPod(ctx, u, name, input)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DataExport), err
+	}
+
+	out, err = s.doExportData(ctx, u, req)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Flavors(ctx context.Context) (out []api.FlavorInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.FlavorInfo), err
+	}
+
+	out, err = s.doFlavors(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doGetDevPod(ctx, u, name)
+	return out, remoteError(err)
+}
+
+func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.JobInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.JobInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doGetJob(ctx, u, name)
+	return out, remoteError(err)
+}
+
+func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.WorkflowInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.WorkflowInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doGetWorkflow(ctx, u, name)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.ImageInfo), err
+	}
+
+	out, err = s.doImages(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.JobInfo), err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("limit must be non-negative")
+	}
+
+	out, err = s.doJobs(ctx, u, limit)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.Artifact), err
+	}
+
+	out, err = s.doListArtifacts(ctx, u, kind)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DataListing), err
+	}
+
+	out, err = s.doListData(ctx, u, prefix, recursive)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.DevPodInfo), err
+	}
+
+	out, err = s.doListDevPods(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListExports(ctx context.Context) (out []api.DataExport, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.DataExport), err
+	}
+
+	out, err = s.doListExports(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListSecrets(ctx context.Context) (out []api.SecretInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.SecretInfo), err
+	}
+
+	out, err = s.doListSecrets(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.VolumeInfo), err
+	}
+
+	out, err = s.doListVolumes(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new([]api.WorkflowInfo), err
+	}
+
+	out, err = s.doListWorkflows(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+	if tail < 0 {
+		return invalid("tail_lines must be a non-negative integer")
+	}
+	pods, err := s.jobLogPods(ctx, u, name, pod)
+	if err != nil {
+		return remoteError(err)
+	}
+
+	err = proxy.CopyRecentLogs(ctx, w, s.logs, u.Namespace, pods, proxy.DevContainer, int64(tail))
+	return remoteError(err)
+}
+
+func (s remoteService) PublishArtifact(ctx context.Context, id string, req api.PublishArtifactRequest) (out api.ArtifactVersion, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.ArtifactVersion), err
+	}
+	if !validRemoteName(id) {
+		return *new(api.ArtifactVersion), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doPublishArtifact(ctx, u, id, req)
+	return out, remoteError(err)
+}
+
+func (s remoteService) Quota(ctx context.Context) (out api.QuotaResponse, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.QuotaResponse), err
+	}
+
+	out, err = s.doQuota(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) ResizeDevPod(ctx context.Context, name, flavor string) (api.DevPodInfo, error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err := s.doUpdateDevPod(ctx, u, name, api.UpdateDevPodRequest{Flavor: flavor})
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "PATCH", "devpods/"+name)
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.ResizeVolumeRequest) (out api.VolumeInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.VolumeInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.VolumeInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doResizeVolume(ctx, u, name, req)
+	return out, remoteError(err)
+}
+
+func (s remoteService) StartDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doStartDevPod(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "devpods/"+name+"/start")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) StopDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doStopDevPod(ctx, u, name)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "devpods/"+name+"/stop")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) Submit(ctx context.Context, req api.SubmitJobRequest) (out api.JobInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, true)
+	if err != nil {
+		return *new(api.JobInfo), err
+	}
+	caller := ctx.Value(remoteCallerKey{}).(remoteCaller)
+
+	out, err = s.doSubmit(ctx, u, req, caller.gitToken, caller.gitUsername)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "jobs")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) SubmitWorkflow(ctx context.Context, req api.SubmitWorkflowRequest) (out api.WorkflowInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, true)
+	if err != nil {
+		return *new(api.WorkflowInfo), err
+	}
+	caller := ctx.Value(remoteCallerKey{}).(remoteCaller)
+
+	out, err = s.doSubmitWorkflow(ctx, u, req, caller.gitToken, caller.gitUsername)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "POST", "workflows")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.DevPodInfo), err
+	}
+	if !validRemoteName(name) {
+		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doUpdateDevPod(ctx, u, name, req)
+	if err == nil && s.db != nil {
+		s.auditWorkload(ctx, u, "PATCH", "devpods/"+name)
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) Usage(ctx context.Context) (out api.UsageSummary, err error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return *new(api.UsageSummary), err
+	}
+
+	out, err = s.doUsage(ctx, u)
+	return out, remoteError(err)
+}
+
+func (s remoteService) WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+	if tail < 0 {
+		return invalid("tail_lines must be a non-negative integer")
+	}
+	pods, err := s.workflowLogPods(ctx, u, name, node)
+	if err != nil {
+		return remoteError(err)
+	}
+
+	err = proxy.CopyRecentLogs(ctx, w, s.logs, u.Namespace, pods, "main", int64(tail))
+	return remoteError(err)
+}

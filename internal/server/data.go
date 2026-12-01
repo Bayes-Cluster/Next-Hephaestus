@@ -58,16 +58,22 @@ func (s server) platform(u api.UserInfo) (*storage.S3, error) {
 }
 
 func (s server) listData(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	client, err := s.platform(u)
-	if err != nil {
-		return err
-	}
 	recursive, err := recursiveQuery(r)
 	if err != nil {
 		return err
 	}
-	out, err := client.List(r.Context(), u.TenantID, r.URL.Query().Get("prefix"), recursive)
+	prefix := r.URL.Query().Get("prefix")
+	out, err := s.doListData(r.Context(), u, prefix, recursive)
 	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListData(ctx context.Context, u api.UserInfo, prefix string, recursive bool) (api.DataListing, error) {
+	client, err := s.platform(u)
+	if err != nil {
+		return *new(api.DataListing), err
+	}
+	out, err := client.List(ctx, u.TenantID, prefix, recursive)
+	return out, err
 }
 
 func recursiveQuery(r *http.Request) (bool, error) {
@@ -98,20 +104,31 @@ func (s server) presignData(method string) handler {
 }
 
 func (s server) deleteData(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	client, err := s.platform(u)
-	if err != nil {
-		return err
-	}
 	recursive, err := recursiveQuery(r)
 	if err != nil {
 		return err
 	}
-	return storageResult(w, http.StatusNoContent, nil, client.Delete(r.Context(), u.TenantID, r.URL.Query().Get("path"), recursive))
+	path := r.URL.Query().Get("path")
+	err = s.doDeleteData(r.Context(), u, path, recursive)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doDeleteData(ctx context.Context, u api.UserInfo, path string, recursive bool) error {
+	client, err := s.platform(u)
+	if err != nil {
+		return err
+	}
+	return client.Delete(ctx, u.TenantID, path, recursive)
 }
 
 func (s server) listSecrets(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.jobs.ListSecrets(r.Context(), u.Namespace)
+	out, err := s.doListSecrets(r.Context(), u)
 	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListSecrets(ctx context.Context, u api.UserInfo) ([]api.SecretInfo, error) {
+	out, err := s.jobs.ListSecrets(ctx, u.Namespace)
+	return out, err
 }
 
 func (s server) setSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -193,25 +210,35 @@ func (s server) deleteSource(w http.ResponseWriter, r *http.Request, u api.UserI
 }
 
 func (s server) addExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	if err := s.requireDataStore(u); err != nil {
-		return err
-	}
 	var req api.ExportRequest
 	if err := readRequest(w, r, 16<<10, &req); err != nil {
 		return err
 	}
-	out, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.DataExport, error) {
-		return s.jobs.AddExport(r.Context(), u, req)
-	})
+	out, err := s.doExportData(r.Context(), u, req)
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
-func (s server) listExports(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+func (s server) doExportData(ctx context.Context, u api.UserInfo, req api.ExportRequest) (api.DataExport, error) {
 	if err := s.requireDataStore(u); err != nil {
-		return err
+		return *new(api.DataExport), err
 	}
-	out, err := s.db.Exports(r.Context(), u.TenantID)
+	out, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.DataExport, error) {
+		return s.jobs.AddExport(ctx, u, req)
+	})
+	return out, err
+}
+
+func (s server) listExports(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.doListExports(r.Context(), u)
 	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListExports(ctx context.Context, u api.UserInfo) ([]api.DataExport, error) {
+	if err := s.requireDataStore(u); err != nil {
+		return *new([]api.DataExport), err
+	}
+	out, err := s.db.Exports(ctx, u.TenantID)
+	return out, err
 }
 
 func (s server) findExport(ctx context.Context, u api.UserInfo, id string) (api.DataExport, error) {

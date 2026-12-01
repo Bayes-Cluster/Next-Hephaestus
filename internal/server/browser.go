@@ -21,12 +21,12 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) identify(r *http.Request, u api.UserInfo) (api.AdminTenantInfo, error) {
+func (s server) identify(ctx context.Context, u api.UserInfo) (api.AdminTenantInfo, error) {
 	var source *int64
 	if u.Issuer == "heph:dev-static" {
 		source = new(int64)
 	} else if s.directory != nil {
-		account, err := s.directory.Find(r.Context(), u.Username)
+		account, err := s.directory.Find(ctx, u.Username)
 		if err != nil && !errors.Is(err, directory.ErrNotFound) {
 			return api.AdminTenantInfo{}, err
 		}
@@ -38,7 +38,7 @@ func (s server) identify(r *http.Request, u api.UserInfo) (api.AdminTenantInfo, 
 	for _, group := range u.Groups {
 		admin = admin || slices.Contains(s.cfg.Auth.AdminGroups, group)
 	}
-	return s.db.UpsertIdentity(r.Context(), u, s.cfg.Tenant.AutoApprove, admin, source)
+	return s.db.UpsertIdentity(ctx, u, s.cfg.Tenant.AutoApprove, admin, source)
 }
 
 func denied(code, message string) error { return api.Error{Code: code, Message: message} }
@@ -82,13 +82,9 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		t, groups, err = s.db.Session(r.Context(), c.Value)
 		u = s.user(t, groups)
 	} else {
-		if remote, ok := r.Context().Value(mcpIdentityKey{}).(api.UserInfo); ok {
-			u = remote
-		} else {
-			u, token, err = s.auth.Authenticate(r)
-		}
+		u, token, err = s.auth.Authenticate(r)
 		if err == nil && s.db != nil {
-			t, err = s.identify(r, u)
+			t, err = s.identify(r.Context(), u)
 			if err != nil {
 				return denied("UNAVAILABLE", "tenant is unavailable")
 			}
@@ -99,54 +95,63 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		w.Header().Set("WWW-Authenticate", `Bearer realm="next-hephaestus"`)
 		return denied("UNAUTHENTICATED", "valid session or bearer token required")
 	}
-	if s.db == nil {
-		u.Role, u.Status, u.BillingState, u.BillingMode, u.AuthSource = "member", "active", "normal", s.billingMode(), "local"
-	}
 	p := r.URL.Path
 	admin := strings.HasPrefix(p, "/api/v1/admin/")
-	if admin && u.Role != "admin" {
-		return denied("FORBIDDEN", "administrator role required")
-	}
 	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
 		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
 		!admin && !strings.HasPrefix(p, "/api/v1/billing/")
-	if compute {
-		if err := tenantActive(u.Status); err != nil {
-			return err
-		}
-		if r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods" ||
-			r.Pattern == "POST /api/v1/artifacts/{id}/import") &&
-			s.billingMode() == "prepaid" && (u.BillingState == "suspended" || u.BillingState == "warning" && s.cfg.Billing.BlockDuringWarning) {
-			return denied("PAYMENT_REQUIRED", "tenant has an outstanding balance")
-		}
+	submit := r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods" ||
+		r.Pattern == "POST /api/v1/artifacts/{id}/import")
+	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, submit, s.db == nil && p == "/api/v1/me")
+	if err != nil {
+		return err
 	}
-	r = r.WithContext(config.WithGovernance(r.Context(), t))
-	if compute || s.db == nil && p == "/api/v1/me" {
-		name := u.Username
-		if t.ID != "" {
-			name = strings.TrimPrefix(t.Namespace, "u-")
-		}
-		u.Namespace, err = s.tenants.EnsureTenant(r.Context(), name, u.Groups)
-		if err != nil {
-			return denied("UNAVAILABLE", "tenant is unavailable")
-		}
-	}
+	r = r.WithContext(ctx)
 	if err := next(w, r, u, token); err != nil {
 		return err
 	}
 	if s.db != nil && compute && r.PathValue("port") == "" {
-		s.auditWorkload(r, u)
+		s.auditWorkload(r.Context(), u, r.Method, strings.TrimPrefix(p, "/api/v1/"))
 	}
 	return nil
 }
 
-func (s server) auditWorkload(r *http.Request, u api.UserInfo) {
-	switch r.Method {
+func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, submit, provision bool) (context.Context, api.UserInfo, error) {
+	if s.db == nil {
+		u.Role, u.Status, u.BillingState, u.BillingMode, u.AuthSource = "member", "active", "normal", s.billingMode(), "local"
+	}
+	if admin && u.Role != "admin" {
+		return ctx, u, denied("FORBIDDEN", "administrator role required")
+	}
+	if compute {
+		if err := tenantActive(u.Status); err != nil {
+			return ctx, u, err
+		}
+		if submit && s.billingMode() == "prepaid" && (u.BillingState == "suspended" || u.BillingState == "warning" && s.cfg.Billing.BlockDuringWarning) {
+			return ctx, u, denied("PAYMENT_REQUIRED", "tenant has an outstanding balance")
+		}
+	}
+	ctx = config.WithGovernance(ctx, t)
+	if compute || provision {
+		name := u.Username
+		if t.ID != "" {
+			name = strings.TrimPrefix(t.Namespace, "u-")
+		}
+		var err error
+		u.Namespace, err = s.tenants.EnsureTenant(ctx, name, u.Groups)
+		if err != nil {
+			return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
+		}
+	}
+	return ctx, u, nil
+}
+
+func (s server) auditWorkload(ctx context.Context, u api.UserInfo, method, path string) {
+	switch method {
 	case http.MethodPost, http.MethodDelete, http.MethodPatch:
 	default:
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	kind, _, _ := strings.Cut(path, "/")
 	switch kind {
 	case "jobs", "devpods", "workflows":
@@ -154,22 +159,22 @@ func (s server) auditWorkload(r *http.Request, u api.UserInfo) {
 		return
 	}
 	action := "workload.create"
-	if r.Method == http.MethodDelete {
+	if method == http.MethodDelete {
 		action = "workload.delete"
 	}
 	if kind == "devpods" {
 		switch {
-		case r.Method == http.MethodPatch:
+		case method == http.MethodPatch:
 			action = "workload.resize"
 		case strings.HasSuffix(path, "/start"):
 			action = "workload.start"
 		case strings.HasSuffix(path, "/stop"):
 			action = "workload.stop"
-		case r.Method == http.MethodPost && path != "devpods":
+		case method == http.MethodPost && path != "devpods":
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	if err := s.db.Audit(ctx, u.Username, action, u.Namespace+"/"+path, "{}"); err != nil {
 		slog.Error("record workload audit event", "error", err)
@@ -232,7 +237,7 @@ func (s server) callback(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return denied("UNAUTHENTICATED", "OIDC authentication failed")
 	}
-	t, err := s.identify(r, u)
+	t, err := s.identify(r.Context(), u)
 	if err != nil {
 		return denied("UNAVAILABLE", "tenant is unavailable")
 	}

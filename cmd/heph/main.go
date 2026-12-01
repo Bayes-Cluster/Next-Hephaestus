@@ -16,7 +16,8 @@ import (
 	"syscall"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -207,7 +208,7 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		err = heph.NewServer(c).Run(cmd.Context(), &sdk.StdioTransport{})
+		err = stdio.NewServer(c).Run(cmd.Context(), &sdk.StdioTransport{})
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}

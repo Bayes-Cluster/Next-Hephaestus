@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/spf13/cobra"

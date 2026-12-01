@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/spf13/cobra"
 )
 

@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
@@ -12,7 +15,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type mcpIdentityKey struct{}
+type remoteCallerKey struct{}
 
 const protectedResourcePath = "/.well-known/oauth-protected-resource"
 
@@ -35,7 +38,8 @@ func (s server) registerRemoteMCP(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET "+protectedResourcePath, metadata)
 	mux.HandleFunc("GET "+protectedResourcePath+"/mcp", metadata)
-	tools := hephmcp.NewRemoteServer(mux)
+	tools := hephmcp.NewServer(remoteService{s}, nil)
+	tools.AddReceivingMiddleware(remoteToolMiddleware)
 	stream := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return tools },
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -69,5 +73,38 @@ func (s server) serveMCP(w http.ResponseWriter, r *http.Request, stream http.Han
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(1<<20))
-	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpIdentityKey{}, user)))
+	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteCallerKey{}, remoteCaller{user: user})))
+}
+
+type remoteCaller struct {
+	user        api.UserInfo
+	gitToken    string
+	gitUsername string
+}
+
+func remoteToolMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (result sdk.Result, err error) {
+		call, ok := req.(*sdk.CallToolRequest)
+		if !ok {
+			return next(ctx, method, req)
+		}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("MCP tool panicked", "tool", call.Params.Name, "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
+				result = &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "INTERNAL: request failed"}}}
+				err = nil
+			}
+		}()
+		caller, ok := ctx.Value(remoteCallerKey{}).(remoteCaller)
+		if !ok {
+			return nil, denied("UNAUTHENTICATED", "valid bearer token required")
+		}
+		if call.Extra != nil && (call.Params.Name == "submit_job" || call.Params.Name == "submit_workflow") {
+			caller.gitToken = call.Extra.Header.Get("X-Heph-Git-Token")
+			if caller.gitToken != "" {
+				caller.gitUsername = call.Extra.Header.Get("X-Heph-Git-Username")
+			}
+		}
+		return next(context.WithValue(ctx, remoteCallerKey{}, caller), method, req)
+	}
 }
