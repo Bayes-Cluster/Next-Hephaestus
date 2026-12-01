@@ -162,12 +162,13 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if req.Kind == api.KindJob {
 		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
 			Suspend: ptr.To(true), Template: template, BackoffLimit: ptr.To(int32(0)),
+			TTLSecondsAfterFinished: ptr.To(m.cfg.Workload.FinishedTTLSeconds),
 		}}
 		object, err = m.client.BatchV1().Jobs(namespace).Create(ctx, job, meta.CreateOptions{})
 	} else {
 		kind, version = jobSetKind, jobSetVersion
 		labels[managedLabel], labels[kindLabel] = managedValue, api.KindJobSet
-		set, convErr := buildJobSet(metadata, template, replicas)
+		set, convErr := buildJobSet(metadata, template, replicas, m.cfg.Workload.FinishedTTLSeconds)
 		if convErr != nil {
 			return api.JobInfo{}, convErr
 		}
@@ -190,7 +191,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	return jobInfo(object, req.Kind, "Queued"), nil
 }
 
-func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replicas int32) (*unstructured.Unstructured, error) {
+func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replicas, finishedTTLSeconds int32) (*unstructured.Unstructured, error) {
 	size := strconv.Itoa(int(replicas))
 	addr := fmt.Sprintf("%s-worker-0-0.%s.%s.svc.cluster.local", metadata.Name, metadata.Name, metadata.Namespace)
 	index := &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: jobIndexField}}
@@ -209,6 +210,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 		Spec: batch.JobSpec{
 			Template: template, Parallelism: &replicas, Completions: &replicas,
 			CompletionMode: ptr.To(batch.IndexedCompletion), BackoffLimit: ptr.To(int32(0)),
+			TTLSecondsAfterFinished: &finishedTTLSeconds,
 		},
 	})
 	if err != nil {

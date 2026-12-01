@@ -51,6 +51,33 @@ For per-tenant sources, use `heph data source` with a tenant vault Secret and mo
 
 To retire an older bundled RustFS deployment, pause writes and exports, back up the old PVC and credentials, and migrate objects with tenant prefixes intact. Verify the new endpoint before removing the old RustFS Deployment, Service, Ingress, and NetworkPolicy. Retain the old PVC until recovery has been verified.
 
+## Finished workload retention
+
+`workload.finished_ttl_seconds` sets the retention period for newly submitted
+batch Jobs and JobSet member Jobs. It defaults to 86400 seconds (24 hours) and
+accepts positive whole seconds. Existing Jobs and JobSet templates keep their
+original specs.
+
+Kubernetes starts the timer when each Job gets a terminal `Complete` or
+`Failed` condition. After the TTL, the Job becomes eligible for cascading
+deletion with its Pods. For a distributed submission, all worker Pods belong
+to one indexed member Job, so the first worker Pod to exit does not start a
+separate TTL. See [Kubernetes Job cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/).
+
+The JobSet v0.13.1 controller copies the member Job spec from the template
+and does not recreate missing member Jobs once the outer JobSet is terminal.
+The member TTL leaves the outer JobSet and its JobSet-owned Kueue Workload
+in place. Deleting the outer JobSet also allows Kubernetes to garbage-collect
+its Workload. This behavior was checked in the controller source.
+[JobSet controller](https://github.com/kubernetes-sigs/jobset/blob/v0.13.1/pkg/controllers/jobset_controller.go)
+[Kueue Workload ownership](https://github.com/kubernetes-sigs/kueue/blob/v0.19.0/pkg/controller/jobframework/reconciler.go#L1346-L1372)
+
+`heph ps` lists batch Jobs until deletion and can still show the outer
+JobSet after its member Jobs are gone. `heph logs` reads from Pods, so collect
+the logs before the Job TTL expires. Earlier Pod removal or log rotation
+can shorten availability. Use the persisted `ledger_entries` for historical
+billing and `platform_events` for audit history after Kubernetes cleanup.
+
 ## PostgreSQL migration and backup
 
 Create a dedicated database and role with schema migration privileges. Put a TLS-verified DSN in `HEPH_STORAGE_DSN` and ensure the PostgreSQL CA is trusted by the workload. The server applies schema migrations on startup. Take a database-native backup before upgrading and retain tested `pg_dump -Fc` backups or managed PostgreSQL point-in-time recovery. Restore into a separate database and validate identities, billing, catalog and events before changing the production DSN. Keep the Gitea and S3 data and Secrets in the same recovery plan.

@@ -24,6 +24,7 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Workload.FinishedTTLSeconds = 3600
 	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", LocalQueue: "gpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindJobSet}})
 	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
 		ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: "u-alice"},
@@ -43,6 +44,9 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	job, err := client.BatchV1().Jobs("u-alice").Get(ctx, "cpu", meta.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := ptr.Deref(job.Spec.TTLSecondsAfterFinished, -1); got != 3600 {
+		t.Fatalf("batch Job TTL = %d, want 3600", got)
 	}
 	pod := job.Spec.Template.Spec
 	main := pod.Containers[0]
@@ -100,6 +104,9 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := jobTemplate.Spec
+	if got := ptr.Deref(spec.TTLSecondsAfterFinished, -1); got != 3600 {
+		t.Fatalf("JobSet member Job TTL = %d, want 3600", got)
+	}
 	if ptr.Deref(spec.Parallelism, 0) != 2 || ptr.Deref(spec.Completions, 0) != 2 ||
 		ptr.Deref(spec.CompletionMode, "") != batch.IndexedCompletion || ptr.Deref(spec.BackoffLimit, -1) != 0 {
 		t.Fatalf("unexpected indexed Job template: %+v", spec)

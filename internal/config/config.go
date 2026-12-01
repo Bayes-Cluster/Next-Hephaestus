@@ -22,6 +22,7 @@ import (
 const MaxConfigMapBytes = 1 << 20
 
 type Config struct {
+	Workload      Workload         `yaml:"workload"`
 	Metrics       Metrics          `yaml:"metrics"`
 	ObjectStorage ObjectStorage    `yaml:"object_storage"`
 	StoragePool   StoragePool      `yaml:"storage_pool"`
@@ -36,6 +37,10 @@ type Config struct {
 	Images        []Image          `yaml:"images"`
 	Flavors       []api.FlavorInfo `yaml:"flavors"`
 	Datasets      []Dataset        `yaml:"datasets"`
+}
+
+type Workload struct {
+	FinishedTTLSeconds int32 `yaml:"finished_ttl_seconds"`
 }
 
 type Server struct {
@@ -181,9 +186,10 @@ func Load(file string) (*Config, error) {
 
 func Decode(r io.Reader) (*Config, error) {
 	cfg := Config{
-		Metrics: Metrics{IdleCPUThreshold: 25, IdleGPUThreshold: 5},
-		Storage: Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
-		Billing: Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
+		Workload: Workload{FinishedTTLSeconds: 24 * 60 * 60},
+		Metrics:  Metrics{IdleCPUThreshold: 25, IdleGPUThreshold: 5},
+		Storage:  Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
+		Billing:  Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
 		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second, MaxScratchSize: "100Gi",
 			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
 		Auth: Auth{GroupsClaim: "groups"},
@@ -216,6 +222,9 @@ func Decode(r io.Reader) (*Config, error) {
 }
 
 func (c *Config) Validate() error {
+	if c.Workload.FinishedTTLSeconds <= 0 {
+		return errors.New("workload.finished_ttl_seconds must be positive")
+	}
 	if err := c.Metrics.validate(); err != nil {
 		return err
 	}

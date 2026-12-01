@@ -7,6 +7,39 @@ import (
 	"testing"
 )
 
+func TestFinishedTTL(t *testing.T) {
+	data, err := os.ReadFile("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Replace(string(data), "workload:\n  finished_ttl_seconds: 86400\n\n", "", 1)
+	for _, tt := range []struct {
+		name, yaml string
+		want       int32
+	}{
+		{"default", "", 86400},
+		{"override", "\nworkload:\n  finished_ttl_seconds: 3600\n", 3600},
+		{"negative", "\nworkload:\n  finished_ttl_seconds: -1\n", -1},
+		{"zero", "\nworkload:\n  finished_ttl_seconds: 0\n", -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Decode(strings.NewReader(base + tt.yaml))
+			if tt.want < 0 {
+				if err == nil || !strings.Contains(err.Error(), "workload.finished_ttl_seconds") {
+					t.Fatalf("expected TTL validation error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Workload.FinishedTTLSeconds; got != tt.want {
+				t.Fatalf("TTL = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWorkspaceSizeDefaultsAndCap(t *testing.T) {
 	data, err := os.ReadFile("../../configs/server.example.yaml")
 	if err != nil {

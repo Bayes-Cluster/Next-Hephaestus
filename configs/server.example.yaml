@@ -21,6 +21,9 @@ server:
   listen_addr: ":8080"
   max_patch_bytes: 1048576 # 1 MiB
 
+workload:
+  finished_ttl_seconds: 86400
+
 metrics:
   enabled: true # Set false to use request activity alone for DevPod reaping.
   prometheus_url: "" # Optional Prometheus base URL. Falls back to Kubernetes pod metrics.
