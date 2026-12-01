@@ -260,11 +260,13 @@ func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.Use
 	if err := s.tenants.EnsureWorkflowExecutor(r.Context(), u.Namespace); err != nil {
 		return err
 	}
+	var gitUsername string
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
 		token = gitToken
+		gitUsername = r.Header.Get("X-Heph-Git-Username")
 	}
 	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.WorkflowInfo, error) {
-		return s.jobs.SubmitWorkflow(r.Context(), u.Namespace, u.Groups, req, token)
+		return s.jobs.SubmitWorkflow(r.Context(), u.Namespace, u.Groups, req, token, gitUsername)
 	})
 	if err == nil {
 		write(w, http.StatusCreated, result)

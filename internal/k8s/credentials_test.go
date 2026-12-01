@@ -29,11 +29,15 @@ func TestDeleteExpiredGitCredentials(t *testing.T) {
 		return o
 	}
 	scheme := runtime.NewScheme()
+	workflow := secret("expired-workflow", true, now.Add(-time.Minute))
+	workflow.OwnerReferences[0].APIVersion = workflowVersion
+	workflow.OwnerReferences[0].Kind = "Workflow"
 	scheme.AddKnownTypeWithName(schema.GroupVersionKind{Version: "v1", Kind: "Secret"}, &meta.PartialObjectMetadata{})
 	client := metadatafake.NewSimpleMetadataClient(scheme,
 		secret("expired", true, now.Add(-time.Minute)),
 		secret("current", true, now.Add(time.Minute)),
 		secret("unmanaged", false, now.Add(-time.Minute)),
+		workflow,
 	)
 	if err := deleteExpiredGitCredentials(ctx, client, now); err != nil {
 		t.Fatal(err)
@@ -41,6 +45,9 @@ func TestDeleteExpiredGitCredentials(t *testing.T) {
 	secrets := client.Resource(secretsResource).Namespace("u-alice")
 	if _, err := secrets.Get(ctx, "expired", meta.GetOptions{}); !apie.IsNotFound(err) {
 		t.Fatalf("expired Secret lookup = %v", err)
+	}
+	if _, err := secrets.Get(ctx, "expired-workflow", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("expired Workflow Secret lookup = %v", err)
 	}
 	for _, name := range []string{"current", "unmanaged"} {
 		if _, err := secrets.Get(ctx, name, meta.GetOptions{}); err != nil {

@@ -31,6 +31,35 @@ Create the first Gitea account with `kubectl -n hephaestus-system exec deploy/gi
 
 For managed Gitea, set `directory.gitea.public_url` to the origin users put in Git `origin`. It defaults to the origin of `auth.issuer_url`. Set `git.internal_clone_url` to the Gitea ClusterIP Service origin, using HTTPS if that Service provides TLS. Set `git.service_namespace`, `git.service_pod_labels`, and `git.service_port` to match the serving Pods and TCP target port. The tenant NetworkPolicy allows that destination and the server sends clone credentials through the internal route when a submission uses the configured public origin.
 
+## Git credentials for local submissions
+
+`heph run` uses the checkout's local Git helper. For a workflow, pass the checkout
+with `heph workflow submit --working-dir <checkout>`. The stdio MCP tools
+`submit_job` and `submit_workflow` accept `use_local_git_credential: true` with
+`working_dir` to opt in. The lookup uses the HTTPS origin after SSH normalization
+and honors local Git configuration, including `credential.useHttpPath` when a
+helper distinguishes repositories on the same host. A missing helper credential
+produces a warning on stderr and falls back to the Hephaestus login access token.
+The stdio launcher must preserve the helper environment, including any
+`GIT_CONFIG_COUNT` and corresponding `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`
+settings supplied by Heph Work. Adapters that filter inherited environment must
+forward those settings explicitly.
+
+The shared HTTPS submission transport for `POST /api/v1/jobs` and
+`POST /api/v1/workflows` uses `Authorization` for Hephaestus identity.
+`X-Heph-Git-Token` overrides the Git token for that request.
+`X-Heph-Git-Username` applies only with a nonempty override and defaults to
+`oauth2` when omitted. Keep both values out of tool arguments, request bodies,
+repository URLs, command lines, and logs. Any remote MCP integration should
+convey the pair through its authenticated submission transport.
+
+`git.allowed_hosts` permits external clone destinations. An external destination
+also needs `git.credential_hosts` membership and HTTPS on port 443 to receive
+credentials. Managed Git keeps its existing origin and internal clone routing.
+Eligible credentials are stored in a workload-owned Secret mounted read-only
+in the clone init container. The expiry sweeper removes expired Job, JobSet,
+and Workflow credential Secrets after their one-hour lifetime.
+
 ## Artifact storage
 
 Set `storage_pool.shared_storage_class` to an RWX filesystem class. The server provisions `private-artifacts-pvc` in each tenant namespace and one `public-artifacts-pvc` in `hephaestus-system` (100Gi). The shared driver must support read-only access to the same filesystem via a prebound CSI or NFS PV. The default private allocation is 50Gi and counts toward the tenant storage quota. Kubernetes quota reserves the read-only alias request separately so consumers retain their full storage allowance.

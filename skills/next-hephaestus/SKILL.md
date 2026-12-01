@@ -19,6 +19,15 @@ The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, sec
 
 ## Standard Workflow
 
+For a private repository, `heph run` looks up the checkout's normalized HTTPS
+origin with the local Git helper. Use `--working-dir <checkout>` with
+`heph workflow submit` to do the same. With stdio MCP, opt in using
+`use_local_git_credential: true` and `working_dir` on `submit_job` or
+`submit_workflow`. The MCP process needs the local Git helper environment.
+Missing credentials fall back to the Hephaestus login token. Keep Git usernames
+and secrets out of tool arguments. External private clones require operator
+approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on port 443.
+
 1. **Inspect Available Resources**:
    - Call `list_flavors` to inspect available CPU, HAMi vGPU, or exclusive GPU profiles.
    - Call `list_images` or run `heph images` to find allowed container images and their names.

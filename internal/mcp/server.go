@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -24,6 +25,13 @@ type SubmitInput struct {
 	Name             string            `json:"name,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
 }
+
+type localJobInput struct {
+	SubmitInput
+	UseLocalGitCredential bool `json:"use_local_git_credential,omitempty" jsonschema:"Look up a credential using the local Git helper for this checkout"`
+}
+
+func localGitWarning(message string) { slog.Warn(message) }
 
 func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) {
 	if s.WorkingDir == "" || len(s.Command) == 0 {
@@ -74,10 +82,13 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 	addTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
 	addTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, _ empty) ([]api.DatasetInfo, error) { return c.Datasets(ctx) })
 	if localGit {
-		addTool(server, "submit_job", "Submit a Job or Indexed JobSet using the Git checkout in a local directory", func(ctx context.Context, in SubmitInput) (api.JobInfo, error) {
+		addTool(server, "submit_job", "Submit a Job or Indexed JobSet using the Git checkout in a local directory", func(ctx context.Context, in localJobInput) (api.JobInfo, error) {
 			req, err := in.Request(ctx)
 			if err != nil {
 				return api.JobInfo{}, err
+			}
+			if in.UseLocalGitCredential {
+				ctx = WithLocalGitCredential(ctx, in.WorkingDir, req.Git.RepoURL, localGitWarning)
 			}
 			return c.Submit(ctx, req)
 		})
@@ -103,7 +114,7 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 		}
 		return map[string]string{"name": in.Name, "status": "cancelled"}, nil
 	})
-	addPhaseTools(server, c)
+	addPhaseTools(server, c, localGit)
 	addVolumeTools(server, c)
 	addArtifactTools(server, c)
 	addDataTools(server, c)

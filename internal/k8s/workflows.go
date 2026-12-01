@@ -227,7 +227,7 @@ func cyclic(graph map[string][]string) bool {
 	return false
 }
 
-func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string) (api.WorkflowInfo, error) {
+func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
 	ctx, prefetch := collectPrefetch(ctx)
 	m.storageMu.RLock()
@@ -372,7 +372,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 		uid := obj.GetUID()
 		err = m.createPrefetch(ctx, ns, prefetch, workflowVersion, "Workflow", obj)
 		if err == nil {
-			err = m.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj)
+			err = m.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj, username...)
 		}
 		if err == nil {
 			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {

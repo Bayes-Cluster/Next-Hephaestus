@@ -76,7 +76,7 @@ func randomName(prefix string) (string, error) {
 	return fmt.Sprintf("%s%x", prefix, b), nil
 }
 
-func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string) (api.JobInfo, error) {
+func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
 	ctx, prefetch := collectPrefetch(ctx)
 	m.storageMu.RLock()
 	defer m.storageMu.RUnlock()
@@ -181,7 +181,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 
 	err = m.createPrefetch(ctx, namespace, prefetch, version, kind, object)
 	if err == nil {
-		err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object)
+		err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object, username...)
 	}
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -235,7 +235,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	return set, nil
 }
 
-func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object) error {
+func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object, username ...string) error {
 	owner := meta.OwnerReference{APIVersion: version, Kind: kind, Name: object.GetName(), UID: object.GetUID(), Controller: ptr.To(true)}
 	inputMeta := meta.ObjectMeta{Name: inputName, Namespace: namespace, OwnerReferences: []meta.OwnerReference{owner}}
 	if patch != "" {
@@ -247,10 +247,15 @@ func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, pat
 		}
 	}
 	if token != "" {
+		login := "oauth2"
+		if len(username) > 0 && username[0] != "" {
+			login = username[0]
+		}
 		inputMeta.Labels = map[string]string{gitCredentialLabel: "true"}
 		inputMeta.Annotations = map[string]string{gitCredentialExpiry: time.Now().UTC().Add(gitCredentialLifetime).Format(time.RFC3339)}
 		_, err := m.client.CoreV1().Secrets(namespace).Create(ctx, &core.Secret{
-			ObjectMeta: inputMeta, Immutable: ptr.To(true), Type: core.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(token)},
+			ObjectMeta: inputMeta, Immutable: ptr.To(true), Type: core.SecretTypeOpaque,
+			Data: map[string][]byte{"token": []byte(token), "username": []byte(login)},
 		}, meta.CreateOptions{})
 		return err
 	}
@@ -324,7 +329,8 @@ if [ -f /git-auth/token ]; then
   cat > /tmp/heph-askpass <<'EOF'
 #!/bin/sh
 case "$1" in
-  Username*) printf '%s\n' oauth2 ;;
+  Username*)
+    if [ -f /git-auth/username ]; then cat /git-auth/username; else printf '%s\n' oauth2; fi ;;
   Password*) cat /git-auth/token ;;
   *) exit 1 ;;
 esac

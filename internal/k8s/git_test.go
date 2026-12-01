@@ -57,7 +57,7 @@ func TestSubmitGitCloneRoute(t *testing.T) {
 			const ns, token = "u-alice", "test-oauth"
 			req := api.SubmitJobRequest{Name: "git-route", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
 				Git: api.GitContext{RepoURL: tc.repo, CommitSHA: strings.Repeat("a", 40)}}
-			_, err := m.SubmitJob(ctx, ns, nil, req, token)
+			_, err := m.SubmitJob(ctx, ns, nil, req, token, "cnb")
 			if tc.clone == "" {
 				if err == nil {
 					t.Fatal("accepted an invalid or unapproved clone URL")
@@ -99,6 +99,9 @@ func TestSubmitGitCloneRoute(t *testing.T) {
 			if tc.withToken {
 				if !mounted || !volumeSet || len(secrets.Items) != 1 || string(secrets.Items[0].Data["token"]) != token {
 					t.Fatal("missing init-only Git credential")
+				}
+				if string(secrets.Items[0].Data["username"]) != "cnb" {
+					t.Fatal("missing explicit Git username")
 				}
 			} else if mounted || volumeSet || len(secrets.Items) != 0 {
 				t.Fatal("Git credentials were attached to an unauthorized route")

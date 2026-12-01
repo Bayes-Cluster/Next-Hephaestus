@@ -95,6 +95,7 @@ func (c *Client) PortForward(ctx context.Context, name string, local, remote int
 			p.SetURL(target)
 			p.Out.Header.Del("Authorization")
 			p.Out.Header.Del("X-Heph-Git-Token")
+			p.Out.Header.Del("X-Heph-Git-Username")
 			if p.In.Header.Get("Origin") == localOrigin {
 				p.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}

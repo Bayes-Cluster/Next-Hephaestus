@@ -10,6 +10,7 @@ func StripAuthHeaders(r *http.Request) {
 	r.Header.Del("Authorization")
 	r.Header.Del("Proxy-Authorization")
 	r.Header.Del("X-Heph-Git-Token")
+	r.Header.Del("X-Heph-Git-Username")
 	cookies := r.Cookies()
 	r.Header.Del("Cookie")
 	for _, c := range cookies {

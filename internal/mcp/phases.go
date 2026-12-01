@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -92,7 +93,7 @@ type workflowLogsInput struct {
 	TailLines *int   `json:"tail_lines,omitempty"`
 }
 
-func addPhaseTools(s *sdk.Server, c *Client) {
+func addPhaseTools(s *sdk.Server, c *Client, localGit bool) {
 	addTool(s, "create_devpod", "Create an interactive development pod", c.CreateDevPod)
 	addTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
 	addTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })
@@ -121,7 +122,32 @@ func addPhaseTools(s *sdk.Server, c *Client) {
 	}) (api.DevPodExecResult, error) {
 		return c.ExecDevPod(ctx, in.Name, in.DevPodExecRequest)
 	})
-	addTool(s, "submit_workflow", "Submit an Argo container workflow with sequential steps, a DAG, or a manifest", c.SubmitWorkflow)
+	const workflowDescription = "Submit an Argo container workflow with sequential steps, a DAG, or a manifest"
+	if localGit {
+		addTool(s, "submit_workflow", workflowDescription, func(ctx context.Context, in struct {
+			api.SubmitWorkflowRequest
+			WorkingDir            string `json:"working_dir,omitempty" jsonschema:"Local Git checkout for repository and commit"`
+			UseLocalGitCredential bool   `json:"use_local_git_credential,omitempty" jsonschema:"Look up a credential using the local Git helper for this checkout"`
+		}) (api.WorkflowInfo, error) {
+			req := in.SubmitWorkflowRequest
+			if in.UseLocalGitCredential && in.WorkingDir == "" {
+				return api.WorkflowInfo{}, fmt.Errorf("use_local_git_credential requires working_dir")
+			}
+			if in.WorkingDir != "" {
+				git, err := GitContext(ctx, in.WorkingDir, false)
+				if err != nil {
+					return api.WorkflowInfo{}, err
+				}
+				req.RepoURL, req.Commit, req.Patch = git.RepoURL, git.CommitSHA, git.Patch
+				if in.UseLocalGitCredential {
+					ctx = WithLocalGitCredential(ctx, in.WorkingDir, req.RepoURL, localGitWarning)
+				}
+			}
+			return c.SubmitWorkflow(ctx, req)
+		})
+	} else {
+		addTool(s, "submit_workflow", workflowDescription, c.SubmitWorkflow)
+	}
 	addTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) ([]api.WorkflowInfo, error) { return c.ListWorkflows(ctx) })
 	addTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
 	addTool(s, "cancel_workflow", "Request termination of an Argo workflow and retain its record", func(ctx context.Context, in jobInput) (map[string]string, error) {

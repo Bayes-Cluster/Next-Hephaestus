@@ -81,6 +81,14 @@ func TestGitContext(t *testing.T) {
 }
 
 func TestHTTPAndMCPTools(t *testing.T) {
+	dir := makeRepo(t)
+	t.Setenv("GIT_CONFIG_COUNT", "3")
+	t.Setenv("GIT_CONFIG_KEY_0", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_0", "")
+	t.Setenv("GIT_CONFIG_KEY_1", "credential.useHttpPath")
+	t.Setenv("GIT_CONFIG_VALUE_1", "true")
+	t.Setenv("GIT_CONFIG_KEY_2", "credential.helper")
+	t.Setenv("GIT_CONFIG_VALUE_2", `!f() { input=$(cat); case "$input" in *path=example/project.git*) printf 'username=cnb\npassword=fixture-secret\n';; esac; }; f`)
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" {
 			t.Error("missing bearer token")
@@ -100,6 +108,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			}
 			io.WriteString(w, `[{"name":"demo"}]`)
 		case "POST /api/v1/jobs":
+			if r.Header.Get("X-Heph-Git-Username") != "cnb" || r.Header.Get("X-Heph-Git-Token") != "fixture-secret" {
+				t.Error("Job submission omitted local helper credential")
+			}
 			body, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(body), `"repo_url":"https://github.com/example/project.git"`) {
 				t.Error("missing Git context")
@@ -127,6 +138,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		case "POST /api/v1/workflows/pipe/terminate":
 			w.WriteHeader(204)
 		case "POST /api/v1/workflows":
+			if r.Header.Get("X-Heph-Git-Username") != "cnb" || r.Header.Get("X-Heph-Git-Token") != "fixture-secret" {
+				t.Error("Workflow submission omitted local helper credential")
+			}
 			body, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(body), `"dag":[{"name":"train","command":["true"]}]`) {
 				t.Error("missing workflow DAG")
@@ -190,7 +204,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_volume", "deleted", map[string]any{"name": "cache"}},
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
-		{"submit_job", "demo", map[string]any{"working_dir": makeRepo(t), "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
+		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
 		{"list_jobs", "demo", map[string]any{"limit": 2}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},
@@ -199,7 +213,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"list_devpods", "dev", nil},
 		{"get_devpod", "dev", map[string]any{"name": "dev"}},
 		{"delete_devpod", "dev", map[string]any{"name": "dev"}},
-		{"submit_workflow", "pipe", map[string]any{"dag": []map[string]any{{"name": "train", "command": []string{"true"}}}}},
+		{"submit_workflow", "pipe", map[string]any{"working_dir": dir, "use_local_git_credential": true, "dag": []map[string]any{{"name": "train", "command": []string{"true"}}}}},
 		{"list_workflows", "pipe", nil},
 		{"get_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_workflow_logs", "node-output", map[string]any{"name": "pipe", "node": "train", "tail_lines": 7}},

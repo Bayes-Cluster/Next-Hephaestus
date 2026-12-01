@@ -152,7 +152,10 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		result, err := c.Submit(cmd.Context(), req)
+		ctx := heph.WithLocalGitCredential(cmd.Context(), reqInput.WorkingDir, req.Git.RepoURL, func(message string) {
+			fmt.Fprintln(cmd.ErrOrStderr(), message)
+		})
+		result, err := c.Submit(ctx, req)
 		if err != nil {
 			return err
 		}

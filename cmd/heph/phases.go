@@ -248,7 +248,13 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		result, err := c.SubmitWorkflow(cmd.Context(), input)
+		ctx := cmd.Context()
+		if workdir != "" {
+			ctx = heph.WithLocalGitCredential(ctx, workdir, input.RepoURL, func(message string) {
+				fmt.Fprintln(cmd.ErrOrStderr(), message)
+			})
+		}
+		result, err := c.SubmitWorkflow(ctx, input)
 		if err != nil {
 			return err
 		}

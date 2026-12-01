@@ -181,11 +181,13 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return invalid("job request must contain one JSON object")
 	}
+	var gitUsername string
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
 		token = gitToken
+		gitUsername = r.Header.Get("X-Heph-Git-Username")
 	}
 	result, err := mutateTenantStorage(r.Context(), s, user.Namespace, func() (api.JobInfo, error) {
-		return s.jobs.SubmitJob(r.Context(), user.Namespace, user.Groups, req, token)
+		return s.jobs.SubmitJob(r.Context(), user.Namespace, user.Groups, req, token, gitUsername)
 	})
 	if err == nil {
 		write(w, http.StatusCreated, result)

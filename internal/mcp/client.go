@@ -63,8 +63,14 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+bearer)
-		if method == http.MethodPost && (path == "/jobs" || path == "/workflows") && git != "" {
-			req.Header.Set("X-Heph-Git-Token", git)
+		if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
+			if local, ok := ctx.Value(gitCredentialKey{}).(gitCredential); ok {
+				git = local.secret
+				req.Header.Set("X-Heph-Git-Username", local.username)
+			}
+			if git != "" {
+				req.Header.Set("X-Heph-Git-Token", git)
+			}
 		}
 	}
 	return c.do(req)
