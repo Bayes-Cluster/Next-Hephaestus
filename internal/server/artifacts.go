@@ -50,7 +50,7 @@ func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.User
 		return err
 	}
 	if kind != "model" {
-		items = append(items, s.jobs.StaticArtifacts(r.Context(), u.Groups)...)
+		items = append(items, s.jobs.Transfers.StaticArtifacts(r.Context(), u.Groups)...)
 	}
 	write(w, http.StatusOK, items)
 	return nil
@@ -61,7 +61,7 @@ func (s server) getArtifact(w http.ResponseWriter, r *http.Request, u api.UserIn
 	if err != nil {
 		return err
 	}
-	list = append(list, s.jobs.StaticArtifacts(r.Context(), u.Groups)...)
+	list = append(list, s.jobs.Transfers.StaticArtifacts(r.Context(), u.Groups)...)
 	i := slices.IndexFunc(list, func(a api.Artifact) bool { return a.ID == r.PathValue("id") })
 	if i < 0 {
 		return sql.ErrNoRows
@@ -88,7 +88,7 @@ func (s server) createArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
 		return invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
 	}
-	a, _, err := s.db.CreateArtifact(r.Context(), u.TenantID, s.jobs.ArtifactOwner(u.Namespace), req.Type, req.Name)
+	a, _, err := s.db.CreateArtifact(r.Context(), u.TenantID, s.jobs.Transfers.ArtifactOwner(u.Namespace), req.Type, req.Name)
 	if err == nil {
 		write(w, http.StatusCreated, a)
 	}
@@ -139,7 +139,7 @@ func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	if err != nil {
 		return err
 	}
-	name, err := s.jobs.ImportArtifact(r.Context(), u.TenantID, u.Namespace, req.Source, v)
+	name, err := s.jobs.Transfers.ImportArtifact(r.Context(), u.TenantID, u.Namespace, req.Source, v)
 	if err == nil {
 		write(w, http.StatusAccepted, api.ArtifactImport{Job: name, Version: v})
 	}

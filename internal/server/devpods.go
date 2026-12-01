@@ -1,0 +1,212 @@
+package server
+
+import (
+	"context"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/gorilla/websocket"
+	"k8s.io/client-go/tools/remotecommand"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req api.CreateDevPodRequest
+	if err := readRequest(w, r, 65536, &req); err != nil {
+		return err
+	}
+	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.DevPodInfo, error) {
+		return s.jobs.DevPods.CreateDevPod(r.Context(), u.Namespace, u.Groups, req)
+	})
+	if err == nil {
+		write(w, http.StatusCreated, result)
+	}
+	return err
+}
+
+func (s server) listDevPods(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	result, err := s.jobs.DevPods.ListDevPods(r.Context(), u.Namespace)
+	if err == nil {
+		write(w, http.StatusOK, result)
+	}
+	return err
+}
+
+func (s server) getDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	result, err := s.jobs.DevPods.GetDevPod(r.Context(), u.Namespace, r.PathValue("name"))
+	if err == nil {
+		write(w, http.StatusOK, result)
+	}
+	return err
+}
+
+func (s server) deleteDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	err := s.jobs.DevPods.DeleteDevPod(r.Context(), u.Namespace, r.PathValue("name"))
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+	}
+	return err
+}
+
+func (s server) execDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
+		if _, err := s.jobs.DevPods.GetDevPod(r.Context(), u.Namespace, r.PathValue("name")); err != nil {
+			return err
+		}
+		return invalid("a WebSocket upgrade is required")
+	}
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(r.Context(), u.Namespace, r.PathValue("name"), 0)
+	if err != nil {
+		return err
+	}
+	if s.interactive == nil {
+		return api.Error{Code: "BAD_GATEWAY", Message: "DevPod streaming is unavailable"}
+	}
+	proxy.ServeTerminal(w, r, func(ctx context.Context, opts remotecommand.StreamOptions) error {
+		return s.interactive.Exec(ctx, u.Namespace, pod, opts)
+	}, activity(r.Context(), touch))
+	return nil
+}
+
+func activity(ctx context.Context, touch func(context.Context) error) func() {
+	var mu sync.Mutex
+	next := time.Now().Add(10 * time.Second)
+	return func() {
+		mu.Lock()
+		if time.Now().Before(next) || ctx.Err() != nil {
+			mu.Unlock()
+			return
+		}
+		next = time.Now().Add(10 * time.Second)
+		mu.Unlock()
+		timeout, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = touch(timeout)
+	}
+}
+
+type activityConn struct {
+	net.Conn
+	touch func()
+}
+
+func (c activityConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+func (c activityConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {
+		return invalid("unsupported proxy method")
+	}
+	port, err := strconv.Atoi(r.PathValue("port"))
+	if err != nil || port < 1024 || port > 65535 || strconv.Itoa(port) != r.PathValue("port") {
+		return invalid("invalid DevPod port")
+	}
+	if websocket.IsWebSocketUpgrade(r) {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			parsed, err := url.Parse(origin)
+			if err != nil || !strings.EqualFold(parsed.Host, r.Host) {
+				return api.Error{Code: "FORBIDDEN", Message: "cross-origin WebSocket upgrade denied"}
+			}
+		}
+	}
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(r.Context(), u.Namespace, r.PathValue("name"), port)
+	if err != nil {
+		return err
+	}
+	if s.interactive == nil {
+		return api.Error{Code: "BAD_GATEWAY", Message: "DevPod streaming is unavailable"}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	address, err := s.interactive.Forward(ctx, u.Namespace, pod, port)
+	if err != nil {
+		return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
+	}
+	prefix := "/api/v1/devpods/" + r.PathValue("name") + "/proxy/" + strconv.Itoa(port)
+	if s.appHost(r.Host) {
+		prefix = ""
+	}
+	refresh := activity(ctx, touch)
+	transport := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+			if err != nil {
+				return nil, err
+			}
+			return activityConn{Conn: conn, touch: refresh}, nil
+		}}
+	target := &url.URL{Scheme: "http", Host: address}
+	// The port-forward listener is request-scoped. Give the app a stable local authority.
+	appHost := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	p := httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.Host = appHost
+			p.Out.URL.Path = "/" + r.PathValue("rest")
+			if raw, ok := strings.CutPrefix(p.In.URL.EscapedPath(), prefix); ok && raw != "" {
+				p.Out.URL.RawPath = raw
+			} else {
+				p.Out.URL.RawPath = ""
+			}
+			proxy.StripAuthHeaders(p.Out)
+			p.Out.Header.Set("X-Forwarded-Prefix", prefix)
+			for _, header := range []string{"Origin", "Referer"} {
+				source, err := url.Parse(p.In.Header.Get(header))
+				if err != nil || source.User != nil || !strings.EqualFold(source.Host, p.In.Host) ||
+					(source.Scheme != "http" && source.Scheme != "https") {
+					continue
+				}
+				if header == "Referer" && prefix != "" && !strings.HasPrefix(source.Path, prefix+"/") {
+					continue
+				}
+				source.Scheme, source.Host = "http", appHost
+				p.Out.Header.Set(header, source.String())
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			proxy.ProxyLocation(resp, prefix, appHost, address, r.Host)
+			resp.Header.Del("Clear-Site-Data")
+			resp.Header.Del("Service-Worker-Allowed")
+			cookies := resp.Cookies()
+			resp.Header.Del("Set-Cookie")
+			for _, c := range cookies {
+				if c.Name == auth.SessionCookie || c.Name == auth.AppCookie || c.Name == auth.LoginCookie {
+					continue
+				}
+				c.Domain = ""
+				if !strings.HasPrefix(c.Path, "/") {
+					c.Path = "/"
+				}
+				c.Path = prefix + c.Path
+				resp.Header.Add("Set-Cookie", c.String())
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			writeError(w, http.StatusBadGateway, "BAD_GATEWAY", "DevPod port is unavailable")
+		},
+	}
+	p.ServeHTTP(w, r.WithContext(ctx))
+	return nil
+}

@@ -53,8 +53,8 @@ func TestTerminalEventsDeduplicateAcrossScans(t *testing.T) {
 	scan := func() {
 		t.Helper()
 		manager := New(client, dyn, &config.Config{})
-		manager.dataStore = db
-		if err := manager.scanTerminalEvents(ctx); err != nil {
+		manager.Jobs.dataStore = db
+		if err := manager.Observer.scanTerminalEvents(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

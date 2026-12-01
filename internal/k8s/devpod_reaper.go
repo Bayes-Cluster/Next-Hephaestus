@@ -33,7 +33,7 @@ type idleObservation struct {
 	gpuThreshold float64
 }
 
-func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
+func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	m.reaperMu.Lock()
 	defer m.reaperMu.Unlock()
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Metrics
@@ -47,7 +47,7 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	for i := range list.Items {
 		d := &list.Items[i]
 		if d.Annotations[devPodEventAnnotation] != "" {
-			current, flushErr := m.flushDevPodStop(ctx, m.dataStore, d)
+			current, flushErr := m.observer.flushDevPodStop(ctx, m.dataStore, d)
 			if flushErr != nil {
 				if !apie.IsConflict(flushErr) && !apie.IsNotFound(flushErr) {
 					err = errors.Join(err, flushErr)
@@ -87,7 +87,7 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 		markDevPodStop(d, stopIdle)
 		current := m.updateReapedDevPod(ctx, d)
 		if current != nil {
-			if _, flushErr := m.flushDevPodStop(ctx, m.dataStore, current); flushErr != nil && !apie.IsConflict(flushErr) && !apie.IsNotFound(flushErr) {
+			if _, flushErr := m.observer.flushDevPodStop(ctx, m.dataStore, current); flushErr != nil && !apie.IsConflict(flushErr) && !apie.IsNotFound(flushErr) {
 				err = errors.Join(err, flushErr)
 			}
 		}
@@ -95,13 +95,13 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	return err
 }
 
-func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {
+func (m *DevPods) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {
 	pod, err := m.currentDevPod(ctx, d)
 	if err != nil || pod == nil || pod.Status.Phase != core.PodRunning {
 		slog.Debug("skip DevPod idle check without a current running pod", "namespace", d.Namespace, "name", d.Name, "error", err)
 		return idleObservation{}, false
 	}
-	sample, err := m.metricsCollector().SamplePod(ctx, pod, now)
+	sample, err := m.observer.metricsCollector().SamplePod(ctx, pod, now)
 	if err != nil {
 		slog.Warn("skip DevPod idle check without metrics", "namespace", d.Namespace, "name", d.Name, "pod", pod.Name, "error", err)
 		return idleObservation{}, false
@@ -128,7 +128,7 @@ func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info ap
 	return previous, false
 }
 
-func (m *Manager) updateReapedDevPod(ctx context.Context, d *apps.Deployment) *apps.Deployment {
+func (m *DevPods) updateReapedDevPod(ctx context.Context, d *apps.Deployment) *apps.Deployment {
 	// Retain the list resource version so concurrent user activity or billing updates win.
 	current, err := m.client.AppsV1().Deployments(d.Namespace).Update(ctx, d, meta.UpdateOptions{})
 	if err != nil && !apie.IsConflict(err) && !apie.IsNotFound(err) {
@@ -137,7 +137,7 @@ func (m *Manager) updateReapedDevPod(ctx context.Context, d *apps.Deployment) *a
 	return current
 }
 
-func (m *Manager) RunDevPodReaper(ctx context.Context) {
+func (m *DevPods) RunDevPodReaper(ctx context.Context) {
 	ticker := time.NewTicker(m.cfg.Server.DevPodReaperInterval)
 	defer ticker.Stop()
 	for {

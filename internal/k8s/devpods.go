@@ -2,7 +2,6 @@ package k8s
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,8 +36,8 @@ const (
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
 
-func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
-	ctx, prefetch := collectPrefetch(ctx)
+func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+	var prefetch []core.Secret
 	m.storageMu.RLock()
 	defer m.storageMu.RUnlock()
 	if req.Name == "" {
@@ -63,7 +62,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	datasets, err := m.datasets(ctx, groups, req.Datasets, req.Env)
+	datasets, err := m.jobs.datasets(ctx, groups, req.Datasets, req.Env)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -80,8 +79,8 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if len(img.DevPodCommand) > 0 {
 		command = slices.Clone(img.DevPodCommand)
 	}
-	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
-	if err := m.applyStorage(ctx, settings.Server, ns, groups, req.WorkloadStorage, f, false, &t.Spec); err != nil {
+	t := m.jobs.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
+	if err := m.storage.applyStorage(ctx, settings.Server, ns, groups, req.WorkloadStorage, f, false, &t.Spec, &prefetch); err != nil {
 		return api.DevPodInfo{}, err
 	}
 	t.Spec.RestartPolicy = core.RestartPolicyAlways
@@ -115,11 +114,10 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	if err := m.createPrefetch(ctx, ns, prefetch, "apps/v1", "Deployment", d); err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		rollback := m.client.AppsV1().Deployments(ns).Delete(cleanup, d.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID}})
-		return api.DevPodInfo{}, errors.Join(err, rollback)
+	if err := m.transfers.createPrefetch(ctx, ns, prefetch, "apps/v1", "Deployment", d); err != nil {
+		return api.DevPodInfo{}, rollbackSubmission(ctx, err, func(cleanup context.Context) error {
+			return m.client.AppsV1().Deployments(ns).Delete(cleanup, d.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID}})
+		})
 	}
 	return devInfo(d), nil
 }
@@ -164,7 +162,7 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 	return out
 }
 
-func (m *Manager) devDeployment(ctx context.Context, ns, name string) (*apps.Deployment, error) {
+func (m *DevPods) devDeployment(ctx context.Context, ns, name string) (*apps.Deployment, error) {
 	if !config.IsLabel(name) {
 		return nil, invalid("invalid DevPod name")
 	}
@@ -175,7 +173,7 @@ func (m *Manager) devDeployment(ctx context.Context, ns, name string) (*apps.Dep
 	return d, err
 }
 
-func (m *Manager) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo, error) {
+func (m *DevPods) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo, error) {
 	items, err := m.client.AppsV1().Deployments(ns).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return nil, err
@@ -196,7 +194,7 @@ func (m *Manager) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo,
 	return out, nil
 }
 
-func (m *Manager) GetDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
+func (m *DevPods) GetDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
 		return api.DevPodInfo{}, err
@@ -204,7 +202,7 @@ func (m *Manager) GetDevPod(ctx context.Context, ns, name string) (api.DevPodInf
 	return m.describeDevPod(ctx, ns, d, true)
 }
 
-func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deployment, admission bool) (api.DevPodInfo, error) {
+func (m *DevPods) describeDevPod(ctx context.Context, ns string, d *apps.Deployment, admission bool) (api.DevPodInfo, error) {
 	out := devInfo(d)
 	if out.Status == "Stopped" {
 		return out, nil
@@ -256,7 +254,7 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	return out, nil
 }
 
-func (m *Manager) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
+func (m *DevPods) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
 	opts := meta.ListOptions{LabelSelector: labels.Set{devPodLabel: d.Name}.String()}
 	sets, err := m.client.AppsV1().ReplicaSets(d.Namespace).List(ctx, opts)
 	if err != nil {
@@ -281,7 +279,7 @@ func (m *Manager) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.
 	return pod, nil
 }
 
-func (m *Manager) DeleteDevPod(ctx context.Context, ns, name string) error {
+func (m *DevPods) DeleteDevPod(ctx context.Context, ns, name string) error {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
 		return err
@@ -291,7 +289,7 @@ func (m *Manager) DeleteDevPod(ctx context.Context, ns, name string) error {
 }
 
 // OpenDevPod checks port authorization before resuming or touching a Deployment.
-func (m *Manager) OpenDevPod(ctx context.Context, ns, name string, port int) (pod string, touch func(context.Context) error, err error) {
+func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (pod string, touch func(context.Context) error, err error) {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
 		return "", nil, err
@@ -374,7 +372,7 @@ func touchDevPod(d *apps.Deployment, now time.Time) {
 	d.Annotations[lastActive] = now.UTC().Format(time.RFC3339Nano)
 }
 
-func (m *Manager) changeDevPod(ctx context.Context, d *apps.Deployment, change func(*apps.Deployment) (bool, error)) (current *apps.Deployment, err error) {
+func (m *DevPods) changeDevPod(ctx context.Context, d *apps.Deployment, change func(*apps.Deployment) (bool, error)) (current *apps.Deployment, err error) {
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err = m.devDeployment(ctx, d.Namespace, d.Name)
 		if err != nil {

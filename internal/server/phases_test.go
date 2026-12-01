@@ -135,7 +135,7 @@ func TestDevPodWakePolicy(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	manager := k8s.New(client, dyn, cfg)
 	h := New(cfg, v, tenant.New(client, dyn, cfg), manager, nil, nil, Options{Store: db})
-	if _, err := manager.CreateDevPod(t.Context(), u.Namespace, nil, api.CreateDevPodRequest{
+	if _, err := manager.DevPods.CreateDevPod(t.Context(), u.Namespace, nil, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888},
 	}); err != nil {
 		t.Fatal(err)

@@ -21,7 +21,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Manager) RunArtifactCopies(ctx context.Context, reconciler *tenant.Reconciler) {
+func (m *Transfers) RunArtifactCopies(ctx context.Context, reconciler *tenant.Reconciler) {
 	if m.dataStore == nil || m.cfg.StoragePool.SharedStorageClass == "" {
 		return
 	}
@@ -45,7 +45,7 @@ func (m *Manager) RunArtifactCopies(ctx context.Context, reconciler *tenant.Reco
 	}
 }
 
-func (m *Manager) reconcileArtifactCopy(ctx context.Context, reconciler *tenant.Reconciler, copy store.ArtifactCopy) error {
+func (m *Transfers) reconcileArtifactCopy(ctx context.Context, reconciler *tenant.Reconciler, copy store.ArtifactCopy) error {
 	ns := tenant.ArtifactNamespace
 	name := fmt.Sprintf("artifact-copy-%s-%d", copy.ID, copy.Attempt)
 	jobs := m.client.BatchV1().Jobs(ns)
@@ -88,7 +88,7 @@ type artifactClaim struct {
 	readOnly                    bool
 }
 
-func (m *Manager) artifactJob(ns, name string, args []string, claims ...artifactClaim) *batch.Job {
+func (m *Transfers) artifactJob(ns, name string, args []string, claims ...artifactClaim) *batch.Job {
 	resources := core.ResourceList{
 		core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("256Mi"),
 	}
@@ -110,7 +110,7 @@ func (m *Manager) artifactJob(ns, name string, args []string, claims ...artifact
 	}}
 }
 
-func (m *Manager) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
+func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
 	name := "artifact-import-" + version.ID
 	var job *batch.Job
 	target := artifactPath(version.Type, "", version.Name, version.Version)
@@ -156,7 +156,7 @@ func (m *Manager) ImportArtifact(ctx context.Context, tenantID, ns, source strin
 	return name, nil
 }
 
-func (m *Manager) StaticArtifacts(ctx context.Context, groups []string) []api.Artifact {
+func (m *Transfers) StaticArtifacts(ctx context.Context, groups []string) []api.Artifact {
 	out := []api.Artifact{}
 	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
 		id := "static-" + d.Name
@@ -166,7 +166,7 @@ func (m *Manager) StaticArtifacts(ctx context.Context, groups []string) []api.Ar
 	return out
 }
 
-func (m *Manager) ArtifactOwner(namespace string) string {
+func (m *Transfers) ArtifactOwner(namespace string) string {
 	return strings.TrimPrefix(namespace, m.cfg.Tenant.NamespacePrefix)
 }
 

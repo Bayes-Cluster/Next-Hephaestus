@@ -26,7 +26,7 @@ const (
 	syncBinary     = "/usr/local/bin/hephaestus-server"
 )
 
-func (m *Manager) ConfigureData(db *store.Store) error {
+func (m *Transfers) ConfigureData(db *store.Store) error {
 	client, err := storage.New(m.cfg.ObjectStorage)
 	if err != nil {
 		return err
@@ -42,17 +42,10 @@ func (m *Manager) ConfigureData(db *store.Store) error {
 	return nil
 }
 
-func (m *Manager) ObjectStorage() *storage.S3 { return m.objectStorage }
+func (m *Transfers) ObjectStorage() *storage.S3 { return m.objectStorage }
 
-type prefetchKey struct{}
-
-func collectPrefetch(ctx context.Context) (context.Context, *[]core.Secret) {
-	plans := new([]core.Secret)
-	return context.WithValue(ctx, prefetchKey{}, plans), plans
-}
-
-func (m *Manager) createPrefetch(ctx context.Context, ns string, plans *[]core.Secret, version, kind string, owner meta.Object) error {
-	for _, secret := range *plans {
+func (m *Transfers) createPrefetch(ctx context.Context, ns string, plans []core.Secret, version, kind string, owner meta.Object) error {
+	for _, secret := range plans {
 		secret.OwnerReferences = []meta.OwnerReference{{APIVersion: version, Kind: kind, Name: owner.GetName(), UID: owner.GetUID(), Controller: ptr.To(true)}}
 		if _, err := m.client.CoreV1().Secrets(ns).Create(ctx, &secret, meta.CreateOptions{}); err != nil {
 			return err
@@ -67,7 +60,7 @@ func syncSecurity() *core.SecurityContext {
 		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}, SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault}}
 }
 
-func (m *Manager) externalTransfer(ctx context.Context, tenant, ns, target string) (string, []core.EnvVar, error) {
+func (m *Transfers) externalTransfer(ctx context.Context, tenant, ns, target string) (string, []core.EnvVar, error) {
 	if tenant == "" || m.dataStore == nil {
 		return "", nil, invalid("persistent tenant identity is required")
 	}
@@ -85,7 +78,7 @@ func (m *Manager) externalTransfer(ctx context.Context, tenant, ns, target strin
 	if err != nil {
 		return "", nil, err
 	}
-	if err := m.ValidateSourceSecret(ctx, ns, source.SecretName); err != nil {
+	if err := m.storage.ValidateSourceSecret(ctx, ns, source.SecretName); err != nil {
 		return "", nil, err
 	}
 	spec, err := json.Marshal(storage.ExternalTransfer{Source: source, Prefix: prefix})
@@ -101,7 +94,7 @@ func (m *Manager) externalTransfer(ctx context.Context, tenant, ns, target strin
 	return string(spec), env, nil
 }
 
-func (m *Manager) addPrefetch(ctx context.Context, ns string, mount api.MountSpec, pod *core.PodSpec) error {
+func (m *Transfers) addPrefetch(ctx context.Context, ns string, mount api.MountSpec, pod *core.PodSpec, plans *[]core.Secret) error {
 	id := config.Governance(ctx).ID
 	name, err := randomName("s3-prefetch-")
 	if err != nil {
@@ -123,7 +116,6 @@ func (m *Manager) addPrefetch(ctx context.Context, ns string, mount api.MountSpe
 		if err != nil {
 			return err
 		}
-		plans, _ := ctx.Value(prefetchKey{}).(*[]core.Secret)
 		if plans == nil {
 			return errors.New("missing prefetch collector")
 		}
@@ -148,7 +140,7 @@ func (m *Manager) addPrefetch(ctx context.Context, ns string, mount api.MountSpe
 	return nil
 }
 
-func (m *Manager) writeManifest(ctx context.Context, secret *core.Secret) error {
+func (m *Transfers) writeManifest(ctx context.Context, secret *core.Secret) error {
 	manifest, err := m.objectStorage.DownloadManifest(ctx, secret.Annotations[prefetchTenant], secret.Annotations[prefetchPrefix])
 	if err != nil {
 		return err
@@ -165,7 +157,7 @@ func (m *Manager) writeManifest(ctx context.Context, secret *core.Secret) error 
 	return nil
 }
 
-func (m *Manager) RunPrefetchRefresh(ctx context.Context) {
+func (m *Transfers) RunPrefetchRefresh(ctx context.Context) {
 	if m.objectStorage == nil {
 		return
 	}
@@ -181,7 +173,7 @@ func (m *Manager) RunPrefetchRefresh(ctx context.Context) {
 	}
 }
 
-func (m *Manager) refreshPrefetch(ctx context.Context) {
+func (m *Transfers) refreshPrefetch(ctx context.Context) {
 	all, err := m.client.CoreV1().Secrets("").List(ctx, meta.ListOptions{LabelSelector: prefetchLabel + "=true"})
 	if err != nil {
 		if ctx.Err() == nil {

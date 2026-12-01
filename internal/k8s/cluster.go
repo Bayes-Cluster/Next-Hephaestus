@@ -63,7 +63,7 @@ type ClusterGPU struct {
 	SharedContainers int64   `json:"shared_containers"`
 }
 
-func (m *Manager) Cluster(ctx context.Context) (Cluster, error) {
+func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 	out := Cluster{Nodes: []ClusterNode{}, Queues: []ClusterQueue{}}
 	nodes, err := m.client.CoreV1().Nodes().List(ctx, meta.ListOptions{})
 	if err != nil {
@@ -112,13 +112,7 @@ func (m *Manager) Cluster(ctx context.Context) (Cluster, error) {
 
 func collectResources(out map[string]map[string]string, obj map[string]any, path, key string) {
 	flavors, _, _ := unstructured.NestedSlice(obj, strings.Split(path, ".")...)
-	for _, value := range flavors {
-		f, ok := value.(map[string]any)
-		if !ok {
-			continue
-		}
-		name, _, _ := unstructured.NestedString(f, "name")
-		resources, _, _ := unstructured.NestedSlice(f, "resources")
+	forEachFlavor(flavors, func(name string, resources []any) {
 		out[name] = map[string]string{}
 		for _, value := range resources {
 			r, ok := value.(map[string]any)
@@ -130,7 +124,7 @@ func collectResources(out map[string]map[string]string, obj map[string]any, path
 				out[name][resource] = fmt.Sprint(quantity)
 			}
 		}
-	}
+	})
 }
 
 func readHAMi(ctx context.Context, scheduler, device string) HAMi {

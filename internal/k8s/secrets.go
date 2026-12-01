@@ -22,7 +22,7 @@ const (
 	secretUpdated = "hephaestus.dev/updated-at"
 )
 
-func (m *Manager) vaultSecret(ctx context.Context, ns, name string) (*core.Secret, error) {
+func (m *Storage) vaultSecret(ctx context.Context, ns, name string) (*core.Secret, error) {
 	if !config.IsLabel(name) {
 		return nil, invalid("invalid secret name")
 	}
@@ -46,7 +46,7 @@ func secretInfo(s *core.Secret) api.SecretInfo {
 	return out
 }
 
-func (m *Manager) ListSecrets(ctx context.Context, ns string) ([]api.SecretInfo, error) {
+func (m *Storage) ListSecrets(ctx context.Context, ns string) ([]api.SecretInfo, error) {
 	list, err := m.client.CoreV1().Secrets(ns).List(ctx, meta.ListOptions{LabelSelector: secretManager + "=" + userSecret})
 	if err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ func (m *Manager) ListSecrets(ctx context.Context, ns string) ([]api.SecretInfo,
 	return out, nil
 }
 
-func (m *Manager) SetSecret(ctx context.Context, ns, name string, values map[string]string) (out api.SecretInfo, err error) {
+func (m *Storage) SetSecret(ctx context.Context, ns, name string, values map[string]string) (out api.SecretInfo, err error) {
 	if !config.IsLabel(name) || len(values) == 0 {
 		return out, invalid("secret name and at least one key are required")
 	}
@@ -102,7 +102,7 @@ func (m *Manager) SetSecret(ctx context.Context, ns, name string, values map[str
 	return
 }
 
-func (m *Manager) DeleteSecret(ctx context.Context, ns, name string) error {
+func (m *Storage) DeleteSecret(ctx context.Context, ns, name string) error {
 	item, err := m.vaultSecret(ctx, ns, name)
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func (m *Manager) DeleteSecret(ctx context.Context, ns, name string) error {
 	return m.client.CoreV1().Secrets(ns).Delete(ctx, item.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &item.UID, ResourceVersion: &item.ResourceVersion}})
 }
 
-func (m *Manager) ValidateSourceSecret(ctx context.Context, ns, name string) error {
+func (m *Storage) ValidateSourceSecret(ctx context.Context, ns, name string) error {
 	s, err := m.vaultSecret(ctx, ns, name)
 	if err != nil {
 		return err

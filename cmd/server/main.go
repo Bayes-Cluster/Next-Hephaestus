@@ -110,25 +110,25 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		return fmt.Errorf("seed catalog: %w", err)
 	}
-	if err := manager.ConfigureData(db); err != nil {
+	if err := manager.Transfers.ConfigureData(db); err != nil {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
 	tenants := tenant.New(client, dyn, cfg, db)
 	artifactDone := make(chan struct{})
 	go func() {
 		defer close(artifactDone)
-		manager.RunArtifactCopies(cleanupCtx, tenants)
+		manager.Transfers.RunArtifactCopies(cleanupCtx, tenants)
 	}()
 	defer func() { stopCleanup(); <-artifactDone }()
 	dataDone := make(chan struct{})
 	go func() {
 		defer close(dataDone)
-		manager.RunExports(cleanupCtx, restCfg)
+		manager.Transfers.RunExports(cleanupCtx, restCfg)
 	}()
 	prefetchDone := make(chan struct{})
 	go func() {
 		defer close(prefetchDone)
-		manager.RunPrefetchRefresh(cleanupCtx)
+		manager.Transfers.RunPrefetchRefresh(cleanupCtx)
 	}()
 	defer func() { stopCleanup(); <-dataDone; <-prefetchDone }()
 	var users directory.Directory
@@ -138,17 +138,17 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	billingDone := make(chan struct{})
 	go func() {
 		defer close(billingDone)
-		billing.Engine{Store: db, Source: manager, Config: cfg}.Run(cleanupCtx)
+		billing.Engine{Store: db, Source: manager.Observer, Config: cfg}.Run(cleanupCtx)
 	}()
 	defer func() { stopCleanup(); <-billingDone }()
 	reaperDone, eventsDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(reaperDone)
-		manager.RunDevPodReaper(cleanupCtx)
+		manager.DevPods.RunDevPodReaper(cleanupCtx)
 	}()
 	go func() {
 		defer close(eventsDone)
-		manager.RunPlatformEvents(cleanupCtx)
+		manager.Observer.RunPlatformEvents(cleanupCtx)
 	}()
 	defer func() { stopCleanup(); <-reaperDone; <-eventsDone }()
 	webFS, err := web.DistFS()

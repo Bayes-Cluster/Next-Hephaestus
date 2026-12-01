@@ -3,7 +3,6 @@ package k8s
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -11,11 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
@@ -28,8 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
 )
 
@@ -48,22 +43,6 @@ var (
 	commitSHA = regexp.MustCompile(`^(?:[[:xdigit:]]{40}|[[:xdigit:]]{64})$`)
 )
 
-type Manager struct {
-	reaperMu      sync.Mutex
-	metricsIdle   map[devPodIdentity]idleObservation
-	objectStorage *storage.S3
-	dataStore     *store.Store
-	syncImage     string
-	storageMu     sync.RWMutex
-	client        kubernetes.Interface
-	dynamic       dynamic.Interface
-	cfg           *config.Config
-}
-
-func New(client kubernetes.Interface, dynamic dynamic.Interface, cfg *config.Config) *Manager {
-	return &Manager{client: client, dynamic: dynamic, cfg: cfg}
-}
-
 func invalid(format string, args ...any) error {
 	return api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf(format, args...)}
 }
@@ -76,8 +55,8 @@ func randomName(prefix string) (string, error) {
 	return fmt.Sprintf("%s%x", prefix, b), nil
 }
 
-func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
-	ctx, prefetch := collectPrefetch(ctx)
+func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
+	var prefetch []core.Secret
 	m.storageMu.RLock()
 	defer m.storageMu.RUnlock()
 	if req.Kind == "" {
@@ -141,9 +120,9 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 			template.Annotations = map[string]string{}
 		}
 		template.Annotations[runDirectoryAnnotation] = dir
-		m.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "", replicas > 1)
+		m.storage.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "", replicas > 1)
 	}
-	if err := m.applyStorage(ctx, settings.Server, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec); err != nil {
+	if err := m.storage.applyStorage(ctx, settings.Server, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
 		return api.JobInfo{}, err
 	}
 
@@ -179,15 +158,14 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		return api.JobInfo{}, err
 	}
 
-	err = m.createPrefetch(ctx, namespace, prefetch, version, kind, object)
+	err = m.transfers.createPrefetch(ctx, namespace, prefetch, version, kind, object)
 	if err == nil {
 		err = m.createGitInputs(ctx, namespace, inputName, req.Git.Patch, token, version, kind, object, username...)
 	}
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		rollback := m.deleteObject(cleanup, namespace, req.Name, req.Kind, object.GetUID())
-		return api.JobInfo{}, errors.Join(err, rollback)
+		return api.JobInfo{}, rollbackSubmission(ctx, err, func(cleanup context.Context) error {
+			return m.deleteObject(cleanup, namespace, req.Name, req.Kind, object.GetUID())
+		})
 	}
 	return jobInfo(object, req.Kind, "Queued"), nil
 }
@@ -235,7 +213,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	return set, nil
 }
 
-func (m *Manager) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object, username ...string) error {
+func (m *Jobs) createGitInputs(ctx context.Context, namespace, inputName, patch, token, version, kind string, object meta.Object, username ...string) error {
 	owner := meta.OwnerReference{APIVersion: version, Kind: kind, Name: object.GetName(), UID: object.GetUID(), Controller: ptr.To(true)}
 	inputMeta := meta.ObjectMeta{Name: inputName, Namespace: namespace, OwnerReferences: []meta.OwnerReference{owner}}
 	if patch != "" {
@@ -299,7 +277,7 @@ func resolveImage(images []config.Image, name string, allowReference bool) (conf
 	return config.Image{}, invalid("invalid or unavailable image %q", name)
 }
 
-func (m *Manager) datasets(ctx context.Context, groups, names []string, env map[string]string) ([]config.Dataset, error) {
+func (m *Jobs) datasets(ctx context.Context, groups, names []string, env map[string]string) ([]config.Dataset, error) {
 	allowed := map[string]config.Dataset{}
 	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
 		allowed[d.Name] = d
@@ -345,7 +323,7 @@ if [ -f /git-patch/changes.patch ]; then
 fi
 `
 
-func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, inputName string, withToken bool, datasets []config.Dataset) core.PodTemplateSpec {
+func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, inputName string, withToken bool, datasets []config.Dataset) core.PodTemplateSpec {
 	security := &core.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Privileged: ptr.To(false),
 		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}}
 	var volumes []core.Volume
@@ -417,7 +395,7 @@ func (m *Manager) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image,
 	return core.PodTemplateSpec{Spec: spec}
 }
 
-func (m *Manager) deleteObject(ctx context.Context, ns, name, kind string, uid types.UID) error {
+func (m *Jobs) deleteObject(ctx context.Context, ns, name, kind string, uid types.UID) error {
 	opts := meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}, PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}
 	if kind == api.KindJob {
 		return m.client.BatchV1().Jobs(ns).Delete(ctx, name, opts)

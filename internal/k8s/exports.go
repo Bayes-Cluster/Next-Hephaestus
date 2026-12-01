@@ -28,7 +28,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Manager) AddExport(ctx context.Context, u api.UserInfo, req api.ExportRequest) (api.DataExport, error) {
+func (m *Transfers) AddExport(ctx context.Context, u api.UserInfo, req api.ExportRequest) (api.DataExport, error) {
 	m.storageMu.RLock()
 	defer m.storageMu.RUnlock()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -63,9 +63,9 @@ func (m *Manager) AddExport(ctx context.Context, u api.UserInfo, req api.ExportR
 	return v, m.dataStore.AddExport(ctx, v)
 }
 
-func (m *Manager) exportClaim(ctx context.Context, ns string, v api.DataExport) (*core.PersistentVolumeClaim, error) {
+func (m *Transfers) exportClaim(ctx context.Context, ns string, v api.DataExport) (*core.PersistentVolumeClaim, error) {
 	if v.SourceType == "volume" {
-		return m.userClaim(ctx, ns, v.SourceName)
+		return m.storage.userClaim(ctx, ns, v.SourceName)
 	}
 	if v.SourceType != "workspace" || v.SourceName != m.cfg.Tenant.Workspace.Name {
 		return nil, errors.New("workspace claim changed")
@@ -73,7 +73,7 @@ func (m *Manager) exportClaim(ctx context.Context, ns string, v api.DataExport) 
 	return m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, v.SourceName, meta.GetOptions{})
 }
 
-func (m *Manager) exportDestination(ctx context.Context, ns string, v api.DataExport) (destination string, external bool, env []core.EnvVar, err error) {
+func (m *Transfers) exportDestination(ctx context.Context, ns string, v api.DataExport) (destination string, external bool, env []core.EnvVar, err error) {
 	if target, ok := strings.CutPrefix(v.Destination, "ext-s3://"); ok {
 		spec, env, err := m.externalTransfer(ctx, v.TenantID, ns, target)
 		return spec, true, env, err
@@ -92,7 +92,7 @@ func (m *Manager) exportDestination(ctx context.Context, ns string, v api.DataEx
 	return target, false, nil, err
 }
 
-func (m *Manager) RunExports(ctx context.Context, restConfig *rest.Config) {
+func (m *Transfers) RunExports(ctx context.Context, restConfig *rest.Config) {
 	for ctx.Err() == nil {
 		v, err := m.dataStore.ClaimExport(ctx, time.Now(), 2*time.Minute)
 		if err == nil {
@@ -110,7 +110,7 @@ func (m *Manager) RunExports(ctx context.Context, restConfig *rest.Config) {
 	}
 }
 
-func (m *Manager) runExport(ctx context.Context, restConfig *rest.Config, v api.DataExport) {
+func (m *Transfers) runExport(ctx context.Context, restConfig *rest.Config, v api.DataExport) {
 	attempt, stop := context.WithTimeout(ctx, 90*time.Minute)
 	defer stop()
 	done := make(chan struct{})
@@ -158,7 +158,7 @@ func (m *Manager) runExport(ctx context.Context, restConfig *rest.Config, v api.
 	}
 }
 
-func (m *Manager) transferExport(ctx context.Context, restConfig *rest.Config, v api.DataExport) (api.DataUsage, error) {
+func (m *Transfers) transferExport(ctx context.Context, restConfig *rest.Config, v api.DataExport) (api.DataUsage, error) {
 	tenant, err := m.dataStore.Tenant(ctx, v.TenantID)
 	if err != nil || tenant.Status != "active" {
 		return api.DataUsage{}, errors.New("export tenant is unavailable")
@@ -264,7 +264,7 @@ func (m *Manager) transferExport(ctx context.Context, restConfig *rest.Config, v
 	return usage, nil
 }
 
-func (m *Manager) hasExportClaim(ctx context.Context, namespace string, export api.DataExport) bool {
+func (m *Transfers) hasExportClaim(ctx context.Context, namespace string, export api.DataExport) bool {
 	claim, err := m.exportClaim(ctx, namespace, export)
 	return err == nil && claim.DeletionTimestamp == nil && string(claim.UID) == export.SourceUID
 }
@@ -273,7 +273,7 @@ func exportJobName(id string, attempt int) string {
 	return fmt.Sprintf("heph-export-%s-%d", id, attempt)
 }
 
-func (m *Manager) exportPod(ctx context.Context, ns, name string, job *batch.Job) (string, error) {
+func (m *Transfers) exportPod(ctx context.Context, ns, name string, job *batch.Job) (string, error) {
 	for {
 		pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
 		if err != nil {
@@ -300,7 +300,7 @@ func (m *Manager) exportPod(ctx context.Context, ns, name string, job *batch.Job
 	}
 }
 
-func (m *Manager) uploadArchive(ctx context.Context, reader io.Reader, tenant, prefix string) (api.DataUsage, error) {
+func (m *Transfers) uploadArchive(ctx context.Context, reader io.Reader, tenant, prefix string) (api.DataUsage, error) {
 	var usage api.DataUsage
 	archive := tar.NewReader(reader)
 	for {

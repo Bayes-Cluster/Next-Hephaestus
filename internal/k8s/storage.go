@@ -17,7 +17,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Manager) applyStorage(ctx context.Context, limits config.Server, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec) error {
+func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
 	main := &pod.Containers[0]
 	for _, name := range opts.EnvSecrets {
 		secret, err := m.vaultSecret(ctx, ns, name)
@@ -85,7 +85,7 @@ func (m *Manager) applyStorage(ctx context.Context, limits config.Server, ns str
 		}
 		paths[target] = true
 		if mount.Type == "s3" || mount.Type == "ext-s3" {
-			if err := m.addPrefetch(ctx, ns, mount, pod); err != nil {
+			if err := m.transfers.addPrefetch(ctx, ns, mount, pod, plans); err != nil {
 				return err
 			}
 			continue
@@ -114,7 +114,7 @@ func (m *Manager) applyStorage(ctx context.Context, limits config.Server, ns str
 			if !mount.ReadOnly {
 				return invalid("dataset mounts must be read-only")
 			}
-			datasets, err := m.datasets(ctx, groups, []string{mount.Name}, nil)
+			datasets, err := m.jobs.datasets(ctx, groups, []string{mount.Name}, nil)
 			if err != nil {
 				return err
 			}

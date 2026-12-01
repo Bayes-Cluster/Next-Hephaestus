@@ -24,7 +24,7 @@ func markDevPodStop(d *apps.Deployment, reason string) {
 	d.Annotations[devPodEventAnnotation] = reason + ":" + uuid.NewString()
 }
 
-func (m *Manager) recordDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) error {
+func (m *Observer) recordDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) error {
 	marker := d.Annotations[devPodEventAnnotation]
 	if db == nil || marker == "" || d.UID == "" {
 		return nil
@@ -48,7 +48,7 @@ func (m *Manager) recordDevPodStop(ctx context.Context, db *store.Store, d *apps
 	return db.RecordEvent(ctx, t.ID, "devpod:"+string(d.UID)+":"+marker, event)
 }
 
-func (m *Manager) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) (*apps.Deployment, error) {
+func (m *Observer) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) (*apps.Deployment, error) {
 	if db == nil || d.Annotations[devPodEventAnnotation] == "" {
 		return d, nil
 	}
@@ -60,7 +60,7 @@ func (m *Manager) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.
 	return m.client.AppsV1().Deployments(d.Namespace).Update(ctx, cleared, meta.UpdateOptions{})
 }
 
-func (m *Manager) scanTerminalEvents(ctx context.Context) error {
+func (m *Observer) scanTerminalEvents(ctx context.Context) error {
 	tenants, err := m.dataStore.Tenants(ctx)
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func (m *Manager) scanTerminalEvents(ctx context.Context) error {
 	return err
 }
 
-func (m *Manager) RunPlatformEvents(ctx context.Context) {
+func (m *Observer) RunPlatformEvents(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

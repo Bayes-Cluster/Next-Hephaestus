@@ -13,7 +13,7 @@ import (
 )
 
 func (s server) stopDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.jobs.StopDevPod(r.Context(), u.Namespace, r.PathValue("name"))
+	out, err := s.jobs.DevPods.StopDevPod(r.Context(), u.Namespace, r.PathValue("name"))
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}
@@ -21,7 +21,7 @@ func (s server) stopDevPod(w http.ResponseWriter, r *http.Request, u api.UserInf
 }
 
 func (s server) startDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.jobs.StartDevPod(r.Context(), u.Namespace, r.PathValue("name"))
+	out, err := s.jobs.DevPods.StartDevPod(r.Context(), u.Namespace, r.PathValue("name"))
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}
@@ -33,7 +33,7 @@ func (s server) updateDevPod(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
-	out, err := s.jobs.UpdateDevPod(r.Context(), u.Namespace, r.PathValue("name"), req)
+	out, err := s.jobs.DevPods.UpdateDevPod(r.Context(), u.Namespace, r.PathValue("name"), req)
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}
@@ -68,7 +68,7 @@ func (s server) runDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	if req.MaxOutputBytes == 0 {
 		req.MaxOutputBytes = api.DefaultDevPodExecOutputBytes
 	}
-	pod, touch, err := s.jobs.OpenDevPod(r.Context(), u.Namespace, r.PathValue("name"), 0)
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(r.Context(), u.Namespace, r.PathValue("name"), 0)
 	if err != nil {
 		return err
 	}

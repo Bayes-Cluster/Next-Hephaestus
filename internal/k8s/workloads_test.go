@@ -45,12 +45,12 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ConfigureData(db); err != nil {
+	if err := m.Transfers.ConfigureData(db); err != nil {
 		t.Fatal(err)
 	}
 	req := api.SubmitJobRequest{Name: "cpu", Kind: "job", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"python", "train.py"}, Datasets: []string{"demo-data"},
 		Git: api.GitContext{RepoURL: cfg.Auth.IssuerURL + "/alice/demo.git", CommitSHA: strings.Repeat("a", 40), Patch: "a patch"}}
-	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
+	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
 		t.Fatal(err)
 	}
 	job, err := client.BatchV1().Jobs("u-alice").Get(ctx, "cpu", meta.GetOptions{})
@@ -85,19 +85,19 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	}
 	req.Name, req.Kind, req.Flavor, req.Git.Patch = "distributed", "jobset", "vgpu", ""
 	req.Replicas = ptr.To(int32(2))
-	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
 		t.Fatalf("expected RWX guard for multiple replicas, got %v", err)
 	}
 	req.MountWorkspace = ptr.To(false)
 	req.Replicas = ptr.To(int32(0))
-	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil {
+	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil {
 		t.Fatal("accepted zero replicas")
 	}
 	req.Replicas = ptr.To(int32(2))
 	if _, err := db.ChangeRuntimeSetting(ctx, cfg, "admin", "workload.finished_ttl_seconds", []byte("7200")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
+	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
 		t.Fatal(err)
 	}
 	set, err := dyn.Resource(JobSets).Namespace("u-alice").Get(ctx, "distributed", meta.GetOptions{})

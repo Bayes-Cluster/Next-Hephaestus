@@ -114,7 +114,7 @@ func newServer(c *Client, localGit bool) *sdk.Server {
 		}
 		return map[string]string{"name": in.Name, "status": "cancelled"}, nil
 	})
-	addPhaseTools(server, c, localGit)
+	addComputeTools(server, c, localGit)
 	addVolumeTools(server, c)
 	addArtifactTools(server, c)
 	addDataTools(server, c)

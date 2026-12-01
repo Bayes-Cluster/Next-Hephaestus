@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -240,34 +239,19 @@ func (c *Client) logs(ctx context.Context, path, key, selection string, tail int
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		return fmt.Errorf("server did not return an SSE stream")
 	}
-	scanner := bufio.NewScanner(resp.Body)
-	// JSON can encode each source byte as a six-byte escape.
-	scanner.Buffer(make([]byte, 4096), 7<<20)
-	var eventType string
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "":
-			eventType = ""
-		case strings.HasPrefix(line, "event:"):
-			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
-			var event api.LogEvent
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data:")), &event); err != nil {
-				return err
-			}
-			if eventType == "error" {
-				return fmt.Errorf("%s: %s", event.Pod, event.Line)
-			}
-			if selection == "" {
-				_, err = fmt.Fprintf(w, "[%s] %s\n", event.Pod, event.Line)
-			} else {
-				_, err = fmt.Fprintln(w, event.Line)
-			}
-			if err != nil {
-				return err
-			}
+	return readSSE(resp.Body, func(eventType string, data []byte) error {
+		var event api.LogEvent
+		if err := json.Unmarshal(data, &event); err != nil {
+			return err
 		}
-	}
-	return scanner.Err()
+		if eventType == "error" {
+			return fmt.Errorf("%s: %s", event.Pod, event.Line)
+		}
+		if selection == "" {
+			_, err := fmt.Fprintf(w, "[%s] %s\n", event.Pod, event.Line)
+			return err
+		}
+		_, err := fmt.Fprintln(w, event.Line)
+		return err
+	})
 }

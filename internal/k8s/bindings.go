@@ -30,7 +30,7 @@ func artifactPath(kind, owner, name string, version int) string {
 	return path.Join(kind+"s", owner, name, fmt.Sprintf("v%d", version))
 }
 
-func (m *Manager) resolveBinding(ctx context.Context, ns string, groups []string, b api.DataBinding) (resolvedBinding, error) {
+func (m *Storage) resolveBinding(ctx context.Context, ns string, groups []string, b api.DataBinding) (resolvedBinding, error) {
 	if b.Mode != "" && b.Mode != "ro" && b.Mode != "rw" {
 		return resolvedBinding{}, invalid("bind mode must be ro or rw")
 	}
@@ -42,7 +42,7 @@ func (m *Manager) resolveBinding(ctx context.Context, ns string, groups []string
 		if !config.IsLabel(b.Source) {
 			return resolvedBinding{}, invalid("invalid run name")
 		}
-		obj, err := m.getObject(ctx, ns, b.Source)
+		obj, err := m.jobs.getObject(ctx, ns, b.Source)
 		if err != nil {
 			return resolvedBinding{}, err
 		}
@@ -88,7 +88,7 @@ func (m *Manager) resolveBinding(ctx context.Context, ns string, groups []string
 	return resolvedBinding{claim: tenant.PublicArtifactsRO, subPath: artifactPath(v.Type, v.Owner, v.Name, n), ro: true, claimRO: true}, nil
 }
 
-func (m *Manager) retainRunDirectory(pod *core.PodSpec, dir string, git, multi bool) {
+func (m *Storage) retainRunDirectory(pod *core.PodSpec, dir string, git, multi bool) {
 	main := &pod.Containers[0]
 	main.Env = append(main.Env, core.EnvVar{Name: "HEPH_RUN_DIR", Value: "/heph-run"})
 	main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: "workspace", MountPath: "/heph-run", SubPath: dir})
@@ -104,7 +104,7 @@ func (m *Manager) retainRunDirectory(pod *core.PodSpec, dir string, git, multi b
 	}
 }
 
-func (m *Manager) addBindings(ctx context.Context, ns string, groups []string, bindings []api.DataBinding, paths map[string]bool, multi bool, pod *core.PodSpec) error {
+func (m *Storage) addBindings(ctx context.Context, ns string, groups []string, bindings []api.DataBinding, paths map[string]bool, multi bool, pod *core.PodSpec) error {
 	for _, b := range bindings {
 		target := b.MountPath
 		if !path.IsAbs(target) || target == "/" || path.Clean(target) != target ||

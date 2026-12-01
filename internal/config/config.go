@@ -206,7 +206,7 @@ func Decode(r io.Reader) (*Config, error) {
 	if err := d.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.New("configuration must contain one YAML document")
 	}
-	cfg.phase4Env()
+	cfg.integrationEnv()
 	cfg.ObjectStorage.loadEnv()
 	if cfg.Tenant.Workspace.AccessMode == "" {
 		cfg.Tenant.Workspace.AccessMode = "ReadWriteOnce"
@@ -231,7 +231,7 @@ func (c *Config) Validate() error {
 	if err := c.ObjectStorage.validate(); err != nil {
 		return err
 	}
-	if err := c.validatePhase4(); err != nil {
+	if err := c.validateIntegrations(); err != nil {
 		return err
 	}
 	_, port, err := net.SplitHostPort(c.Server.ListenAddr)

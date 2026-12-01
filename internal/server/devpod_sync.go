@@ -67,7 +67,7 @@ func (s server) syncDevPod(w http.ResponseWriter, r *http.Request, user api.User
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	pod, touch, err := s.jobs.OpenDevPod(ctx, user.Namespace, r.PathValue("name"), 0)
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(ctx, user.Namespace, r.PathValue("name"), 0)
 	if err != nil {
 		return err
 	}
