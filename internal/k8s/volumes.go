@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
@@ -18,6 +19,40 @@ import (
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 )
+
+type tenantStorageLock struct {
+	sync.RWMutex
+	users int
+}
+
+func (m *Manager) lockTenantStorage(namespace string, exclusive bool) func() {
+	m.storageLocksMu.Lock()
+	if m.storageLocks == nil {
+		m.storageLocks = make(map[string]*tenantStorageLock)
+	}
+	lock := m.storageLocks[namespace]
+	if lock == nil {
+		lock = &tenantStorageLock{}
+		m.storageLocks[namespace] = lock
+	}
+	lock.users++
+	m.storageLocksMu.Unlock()
+
+	acquire, release := lock.RLock, lock.RUnlock
+	if exclusive {
+		acquire, release = lock.Lock, lock.Unlock
+	}
+	acquire()
+	return func() {
+		release()
+		m.storageLocksMu.Lock()
+		lock.users--
+		if lock.users == 0 {
+			delete(m.storageLocks, namespace)
+		}
+		m.storageLocksMu.Unlock()
+	}
+}
 
 const userVolumeSelector = tenant.VolumeManagerLabel + "=" + tenant.UserVolume
 
@@ -62,8 +97,7 @@ func (m *Manager) ListVolumes(ctx context.Context, ns string) ([]api.VolumeInfo,
 }
 
 func (m *Manager) CreateVolume(ctx context.Context, ns string, req api.CreateVolumeRequest) (api.VolumeInfo, error) {
-	m.storageMu.Lock()
-	defer m.storageMu.Unlock()
+	defer m.lockTenantStorage(ns, true)()
 	if !config.IsName(req.Name) {
 		return api.VolumeInfo{}, invalid("invalid volume name")
 	}
@@ -110,8 +144,7 @@ func (m *Manager) CreateVolume(ctx context.Context, ns string, req api.CreateVol
 }
 
 func (m *Manager) ResizeVolume(ctx context.Context, ns, name string, req api.ResizeVolumeRequest) (api.VolumeInfo, error) {
-	m.storageMu.Lock()
-	defer m.storageMu.Unlock()
+	defer m.lockTenantStorage(ns, true)()
 	size, err := config.StorageQuantity(req.Size)
 	if err != nil {
 		return api.VolumeInfo{}, invalid("invalid volume size: %s", err)
@@ -185,8 +218,7 @@ func (m *Manager) checkVolumeQuota(ctx context.Context, ns, replacing string, re
 }
 
 func (m *Manager) DeleteVolume(ctx context.Context, ns, name string) error {
-	m.storageMu.Lock()
-	defer m.storageMu.Unlock()
+	defer m.lockTenantStorage(ns, true)()
 	claim, err := m.userClaim(ctx, ns, name)
 	if err != nil {
 		return err

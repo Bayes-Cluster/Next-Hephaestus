@@ -29,8 +29,7 @@ import (
 )
 
 func (m *Manager) AddExport(ctx context.Context, u api.UserInfo, req api.ExportRequest) (api.DataExport, error) {
-	m.storageMu.RLock()
-	defer m.storageMu.RUnlock()
+	defer m.lockTenantStorage(u.Namespace, false)()
 	now := time.Now().UTC().Truncate(time.Second)
 	v := api.DataExport{ID: uuid.NewString(), TenantID: u.TenantID, Destination: req.To, Status: "pending", CreatedAt: now, UpdatedAt: now}
 	var source string
@@ -202,9 +201,20 @@ func (m *Manager) transferExport(ctx context.Context, restConfig *rest.Config, v
 			}}}},
 		}},
 	}}
-	job, err = jobs.Create(ctx, job, meta.CreateOptions{})
+	err = m.dataStore.WithTenantStorageLock(ctx, ns, func() error {
+		defer m.lockTenantStorage(ns, false)()
+		if !m.hasExportClaim(ctx, ns, v) {
+			return errors.New("export source PVC is unavailable or was replaced")
+		}
+		created, err := jobs.Create(ctx, job, meta.CreateOptions{})
+		if err != nil {
+			return fmt.Errorf("create export helper job: %w", err)
+		}
+		job = created
+		return nil
+	})
 	if err != nil {
-		return api.DataUsage{}, errors.New("create export helper job failed")
+		return api.DataUsage{}, err
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

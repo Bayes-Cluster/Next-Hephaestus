@@ -39,8 +39,7 @@ var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevP
 
 func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
 	ctx, prefetch := collectPrefetch(ctx)
-	m.storageMu.RLock()
-	defer m.storageMu.RUnlock()
+	defer m.lockTenantStorage(ns, false)()
 	if req.Name == "" {
 		name, err := randomName("dev-")
 		if err != nil {
