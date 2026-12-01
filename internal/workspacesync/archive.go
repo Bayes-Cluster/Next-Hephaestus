@@ -12,6 +12,7 @@ const (
 	MaxArchiveBytes = 64 << 20
 	MaxFileBytes    = 32 << 20
 	MaxFiles        = 4096
+	TypeDelete      = 'X'
 )
 
 func validName(name string) bool {
@@ -52,13 +53,19 @@ func CopyArchive(dst io.Writer, src io.Reader) (int, error) {
 			return 0, fmt.Errorf("invalid tar archive: %w", err)
 		}
 		name := header.Name
-		if !validName(name) || header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > MaxFileBytes {
+		deletion := header.Typeflag == TypeDelete && header.Size == 0
+		if !validName(name) || (!deletion && header.Typeflag != tar.TypeReg) || header.Size < 0 || header.Size > MaxFileBytes {
 			return 0, fmt.Errorf("invalid workspace tar entry %q", name)
 		}
 		if len(files) >= MaxFiles || files[name] {
 			return 0, fmt.Errorf("workspace archive contains duplicate or too many files")
 		}
 		files[name] = true
+		if deletion {
+			name = "delete/" + name
+		} else {
+			name = "upload/" + name
+		}
 		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0644 | header.Mode&0111, Size: header.Size}); err != nil {
 			return 0, err
 		}

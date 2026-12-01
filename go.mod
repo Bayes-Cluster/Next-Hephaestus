@@ -3,6 +3,7 @@ module github.com/Bayes-Cluster/Next-Hephaestus
 go 1.24.0
 
 require (
+	github.com/fsnotify/fsnotify v1.9.0
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/coreos/go-oidc/v3 v3.14.1
 	github.com/google/uuid v1.6.0

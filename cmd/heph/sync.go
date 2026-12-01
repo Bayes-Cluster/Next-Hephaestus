@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
+	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 )
 
@@ -188,9 +190,13 @@ func (s *syncSource) writeFile(writer *tar.Writer, name string, info fs.FileInfo
 func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var dest string
 	var watch bool
+	var deleteFiles bool
 	cmd := &cobra.Command{Use: "sync devpod [local_dir]", Short: "Upload local workspace files to a DevPod", Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if deleteFiles && !watch {
+				return fmt.Errorf("--delete requires --watch")
+			}
 			if _, err := workspacesync.Destination(dest); err != nil {
 				return err
 			}
@@ -203,24 +209,66 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 				return err
 			}
 			defer workspace.Close()
+			var watcher *fsnotify.Watcher
+			if watch {
+				watcher, err = fsnotify.NewWatcher()
+				if err != nil {
+					return err
+				}
+				defer watcher.Close()
+			}
 			c, err := client()
 			if err != nil {
 				return err
 			}
 			var baseline map[string]syncFileStamp
+			uploaded := make(map[string]bool)
 			upload := func() error {
+				if watcher != nil {
+					if err := workspace.watchDirectories(watcher); err != nil {
+						return err
+					}
+				}
 				archive, current, count, err := workspace.changes(ctx, baseline)
 				if err != nil {
 					return err
 				}
-				if count > 0 {
+				var deletes []string
+				if deleteFiles {
+					deletes, err = workspace.deletedFiles(uploaded, current)
+					if err != nil {
+						return err
+					}
+					if len(deletes) > 0 {
+						archive, err = appendDeletions(archive, count, deletes)
+						if err != nil {
+							return err
+						}
+					}
+				}
+				if count > 0 || len(deletes) > 0 {
 					if err := c.SyncDevPod(ctx, args[0], dest, bytes.NewReader(archive)); err != nil {
 						return err
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "Synced %d files\n", count)
+					fmt.Fprintf(cmd.OutOrStdout(), "Synced %d files, deleted %d\n", count, len(deletes))
+				}
+				if deleteFiles {
+					for name := range current {
+						uploaded[name] = true
+					}
+				}
+				for _, name := range deletes {
+					delete(uploaded, name)
 				}
 				baseline = current
 				return nil
+			}
+			var events <-chan struct{}
+			var watchErrors <-chan error
+			if watcher != nil {
+				watchCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				events, watchErrors = syncWatchEvents(watchCtx, watcher)
 			}
 			if err := upload(); err != nil {
 				return err
@@ -228,20 +276,122 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 			if !watch {
 				return nil
 			}
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
+			timer := time.NewTimer(time.Hour)
+			timer.Stop()
+			defer timer.Stop()
+			var pending <-chan time.Time
+			schedule := func(delay time.Duration) {
+				timer.Reset(delay)
+				pending = timer.C
+			}
 			for {
 				select {
 				case <-ctx.Done():
 					return nil
-				case <-ticker.C:
+				case <-events:
+					if pending == nil {
+						schedule(150 * time.Millisecond)
+					}
+				case err := <-watchErrors:
+					return err
+				case <-pending:
+					pending = nil
 					if err := upload(); err != nil && ctx.Err() == nil {
 						fmt.Fprintln(cmd.ErrOrStderr(), "Workspace sync:", err)
+						schedule(time.Second)
 					}
 				}
 			}
 		}}
 	cmd.Flags().StringVar(&dest, "dest", "/workspace", "DevPod workspace destination")
 	cmd.Flags().BoolVar(&watch, "watch", false, "upload new and modified files as they change")
+	cmd.Flags().BoolVar(&deleteFiles, "delete", false, "with --watch, remove previously uploaded paths from the DevPod when deleted locally")
 	return cmd
+}
+
+func syncWatchEvents(ctx context.Context, watcher *fsnotify.Watcher) (<-chan struct{}, <-chan error) {
+	events := make(chan struct{}, 1)
+	failures := make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, ok := <-watcher.Events:
+				if !ok {
+					failures <- errors.New("workspace watcher closed")
+					return
+				}
+				if strings.EqualFold(filepath.Base(event.Name), ".git") {
+					continue
+				}
+			case err, ok := <-watcher.Errors:
+				if !ok {
+					failures <- errors.New("workspace watcher closed")
+					return
+				}
+				if !errors.Is(err, fsnotify.ErrEventOverflow) {
+					failures <- fmt.Errorf("watch workspace: %w", err)
+					return
+				}
+			}
+			select {
+			case events <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	return events, failures
+}
+
+func (s *syncSource) watchDirectories(watcher *fsnotify.Watcher) error {
+	return fs.WalkDir(s.root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		if strings.EqualFold(entry.Name(), ".git") {
+			return fs.SkipDir
+		}
+		if err := watcher.Add(filepath.Join(s.root.Name(), filepath.FromSlash(name))); err != nil {
+			return fmt.Errorf("watch directory %q: %w", name, err)
+		}
+		return nil
+	})
+}
+
+func (s *syncSource) deletedFiles(uploaded map[string]bool, current map[string]syncFileStamp) ([]string, error) {
+	var deletes []string
+	for name := range uploaded {
+		if _, ok := current[name]; ok {
+			continue
+		}
+		if _, err := s.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			deletes = append(deletes, name)
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(deletes)
+	return deletes, nil
+}
+
+func appendDeletions(archive []byte, count int, deletes []string) ([]byte, error) {
+	if count+len(deletes) > workspacesync.MaxFiles {
+		return nil, fmt.Errorf("sync exceeds %d paths", workspacesync.MaxFiles)
+	}
+	// A freshly closed archive/tar.Writer adds two 512-byte end blocks.
+	buf := bytes.NewBuffer(archive[:len(archive)-1024])
+	writer := tar.NewWriter(buf)
+	for _, name := range deletes {
+		if err := writer.WriteHeader(&tar.Header{Name: name, Typeflag: workspacesync.TypeDelete}); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	if buf.Len() > workspacesync.MaxArchiveBytes {
+		return nil, fmt.Errorf("sync upload exceeds %d bytes", workspacesync.MaxArchiveBytes)
+	}
+	return buf.Bytes(), nil
 }
