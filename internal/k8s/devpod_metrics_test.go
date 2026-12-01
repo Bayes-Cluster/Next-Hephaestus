@@ -44,7 +44,7 @@ func TestDevPodReaperRequiresContinuousIdleSamples(t *testing.T) {
 			sample := ""
 			sampleTime := now
 			metrics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				q := r.URL.Query().Get("query")
+				q := r.FormValue("query")
 				if sample == "error" {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
