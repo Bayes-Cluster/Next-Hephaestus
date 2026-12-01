@@ -12,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite"
 )
 
@@ -26,6 +27,11 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 	case "postgres":
 		driver = "pgx"
 	case "sqlite":
+		separator := "?"
+		if strings.Contains(dsn, "?") {
+			separator = "&"
+		}
+		dsn += separator + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	default:
 		return nil, errors.New("unsupported storage driver")
 	}
@@ -36,14 +42,6 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 	s := &Store{db: db, postgres: postgres}
 	if !postgres {
 		db.SetMaxOpenConns(1)
-		if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout = 5000"); err != nil {
-			db.Close()
-			return nil, err
-		}
-		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-			db.Close()
-			return nil, err
-		}
 	}
 	if err := s.transaction(ctx, func(tx *sql.Tx) error {
 		if postgres {
@@ -97,15 +95,7 @@ func (s *Store) bind(query string) string {
 	if !s.postgres {
 		return query
 	}
-	parts := strings.Split(query, "?")
-	var out strings.Builder
-	for i, part := range parts {
-		if i > 0 {
-			fmt.Fprintf(&out, "$%d", i)
-		}
-		out.WriteString(part)
-	}
-	return out.String()
+	return sqlx.Rebind(sqlx.DOLLAR, query)
 }
 
 func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error {

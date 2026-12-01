@@ -9,6 +9,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	hephmcp "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/go-chi/chi/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -16,7 +17,7 @@ type mcpIdentityKey struct{}
 
 const protectedResourcePath = "/.well-known/oauth-protected-resource"
 
-func (s server) registerRemoteMCP(mux *http.ServeMux) {
+func (s server) registerRemoteMCP(mux *routes) {
 	metadata := func(w http.ResponseWriter, r *http.Request) {
 		origin := s.mcpOrigin(r)
 		if origin == "" {
@@ -69,5 +70,7 @@ func (s server) serveMCP(w http.ResponseWriter, r *http.Request, stream http.Han
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(1<<20))
-	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpIdentityKey{}, user)))
+	// MCP tools dispatch independent API requests using this context.
+	ctx := context.WithValue(r.Context(), chi.RouteCtxKey, (*chi.Context)(nil))
+	stream.ServeHTTP(w, r.WithContext(context.WithValue(ctx, mcpIdentityKey{}, user)))
 }

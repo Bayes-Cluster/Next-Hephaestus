@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
 import { CircleAlert, CircleUserRound, ClipboardList, Coins, Package, RefreshCw, Server, Settings, UsersRound, Wallet } from "lucide-react"
 import { AppSidebar, NavUser } from "@/components/app-sidebar"
@@ -38,8 +39,13 @@ const portalRoutes = [{ ...account, path: "/" }, billing, artifacts]
 const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
 export function App() {
-  const [sessionRevision, setSessionRevision] = useState(0)
-  const session = useQuery<MeResponse>("/api/v1/me", sessionRevision)
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
+  return <QueryClientProvider client={client}><Session /></QueryClientProvider>
+}
+
+function Session() {
+  const client = useQueryClient()
+  const session = useQuery<MeResponse>("/api/v1/me")
   const [signedOut, setSignedOut] = useState(false)
   const [dark, setDark] = useState(() => window.localStorage.getItem("heph-theme") === "dark")
   useEffect(() => {
@@ -49,11 +55,11 @@ export function App() {
 
   if (signedOut || session.status === 401) return <SignIn dark={dark} onTheme={() => setDark(!dark)} />
   if (!session.data) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
-    {session.error && <Button variant="outline" onClick={() => setSessionRevision((value) => value + 1)}>Retry</Button>}</main>
+    {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
 
   return <Dashboard me={session.data} dark={dark} onTheme={() => setDark(!dark)}
-    onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true) }}
-    onRefresh={() => setSessionRevision((value) => value + 1)} />
+    onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear() }}
+    onRefresh={() => void session.refetch()} />
 }
 
 function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
@@ -62,7 +68,7 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
   const avatar = useAvatarInit(session)
   const me = { ...session, ...avatar }
   const [path, setPath] = useState(() => location.pathname)
-  const [revision, setRevision] = useState(0)
+  const client = useQueryClient()
   const [error, setError] = useState("")
   const isAdmin = me.role === "admin"
   const blocked = me.status === "pending_approval" || me.status === "suspended"
@@ -87,7 +93,7 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
     return true
   }
 
-  const refresh = () => setRevision((value) => value + 1)
+  const refresh = () => { void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && query.queryKey[1] !== "/api/v1/me" }) }
   const user = { me, onLogout: () => { onLogout().catch((err) => setError(messageOf(err))) } }
   const controls = <>
     <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
@@ -103,7 +109,7 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {blocked ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert> : <>
         {page.path !== "/billing" && (me.billing_state === "warning" || me.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={me.billing_state} /></AlertTitle></Alert>}
-        <div key={page.path} className="grid min-w-0 content-start gap-4"><Page me={me} revision={revision} refresh={refresh} /></div>
+        <div key={page.path} className="grid min-w-0 content-start gap-4"><Page me={me} refresh={refresh} /></div>
       </>}
     </main>
   }

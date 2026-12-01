@@ -10,7 +10,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerArtifacts(mux *http.ServeMux) {
+func (s server) registerArtifacts(mux *routes) {
 	routes := map[string]handler{
 		"GET /api/v1/artifacts":                             s.listArtifacts,
 		"POST /api/v1/artifacts":                            s.createArtifact,

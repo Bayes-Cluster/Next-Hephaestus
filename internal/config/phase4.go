@@ -44,11 +44,12 @@ type Storage struct {
 }
 
 type Web struct {
-	PublicURL               string `yaml:"public_url"`
-	ProxyWildcardDomain     string `yaml:"proxy_wildcard_domain"`
-	SigningKey              string `yaml:"signing_key"`
-	HAMiSchedulerMetricsURL string `yaml:"hami_scheduler_metrics_url"`
-	HAMiDeviceMetricsURL    string `yaml:"hami_device_metrics_url"`
+	PublicURL               string   `yaml:"public_url"`
+	ProxyWildcardDomain     string   `yaml:"proxy_wildcard_domain"`
+	SigningKey              string   `yaml:"signing_key"`
+	PreviousSigningKeys     []string `yaml:"previous_signing_keys"`
+	HAMiSchedulerMetricsURL string   `yaml:"hami_scheduler_metrics_url"`
+	HAMiDeviceMetricsURL    string   `yaml:"hami_device_metrics_url"`
 }
 
 type Directory struct {
@@ -130,6 +131,14 @@ func (c *Config) validatePhase4() error {
 	}
 	if c.Web.SigningKey != "" && len(c.Web.SigningKey) < 32 {
 		return errors.New("web.signing_key must contain at least 32 bytes")
+	}
+	if len(c.Web.PreviousSigningKeys) > 3 || (len(c.Web.PreviousSigningKeys) > 0 && c.Web.SigningKey == "") {
+		return errors.New("web.previous_signing_keys requires an active signing key and supports at most three keys")
+	}
+	for _, key := range c.Web.PreviousSigningKeys {
+		if len(key) < 32 {
+			return errors.New("web.previous_signing_keys entries must contain at least 32 bytes")
+		}
 	}
 	return nil
 }

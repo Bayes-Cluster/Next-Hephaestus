@@ -6,7 +6,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerMetrics(mux *http.ServeMux) {
+func (s server) registerMetrics(mux *routes) {
 	mux.HandleFunc("GET /api/v1/devpods/{name}/metrics", s.protected(s.devPodMetrics))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/metrics", s.protected(s.jobMetrics))
 }

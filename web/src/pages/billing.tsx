@@ -14,10 +14,10 @@ function ExportCSV({ href }: { href: string }) {
   return <Button asChild size="sm" variant="outline"><a href={href} download><Download />Export CSV</a></Button>
 }
 
-export function Billing({ revision }: PageProps) {
-  const summary = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
+export function Billing() {
+  const summary = useQuery<BillingSummary>("/api/v1/billing/summary")
   const [offset, setOffset] = useState(0)
-  const ledger = useQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`, revision)
+  const ledger = useQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
   return <>
@@ -95,10 +95,10 @@ function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
   </FormDialog>
 }
 
-export function BillingAdmin({ revision, refresh }: PageProps) {
-  const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
-  const directory = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
-  const rates = useQuery<{ current: RateVersion }>("/api/v1/admin/billing/rates", revision)
+export function BillingAdmin({ refresh }: PageProps) {
+  const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
+  const directory = useQuery<AdminTenants>("/api/v1/admin/tenants")
+  const rates = useQuery<{ current: RateVersion }>("/api/v1/admin/billing/rates")
   const [selected, setSelected] = useState<string>()
   const [editingRates, setEditingRates] = useState(false)
   const data = summary.data

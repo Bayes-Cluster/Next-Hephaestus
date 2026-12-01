@@ -22,7 +22,7 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 )
 
-func (s server) registerPhases(mux *http.ServeMux) {
+func (s server) registerPhases(mux *routes) {
 	mux.HandleFunc("POST /api/v1/devpods", s.protected(s.createDevPod))
 	mux.HandleFunc("GET /api/v1/devpods", s.protected(s.listDevPods))
 	mux.HandleFunc("GET /api/v1/devpods/{name}", s.protected(s.getDevPod))

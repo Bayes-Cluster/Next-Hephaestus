@@ -7,7 +7,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerRuntimeSettings(mux *http.ServeMux) {
+func (s server) registerRuntimeSettings(mux *routes) {
 	mux.HandleFunc("GET /api/v1/admin/settings", s.protected(s.listRuntimeSettings))
 	mux.HandleFunc("PATCH /api/v1/admin/settings/{key}", s.protected(s.changeRuntimeSetting))
 	mux.HandleFunc("DELETE /api/v1/admin/settings/{key}", s.protected(s.changeRuntimeSetting))

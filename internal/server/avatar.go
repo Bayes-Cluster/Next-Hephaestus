@@ -121,12 +121,19 @@ func decodeAvatarPNG(encoded string) ([]byte, error) {
 	return data, nil
 }
 
-func fetchGravatarPNG(ctx context.Context, email string) string {
+func gravatarURL(email string) string {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" || strings.Contains(email, "@noreply.") || strings.HasSuffix(email, "@noreply") {
 		return ""
 	}
-	url := fmt.Sprintf("https://www.gravatar.com/avatar/%x?d=404&s=256", sha256.Sum256([]byte(email)))
+	return fmt.Sprintf("https://www.gravatar.com/avatar/%x?d=404&s=256", sha256.Sum256([]byte(email)))
+}
+
+func fetchGravatarPNG(ctx context.Context, email string) string {
+	url := gravatarURL(email)
+	if url == "" {
+		return ""
+	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return ""

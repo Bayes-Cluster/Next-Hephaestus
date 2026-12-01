@@ -23,9 +23,9 @@ type Artifact = {
 
 type Settings = { require_public_approval: boolean }
 
-export function Artifacts({ revision }: { revision: number }) {
+export function Artifacts() {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
-  const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`, revision)
+  const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`)
   return <section className="grid gap-3" aria-label="Artifacts">
     <div className="flex gap-1" role="group" aria-label="Artifact type">
       {(["dataset", "model"] as const).map((value) => <Button key={value} size="sm" variant={kind === value ? "secondary" : "ghost"}
@@ -43,9 +43,9 @@ export function Artifacts({ revision }: { revision: number }) {
   </section>
 }
 
-export function ArtifactApprovals({ revision, refresh }: { revision: number; refresh: () => void }) {
-  const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending", revision)
-  const settings = useQuery<Settings>("/api/v1/admin/storage/settings", revision)
+export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
+  const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending")
+  const settings = useQuery<Settings>("/api/v1/admin/storage/settings")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 

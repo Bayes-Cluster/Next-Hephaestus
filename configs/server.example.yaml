@@ -54,6 +54,7 @@ web:
   public_url: "https://heph.example.com"
   proxy_wildcard_domain: "" # Example DNS pattern: "*.apps.heph.example.com"
   # Set HEPH_WEB_SIGNING_KEY to a shared random value for multiple replicas.
+  # previous_signing_keys: [] # Up to three previous keys for verifying browser tokens during rotation.
   hami_scheduler_metrics_url: ""
   hami_device_metrics_url: ""
 

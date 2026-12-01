@@ -78,9 +78,9 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
   </FormDialog>
 }
 
-export function Users({ me, revision, refresh }: PageProps & { me: MeResponse }) {
-  const data = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
-  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary", revision)
+export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
+  const data = useQuery<AdminTenants>("/api/v1/admin/tenants")
+  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("")
   const [dialog, setDialog] = useState<TenantDialog>()
@@ -163,9 +163,9 @@ function GPUBar({ label, value, detail }: { label: string; value?: number; detai
   </div>
 }
 
-export function Cluster({ revision }: PageProps) {
-  const query = useQuery<ClusterInfo>("/api/v1/admin/cluster", revision)
-  const tenants = useQuery<AdminTenants>("/api/v1/admin/tenants", revision)
+export function Cluster() {
+  const query = useQuery<ClusterInfo>("/api/v1/admin/cluster")
+  const tenants = useQuery<AdminTenants>("/api/v1/admin/tenants")
   const data = query.data
   const nodes = data?.nodes ?? []
   const queues = data?.queues ?? []
@@ -219,10 +219,10 @@ function auditDetail(entry: AuditEntry) {
   return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)
 }
 
-export function Audit({ revision }: PageProps) {
+export function Audit() {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState("")
-  const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?limit=${pageSize}&offset=${offset}`, revision)
+  const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?limit=${pageSize}&offset=${offset}`)
   const term = filter.trim().toLowerCase()
   const entries = (logs.data?.entries ?? []).filter((entry) => [entry.actor, entry.action, entry.target, auditDetail(entry)].some((value) => value?.toLowerCase().includes(term)))
   return <>

@@ -12,7 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (s server) registerData(mux *http.ServeMux) {
+func (s server) registerData(mux *routes) {
 	mux.HandleFunc("GET /api/v1/data", s.protected(s.listData))
 	mux.HandleFunc("POST /api/v1/data/presign-upload", s.protected(s.presignData(http.MethodPut)))
 	mux.HandleFunc("POST /api/v1/data/presign-download", s.protected(s.presignData(http.MethodGet)))

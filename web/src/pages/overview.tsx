@@ -9,7 +9,7 @@ import { useQuery } from "@/lib/api"
 import { formatCredits, quantity } from "@/lib/format"
 import type { BillingSummary, DevPodInfo, JobInfo, MeResponse, QueueInfo, Quota, WorkflowInfo } from "@/lib/types"
 
-export interface PageProps { revision: number; refresh: () => void }
+export interface PageProps { refresh: () => void }
 
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
@@ -90,12 +90,12 @@ function Connect() {
   </Card>
 }
 
-export function Account({ revision, me }: PageProps & { me: MeResponse }) {
-  const quota = useQuery<Quota>("/api/v1/quota", revision)
-  const billing = useQuery<BillingSummary>("/api/v1/billing/summary", revision)
-  const jobs = useQuery<JobInfo[] | null>("/api/v1/jobs", revision)
-  const devpods = useQuery<DevPodInfo[] | null>("/api/v1/devpods", revision)
-  const workflows = useQuery<WorkflowInfo[] | null>("/api/v1/workflows", revision)
+export function Account({ me }: PageProps & { me: MeResponse }) {
+  const quota = useQuery<Quota>("/api/v1/quota")
+  const billing = useQuery<BillingSummary>("/api/v1/billing/summary")
+  const jobs = useQuery<JobInfo[] | null>("/api/v1/jobs")
+  const devpods = useQuery<DevPodInfo[] | null>("/api/v1/devpods")
+  const workflows = useQuery<WorkflowInfo[] | null>("/api/v1/workflows")
 
   const workloads: ({ status: string }[] | null | undefined)[] = [jobs.data, devpods.data, workflows.data]
   const active = workloads.some((items) => items === undefined) ? "—"
