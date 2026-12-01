@@ -23,6 +23,47 @@ type CatalogFlavor = FlavorInfo & {
 const splitList = (value: string) => value.split(",").map((part) => part.trim()).filter(Boolean)
 const supportedKinds = "job, jobset, devpod, workflow"
 
+class CatalogFieldError extends Error {
+  constructor(readonly field: string, message: string) {
+    super(message)
+  }
+}
+
+function defaultPorts(form: FormData) {
+  const input = formText(form, "default_ports")
+  if (!input) return []
+  const tokens = input.split(",").map((part) => part.trim())
+  const ports = tokens.map(Number)
+  if (tokens.some((token) => !/^\d+$/.test(token)) ||
+      ports.some((port) => port < 1024 || port > 65535) ||
+      new Set(ports).size !== ports.length) {
+    throw new CatalogFieldError("default_ports", "Enter unique integers between 1024 and 65535.")
+  }
+  return ports
+}
+
+function jsonField(form: FormData, field: string, fallback: string, valid: (value: unknown) => boolean, message: string) {
+  let value: unknown
+  try {
+    value = JSON.parse(formText(form, field) || fallback)
+  } catch {
+    throw new CatalogFieldError(field, message)
+  }
+  if (!valid(value)) throw new CatalogFieldError(field, message)
+  return value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function isToleration(value: unknown) {
+  return isRecord(value) && Object.entries(value).every(([key, entry]) => {
+    if (key === "toleration_seconds") return entry === null || Number.isSafeInteger(entry)
+    return ["key", "operator", "value", "effect"].includes(key) && typeof entry === "string"
+  })
+}
+
 function hourlyPrice(flavor: CatalogFlavor, rates?: AdminBilling["rate_card"]) {
   const override = rates?.flavor_rates?.find((rate) => rate.flavor === flavor.name)?.hourly_rate_micros ?? flavor.hourly_rate_micros
   if (override != null) return override
@@ -50,13 +91,18 @@ interface CatalogEntry { name: string; description?: string }
 
 function Entries<T extends CatalogEntry>({ collection, title, label, entries, details, columns = [], fields, values, refresh }: {
   collection: string; title: string; label: string; entries: T[]
-  details: (entry: T) => string; columns?: { label: string; value: (entry: T) => ReactNode }[]; fields: (entry?: T) => ReactNode
+  details: (entry: T) => string; columns?: { label: string; value: (entry: T) => ReactNode }[]
+  fields: (entry: T | undefined, fieldError: (name: string) => string | undefined) => ReactNode
   values: (form: FormData) => object; refresh: () => void
 }) {
   const [editor, setEditor] = useState<{ entry?: T; remove?: boolean }>()
+  const [error, setError] = useState<CatalogFieldError>()
   const entry = editor?.entry
   const path = entry ? resource(collection, entry.name) : `/api/v1/${collection}`
-  const close = () => setEditor(undefined)
+  const close = () => {
+    setEditor(undefined)
+    setError(undefined)
+  }
   return <Section title={title} actions={<Button size="sm" onClick={() => setEditor({})}><Plus />Add {label}</Button>}>
     <GridTable columns={["Name", "Details", ...columns.map((column) => column.label), "Actions"]} empty={`No ${title.toLowerCase()}`}>
       {entries.length ? entries.map((item) => <TableRow key={item.name}>
@@ -73,12 +119,21 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
       onSubmit={async () => { await mutate(path, "DELETE"); refresh() }} />
       : editor && <FormDialog title={entry ? `Edit ${entry.name}` : `Add ${label}`} description={title} submit={`Save ${label}`} onClose={close}
         onSubmit={async (form) => {
-          await mutate(path, entry ? "PUT" : "POST", { name: entry?.name ?? formText(form, "name"), description: formText(form, "description"), ...values(form) })
+          setError(undefined)
+          let payload: object
+          try {
+            payload = values(form)
+          } catch (err) {
+            if (!(err instanceof CatalogFieldError)) throw err
+            setError(err)
+            return false
+          }
+          await mutate(path, entry ? "PUT" : "POST", { name: entry?.name ?? formText(form, "name"), description: formText(form, "description"), ...payload })
           refresh()
         }}>
         <TextField label="Name" name="name" required readOnly={!!entry} defaultValue={entry?.name} />
         <TextField label="Description" name="description" defaultValue={entry?.description} />
-        {fields(entry)}
+        {fields(entry, (name) => error?.field === name ? error.message : undefined)}
       </FormDialog>}
   </Section>
 }
@@ -94,15 +149,17 @@ export function Catalog({ revision, refresh }: PageProps) {
   return <QueryState query={query}>
     <Entries collection="admin/images" title="Images" label="image" entries={query.data?.images ?? []} refresh={refresh}
       details={(image) => image.image}
-      fields={(image) => <>
+      fields={(image, fieldError) => <>
         <TextField label="Container image" name="image" required defaultValue={image?.image} />
-        <TextField label="Default ports (comma-separated)" name="default_ports" defaultValue={image?.default_ports?.join(", ")} />
-        <TextField label="DevPod command (JSON array)" name="devpod_command" defaultValue={image?.devpod_command && JSON.stringify(image.devpod_command)} />
+        <TextField label="Default ports (comma-separated)" name="default_ports" error={fieldError("default_ports")} defaultValue={image?.default_ports?.join(", ")} />
+        <TextField label="DevPod command (JSON array)" name="devpod_command" error={fieldError("devpod_command")} defaultValue={image?.devpod_command && JSON.stringify(image.devpod_command)} />
       </>}
       values={(form) => ({
         image: formText(form, "image"),
-        default_ports: splitList(formText(form, "default_ports")).map(Number),
-        devpod_command: JSON.parse(formText(form, "devpod_command") || "[]"),
+        default_ports: defaultPorts(form),
+        devpod_command: jsonField(form, "devpod_command", "[]",
+          (value) => Array.isArray(value) && value.every((item) => typeof item === "string"),
+          "Enter a JSON array of strings."),
       })} />
     <Entries collection="admin/flavors" title="Flavors" label="flavor" entries={query.data?.flavors ?? []} refresh={refresh}
       details={(flavor) => `${flavor.cpu} CPU / ${flavor.memory} / ${flavor.gpu ?? 0} GPU / ${flavor.local_queue}`}
@@ -110,7 +167,7 @@ export function Catalog({ revision, refresh }: PageProps) {
         { label: currency && currency !== "USD" ? `${currency}/hr` : "$/hr", value: (flavor) => price(flavor, 1) },
         { label: currency && currency !== "USD" ? `~${currency}/mo` : "~$/mo", value: (flavor) => price(flavor, 730) },
       ]}
-      fields={(flavor) => <>
+      fields={(flavor, fieldError) => <>
         <TextField label="Local queue" name="local_queue" required defaultValue={flavor?.local_queue} />
         <div className="grid grid-cols-2 gap-3">
           <TextField label="CPU" name="cpu" required defaultValue={flavor?.cpu} />
@@ -118,7 +175,7 @@ export function Catalog({ revision, refresh }: PageProps) {
         </div>
         <TextField label="Supported kinds" name="supported_kinds" required placeholder={supportedKinds} defaultValue={flavor ? flavor.supported_kinds?.join(", ") : supportedKinds} />
         <TextField label="Hourly rate (micros)" name="hourly_rate_micros" type="number" min="0" placeholder="Use unit rates" defaultValue={flavor?.hourly_rate_micros} />
-        <details className="text-sm">
+        <details className="text-sm" open={fieldError("node_selector") || fieldError("tolerations") ? true : undefined}>
           <summary className="cursor-pointer font-medium">GPU, scheduling, and storage</summary>
           <div className="mt-3 grid gap-3">
             <div className="grid grid-cols-2 gap-3">
@@ -132,8 +189,8 @@ export function Catalog({ revision, refresh }: PageProps) {
             <TextField label="Isolation profile" name="isolation_profile" defaultValue={flavor?.isolation_profile} />
             <TextField label="MIG resource" name="mig_resource" defaultValue={flavor?.mig_resource} />
             <TextField label="Runtime class" name="runtime_class" defaultValue={flavor?.runtime_class} />
-            <TextField label="Node selector (JSON object)" name="node_selector" defaultValue={flavor?.node_selector && JSON.stringify(flavor.node_selector)} />
-            <TextField label="Tolerations (JSON array)" name="tolerations" defaultValue={flavor?.tolerations && JSON.stringify(flavor.tolerations)} />
+            <TextField label="Node selector (JSON object)" name="node_selector" error={fieldError("node_selector")} defaultValue={flavor?.node_selector && JSON.stringify(flavor.node_selector)} />
+            <TextField label="Tolerations (JSON array)" name="tolerations" error={fieldError("tolerations")} defaultValue={flavor?.tolerations && JSON.stringify(flavor.tolerations)} />
           </div>
         </details>
       </>}
@@ -141,8 +198,12 @@ export function Catalog({ revision, refresh }: PageProps) {
         ...Object.fromEntries(["local_queue", "cpu", "memory", "max_shm_size", "max_scratch_size", "isolation_profile", "mig_resource", "runtime_class"].map((key) => [key, formText(form, key)])),
         ...Object.fromEntries(["gpu", "gpu_mem_mib", "gpu_cores", "card_memory_mib", "hourly_rate_micros"].map((key) => [key, optionalInteger(form, key)])),
         supported_kinds: splitList(formText(form, "supported_kinds")),
-        node_selector: JSON.parse(formText(form, "node_selector") || "{}"),
-        tolerations: JSON.parse(formText(form, "tolerations") || "[]"),
+        node_selector: jsonField(form, "node_selector", "{}",
+          (value) => isRecord(value) && Object.values(value).every((item) => typeof item === "string"),
+          "Enter a JSON object with string values."),
+        tolerations: jsonField(form, "tolerations", "[]",
+          (value) => Array.isArray(value) && value.every(isToleration),
+          "Enter a JSON array of toleration objects with string fields and optional integer toleration_seconds."),
       })} />
   </QueryState>
 }

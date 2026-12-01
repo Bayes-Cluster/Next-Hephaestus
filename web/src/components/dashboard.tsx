@@ -21,7 +21,7 @@ export function ErrorAlert({ children }: { children: ReactNode }) {
 }
 
 export function QueryState({ query, children }: { query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode }) {
-  if (query.error) return <ErrorAlert>{query.error}</ErrorAlert>
+  if (query.error) return <><ErrorAlert>{query.error}</ErrorAlert>{query.data !== undefined && children}</>
   if (query.loading && query.data === undefined) return <p role="status" className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading…</p>
   return children
 }
@@ -97,8 +97,11 @@ export function Field({ label, children }: { label: string; children: (id: strin
   return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label>{children(id)}</div>
 }
 
-export function TextField({ label, ...props }: React.ComponentProps<typeof Input> & { label: string }) {
-  return <Field label={label}>{(id) => <Input {...props} id={id} />}</Field>
+export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label: string; error?: string }) {
+  return <Field label={label}>{(id) => <>
+    <Input {...props} id={id} aria-invalid={error ? true : props["aria-invalid"]} aria-describedby={error ? `${id}-error` : props["aria-describedby"]} />
+    {error && <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{error}</p>}
+  </>}</Field>
 }
 
 export function Choice({ label, options, value, onChange }: {
@@ -112,7 +115,7 @@ export function Choice({ label, options, value, onChange }: {
 
 export function FormDialog({ title, description, submit, destructive, onClose, onSubmit, children }: {
   title: string; description: string; submit: string; destructive?: boolean
-  onClose: () => void; onSubmit: (form: FormData) => Promise<void>; children?: ReactNode
+  onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -124,8 +127,8 @@ export function FormDialog({ title, description, submit, destructive, onClose, o
     setBusy(true)
     setError("")
     try {
-      await onSubmit(form)
-      onClose()
+      if (await onSubmit(form) === false) setBusy(false)
+      else onClose()
     } catch (err) {
       setError(messageOf(err))
       setBusy(false)

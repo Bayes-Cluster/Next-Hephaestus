@@ -285,7 +285,10 @@ func (s *Store) Preprovision(ctx context.Context, t api.AdminTenantInfo, credit 
 func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor string) (t api.AdminTenantInfo, err error) {
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
 		var datasets *string
-		if p.AllowedDatasets != nil {
+		if p.ResetAllowedDatasets {
+			value := "null"
+			datasets = &value
+		} else if p.AllowedDatasets != nil {
 			data, err := json.Marshal(*p.AllowedDatasets)
 			if err != nil {
 				return err

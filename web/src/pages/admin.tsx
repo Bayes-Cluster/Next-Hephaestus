@@ -50,14 +50,16 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
   const datasets = useQuery<DatasetInfo[] | null>("/api/v1/datasets")
   const assigned = tenant.allowed_datasets?.join(", ") ?? ""
   const [allowed, setAllowed] = useState(assigned)
-  const [restrict, setRestrict] = useState(tenant.allowed_datasets != null)
+  const [restrict, setRestrict] = useState(tenant.datasets_overridden)
   return <FormDialog title="Edit Governance" description={tenant.username} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
     const fields = { role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), isolation_profile: formText(form, "isolation") }
     for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
       if (fields[key] !== (tenant[key] ?? "")) patch[key] = fields[key]
     }
-    if (restrict && (allowed !== assigned || tenant.allowed_datasets == null)) {
+    if (!restrict && tenant.datasets_overridden) {
+      patch.reset_allowed_datasets = true
+    } else if (restrict && (allowed !== assigned || !tenant.datasets_overridden)) {
       patch.allowed_datasets = [...new Set(allowed.split(",").map((item) => item.trim()).filter(Boolean))]
     }
     if (Object.keys(patch).length) {
@@ -69,7 +71,7 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
     <TextField label="Cluster queue" name="queue" defaultValue={tenant.cluster_queue} />
     <TextField label="Cohort" name="cohort" defaultValue={tenant.cohort} />
     <TextField label="Isolation profile" name="isolation" defaultValue={tenant.isolation_profile} />
-    {tenant.allowed_datasets == null && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restrict} onChange={(event) => setRestrict(event.target.checked)} />Override allowed datasets</label>}
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restrict} onChange={(event) => setRestrict(event.target.checked)} />Override allowed datasets</label>
     {restrict && <div className="grid gap-2">
       <TextField label="Allowed datasets (comma-separated)" value={allowed} onChange={(event) => setAllowed(event.target.value)} />
       {!!datasets.data?.length && <div className="flex flex-wrap gap-1">{datasets.data.filter((dataset) => !allowed.split(",").map((name) => name.trim()).includes(dataset.name)).map((dataset) =>

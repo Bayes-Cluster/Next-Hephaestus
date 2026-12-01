@@ -93,6 +93,9 @@ func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserI
 }
 
 func (s server) validateTenantPatch(p api.TenantPatch) error {
+	if p.ResetAllowedDatasets && p.AllowedDatasets != nil {
+		return invalid("allowed_datasets and reset_allowed_datasets cannot be combined")
+	}
 	if p.MaxStorage != nil && *p.MaxStorage != "" {
 		if _, err := config.StorageQuantity(*p.MaxStorage); err != nil {
 			return invalid("max_storage must be a positive storage quantity or an empty string to reset")
