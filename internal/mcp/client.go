@@ -18,6 +18,8 @@ import (
 
 type Tokens func(context.Context) (bearer, git string, err error)
 
+const gitTokenHeader = "X-Heph-Git-Token"
+
 type requestProgressKey struct{}
 
 // WithRequestProgress sets a callback around non-streaming API calls.
@@ -57,20 +59,24 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	var git string
 	if c.tokens != nil && path != "/auth/config" {
-		bearer, git, err := c.tokens(ctx)
+		bearer, token, err := c.tokens(ctx)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+bearer)
-		if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
-			if local, ok := ctx.Value(gitCredentialKey{}).(gitCredential); ok {
-				git = local.secret
-				req.Header.Set("X-Heph-Git-Username", local.username)
+		git = token
+	}
+	if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
+		if credential, ok := ctx.Value(gitCredentialKey{}).(gitCredential); ok {
+			git = credential.secret
+			if git != "" && credential.username != "" {
+				req.Header.Set("X-Heph-Git-Username", credential.username)
 			}
-			if git != "" {
-				req.Header.Set("X-Heph-Git-Token", git)
-			}
+		}
+		if git != "" {
+			req.Header.Set(gitTokenHeader, git)
 		}
 	}
 	return c.do(req)

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
@@ -28,6 +30,8 @@ func TestRemoteMCP(t *testing.T) {
 	cfg.Web.PublicURL = "https://heph.example.com"
 	cfg.Auth.IssuerURL = "https://identity.example.com"
 	cfg.Tenant.AutoApprove = true
+	cfg.Git.AllowedHosts = []string{"private.example.com", "public.example.com"}
+	cfg.Git.CredentialHosts = []string{"private.example.com"}
 	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
 	verifier, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
@@ -83,11 +87,12 @@ func TestRemoteMCP(t *testing.T) {
 	}
 
 	// Drive the actual SDK client through the real router without a listening socket.
+	var gitToken atomic.Pointer[string]
 	session := func(token string) *sdk.ClientSession {
 		t.Helper()
 		client := sdk.NewClient(&sdk.Implementation{Name: "test"}, nil)
 		transport := &sdk.StreamableClientTransport{Endpoint: "http://test/mcp", HTTPClient: &http.Client{
-			Transport: remoteFixtureTransport{handler: handler, token: token},
+			Transport: remoteFixtureTransport{handler: handler, token: token, gitToken: &gitToken},
 		}}
 		session, err := client.Connect(t.Context(), transport, nil)
 		if err != nil {
@@ -125,16 +130,78 @@ func TestRemoteMCP(t *testing.T) {
 	if volumes := call(session("bob-token"), "list_volumes", nil); volumes != "[]" {
 		t.Fatalf("Bob's volumes = %q", volumes)
 	}
+	for _, tool := range []string{"submit_job", "submit_workflow"} {
+		t.Run(tool, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, host, token     string
+				wantSecret, wantError bool
+			}{
+				{"private", "private.example.com", "fixture-repository-token", true, false},
+				{"no-token", "private.example.com", "", false, false},
+				{"public", "public.example.com", "fixture-repository-token", false, false},
+				{"denied", "unknown.example.com", "fixture-repository-token", false, true},
+			} {
+				gitToken.Store(&tc.token)
+				repo := "https://" + tc.host + "/alice/demo.git"
+				commit := strings.Repeat("a", 40)
+				args := map[string]any{"name": tc.name, "flavor": "cpu-small", "image": "pytorch-cpu"}
+				if tool == "submit_job" {
+					args["kind"] = "job"
+					args["git"] = api.GitContext{RepoURL: repo, CommitSHA: commit}
+					args["command"] = []string{"true"}
+				} else {
+					args["repo_url"], args["commit"] = repo, commit
+					args["steps"] = []api.WorkflowStep{{Name: "check", Command: []string{"true"}}}
+				}
+				result, err := aliceSession.CallTool(t.Context(), &sdk.CallToolParams{Name: tool, Arguments: args})
+				raw, _ := json.Marshal(result)
+				if strings.Contains(string(raw), "fixture-repository-token") {
+					t.Fatal("repository credential appeared in tool result")
+				}
+				if err != nil || result.IsError != tc.wantError {
+					t.Fatalf("%s: result %s, error %v", tc.name, raw, err)
+				}
+				secrets := client.CoreV1().Secrets(alice.Namespace)
+				items, err := secrets.List(t.Context(), meta.ListOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := 0
+				for _, item := range items.Items {
+					if len(item.Data["token"]) == 0 {
+						continue
+					}
+					found++
+					if string(item.Data["token"]) != tc.token || string(item.Data["username"]) != "fixture-git-user" {
+						t.Fatal("unexpected Git credential")
+					}
+					if err := secrets.Delete(t.Context(), item.Name, meta.DeleteOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if (found == 1) != tc.wantSecret || found > 1 {
+					t.Fatalf("%s: got %d Git credential Secrets, want credential %v", tc.name, found, tc.wantSecret)
+				}
+			}
+		})
+	}
 }
 
 type remoteFixtureTransport struct {
-	handler http.Handler
-	token   string
+	handler  http.Handler
+	token    string
+	gitToken *atomic.Pointer[string]
 }
 
 func (t remoteFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+t.token)
+	if t.gitToken != nil {
+		if token := t.gitToken.Load(); token != nil && *token != "" {
+			r.Header.Set("X-Heph-Git-Token", *token)
+			r.Header.Set("X-Heph-Git-Username", "fixture-git-user")
+		}
+	}
 	w := httptest.NewRecorder()
 	t.handler.ServeHTTP(w, r)
 	return w.Result(), nil

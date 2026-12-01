@@ -50,8 +50,8 @@ The shared HTTPS submission transport for `POST /api/v1/jobs` and
 `X-Heph-Git-Token` overrides the Git token for that request.
 `X-Heph-Git-Username` applies only with a nonempty override and defaults to
 `oauth2` when omitted. Keep both values out of tool arguments, request bodies,
-repository URLs, command lines, and logs. Any remote MCP integration should
-convey the pair through its authenticated submission transport.
+repository URLs, command lines, and logs. Remote MCP accepts the same headers
+on the authenticated submission request.
 
 `git.allowed_hosts` permits external clone destinations. An external destination
 also needs `git.credential_hosts` membership and HTTPS on port 443 to receive
@@ -137,5 +137,32 @@ Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-s
 | `ImagePullBackOff` on prefetch or export | Use a registry accessible from every eligible node and confirm the helper image matches the server. `--skip-s3-prefetch` skips the DevPod init container for local-image dev setups. The export helper still needs a pullable image or the image preloaded on its eligible nodes. |
 | S3 `SignatureDoesNotMatch` or prefetch stalls | Check the public origin, preserved Host and path, region, clock skew, NetworkPolicy and S3 reachability from the assigned node. |
 | MCP returns 401 | Check the token expiry, issuer and audience, and that the ingress forwards `Authorization`. |
+
+### Git credentials for remote submissions
+
+For remote Streamable HTTP MCP, send `Authorization: Bearer <heph-access-token>`
+for MCP authentication and, when the repository needs a separate credential,
+send `X-Heph-Git-Token: <repository-token>` on the `POST /mcp` that calls
+`submit_job` or `submit_workflow`. Include `X-Heph-Git-Username` on that request
+when the Git provider requires a username other than `oauth2`. Set the Git
+headers per submission. An
+initialization request or earlier tool call cannot supply it for a later call.
+For the direct API, send the same optional Git header on the authenticated
+`POST /api/v1/jobs` or `POST /api/v1/workflows` request.
+
+Use HTTPS to the Hephaestus endpoint and a short-lived token with read access
+to the intended repository. Keep the token in your client's secret store and
+redact the header in client, ingress, and proxy logs and traces. Keep the token
+out of MCP arguments, request JSON, and repository URLs. Omit the header when
+you do not need a repository credential override.
+
+- `git.allowed_hosts` controls which external Git hosts workloads may clone.
+- `git.credential_hosts` controls which allowed external hosts may receive a
+  Git credential. External credentials require HTTPS on port 443. A host
+  allowed only for cloning is cloned without the supplied credential.
+
+The managed Git origin follows the server's existing clone routing. The server
+uses the existing short-lived Git Secret for eligible clones and mounts it in
+the clone init container.
 | No GPU usage or idle telemetry | Check DCGM/HAMi series labels and the Prometheus query endpoint. Allow a full metering minute with live Pods and compare the tenant billing breakdown. |
 | Control plane fails to roll out | Check Secret keys, PostgreSQL connectivity, migration logs, and OIDC discovery from the server Pod. |

@@ -21,7 +21,23 @@ func NewRemoteServer(api http.Handler) *sdk.Server {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	return newServer(client, false)
+	server := newServer(client, false)
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			// Streamable HTTP supplies headers from the current POST, including
+			// when it reuses a session initialized by a different request.
+			if call, ok := req.(*sdk.CallToolRequest); ok &&
+				(call.Params.Name == "submit_job" || call.Params.Name == "submit_workflow") && call.Extra != nil {
+				if token := call.Extra.Header.Get(gitTokenHeader); token != "" {
+					ctx = context.WithValue(ctx, gitCredentialKey{}, gitCredential{
+						secret: token, username: call.Extra.Header.Get("X-Heph-Git-Username"),
+					})
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return server
 }
 
 type handlerTransport struct {
