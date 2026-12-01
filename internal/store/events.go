@@ -28,11 +28,23 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, tenantID, key strin
 	if len(event.Metadata) == 0 {
 		event.Metadata = []byte("{}")
 	}
-	_, err := tx.ExecContext(ctx, s.bind(`INSERT INTO platform_events
+	result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO platform_events
 		(event_key,tenant_id,kind,resource_kind,resource_name,severity,title,message,metadata_json,created_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (event_key) DO NOTHING`),
 		key, tenantID, event.Kind, event.ResourceKind, event.ResourceName, event.Severity, event.Title, event.Message, string(event.Metadata), event.CreatedAt.Unix())
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	if s.postgres {
+		_, err = tx.ExecContext(ctx, "SELECT pg_notify('heph_platform_events', $1)", tenantID)
+		return err
+	}
+	s.events.queue(tx, tenantID)
+	return nil
 }
 
 func (s *Store) Events(ctx context.Context, tenantID string, after int64, limit int) ([]api.PlatformEvent, error) {

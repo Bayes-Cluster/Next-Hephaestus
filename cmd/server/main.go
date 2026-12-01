@@ -112,6 +112,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer db.Close()
+	go db.ListenEvents(ctx, cfg.Storage.DSN)
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		return fmt.Errorf("seed catalog: %w", err)
 	}

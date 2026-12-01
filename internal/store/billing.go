@@ -57,19 +57,43 @@ func (s *Store) Credit(ctx context.Context, id, kind string, amount int64, note,
 }
 
 func (s *Store) Meter(ctx context.Context, id string, b api.UsageBucket, prepaid bool) error {
+	return s.MeterBatch(ctx, id, []api.UsageBucket{b}, prepaid)
+}
+
+func (s *Store) MeterBatch(ctx context.Context, id string, buckets []api.UsageBucket, prepaid bool) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		b.ID = uuid.NewString()
-		result, err := tx.ExecContext(ctx, s.bind("INSERT INTO usage_buckets (id,tenant_id,namespace,workload_uid,workload_kind,workload_name,flavor,bucket_start,cpu_millis,memory_mib,vgpu_fraction,storage_gib,cost_micros) SELECT ?,id,namespace,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? ON CONFLICT (workload_uid,bucket_start) DO NOTHING"), b.ID, b.WorkloadUID, b.WorkloadKind, b.WorkloadName, b.Flavor, b.BucketStart.Unix(), b.CPUMillis, b.MemoryMiB, b.VGPUFraction, b.StorageGiB, b.CostMicros, id)
-		if err != nil {
-			return err
+		if s.postgres && prepaid {
+			// Serialize prepaid batches before they can acquire usage-key locks.
+			var locked string
+			err := tx.QueryRowContext(ctx, "SELECT id FROM tenants WHERE id=$1 FOR UPDATE", id).Scan(&locked)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
-		n, err := result.RowsAffected()
-		if err != nil || n == 0 || !prepaid || b.CostMicros == 0 {
-			return err
+		for _, b := range buckets {
+			if err := s.meter(ctx, tx, id, b, prepaid); err != nil {
+				return err
+			}
 		}
-		_, err = s.appendCredit(ctx, tx, id, "charge", -b.CostMicros, b.ID, "", "system", b.BucketStart)
-		return err
+		return nil
 	})
+}
+
+func (s *Store) meter(ctx context.Context, tx *sql.Tx, id string, b api.UsageBucket, prepaid bool) error {
+	b.ID = uuid.NewString()
+	result, err := tx.ExecContext(ctx, s.bind("INSERT INTO usage_buckets (id,tenant_id,namespace,workload_uid,workload_kind,workload_name,flavor,bucket_start,cpu_millis,memory_mib,vgpu_fraction,storage_gib,cost_micros) SELECT ?,id,namespace,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? ON CONFLICT (workload_uid,bucket_start) DO NOTHING"), b.ID, b.WorkloadUID, b.WorkloadKind, b.WorkloadName, b.Flavor, b.BucketStart.Unix(), b.CPUMillis, b.MemoryMiB, b.VGPUFraction, b.StorageGiB, b.CostMicros, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 || !prepaid || b.CostMicros == 0 {
+		return err
+	}
+	_, err = s.appendCredit(ctx, tx, id, "charge", -b.CostMicros, b.ID, "", "system", b.BucketStart)
+	return err
 }
 
 func (s *Store) AdvanceArrears(ctx context.Context, now time.Time, grace time.Duration) ([]string, error) {
@@ -194,6 +218,33 @@ func (s *Store) Usage(ctx context.Context, id string, from, to time.Time) ([]api
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+type TenantSpend struct {
+	Month, Total int64
+	GPUHours     float64
+}
+
+func (s *Store) TenantSpends(ctx context.Context, month time.Time) (map[string]TenantSpend, error) {
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT tenant_id,
+		SUM(CASE WHEN bucket_start>=? THEN cost_micros ELSE 0 END),
+		SUM(cost_micros), SUM(vgpu_fraction)
+		FROM usage_buckets GROUP BY tenant_id`), month.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	spends := make(map[string]TenantSpend)
+	for rows.Next() {
+		var id string
+		var spend TenantSpend
+		if err := rows.Scan(&id, &spend.Month, &spend.Total, &spend.GPUHours); err != nil {
+			return nil, err
+		}
+		spend.GPUHours /= 60
+		spends[id] = spend
+	}
+	return spends, rows.Err()
 }
 
 func (s *Store) Spend(ctx context.Context, id string, month time.Time) (breakdown []api.BillingBreakdown, monthly, total int64, err error) {

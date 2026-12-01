@@ -91,6 +91,7 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 		err  error
 	}
 	rates := map[int64]rateResult{}
+	batches := make(map[string][]api.UsageBucket)
 	err = sampleErr
 	for _, sample := range samples {
 		id := byNamespace[sample.Namespace]
@@ -131,7 +132,23 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 			continue
 		}
 		b.CostMicros = amount
-		err = errors.Join(err, e.Store.Meter(ctx, id, b, prepaid))
+		batches[id] = append(batches[id], b)
+	}
+	const batchSize = 100
+	for id, buckets := range batches {
+		for start := 0; start < len(buckets); start += batchSize {
+			batch := buckets[start:min(start+batchSize, len(buckets))]
+			batchErr := e.Store.MeterBatch(ctx, id, batch, prepaid)
+			if batchErr == nil {
+				continue
+			}
+			err = errors.Join(err, batchErr)
+			if len(batch) > 1 && ctx.Err() == nil {
+				for _, b := range batch {
+					err = errors.Join(err, e.Store.Meter(ctx, id, b, prepaid))
+				}
+			}
+		}
 	}
 	if prepaid {
 		namespaces, arrearsErr := e.Store.AdvanceArrears(ctx, now, time.Duration(cfg.GracePeriodMinutes)*time.Minute)

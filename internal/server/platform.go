@@ -254,6 +254,8 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err := checkAccess(); err != nil {
 		return err
 	}
+	wake, unsubscribe := s.db.SubscribeEvents(u.TenantID)
+	defer unsubscribe()
 	events, err := s.db.Events(ctx, u.TenantID, after, batchSize)
 	if err != nil {
 		return err
@@ -263,8 +265,10 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
-	poll := time.NewTicker(time.Second)
+	poll := time.NewTicker(30 * time.Second)
 	defer poll.Stop()
+	access := time.NewTicker(time.Second)
+	defer access.Stop()
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
 	for {
@@ -283,25 +287,29 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 			return nil
 		}
 		_ = controller.SetWriteDeadline(time.Time{})
-		sendKeepalive := false
-		if len(events) < batchSize {
+		for len(events) < batchSize {
 			select {
 			case <-ctx.Done():
 				return nil
+			case <-access.C:
+				if err := checkAccess(); err != nil {
+					return nil
+				}
+				continue
 			case <-keepalive.C:
-				sendKeepalive = true
+				_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil || controller.Flush() != nil {
+					return nil
+				}
+				_ = controller.SetWriteDeadline(time.Time{})
+				continue
+			case <-wake:
 			case <-poll.C:
 			}
+			break
 		}
 		if err := checkAccess(); err != nil {
 			return nil
-		}
-		if sendKeepalive {
-			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil || controller.Flush() != nil {
-				return nil
-			}
-			_ = controller.SetWriteDeadline(time.Time{})
 		}
 		events, err = s.db.Events(ctx, u.TenantID, after, batchSize)
 		if err != nil {
