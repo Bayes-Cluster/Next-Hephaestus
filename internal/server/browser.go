@@ -323,7 +323,7 @@ func (s server) appRedirect(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return invalid("invalid app path")
 	}
-	if _, err := s.jobs.GetDevPod(r.Context(), t.Namespace, name); err != nil {
+	if _, err := s.jobs.DevPods.GetDevPod(r.Context(), t.Namespace, name); err != nil {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")

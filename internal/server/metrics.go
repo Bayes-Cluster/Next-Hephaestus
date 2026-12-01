@@ -12,7 +12,7 @@ func (s server) registerMetrics(mux *http.ServeMux) {
 }
 
 func (s server) devPodMetrics(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.jobs.DevPodMetrics(r.Context(), u.Namespace, r.PathValue("name"))
+	out, err := s.jobs.Observer.DevPodMetrics(r.Context(), u.Namespace, r.PathValue("name"))
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}
@@ -20,7 +20,7 @@ func (s server) devPodMetrics(w http.ResponseWriter, r *http.Request, u api.User
 }
 
 func (s server) jobMetrics(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.jobs.JobMetrics(r.Context(), u.Namespace, r.PathValue("name"))
+	out, err := s.jobs.Observer.JobMetrics(r.Context(), u.Namespace, r.PathValue("name"))
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}

@@ -86,7 +86,7 @@ func (s remoteService) JobMetrics(ctx context.Context, name string) (api.Workloa
 	if err != nil {
 		return api.WorkloadMetrics{}, err
 	}
-	out, err := s.jobs.JobMetrics(ctx, user.Namespace, name)
+	out, err := s.jobs.Observer.JobMetrics(ctx, user.Namespace, name)
 	return out, remoteError(err)
 }
 
@@ -95,7 +95,7 @@ func (s remoteService) DevPodMetrics(ctx context.Context, name string) (api.Work
 	if err != nil {
 		return api.WorkloadMetrics{}, err
 	}
-	out, err := s.jobs.DevPodMetrics(ctx, user.Namespace, name)
+	out, err := s.jobs.Observer.DevPodMetrics(ctx, user.Namespace, name)
 	return out, remoteError(err)
 }
 

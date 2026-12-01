@@ -34,7 +34,7 @@ func rateAnnotations(version int64, f api.FlavorInfo, defaultCardMemory int64) m
 	return map[string]string{api.RateVersionAnnotation: strconv.FormatInt(version, 10), cardMemoryAnnotation: strconv.FormatInt(cardMemory, 10)}
 }
 
-func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) {
+func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error) {
 	if m.workloadCache != nil && !m.workloadCache.jobs.HasSynced() {
 		return nil, apie.NewServiceUnavailable("job cache is synchronizing")
 	}
@@ -66,13 +66,13 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 		}
 		if kind == api.KindDevPod && name == "" {
 			name = p.Labels[devPodLabel]
-			if d, lookupErr := m.devDeployment(ctx, p.Namespace, name); lookupErr == nil {
+			if d, lookupErr := m.devPods.devDeployment(ctx, p.Namespace, name); lookupErr == nil {
 				flavor = d.Labels[flavorLabel]
 			}
 		}
 		if kind == "" && p.Labels["workflows.argoproj.io/workflow"] != "" {
 			kind, name = api.KindWorkflow, p.Labels["workflows.argoproj.io/workflow"]
-			if w, lookupErr := m.workflow(ctx, p.Namespace, name); lookupErr == nil {
+			if w, lookupErr := m.workflowService.workflow(ctx, p.Namespace, name); lookupErr == nil {
 				flavor = w.GetLabels()[flavorLabel]
 			}
 		}
@@ -115,7 +115,7 @@ func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) 
 	return out, err
 }
 
-func (m *Manager) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, flavor string) {
+func (m *Observer) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, flavor string) {
 	owner := meta.GetControllerOf(p)
 	if owner == nil || owner.Kind != "Job" || owner.APIVersion != "batch/v1" {
 		return "", "", ""
@@ -137,7 +137,7 @@ func (m *Manager) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, 
 	return api.KindJob, owner.Name, labels[flavorLabel]
 }
 
-func (m *Manager) ReconcileDevPodBilling(ctx context.Context, db *store.Store, suspended []string) error {
+func (m *Observer) ReconcileDevPodBilling(ctx context.Context, db *store.Store, suspended []string) error {
 	list, err := m.client.AppsV1().Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return err
@@ -147,7 +147,7 @@ func (m *Manager) ReconcileDevPodBilling(ctx context.Context, db *store.Store, s
 		if d.DeletionTimestamp != nil || !slices.Contains(suspended, d.Namespace) && devStopReason(d) != stopBilling {
 			continue
 		}
-		current, changeErr := m.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
+		current, changeErr := m.devPods.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
 			t, e := db.TenantByNamespace(ctx, current.Namespace)
 			if e != nil {
 				return false, e

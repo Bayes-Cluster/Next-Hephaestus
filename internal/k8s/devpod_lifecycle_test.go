@@ -27,7 +27,7 @@ func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := t.Context()
 	const ns = "u-alice"
-	_, err = m.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+	_, err = m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888},
 	})
 	if err != nil {
@@ -49,14 +49,14 @@ func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	if _, err := deployments.Update(ctx, before, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	info, err := m.StopDevPod(ctx, ns, "studio")
+	info, err := m.DevPods.StopDevPod(ctx, ns, "studio")
 	if err != nil || info.Status != "Stopped" || info.StopReason != "manual" {
 		t.Fatalf("stop = %+v, %v", info, err)
 	}
-	if _, err := m.ResizeDevPod(ctx, ns, "studio", "missing"); err == nil {
+	if _, err := m.DevPods.ResizeDevPod(ctx, ns, "studio", "missing"); err == nil {
 		t.Fatal("resize accepted unknown flavor")
 	}
-	info, err = m.ResizeDevPod(ctx, ns, "studio", "cpu-medium")
+	info, err = m.DevPods.ResizeDevPod(ctx, ns, "studio", "cpu-medium")
 	if err != nil || info.Flavor != "cpu-medium" || info.StopReason != "manual" {
 		t.Fatalf("resize = %+v, %v", info, err)
 	}
@@ -94,10 +94,10 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset()
 	m := New(client, nil, cfg)
-	if _, err := m.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+	if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
 		t.Fatal(err)
 	}
-	engine := billing.Engine{Store: db, Source: m, Config: cfg}
+	engine := billing.Engine{Store: db, Source: m.Observer, Config: cfg}
 	if _, err := db.Credit(ctx, u.ID, "adjustment", -10, "", "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 		}
 	}
 	check("billing_hold")
-	if out, err := m.StopDevPod(ctx, u.Namespace, "studio"); err != nil || out.StopReason != "billing_hold" {
+	if out, err := m.DevPods.StopDevPod(ctx, u.Namespace, "studio"); err != nil || out.StopReason != "billing_hold" {
 		t.Fatalf("stop removed hold: %+v, %v", out, err)
 	}
 	if _, err := db.Credit(ctx, u.ID, "adjustment", 5, "", "test"); err != nil {
@@ -126,12 +126,12 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("manual")
-	_, _, err = m.OpenDevPod(ctx, u.Namespace, "studio", 0)
+	_, _, err = m.DevPods.OpenDevPod(ctx, u.Namespace, "studio", 0)
 	var detail api.Error
 	if !errors.As(err, &detail) || detail.Code != "DEV_POD_STOPPED" {
 		t.Fatalf("auto-wake after recovery = %v", err)
 	}
-	if out, err := m.StartDevPod(ctx, u.Namespace, "studio"); err != nil || out.StopReason != "" {
+	if out, err := m.DevPods.StartDevPod(ctx, u.Namespace, "studio"); err != nil || out.StopReason != "" {
 		t.Fatalf("start after recovery = %+v, %v", out, err)
 	}
 }

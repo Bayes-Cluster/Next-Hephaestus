@@ -2,9 +2,10 @@ package mcp
 
 import (
 	"context"
+	"strings"
+
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"strings"
 )
 
 type workflowLogsInput struct {
@@ -13,7 +14,7 @@ type workflowLogsInput struct {
 	TailLines *int   `json:"tail_lines,omitempty"`
 }
 
-func addPhaseTools(s *sdk.Server, c Service) {
+func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "create_devpod", "Create an interactive development pod", c.CreateDevPod)
 	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
 	AddTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })

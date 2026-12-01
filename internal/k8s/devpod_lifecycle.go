@@ -12,7 +12,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 )
 
-func (m *Manager) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) error {
+func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) error {
 	hold := api.Error{Code: "BILLING_HOLD", Message: "DevPod is on billing hold. Restore your prepaid balance to resume."}
 	if devStopReason(d) == stopBilling {
 		return hold
@@ -37,7 +37,7 @@ func (m *Manager) checkDevPodBilling(ctx context.Context, d *apps.Deployment, re
 	return nil
 }
 
-func (m *Manager) StopDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
+func (m *DevPods) StopDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
 		if devStopReason(d) == stopBilling {
 			return false, nil
@@ -47,7 +47,7 @@ func (m *Manager) StopDevPod(ctx context.Context, ns, name string) (api.DevPodIn
 	})
 }
 
-func (m *Manager) StartDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
+func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
 		if err := m.checkDevPodBilling(ctx, d, false); err != nil {
 			return false, err
@@ -58,14 +58,14 @@ func (m *Manager) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 	})
 }
 
-func (m *Manager) ResizeDevPod(ctx context.Context, ns, name, flavor string) (api.DevPodInfo, error) {
+func (m *DevPods) ResizeDevPod(ctx context.Context, ns, name, flavor string) (api.DevPodInfo, error) {
 	if flavor == "" {
 		return api.DevPodInfo{}, invalid("flavor is required")
 	}
 	return m.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: flavor})
 }
 
-func (m *Manager) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
+func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
 	if req.Flavor == "" && req.OnIdle == "" && req.IdleTimeoutMinutes == nil {
 		return api.DevPodInfo{}, invalid("provide flavor, on_idle, or idle_timeout_minutes")
 	}
@@ -101,7 +101,7 @@ func (m *Manager) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 	})
 }
 
-func (m *Manager) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor string) error {
+func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor string) error {
 	if err := m.checkDevPodBilling(ctx, d, true); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (m *Manager) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 	if len(spec.Containers) == 0 || len(spec.Containers) > 1 && spec.Containers[0].Name != containerName {
 		return api.Error{Code: "NOT_READY", Message: "DevPod has no workload container"}
 	}
-	resized := m.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec
+	resized := m.jobs.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec
 	spec.Containers[0].Resources = resized.Containers[0].Resources
 	spec.NodeSelector = resized.NodeSelector
 	spec.Tolerations = resized.Tolerations
@@ -143,7 +143,7 @@ func (m *Manager) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 	return nil
 }
 
-func (m *Manager) modifyDevPod(ctx context.Context, ns, name string, change func(*apps.Deployment) (bool, error)) (api.DevPodInfo, error) {
+func (m *DevPods) modifyDevPod(ctx context.Context, ns, name string, change func(*apps.Deployment) (bool, error)) (api.DevPodInfo, error) {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
 		return api.DevPodInfo{}, err

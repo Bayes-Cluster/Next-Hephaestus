@@ -24,7 +24,7 @@ type workload struct {
 	status string
 }
 
-func (m *Manager) getObject(ctx context.Context, ns, name string) (workload, error) {
+func (m *Jobs) getObject(ctx context.Context, ns, name string) (workload, error) {
 	job, err := m.client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
 	if err == nil && !jobSetChild(job) {
 		return describeJob(job), nil
@@ -101,7 +101,7 @@ func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 	return j
 }
 
-func (m *Manager) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInfo, error) {
+func (m *Jobs) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInfo, error) {
 	jobs, err := m.listJobs(ctx, ns, meta.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -134,7 +134,7 @@ func (m *Manager) ListJobs(ctx context.Context, ns string, limit int) ([]api.Job
 	return m.enrich(ctx, ns, all)
 }
 
-func (m *Manager) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error) {
+func (m *Jobs) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error) {
 	w, err := m.getObject(ctx, ns, name)
 	if err != nil {
 		return api.JobInfo{}, err
@@ -146,7 +146,7 @@ func (m *Manager) GetJob(ctx context.Context, ns, name string) (api.JobInfo, err
 	return jobs[0], nil
 }
 
-func (m *Manager) DeleteJob(ctx context.Context, ns, name string) error {
+func (m *Jobs) DeleteJob(ctx context.Context, ns, name string) error {
 	w, err := m.getObject(ctx, ns, name)
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ type ownerKey struct {
 	uid  types.UID
 }
 
-func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api.JobInfo, error) {
+func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.JobInfo, error) {
 	results := make([]api.JobInfo, 0, len(jobs))
 	if len(jobs) == 0 {
 		return results, nil
@@ -279,7 +279,7 @@ func admissionStatus(w unstructured.Unstructured) *api.AdmissionInfo {
 	return out
 }
 
-func (m *Manager) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, error) {
+func (m *Observer) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, error) {
 	t := m.cfg.Tenant
 	lq, err := m.dynamic.Resource(tenant.KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns).Get(ctx, t.DefaultLocalQueue, meta.GetOptions{})
 	if err != nil {
@@ -299,7 +299,7 @@ func (m *Manager) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, e
 	for _, raw := range groups {
 		group, _ := raw.(map[string]any)
 		flavors, _, _ := unstructured.NestedSlice(group, "flavors")
-		for flavor, resources := range quantities(flavors, "name", "nominalQuota") {
+		for flavor, resources := range quantities(flavors, "nominalQuota") {
 			if global.NominalQuota == nil {
 				global.NominalQuota = map[string]map[string]string{}
 			}
@@ -324,19 +324,28 @@ func queueInfo(q *unstructured.Unstructured) api.QueueInfo {
 		usage, _, _ = unstructured.NestedSlice(q.Object, "status", "flavorUsage")
 	}
 	reserved, _, _ := unstructured.NestedSlice(q.Object, "status", "flavorsReservation")
-	out.Usage = quantities(usage, "name", "total")
-	out.Reservation = quantities(reserved, "name", "total")
+	out.Usage = quantities(usage, "total")
+	out.Reservation = quantities(reserved, "total")
 	return out
 }
 
-func quantities(flavors []any, key, field string) map[string]map[string]string {
-	out := map[string]map[string]string{}
+func forEachFlavor(flavors []any, visit func(string, []any)) {
 	for _, raw := range flavors {
-		flavor, _ := raw.(map[string]any)
-		name, _, _ := unstructured.NestedString(flavor, key)
-		resources, _, _ := unstructured.NestedSlice(flavor, "resources")
-		if name == "" {
+		flavor, ok := raw.(map[string]any)
+		if !ok {
 			continue
+		}
+		name, _, _ := unstructured.NestedString(flavor, "name")
+		resources, _, _ := unstructured.NestedSlice(flavor, "resources")
+		visit(name, resources)
+	}
+}
+
+func quantities(flavors []any, field string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	forEachFlavor(flavors, func(name string, resources []any) {
+		if name == "" {
+			return
 		}
 		for _, raw := range resources {
 			resource, _ := raw.(map[string]any)
@@ -361,6 +370,6 @@ func quantities(flavors []any, key, field string) map[string]map[string]string {
 			}
 			out[name][r] = value
 		}
-	}
+	})
 	return out
 }

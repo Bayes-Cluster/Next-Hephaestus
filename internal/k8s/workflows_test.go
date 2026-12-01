@@ -68,11 +68,11 @@ func TestSubmitWorkflowKeepsDistinctStepMounts(t *testing.T) {
 	m := New(fake.NewSimpleClientset(), dyn, cfg)
 	ctx, ns := t.Context(), "u-alice"
 	for _, name := range []string{"first", "second"} {
-		if _, err := m.CreateVolume(ctx, ns, api.CreateVolumeRequest{Name: name, Size: "1Gi"}); err != nil {
+		if _, err := m.Storage.CreateVolume(ctx, ns, api.CreateVolumeRequest{Name: name, Size: "1Gi"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err = m.SubmitWorkflow(ctx, ns, nil, api.SubmitWorkflowRequest{
+	_, err = m.WorkflowService.SubmitWorkflow(ctx, ns, nil, api.SubmitWorkflowRequest{
 		Name: "pipeline", Image: "pytorch-cpu",
 		WorkloadStorage: api.WorkloadStorage{MountWorkspace: ptr.To(false)},
 		Steps: []api.WorkflowStep{
@@ -118,7 +118,7 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 	ctx := context.Background()
 	git := api.SubmitWorkflowRequest{ManifestYAML: workflowManifestFixture, Flavor: "cpu-small", Datasets: []string{"demo-data"},
 		RepoURL: cfg.Auth.IssuerURL + "/team/repo", Commit: strings.Repeat("a", 40), Patch: "test patch"}
-	if _, err := m.SubmitWorkflow(ctx, "u-alice", nil, git, "test-token"); err != nil {
+	if _, err := m.WorkflowService.SubmitWorkflow(ctx, "u-alice", nil, git, "test-token"); err != nil {
 		t.Fatal(err)
 	}
 	obj, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "analysis", meta.GetOptions{})
@@ -220,7 +220,7 @@ func TestTerminateWorkflowRetry(t *testing.T) {
 				return true, nil, apie.NewConflict(Workflows.GroupResource(), "pipe", errors.New("resource version changed"))
 			})
 			manager := New(fake.NewSimpleClientset(), dyn, nil)
-			err := manager.TerminateWorkflow(ctx, "u-alice", "pipe")
+			err := manager.WorkflowService.TerminateWorkflow(ctx, "u-alice", "pipe")
 			var detail api.Error
 			switch tc.wantCode {
 			case "NOT_FOUND":
@@ -266,7 +266,7 @@ func TestWorkflowRejectsUntrustedPodAndControllerFields(t *testing.T) {
 		{"extra document", workflowManifestFixture + "---\nkind: Pod\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := m.SubmitWorkflow(context.Background(), "u-alice", nil,
+			_, err := m.WorkflowService.SubmitWorkflow(context.Background(), "u-alice", nil,
 				api.SubmitWorkflowRequest{ManifestYAML: tc.manifest, Flavor: "cpu-small"}, "")
 			var detail api.Error
 			if !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {

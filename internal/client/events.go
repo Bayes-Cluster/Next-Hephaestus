@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,23 +31,11 @@ func (c *Client) FollowEvents(ctx context.Context, after int64, emit func(api.Pl
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		return fmt.Errorf("server did not return an SSE stream")
 	}
-	scanner := bufio.NewScanner(resp.Body)
-	var data string
-	for scanner.Scan() {
-		line := scanner.Text()
-		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			data = strings.TrimSpace(value)
+	return readSSE(resp.Body, func(_ string, data []byte) error {
+		var event api.PlatformEvent
+		if err := json.Unmarshal(data, &event); err != nil {
+			return err
 		}
-		if line == "" && data != "" {
-			var event api.PlatformEvent
-			if err := json.Unmarshal([]byte(data), &event); err != nil {
-				return err
-			}
-			if err := emit(event); err != nil {
-				return err
-			}
-			data = ""
-		}
-	}
-	return scanner.Err()
+		return emit(event)
+	})
 }

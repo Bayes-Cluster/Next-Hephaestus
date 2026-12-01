@@ -24,16 +24,16 @@ func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
 		}}},
 	})
 	m := New(client, nil, cfg)
-	if err := m.ConfigureWorkloadCache(t.Context()); err != nil {
+	if err := m.Observer.ConfigureWorkloadCache(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "cache", Size: "2Gi"}); err != nil {
+	if _, err := m.Storage.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "cache", Size: "2Gi"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "extra", Size: "1Gi"}); err == nil || !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
+	if _, err := m.Storage.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "extra", Size: "1Gi"}); err == nil || !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
 		t.Fatalf("quota error = %v", err)
 	}
-	if err := m.DeleteVolume(t.Context(), ns, "cache"); err == nil || !strings.Contains(err.Error(), "CONFLICT") {
+	if err := m.Storage.DeleteVolume(t.Context(), ns, "cache"); err == nil || !strings.Contains(err.Error(), "CONFLICT") {
 		t.Fatalf("deletion error = %v", err)
 	}
 }
@@ -43,14 +43,14 @@ func TestUserVolumeQuotaDoesNotChangeRequestedSize(t *testing.T) {
 		StorageClasses: []config.StorageClass{{Name: "local-path", Default: true, AccessModes: []string{"ReadWriteOnce"}, AllowExpansion: true}}}}
 	m := New(fake.NewSimpleClientset(), nil, cfg)
 	ctx := t.Context()
-	if _, err := m.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "first", Size: "2Gi"}); err != nil {
+	if _, err := m.Storage.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "first", Size: "2Gi"}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := m.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "second", Size: "1Gi"})
+	v, err := m.Storage.CreateVolume(ctx, "u-alice", api.CreateVolumeRequest{Name: "second", Size: "1Gi"})
 	if err != nil || v.Size != "1Gi" {
 		t.Fatalf("creation = %v, %v", v, err)
 	}
-	v, err = m.ResizeVolume(ctx, "u-alice", "second", api.ResizeVolumeRequest{Size: "3Gi"})
+	v, err = m.Storage.ResizeVolume(ctx, "u-alice", "second", api.ResizeVolumeRequest{Size: "3Gi"})
 	if err != nil || v.Size != "3Gi" {
 		t.Fatalf("resize = %v, %v", v, err)
 	}
@@ -69,15 +69,15 @@ func TestWorkloadStorageRejectsSingleWriterClaimsForMultipleReplicas(t *testing.
 	m := New(client, nil, cfg)
 	f := api.FlavorInfo{Memory: "4Gi"}
 	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}}
-	if err := m.applyStorage(t.Context(), m.cfg.Server, ns, nil, api.WorkloadStorage{}, f, true, &pod); err == nil || !strings.Contains(err.Error(), "mount_workspace") {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, api.WorkloadStorage{}, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "mount_workspace") {
 		t.Fatalf("workspace error = %v", err)
 	}
 	opts := api.WorkloadStorage{MountWorkspace: ptr.To(false), Mounts: []api.MountSpec{{Type: "vol", Name: "cache", MountPath: "/cache"}}}
-	if err := m.applyStorage(t.Context(), m.cfg.Server, ns, nil, opts, f, true, &pod); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, opts, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
 		t.Fatalf("user volume error = %v", err)
 	}
 	opts.Mounts, opts.SHMSize, opts.ScratchSize = nil, "1Gi", "2Gi"
-	if err := m.applyStorage(t.Context(), m.cfg.Server, ns, nil, opts, f, true, &pod); err != nil {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, opts, f, true, &pod, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(pod.Volumes) != 2 || pod.Volumes[0].EmptyDir.Medium != core.StorageMediumMemory ||

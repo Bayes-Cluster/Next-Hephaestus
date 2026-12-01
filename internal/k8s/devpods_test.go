@@ -27,7 +27,7 @@ func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
 	req := api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", IdleTimeoutMinutes: 15}
-	created, err := m.CreateDevPod(ctx, ns, nil, req)
+	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, req)
 	if err != nil || created.OnIdle != "off" || created.IdleTimeoutMinutes != 0 {
 		t.Fatalf("create with idle off: %+v, %v", created, err)
 	}
@@ -42,24 +42,24 @@ func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	if _, err := deployments.Update(ctx, before, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ReapIdleDevPods(ctx, time.Now()); err != nil {
+	if err := m.DevPods.ReapIdleDevPods(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := m.GetDevPod(ctx, ns, name); err != nil || got.StopReason != "" {
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || got.StopReason != "" {
 		t.Fatalf("reaper stopped DevPod with idle off: %+v, %v", got, err)
 	}
 	for _, patch := range []api.UpdateDevPodRequest{
 		{}, {OnIdle: "pause"}, {OnIdle: "off", IdleTimeoutMinutes: ptr.To(-1)},
 		{Flavor: "unavailable", OnIdle: "stop"},
 	} {
-		if _, err := m.UpdateDevPod(ctx, ns, name, patch); err == nil {
+		if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, patch); err == nil {
 			t.Fatalf("accepted update %+v", patch)
 		}
 	}
-	if got, err := m.GetDevPod(ctx, ns, name); err != nil || got.OnIdle != "off" {
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || got.OnIdle != "off" {
 		t.Fatalf("failed update changed DevPod policy: %+v, %v", got, err)
 	}
-	updated, err := m.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{OnIdle: "stop", IdleTimeoutMinutes: ptr.To(0)})
+	updated, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{OnIdle: "stop", IdleTimeoutMinutes: ptr.To(0)})
 	if err != nil || updated.OnIdle != "stop" || updated.IdleTimeoutMinutes != cfg.Server.DevPodIdleTimeoutMinutes ||
 		!updated.LastActiveAt.After(time.Now().Add(-time.Minute)) {
 		t.Fatalf("enable auto-stop: %+v, %v", updated, err)
@@ -92,7 +92,7 @@ func TestDevPodImageDefaults(t *testing.T) {
 			})
 			client := fake.NewSimpleClientset()
 			m := New(client, nil, cfg)
-			created, err := m.CreateDevPod(t.Context(), "u-alice", nil, api.CreateDevPodRequest{
+			created, err := m.DevPods.CreateDevPod(t.Context(), "u-alice", nil, api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: tc.image, Ports: tc.ports,
 			})
 			if err != nil {
@@ -123,7 +123,7 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := context.Background()
 	ns := "u-alice"
-	created, err := m.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888}, IdleTimeoutMinutes: 100})
 	if err != nil || created.Status != "Queued" || created.IdleTimeoutMinutes != 90 {
 		t.Fatalf("create DevPod = %+v, %v", created, err)
@@ -142,17 +142,17 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 		spec.HostNetwork || spec.HostPID || len(spec.Volumes) != 1 || spec.Volumes[0].Name != "workspace" {
 		t.Fatalf("unsafe DevPod template: %+v", spec)
 	}
-	if err := m.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute)); err != nil {
+	if err := m.DevPods.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	active, err := m.GetDevPod(ctx, ns, "studio")
+	active, err := m.DevPods.GetDevPod(ctx, ns, "studio")
 	if err != nil || active.Status != "Queued" {
 		t.Fatalf("DevPod at expiry = %+v, %v", active, err)
 	}
-	if err := m.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute+time.Second)); err != nil {
+	if err := m.DevPods.ReapIdleDevPods(ctx, created.LastActiveAt.Add(90*time.Minute+time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	stopped, err := m.GetDevPod(ctx, ns, "studio")
+	stopped, err := m.DevPods.GetDevPod(ctx, ns, "studio")
 	if err != nil || stopped.Status != "Stopped" || stopped.StopReason != "idle" || stopped.LastActiveAt != created.LastActiveAt {
 		t.Fatalf("idle DevPod = %+v, %v", stopped, err)
 	}
@@ -160,13 +160,13 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 		port int
 		code string
 	}{{6006, "FORBIDDEN"}, {8888, "NOT_READY"}} {
-		_, _, err := m.OpenDevPod(ctx, ns, "studio", tc.port)
+		_, _, err := m.DevPods.OpenDevPod(ctx, ns, "studio", tc.port)
 		var detail api.Error
 		if !errors.As(err, &detail) || detail.Code != tc.code {
 			t.Fatalf("open port %s = %v", strconv.Itoa(tc.port), err)
 		}
 	}
-	resumed, err := m.GetDevPod(ctx, ns, "studio")
+	resumed, err := m.DevPods.GetDevPod(ctx, ns, "studio")
 	if err != nil || resumed.Status != "Queued" || !resumed.LastActiveAt.After(stopped.LastActiveAt) {
 		t.Fatalf("resumed DevPod = %+v, %v", resumed, err)
 	}

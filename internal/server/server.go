@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -27,7 +26,7 @@ type server struct {
 	cfg         *config.Config
 	auth        *auth.Verifier
 	tenants     *tenant.Reconciler
-	jobs        *k8s.Manager
+	jobs        *k8s.Services
 	logs        proxy.Source
 	interactive proxy.Interactive
 	db          *store.Store
@@ -44,7 +43,7 @@ type Options struct {
 	WebFS     fs.FS
 }
 
-func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Manager, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
+func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Services, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
 	var opts Options
 	if len(options) > 0 {
 		opts = options[0]
@@ -68,7 +67,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protected(s.get))
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
-	s.registerPhases(mux)
+	s.registerComputeRoutes(mux)
 	s.registerMetrics(mux)
 	s.registerRemoteMCP(mux)
 	s.registerPhase4(mux)
@@ -165,7 +164,7 @@ func (s server) quota(w http.ResponseWriter, r *http.Request, user api.UserInfo,
 }
 
 func (s server) doQuota(ctx context.Context, user api.UserInfo) (api.QuotaResponse, error) {
-	result, err := s.jobs.GetQuota(ctx, user.Namespace)
+	result, err := s.jobs.Observer.GetQuota(ctx, user.Namespace)
 	return result, err
 }
 
@@ -183,21 +182,15 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 }
 
 func (s server) doJobs(ctx context.Context, user api.UserInfo, limit int) ([]api.JobInfo, error) {
-	result, err := s.jobs.ListJobs(ctx, user.Namespace, limit)
+	result, err := s.jobs.Jobs.ListJobs(ctx, user.Namespace, limit)
 	return result, err
 }
 
 func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo, token string) error {
-	body := http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+65536)
-	defer body.Close()
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
 	var req api.SubmitJobRequest
-	if err := dec.Decode(&req); err != nil {
-		return invalid("invalid job request: " + err.Error())
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return invalid("job request must contain one JSON object")
+	maxBytes := int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6 + 65536
+	if err := readNamedRequest(w, r, maxBytes, &req, "job request"); err != nil {
+		return err
 	}
 	var gitUsername string
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
@@ -210,7 +203,7 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 
 func (s server) doSubmit(ctx context.Context, user api.UserInfo, req api.SubmitJobRequest, token, gitUsername string) (api.JobInfo, error) {
 	result, err := mutateTenantStorage(ctx, s, user.Namespace, func() (api.JobInfo, error) {
-		return s.jobs.SubmitJob(ctx, user.Namespace, user.Groups, req, token, gitUsername)
+		return s.jobs.Jobs.SubmitJob(ctx, user.Namespace, user.Groups, req, token, gitUsername)
 	})
 	return result, err
 }
@@ -222,7 +215,7 @@ func (s server) get(w http.ResponseWriter, r *http.Request, user api.UserInfo, _
 }
 
 func (s server) doGetJob(ctx context.Context, user api.UserInfo, name string) (api.JobInfo, error) {
-	result, err := s.jobs.GetJob(ctx, user.Namespace, name)
+	result, err := s.jobs.Jobs.GetJob(ctx, user.Namespace, name)
 	return result, err
 }
 
@@ -233,7 +226,7 @@ func (s server) delete(w http.ResponseWriter, r *http.Request, user api.UserInfo
 }
 
 func (s server) doCancel(ctx context.Context, user api.UserInfo, name string) error {
-	err := s.jobs.DeleteJob(ctx, user.Namespace, name)
+	err := s.jobs.Jobs.DeleteJob(ctx, user.Namespace, name)
 	return err
 }
 
@@ -250,7 +243,7 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 }
 
 func (s server) jobLogPods(ctx context.Context, user api.UserInfo, name, pod string) ([]string, error) {
-	job, err := s.jobs.GetJob(ctx, user.Namespace, name)
+	job, err := s.jobs.Jobs.GetJob(ctx, user.Namespace, name)
 	if err != nil {
 		return nil, err
 	}

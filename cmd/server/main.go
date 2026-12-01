@@ -97,12 +97,12 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	defer stopCleanup()
 	manager := k8s.New(client, dyn, cfg)
 	cacheCtx, cancelCacheSetup := context.WithTimeout(cleanupCtx, 15*time.Second)
-	err = manager.ConfigureWorkloadCache(cacheCtx)
+	err = manager.Observer.ConfigureWorkloadCache(cacheCtx)
 	cancelCacheSetup()
 	if err != nil {
 		return err
 	}
-	manager.StartWorkloadCache(cleanupCtx)
+	manager.Observer.StartWorkloadCache(cleanupCtx)
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
 			return fmt.Errorf("create SQLite directory: %w", err)
@@ -117,7 +117,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		return fmt.Errorf("seed catalog: %w", err)
 	}
-	if err := manager.ConfigureData(db); err != nil {
+	if err := manager.Transfers.ConfigureData(db); err != nil {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
 	tenants := tenant.New(client, dyn, cfg, db)
@@ -134,12 +134,12 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		defer close(workersDone)
 		runLeaderWorkers(cleanupCtx, client,
 			func(ctx context.Context) { k8s.RunGitCredentialCleanup(ctx, secretMetadata) },
-			func(ctx context.Context) { manager.RunArtifactCopies(ctx, tenants) },
-			func(ctx context.Context) { manager.RunExports(ctx, restCfg) },
-			manager.RunPrefetchRefresh,
-			billing.Engine{Store: db, Source: manager, Config: cfg}.Run,
-			manager.RunDevPodReaper,
-			manager.RunPlatformEvents,
+			func(ctx context.Context) { manager.Transfers.RunArtifactCopies(ctx, tenants) },
+			func(ctx context.Context) { manager.Transfers.RunExports(ctx, restCfg) },
+			manager.Transfers.RunPrefetchRefresh,
+			billing.Engine{Store: db, Source: manager.Observer, Config: cfg}.Run,
+			manager.DevPods.RunDevPodReaper,
+			manager.Observer.RunPlatformEvents,
 		)
 	}()
 	defer func() { stopCleanup(); <-workersDone }()

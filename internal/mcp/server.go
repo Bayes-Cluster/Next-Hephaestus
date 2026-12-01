@@ -64,7 +64,7 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 		}
 		return map[string]string{"name": in.Name, "status": "cancelled"}, nil
 	})
-	addPhaseTools(server, c)
+	addComputeTools(server, c)
 	addVolumeTools(server, c)
 	addArtifactTools(server, c)
 	addDataTools(server, c)

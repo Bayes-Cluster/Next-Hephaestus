@@ -242,7 +242,7 @@ func (s server) deleteUser(w http.ResponseWriter, r *http.Request, u api.UserInf
 }
 
 func (s server) cluster(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
-	out, err := s.jobs.Cluster(r.Context())
+	out, err := s.jobs.Observer.Cluster(r.Context())
 	if err == nil {
 		write(w, http.StatusOK, out)
 	}

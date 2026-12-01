@@ -13,17 +13,17 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (m *Manager) metricsCollector() metrics.Collector {
+func (m *Observer) metricsCollector() metrics.Collector {
 	return metrics.Collector{Config: m.cfg.Metrics, Dynamic: m.dynamic}
 }
 
-func (m *Manager) DevPodMetrics(ctx context.Context, ns, name string) (api.WorkloadMetrics, error) {
+func (m *Observer) DevPodMetrics(ctx context.Context, ns, name string) (api.WorkloadMetrics, error) {
 	out := api.WorkloadMetrics{Name: name, Pods: []api.PodMetrics{}}
-	d, err := m.devDeployment(ctx, ns, name)
+	d, err := m.devPods.devDeployment(ctx, ns, name)
 	if err != nil || devStopReason(d) != "" {
 		return out, err
 	}
-	pod, err := m.currentDevPod(ctx, d)
+	pod, err := m.devPods.currentDevPod(ctx, d)
 	if err != nil || pod == nil {
 		return out, err
 	}
@@ -31,9 +31,9 @@ func (m *Manager) DevPodMetrics(ctx context.Context, ns, name string) (api.Workl
 	return out, nil
 }
 
-func (m *Manager) JobMetrics(ctx context.Context, ns, name string) (api.WorkloadMetrics, error) {
+func (m *Observer) JobMetrics(ctx context.Context, ns, name string) (api.WorkloadMetrics, error) {
 	out := api.WorkloadMetrics{Name: name, Pods: []api.PodMetrics{}}
-	job, err := m.GetJob(ctx, ns, name)
+	job, err := m.jobs.GetJob(ctx, ns, name)
 	if err != nil {
 		return out, err
 	}
@@ -67,7 +67,7 @@ func (m *Manager) JobMetrics(ctx context.Context, ns, name string) (api.Workload
 	return out, nil
 }
 
-func (m *Manager) podMetrics(ctx context.Context, pod *core.Pod) api.PodMetrics {
+func (m *Observer) podMetrics(ctx context.Context, pod *core.Pod) api.PodMetrics {
 	out := api.PodMetrics{Pod: pod.Name, Status: "unavailable"}
 	if !m.cfg.Metrics.Collect() {
 		out.Status = "disabled"

@@ -34,10 +34,10 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset()
 	m := New(client, nil, cfg)
-	m.dataStore = db
+	m.Jobs.dataStore = db
 	create := func(name string) {
 		t.Helper()
-		if _, err := m.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}); err != nil {
+		if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,13 +70,13 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	}
 	create("new")
 	run("new", 2, "alpine:edge")
-	if _, err := m.ResizeDevPod(ctx, u.Namespace, "resized", f.Name); err != nil {
+	if _, err := m.DevPods.ResizeDevPod(ctx, u.Namespace, "resized", f.Name); err != nil {
 		t.Fatal(err)
 	}
 	run("resized", 2, "alpine:3")
 
 	now := time.Now().UTC().Truncate(time.Minute)
-	if err := (billing.Engine{Store: db, Source: m, Config: cfg}).Tick(ctx, now); err != nil {
+	if err := (billing.Engine{Store: db, Source: m.Observer, Config: cfg}).Tick(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := db.Usage(ctx, u.ID, now, now.Add(time.Minute))

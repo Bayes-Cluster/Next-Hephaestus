@@ -55,17 +55,17 @@ func TestTerminalEventsInformer(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	manager := New(client, dyn, cfg)
-	manager.dataStore = db
-	if err := manager.ConfigureWorkloadCache(ctx); err != nil {
+	manager.Observer.dataStore = db
+	if err := manager.Observer.ConfigureWorkloadCache(ctx); err != nil {
 		t.Fatal(err)
 	}
-	manager.StartWorkloadCache(ctx)
+	manager.Observer.StartWorkloadCache(ctx)
 	start := func() func() {
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			manager.RunPlatformEvents(runCtx)
+			manager.Observer.RunPlatformEvents(runCtx)
 		}()
 		return func() {
 			cancel()
@@ -100,7 +100,7 @@ func TestTerminalEventsInformer(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		jobs, err := manager.listJobs(ctx, u.Namespace, meta.ListOptions{})
+		jobs, err := manager.Jobs.listJobs(ctx, u.Namespace, meta.ListOptions{})
 		if err == nil && len(jobs.Items) == 1 && jobs.Items[0].UID == "replacement" {
 			break
 		}

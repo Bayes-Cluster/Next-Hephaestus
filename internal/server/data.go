@@ -51,10 +51,10 @@ func (s server) platform(u api.UserInfo) (*storage.S3, error) {
 	if err := dataTenant(u); err != nil {
 		return nil, err
 	}
-	if s.jobs == nil || s.jobs.ObjectStorage() == nil {
+	if s.jobs == nil || s.jobs.Transfers.ObjectStorage() == nil {
 		return nil, denied("UNAVAILABLE", "platform object storage is disabled")
 	}
-	return s.jobs.ObjectStorage(), nil
+	return s.jobs.Transfers.ObjectStorage(), nil
 }
 
 func (s server) listData(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -138,7 +138,7 @@ func (s server) listSecrets(w http.ResponseWriter, r *http.Request, u api.UserIn
 }
 
 func (s server) doListSecrets(ctx context.Context, u api.UserInfo) ([]api.SecretInfo, error) {
-	out, err := s.jobs.ListSecrets(ctx, u.Namespace)
+	out, err := s.jobs.Storage.ListSecrets(ctx, u.Namespace)
 	return out, err
 }
 
@@ -147,12 +147,12 @@ func (s server) setSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	if err := readRequest(w, r, 512<<10, &values); err != nil {
 		return invalid("expected a JSON object mapping secret keys to strings")
 	}
-	out, err := s.jobs.SetSecret(r.Context(), u.Namespace, r.PathValue("name"), values)
+	out, err := s.jobs.Storage.SetSecret(r.Context(), u.Namespace, r.PathValue("name"), values)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) deleteSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	return storageResult(w, http.StatusNoContent, nil, s.jobs.DeleteSecret(r.Context(), u.Namespace, r.PathValue("name")))
+	return storageResult(w, http.StatusNoContent, nil, s.jobs.Storage.DeleteSecret(r.Context(), u.Namespace, r.PathValue("name")))
 }
 
 func (s server) requireDataStore(u api.UserInfo) error {
@@ -199,7 +199,7 @@ func (s server) addSource(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	if !config.IsLabel(req.Region) {
 		return invalid("invalid source region")
 	}
-	if err := s.jobs.ValidateSourceSecret(r.Context(), u.Namespace, req.SecretName); err != nil {
+	if err := s.jobs.Storage.ValidateSourceSecret(r.Context(), u.Namespace, req.SecretName); err != nil {
 		return err
 	}
 	created, err := s.db.AddStorageSource(r.Context(), u.TenantID, req)
@@ -238,7 +238,7 @@ func (s server) doExportData(ctx context.Context, u api.UserInfo, req api.Export
 		return *new(api.DataExport), err
 	}
 	out, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.DataExport, error) {
-		return s.jobs.AddExport(ctx, u, req)
+		return s.jobs.Transfers.AddExport(ctx, u, req)
 	})
 	return out, err
 }

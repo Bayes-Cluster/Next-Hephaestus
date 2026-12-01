@@ -130,7 +130,7 @@ func (s server) syncDevPod(w http.ResponseWriter, r *http.Request, user api.User
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	pod, touch, err := s.jobs.OpenDevPod(ctx, user.Namespace, r.PathValue("name"), 0)
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(ctx, user.Namespace, r.PathValue("name"), 0)
 	if err != nil {
 		return err
 	}

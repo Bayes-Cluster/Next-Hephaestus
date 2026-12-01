@@ -227,9 +227,9 @@ func cyclic(graph map[string][]string) bool {
 	return false
 }
 
-func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
+func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
-	ctx, prefetch := collectPrefetch(ctx)
+	var prefetch []core.Secret
 	defer m.lockTenantStorage(ns, false)()
 	manifest, err := parseWorkflow(req)
 	if err != nil {
@@ -265,7 +265,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	}
 	git := api.GitContext{RepoURL: req.RepoURL, CommitSHA: req.Commit, Patch: req.Patch}
 	if git.RepoURL != "" {
-		git, token, err = m.gitCloneInput(&settings, git, token)
+		git, token, err = m.jobs.gitCloneInput(&settings, git, token)
 		if err != nil {
 			return api.WorkflowInfo{}, err
 		}
@@ -305,14 +305,14 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 					return api.WorkflowInfo{}, invalid("ARGO_ environment variables are reserved")
 				}
 			}
-			datasets, err := m.datasets(ctx, groups, req.Datasets, env)
+			datasets, err := m.jobs.datasets(ctx, groups, req.Datasets, env)
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
 			opts := req.WorkloadStorage
 			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
-			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
-			if err := m.applyStorage(ctx, settings.Server, ns, groups, opts, f, false, &p); err != nil {
+			p := m.jobs.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
+			if err := m.storage.applyStorage(ctx, settings.Server, ns, groups, opts, f, false, &p, &prefetch); err != nil {
 				return api.WorkflowInfo{}, err
 			}
 			main := p.Containers[0]
@@ -341,7 +341,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 		}
 		volumeList = append(volumeList, raw)
 	}
-	withInputs := req.Patch != "" || token != "" || len(*prefetch) > 0
+	withInputs := req.Patch != "" || token != "" || len(prefetch) > 0
 	podMetadata := map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: name}}
 	rates := rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
 	if rates != nil {
@@ -369,9 +369,9 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	}
 	if withInputs {
 		uid := obj.GetUID()
-		err = m.createPrefetch(ctx, ns, prefetch, workflowVersion, "Workflow", obj)
+		err = m.transfers.createPrefetch(ctx, ns, prefetch, workflowVersion, "Workflow", obj)
 		if err == nil {
-			err = m.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj, username...)
+			err = m.jobs.createGitInputs(ctx, ns, input, req.Patch, token, workflowVersion, "Workflow", obj, username...)
 		}
 		if err == nil {
 			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -390,9 +390,9 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			})
 		}
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			return api.WorkflowInfo{}, errors.Join(err, client.Delete(cleanup, name, workflowDeleteOptions(obj)))
+			return api.WorkflowInfo{}, rollbackSubmission(ctx, err, func(cleanup context.Context) error {
+				return client.Delete(cleanup, name, workflowDeleteOptions(obj))
+			})
 		}
 	}
 	return workflowInfo(obj, nil), nil
@@ -463,7 +463,7 @@ func workflowDeleteOptions(obj *unstructured.Unstructured) meta.DeleteOptions {
 	return meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}, PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}
 }
 
-func (m *Manager) TerminateWorkflow(ctx context.Context, ns, name string) error {
+func (m *WorkflowService) TerminateWorkflow(ctx context.Context, ns, name string) error {
 	client := m.dynamic.Resource(Workflows).Namespace(ns)
 	var uid types.UID
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -492,7 +492,7 @@ func (m *Manager) TerminateWorkflow(ctx context.Context, ns, name string) error 
 	})
 }
 
-func (m *Manager) DeleteWorkflow(ctx context.Context, ns, name string) error {
+func (m *WorkflowService) DeleteWorkflow(ctx context.Context, ns, name string) error {
 	obj, err := m.workflow(ctx, ns, name)
 	if err != nil {
 		return err
@@ -500,7 +500,7 @@ func (m *Manager) DeleteWorkflow(ctx context.Context, ns, name string) error {
 	return m.dynamic.Resource(Workflows).Namespace(ns).Delete(ctx, name, workflowDeleteOptions(obj))
 }
 
-func (m *Manager) workflow(ctx context.Context, ns, name string) (*unstructured.Unstructured, error) {
+func (m *WorkflowService) workflow(ctx context.Context, ns, name string) (*unstructured.Unstructured, error) {
 	if !config.IsLabel(name) {
 		return nil, invalid("invalid workflow name")
 	}
@@ -511,7 +511,7 @@ func (m *Manager) workflow(ctx context.Context, ns, name string) (*unstructured.
 	return obj, err
 }
 
-func (m *Manager) GetWorkflow(ctx context.Context, ns, name string) (api.WorkflowInfo, error) {
+func (m *WorkflowService) GetWorkflow(ctx context.Context, ns, name string) (api.WorkflowInfo, error) {
 	obj, err := m.workflow(ctx, ns, name)
 	if err != nil {
 		return api.WorkflowInfo{}, err
@@ -524,7 +524,7 @@ func (m *Manager) GetWorkflow(ctx context.Context, ns, name string) (api.Workflo
 	return workflowInfo(obj, pods.Items), nil
 }
 
-func (m *Manager) ListWorkflows(ctx context.Context, ns string) ([]api.WorkflowInfo, error) {
+func (m *WorkflowService) ListWorkflows(ctx context.Context, ns string) ([]api.WorkflowInfo, error) {
 	list, err := m.dynamic.Resource(Workflows).Namespace(ns).List(ctx, meta.ListOptions{
 		LabelSelector: labels.Set{managedLabel: managedValue}.String()})
 	if apie.IsNotFound(err) {

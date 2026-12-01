@@ -79,7 +79,7 @@ func TestDevPodReaperRequiresContinuousIdleSamples(t *testing.T) {
 			m := New(client, nil, cfg)
 			ctx := t.Context()
 			ns := "u-alice"
-			created, err := m.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+			created, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", IdleTimeoutMinutes: 1,
 			})
 			if err != nil {
@@ -113,7 +113,7 @@ func TestDevPodReaperRequiresContinuousIdleSamples(t *testing.T) {
 			for tick, value := range tt.samples {
 				m = New(client, nil, cfg)
 				sample, sampleTime = value, now.Add(time.Duration(tick)*cfg.Server.DevPodReaperInterval)
-				if err := m.ReapIdleDevPods(ctx, sampleTime); err != nil {
+				if err := m.DevPods.ReapIdleDevPods(ctx, sampleTime); err != nil {
 					t.Fatal(err)
 				}
 				current, err := deployments.Get(ctx, created.Name, meta.GetOptions{})

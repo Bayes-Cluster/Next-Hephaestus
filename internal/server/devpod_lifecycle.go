@@ -19,7 +19,7 @@ func (s server) stopDevPod(w http.ResponseWriter, r *http.Request, u api.UserInf
 }
 
 func (s server) doStopDevPod(ctx context.Context, u api.UserInfo, name string) (api.DevPodInfo, error) {
-	out, err := s.jobs.StopDevPod(ctx, u.Namespace, name)
+	out, err := s.jobs.DevPods.StopDevPod(ctx, u.Namespace, name)
 	return out, err
 }
 
@@ -30,7 +30,7 @@ func (s server) startDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 }
 
 func (s server) doStartDevPod(ctx context.Context, u api.UserInfo, name string) (api.DevPodInfo, error) {
-	out, err := s.jobs.StartDevPod(ctx, u.Namespace, name)
+	out, err := s.jobs.DevPods.StartDevPod(ctx, u.Namespace, name)
 	return out, err
 }
 
@@ -45,7 +45,7 @@ func (s server) updateDevPod(w http.ResponseWriter, r *http.Request, u api.UserI
 }
 
 func (s server) doUpdateDevPod(ctx context.Context, u api.UserInfo, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
-	out, err := s.jobs.UpdateDevPod(ctx, u.Namespace, name, req)
+	out, err := s.jobs.DevPods.UpdateDevPod(ctx, u.Namespace, name, req)
 	return out, err
 }
 
@@ -83,7 +83,7 @@ func (s server) doExecDevPod(ctx context.Context, u api.UserInfo, name string, r
 	if req.MaxOutputBytes == 0 {
 		req.MaxOutputBytes = api.DefaultDevPodExecOutputBytes
 	}
-	pod, touch, err := s.jobs.OpenDevPod(ctx, u.Namespace, name, 0)
+	pod, touch, err := s.jobs.DevPods.OpenDevPod(ctx, u.Namespace, name, 0)
 	if err != nil {
 		return *new(api.DevPodExecResult), err
 	}

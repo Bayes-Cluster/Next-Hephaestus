@@ -11,7 +11,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (m *Manager) gitCloneInput(settings *config.Config, git api.GitContext, token string) (api.GitContext, string, error) {
+func (m *Jobs) gitCloneInput(settings *config.Config, git api.GitContext, token string) (api.GitContext, string, error) {
 	repo, err := url.Parse(git.RepoURL)
 	if err != nil || repo.Hostname() == "" || (repo.Scheme != "https" && repo.Scheme != "http") || gitPort(repo) == 0 ||
 		repo.User != nil || repo.ForceQuery || repo.RawQuery != "" || strings.Contains(git.RepoURL, "#") || !validRepoPath(repo) {

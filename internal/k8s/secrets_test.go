@@ -22,16 +22,16 @@ func TestVaultMetadataAndWorkloadInjection(t *testing.T) {
 		Data:       map[string][]byte{"SYSTEM": []byte("system-credential")},
 	})
 	m := New(client, nil, &config.Config{})
-	if _, err := m.SetSecret(ctx, ns, "train", map[string]string{"KEY": "vault-value", "OLD": "obsolete"}); err != nil {
+	if _, err := m.Storage.SetSecret(ctx, ns, "train", map[string]string{"KEY": "vault-value", "OLD": "obsolete"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.SetSecret(ctx, ns, "train", map[string]string{"KEY": "replacement-value"}); err != nil {
+	if _, err := m.Storage.SetSecret(ctx, ns, "train", map[string]string{"KEY": "replacement-value"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.SetSecret(ctx, ns, "system", map[string]string{"KEY": "overwrite"}); err == nil {
+	if _, err := m.Storage.SetSecret(ctx, ns, "system", map[string]string{"KEY": "overwrite"}); err == nil {
 		t.Fatal("overwrote a system secret")
 	}
-	items, err := m.ListSecrets(ctx, ns)
+	items, err := m.Storage.ListSecrets(ctx, ns)
 	if err != nil || len(items) != 1 || items[0].Name != "train" || !slices.Equal(items[0].Keys, []string{"KEY"}) {
 		t.Fatalf("vault metadata: %+v, %v", items, err)
 	}
@@ -41,10 +41,10 @@ func TestVaultMetadataAndWorkloadInjection(t *testing.T) {
 	}
 	opts := api.WorkloadStorage{MountWorkspace: ptr.To(false), EnvSecrets: []string{"train"}}
 	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}, InitContainers: []core.Container{{Name: "git-clone"}}}
-	if err := m.applyStorage(ctx, m.cfg.Server, "u-bob", nil, opts, api.FlavorInfo{}, false, &pod); err == nil {
+	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, "u-bob", nil, opts, api.FlavorInfo{}, false, &pod, nil); err == nil {
 		t.Fatal("another tenant referenced the secret")
 	}
-	if err := m.applyStorage(ctx, m.cfg.Server, ns, nil, opts, api.FlavorInfo{}, false, &pod); err != nil {
+	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, ns, nil, opts, api.FlavorInfo{}, false, &pod, nil); err != nil {
 		t.Fatal(err)
 	}
 	main, init := pod.Containers[0], pod.InitContainers[0]

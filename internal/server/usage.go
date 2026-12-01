@@ -1,0 +1,60 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"slices"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+func (s server) usage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.doUsage(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, error) {
+	quota, err := s.jobs.Observer.GetQuota(ctx, u.Namespace)
+	if err != nil {
+		return *new(api.UsageSummary), err
+	}
+	jobs, err := s.jobs.Jobs.ListJobs(ctx, u.Namespace, 0)
+	if err != nil {
+		return *new(api.UsageSummary), err
+	}
+	devs, err := s.jobs.DevPods.ListDevPods(ctx, u.Namespace)
+	if err != nil {
+		return *new(api.UsageSummary), err
+	}
+	workflows, err := s.jobs.WorkflowService.ListWorkflows(ctx, u.Namespace)
+	if err != nil {
+		return *new(api.UsageSummary), err
+	}
+	out := api.UsageSummary{Username: u.Username, Namespace: u.Namespace,
+		ClusterQueue: quota.ClusterQueue.Name, Cohort: quota.ClusterQueue.Cohort, Quota: quota, IsolationProfiles: []string{}}
+	for _, job := range jobs {
+		switch job.Status {
+		case "Queued", "Pending", "Running":
+			out.ActiveJobs++
+		}
+	}
+	for _, dev := range devs {
+		switch dev.Status {
+		case "Queued", "Pending", "Running":
+			out.ActiveDevPods++
+		}
+	}
+	for _, wf := range workflows {
+		switch wf.Status {
+		case "Pending", "Running":
+			out.ActiveWorkflows++
+		}
+	}
+	for _, f := range s.cfg.Flavors {
+		if f.IsolationProfile != "" && !slices.Contains(out.IsolationProfiles, f.IsolationProfile) {
+			out.IsolationProfiles = append(out.IsolationProfiles, f.IsolationProfile)
+		}
+	}
+	slices.Sort(out.IsolationProfiles)
+	return out, nil
+}

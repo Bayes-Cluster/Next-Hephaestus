@@ -25,7 +25,7 @@ type tenantStorageLock struct {
 	users int
 }
 
-func (m *Manager) lockTenantStorage(namespace string, exclusive bool) func() {
+func (m *dependencies) lockTenantStorage(namespace string, exclusive bool) func() {
 	m.storageLocksMu.Lock()
 	if m.storageLocks == nil {
 		m.storageLocks = make(map[string]*tenantStorageLock)
@@ -56,7 +56,7 @@ func (m *Manager) lockTenantStorage(namespace string, exclusive bool) func() {
 
 const userVolumeSelector = tenant.VolumeManagerLabel + "=" + tenant.UserVolume
 
-func (m *Manager) userClaim(ctx context.Context, ns, name string) (*core.PersistentVolumeClaim, error) {
+func (m *Storage) userClaim(ctx context.Context, ns, name string) (*core.PersistentVolumeClaim, error) {
 	if !config.IsName(name) {
 		return nil, invalid("invalid volume name")
 	}
@@ -73,7 +73,7 @@ func (m *Manager) userClaim(ctx context.Context, ns, name string) (*core.Persist
 	return claim, err
 }
 
-func (m *Manager) ListVolumes(ctx context.Context, ns string) ([]api.VolumeInfo, error) {
+func (m *Storage) ListVolumes(ctx context.Context, ns string) ([]api.VolumeInfo, error) {
 	claims, err := m.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, meta.ListOptions{LabelSelector: userVolumeSelector})
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (m *Manager) ListVolumes(ctx context.Context, ns string) ([]api.VolumeInfo,
 	return out, nil
 }
 
-func (m *Manager) CreateVolume(ctx context.Context, ns string, req api.CreateVolumeRequest) (api.VolumeInfo, error) {
+func (m *Storage) CreateVolume(ctx context.Context, ns string, req api.CreateVolumeRequest) (api.VolumeInfo, error) {
 	defer m.lockTenantStorage(ns, true)()
 	if !config.IsName(req.Name) {
 		return api.VolumeInfo{}, invalid("invalid volume name")
@@ -143,7 +143,7 @@ func (m *Manager) CreateVolume(ctx context.Context, ns string, req api.CreateVol
 	return volumeInfo(claim), nil
 }
 
-func (m *Manager) ResizeVolume(ctx context.Context, ns, name string, req api.ResizeVolumeRequest) (api.VolumeInfo, error) {
+func (m *Storage) ResizeVolume(ctx context.Context, ns, name string, req api.ResizeVolumeRequest) (api.VolumeInfo, error) {
 	defer m.lockTenantStorage(ns, true)()
 	size, err := config.StorageQuantity(req.Size)
 	if err != nil {
@@ -189,7 +189,7 @@ func volumeWriteError(err error) error {
 	return err
 }
 
-func (m *Manager) checkVolumeQuota(ctx context.Context, ns, replacing string, requested resource.Quantity) error {
+func (m *Storage) checkVolumeQuota(ctx context.Context, ns, replacing string, requested resource.Quantity) error {
 	limit, maxCount := m.cfg.Tenant.StorageLimits(config.Governance(ctx))
 	total := requested.DeepCopy()
 	claims, err := m.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, meta.ListOptions{LabelSelector: userVolumeSelector})
@@ -217,7 +217,7 @@ func (m *Manager) checkVolumeQuota(ctx context.Context, ns, replacing string, re
 	return nil
 }
 
-func (m *Manager) DeleteVolume(ctx context.Context, ns, name string) error {
+func (m *Storage) DeleteVolume(ctx context.Context, ns, name string) error {
 	defer m.lockTenantStorage(ns, true)()
 	claim, err := m.userClaim(ctx, ns, name)
 	if err != nil {
@@ -264,7 +264,7 @@ func volumeInfo(claim *core.PersistentVolumeClaim) api.VolumeInfo {
 		CreatedAt: claim.CreationTimestamp.Time, MountedBy: []api.VolumeUse{}}
 }
 
-func (m *Manager) volumeUses(ctx context.Context, ns string) (map[string][]api.VolumeUse, error) {
+func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.VolumeUse, error) {
 	uses := map[string][]api.VolumeUse{}
 	record := func(claim string, use api.VolumeUse) {
 		if claim != "" && !slices.Contains(uses[claim], use) {

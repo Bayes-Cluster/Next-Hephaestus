@@ -26,7 +26,7 @@ type workloadCache struct {
 }
 
 // ConfigureWorkloadCache registers informers before serving requests.
-func (m *Manager) ConfigureWorkloadCache(ctx context.Context) error {
+func (m *Observer) ConfigureWorkloadCache(ctx context.Context) error {
 	factory := informers.NewSharedInformerFactory(m.client, 0)
 	c := &workloadCache{
 		typed:       factory,
@@ -53,7 +53,7 @@ func (m *Manager) ConfigureWorkloadCache(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) StartWorkloadCache(ctx context.Context) {
+func (m *Observer) StartWorkloadCache(ctx context.Context) {
 	c := m.workloadCache
 	c.typed.Start(ctx.Done())
 	if c.dynamic != nil {
@@ -61,7 +61,7 @@ func (m *Manager) StartWorkloadCache(ctx context.Context) {
 	}
 }
 
-func (m *Manager) workloadResource() schema.GroupVersionResource {
+func (m *dependencies) workloadResource() schema.GroupVersionResource {
 	return tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "workloads")
 }
 
@@ -81,7 +81,7 @@ func cachedList[T any](informer cache.SharedIndexInformer, ns string, opts meta.
 	return items, err
 }
 
-func (m *Manager) listPods(ctx context.Context, ns string, opts meta.ListOptions) (*core.PodList, error) {
+func (m *dependencies) listPods(ctx context.Context, ns string, opts meta.ListOptions) (*core.PodList, error) {
 	if m.workloadCache == nil {
 		return m.client.CoreV1().Pods(ns).List(ctx, opts)
 	}
@@ -89,7 +89,7 @@ func (m *Manager) listPods(ctx context.Context, ns string, opts meta.ListOptions
 	return &core.PodList{Items: items}, err
 }
 
-func (m *Manager) listDeployments(ctx context.Context, ns string, opts meta.ListOptions) (*apps.DeploymentList, error) {
+func (m *dependencies) listDeployments(ctx context.Context, ns string, opts meta.ListOptions) (*apps.DeploymentList, error) {
 	if m.workloadCache == nil {
 		return m.client.AppsV1().Deployments(ns).List(ctx, opts)
 	}
@@ -97,7 +97,7 @@ func (m *Manager) listDeployments(ctx context.Context, ns string, opts meta.List
 	return &apps.DeploymentList{Items: items}, err
 }
 
-func (m *Manager) listReplicaSets(ctx context.Context, ns string, opts meta.ListOptions) (*apps.ReplicaSetList, error) {
+func (m *dependencies) listReplicaSets(ctx context.Context, ns string, opts meta.ListOptions) (*apps.ReplicaSetList, error) {
 	if m.workloadCache == nil {
 		return m.client.AppsV1().ReplicaSets(ns).List(ctx, opts)
 	}
@@ -105,7 +105,7 @@ func (m *Manager) listReplicaSets(ctx context.Context, ns string, opts meta.List
 	return &apps.ReplicaSetList{Items: items}, err
 }
 
-func (m *Manager) listJobs(ctx context.Context, ns string, opts meta.ListOptions) (*batch.JobList, error) {
+func (m *dependencies) listJobs(ctx context.Context, ns string, opts meta.ListOptions) (*batch.JobList, error) {
 	if m.workloadCache == nil {
 		return m.client.BatchV1().Jobs(ns).List(ctx, opts)
 	}
@@ -113,7 +113,7 @@ func (m *Manager) listJobs(ctx context.Context, ns string, opts meta.ListOptions
 	return &batch.JobList{Items: items}, err
 }
 
-func (m *Manager) listDynamic(ctx context.Context, gvr schema.GroupVersionResource, ns string, opts meta.ListOptions) (*unstructured.UnstructuredList, error) {
+func (m *dependencies) listDynamic(ctx context.Context, gvr schema.GroupVersionResource, ns string, opts meta.ListOptions) (*unstructured.UnstructuredList, error) {
 	if m.workloadCache == nil {
 		return m.dynamic.Resource(gvr).Namespace(ns).List(ctx, opts)
 	}

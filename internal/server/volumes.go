@@ -26,7 +26,7 @@ func (s server) listVolumes(w http.ResponseWriter, r *http.Request, u api.UserIn
 }
 
 func (s server) doListVolumes(ctx context.Context, u api.UserInfo) ([]api.VolumeInfo, error) {
-	volumes, err := s.jobs.ListVolumes(ctx, u.Namespace)
+	volumes, err := s.jobs.Storage.ListVolumes(ctx, u.Namespace)
 	return volumes, err
 }
 
@@ -41,7 +41,7 @@ func (s server) createVolume(w http.ResponseWriter, r *http.Request, u api.UserI
 
 func (s server) doCreateVolume(ctx context.Context, u api.UserInfo, req api.CreateVolumeRequest) (api.VolumeInfo, error) {
 	volume, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.VolumeInfo, error) {
-		return s.jobs.CreateVolume(ctx, u.Namespace, req)
+		return s.jobs.Storage.CreateVolume(ctx, u.Namespace, req)
 	})
 	return volume, err
 }
@@ -58,7 +58,7 @@ func (s server) resizeVolume(w http.ResponseWriter, r *http.Request, u api.UserI
 
 func (s server) doResizeVolume(ctx context.Context, u api.UserInfo, name string, req api.ResizeVolumeRequest) (api.VolumeInfo, error) {
 	volume, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.VolumeInfo, error) {
-		return s.jobs.ResizeVolume(ctx, u.Namespace, name, req)
+		return s.jobs.Storage.ResizeVolume(ctx, u.Namespace, name, req)
 	})
 	return volume, err
 }
@@ -71,7 +71,7 @@ func (s server) deleteVolume(w http.ResponseWriter, r *http.Request, u api.UserI
 
 func (s server) doDeleteVolume(ctx context.Context, u api.UserInfo, name string) error {
 	_, err := mutateTenantStorage(ctx, s, u.Namespace, func() (struct{}, error) {
-		return struct{}{}, s.jobs.DeleteVolume(ctx, u.Namespace, name)
+		return struct{}{}, s.jobs.Storage.DeleteVolume(ctx, u.Namespace, name)
 	})
 	if err != nil {
 		return err

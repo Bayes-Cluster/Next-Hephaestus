@@ -26,7 +26,7 @@ func markDevPodStop(d *apps.Deployment, reason string) {
 	d.Annotations[devPodEventAnnotation] = reason + ":" + uuid.NewString()
 }
 
-func (m *Manager) recordDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) error {
+func (m *Observer) recordDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) error {
 	marker := d.Annotations[devPodEventAnnotation]
 	if db == nil || marker == "" || d.UID == "" {
 		return nil
@@ -50,7 +50,7 @@ func (m *Manager) recordDevPodStop(ctx context.Context, db *store.Store, d *apps
 	return db.RecordEvent(ctx, t.ID, "devpod:"+string(d.UID)+":"+marker, event)
 }
 
-func (m *Manager) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) (*apps.Deployment, error) {
+func (m *Observer) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.Deployment) (*apps.Deployment, error) {
 	if db == nil || d.Annotations[devPodEventAnnotation] == "" {
 		return d, nil
 	}
@@ -88,7 +88,7 @@ func terminalObservation(obj meta.Object, kind, status string) (terminalEvent, b
 		event.Kind, event.ResourceKind, event.ResourceName, event.Severity, event.Title, event.Message}, true
 }
 
-func (m *Manager) RunPlatformEvents(ctx context.Context) {
+func (m *Observer) RunPlatformEvents(ctx context.Context) {
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[terminalEvent]())
 	defer queue.ShutDown()
 	var removeHandlers []func()
@@ -170,7 +170,7 @@ func (m *Manager) RunPlatformEvents(ctx context.Context) {
 	}
 }
 
-func (m *Manager) recordTerminalEvent(ctx context.Context, event terminalEvent) error {
+func (m *Observer) recordTerminalEvent(ctx context.Context, event terminalEvent) error {
 	tenant, err := m.dataStore.TenantByNamespace(ctx, event.namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
