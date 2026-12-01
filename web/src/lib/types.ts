@@ -134,6 +134,7 @@ export interface AdminTenantInfo extends AvatarAccount {
   cluster_queue?: string
   cohort?: string
   allowed_datasets?: string[] | null
+  datasets_overridden: boolean
   isolation_profile?: string
 }
 export interface AdminTenants {

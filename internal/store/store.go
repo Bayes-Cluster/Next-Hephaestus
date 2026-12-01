@@ -299,7 +299,10 @@ func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor s
 			revoke = p.Role != nil && *p.Role != role || p.Status != nil && *p.Status == "suspended" && status != "suspended"
 		}
 		var datasets *string
-		if p.AllowedDatasets != nil {
+		if p.ResetAllowedDatasets {
+			value := "null"
+			datasets = &value
+		} else if p.AllowedDatasets != nil {
 			data, err := json.Marshal(*p.AllowedDatasets)
 			if err != nil {
 				return err

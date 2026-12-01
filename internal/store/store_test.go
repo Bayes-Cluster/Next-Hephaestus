@@ -66,6 +66,17 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	if _, err := db.Patch(ctx, "existing", api.TenantPatch{MaxStorage: ptr.To("5Gi"), MaxVolumes: ptr.To(0)}, "admin"); err != nil {
 		t.Fatal(err)
 	}
+	override, err := db.Patch(ctx, "existing", api.TenantPatch{AllowedDatasets: ptr.To([]string{})}, "admin")
+	if err != nil || !override.DatasetsOverridden || len(override.AllowedDatasets) != 0 {
+		t.Fatalf("explicit empty dataset override = %+v, %v", override, err)
+	}
+	unchanged, err := db.Patch(ctx, "existing", api.TenantPatch{Cohort: ptr.To("test")}, "admin")
+	if err != nil || !unchanged.DatasetsOverridden {
+		t.Fatalf("unrelated update = %+v, %v", unchanged, err)
+	}
+	if _, err := db.Patch(ctx, "existing", api.TenantPatch{ResetAllowedDatasets: true}, "admin"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +86,9 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	}
 	defer db.Close()
 	after, err := db.Tenant(ctx, "existing")
+	if after.DatasetsOverridden {
+		t.Fatal("dataset override persisted after reset")
+	}
 	if err != nil || after.MaxStorage != "5Gi" || after.MaxVolumes == nil || *after.MaxVolumes != 0 {
 		t.Fatalf("patched tenant = %v, %v", after, err)
 	}

@@ -46,7 +46,13 @@ export function useQuery<T>(path: string, revision = 0) {
       },
       (error: unknown) => {
         if (controller.signal.aborted) return
-        setResult({ path, error: messageOf(error), status: error instanceof ApiError ? error.status : undefined })
+        const status = error instanceof ApiError ? error.status : undefined
+        setResult((previous) => ({
+          path,
+          data: previous?.path === path && (status === undefined || status >= 500) ? previous.data : undefined,
+          error: messageOf(error),
+          status,
+        }))
         setSettled(revision)
       },
     )

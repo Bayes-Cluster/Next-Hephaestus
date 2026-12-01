@@ -2,6 +2,8 @@ import "@testing-library/jest-dom/vitest"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "./app"
+import { QueryState } from "./components/dashboard"
+import { useQuery } from "./lib/api"
 import { formatCredits } from "./lib/format"
 
 // Radix scrolls the focused option into view when a select opens.
@@ -149,10 +151,41 @@ test("admins can edit a catalog image", async () => {
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Edit studio" }))
   fireEvent.change(screen.getByRole("textbox", { name: "Container image" }), { target: { value: "alpine:edge" } })
+  const ports = screen.getByRole("textbox", { name: /Default ports/ })
+  fireEvent.change(ports, { target: { value: "abc" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save image" }))
+  expect(await screen.findByText(/unique integers between 1024 and 65535/)).toBeVisible()
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
+  fireEvent.change(ports, { target: { value: "8080" } })
+  const command = screen.getByRole("textbox", { name: /DevPod command/ })
+  fireEvent.change(command, { target: { value: "[" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save image" }))
+  expect(await screen.findByText("Enter a JSON array of strings.")).toBeVisible()
+  expect(command).toHaveAccessibleDescription("Enter a JSON array of strings.")
+  fireEvent.change(command, { target: { value: '["sleep", "60"]' } })
   fireEvent.click(screen.getByRole("button", { name: "Save image" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/images/studio", expect.objectContaining({
     method: "PUT", body: expect.stringContaining("alpine:edge"),
   })))
+})
+
+test("a failed refresh keeps the prior result and displays the error", async () => {
+  function Result({ revision }: { revision: number }) {
+    const query = useQuery<string>("/result", revision)
+    return <QueryState query={query}><p>{query.data}</p></QueryState>
+  }
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json("Earlier result"))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json("Recovered result")))
+  const { rerender } = render(<Result revision={0} />)
+  expect(await screen.findByText("Earlier result")).toBeVisible()
+  rerender(<Result revision={1} />)
+  expect(await screen.findByText("Request failed (503).")).toBeVisible()
+  expect(screen.getByText("Earlier result")).toBeVisible()
+  rerender(<Result revision={2} />)
+  expect(await screen.findByText("Recovered result")).toBeVisible()
+  expect(screen.queryByText("Request failed (503).")).toBeNull()
 })
 
 test("Connect copies commands for this origin and Account totals active workloads", async () => {
