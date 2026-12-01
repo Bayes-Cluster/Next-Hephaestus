@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
@@ -212,7 +213,7 @@ func (s server) events(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	return nil
 }
 
-func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 	value := r.Header.Get("Last-Event-ID")
 	if value == "" {
 		value = r.URL.Query().Get("after")
@@ -223,6 +224,36 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	}
 	const batchSize = 100
 	ctx := r.Context()
+	checkAccess := func() error {
+		var status string
+		if token != "" {
+			if _, _, err := s.auth.Authenticate(r); err != nil {
+				return denied("UNAUTHENTICATED", "valid bearer token required")
+			}
+			t, err := s.db.Tenant(ctx, u.TenantID)
+			if err != nil {
+				return denied("UNAVAILABLE", "tenant is unavailable")
+			}
+			status = t.Status
+		} else {
+			cookie, err := r.Cookie(auth.SessionCookie)
+			if err != nil {
+				return denied("UNAUTHENTICATED", "valid session required")
+			}
+			t, _, err := s.db.Session(ctx, cookie.Value)
+			if err != nil || t.ID != u.TenantID {
+				return denied("UNAUTHENTICATED", "valid session required")
+			}
+			status = t.Status
+		}
+		if status == "suspended" {
+			return denied("TENANT_SUSPENDED", "tenant is suspended")
+		}
+		return nil
+	}
+	if err := checkAccess(); err != nil {
+		return err
+	}
 	events, err := s.db.Events(ctx, u.TenantID, after, batchSize)
 	if err != nil {
 		return err
@@ -252,18 +283,25 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 			return nil
 		}
 		_ = controller.SetWriteDeadline(time.Time{})
+		sendKeepalive := false
 		if len(events) < batchSize {
 			select {
 			case <-ctx.Done():
 				return nil
 			case <-keepalive.C:
-				_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil || controller.Flush() != nil {
-					return nil
-				}
-				_ = controller.SetWriteDeadline(time.Time{})
+				sendKeepalive = true
 			case <-poll.C:
 			}
+		}
+		if err := checkAccess(); err != nil {
+			return nil
+		}
+		if sendKeepalive {
+			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil || controller.Flush() != nil {
+				return nil
+			}
+			_ = controller.SetWriteDeadline(time.Time{})
 		}
 		events, err = s.db.Events(ctx, u.TenantID, after, batchSize)
 		if err != nil {

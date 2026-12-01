@@ -284,6 +284,18 @@ func (s *Store) Preprovision(ctx context.Context, t api.AdminTenantInfo, credit 
 
 func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor string) (t api.AdminTenantInfo, err error) {
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		revoke := false
+		if p.Role != nil || p.Status != nil && *p.Status == "suspended" {
+			query := "SELECT role,status FROM tenants WHERE id=?"
+			if s.postgres {
+				query += " FOR NO KEY UPDATE"
+			}
+			var role, status string
+			if err := tx.QueryRowContext(ctx, s.bind(query), id).Scan(&role, &status); err != nil {
+				return err
+			}
+			revoke = p.Role != nil && *p.Role != role || p.Status != nil && *p.Status == "suspended" && status != "suspended"
+		}
 		var datasets *string
 		if p.AllowedDatasets != nil {
 			data, err := json.Marshal(*p.AllowedDatasets)
@@ -303,6 +315,11 @@ func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor s
 		t, err = scanTenant(tx.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+" FROM tenants WHERE id=?"), id))
 		if err != nil {
 			return err
+		}
+		if revoke {
+			if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM sessions WHERE tenant_id=?"), id); err != nil {
+				return err
+			}
 		}
 		detail, err := json.Marshal(p)
 		if err != nil {

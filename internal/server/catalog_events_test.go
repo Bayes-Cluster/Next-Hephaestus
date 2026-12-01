@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,6 +135,70 @@ func TestPlatformEventsAreTenantScopedAndResume(t *testing.T) {
 type eventRecorder struct {
 	*httptest.ResponseRecorder
 	cancel context.CancelFunc
+}
+
+func TestTenantPatchRevokesSessions(t *testing.T) {
+	db := phase4Store(t)
+	ctx := t.Context()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, status := "admin", "suspended"
+	for _, patch := range []api.TenantPatch{{Role: &role}, {Status: &status}} {
+		token, err := db.NewSession(ctx, u.ID, nil, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Patch(ctx, u.ID, patch, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := db.Session(ctx, token); err == nil {
+			t.Fatal("session survived tenant change")
+		}
+	}
+}
+
+func TestPlatformStreamStopsOnRevocation(t *testing.T) {
+	db := phase4Store(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := db.NewSession(ctx, u.ID, nil, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(&config.Config{}, nil, nil, nil, nil, nil, Options{Store: db})
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/events/stream", nil)
+	r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: token})
+	flushed, done := make(chan struct{}), make(chan struct{})
+	w := &eventRecorder{httptest.NewRecorder(), sync.OnceFunc(func() { close(flushed) })}
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, r)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-flushed:
+	case <-done:
+		t.Fatalf("stream ended before flush: %d", w.Code)
+	case <-ctx.Done():
+		t.Fatal("stream did not flush")
+	}
+	if err := db.RevokeSession(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		if ctx.Err() != nil {
+			t.Fatal("stream only stopped after cancellation")
+		}
+	case <-ctx.Done():
+		t.Fatal("revoked stream stayed open")
+	}
 }
 
 func (w *eventRecorder) Flush() {
