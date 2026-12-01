@@ -47,6 +47,8 @@ forward those settings explicitly.
 
 The shared HTTPS submission transport for `POST /api/v1/jobs` and
 `POST /api/v1/workflows` uses `Authorization` for Hephaestus identity.
+The CLI and stdio MCP client require an `https://` Hephaestus URL when a
+submission carries a Git credential, including the login-token fallback.
 `X-Heph-Git-Token` overrides the Git token for that request.
 `X-Heph-Git-Username` applies only with a nonempty override and defaults to
 `oauth2` when omitted. Keep both values out of tool arguments, request bodies,

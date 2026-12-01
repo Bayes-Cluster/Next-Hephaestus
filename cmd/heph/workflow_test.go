@@ -59,13 +59,16 @@ func TestCLIRepositoryCredential(t *testing.T) {
 					username, token = "cnb", "helper-fixture"
 				}
 				t.Setenv("GIT_CONFIG_VALUE_2", helper)
-				h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path != tc.endpoint || r.Header.Get("X-Heph-Git-Token") != token || r.Header.Get("X-Heph-Git-Username") != username {
 						t.Error("unexpected submission endpoint or credential headers")
 					}
 					_, _ = w.Write([]byte(`{"name":"demo"}`))
 				}))
 				defer h.Close()
+				defaultTransport := http.DefaultTransport
+				http.DefaultTransport = h.Client().Transport
+				t.Cleanup(func() { http.DefaultTransport = defaultTransport })
 				path, err := auth.CredentialsPath()
 				if err != nil {
 					t.Fatal(err)

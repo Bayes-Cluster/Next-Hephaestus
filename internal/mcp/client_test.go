@@ -80,6 +80,27 @@ func TestGitContext(t *testing.T) {
 	}
 }
 
+func TestGitCredentialSubmissionRequiresHTTPS(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("credential-bearing submission reached HTTP server at %s", r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, func(context.Context) (string, string, error) {
+		return "bearer-fixture", "login-token-fixture", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), gitCredentialKey{}, gitCredential{username: "cnb", secret: "repository-fixture"})
+	if _, err := client.Submit(ctx, api.SubmitJobRequest{}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Errorf("Job submission returned %v, want an HTTPS requirement", err)
+	}
+	if _, err := client.SubmitWorkflow(t.Context(), api.SubmitWorkflowRequest{}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Errorf("Workflow submission returned %v, want an HTTPS requirement", err)
+	}
+}
+
 func TestHTTPAndMCPTools(t *testing.T) {
 	dir := makeRepo(t)
 	t.Setenv("GIT_CONFIG_COUNT", "3")
@@ -89,7 +110,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	t.Setenv("GIT_CONFIG_VALUE_1", "true")
 	t.Setenv("GIT_CONFIG_KEY_2", "credential.helper")
 	t.Setenv("GIT_CONFIG_VALUE_2", `!f() { input=$(cat); case "$input" in *path=example/project.git*) printf 'username=cnb\npassword=fixture-secret\n';; esac; }; f`)
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" {
 			t.Error("missing bearer token")
 			w.WriteHeader(401)
@@ -175,6 +196,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.http.Transport = httpServer.Client().Transport
 	ctx := context.Background()
 	if _, err := client.GetJob(ctx, "missing"); err == nil || !strings.Contains(err.Error(), "NOT_FOUND") {
 		t.Fatalf("error = %v", err)

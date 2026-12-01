@@ -28,9 +28,10 @@ func WithRequestProgress(ctx context.Context, start func() func()) context.Conte
 }
 
 type Client struct {
-	base   string
-	http   *http.Client
-	tokens Tokens
+	base          string
+	http          *http.Client
+	tokens        Tokens
+	requireGitTLS bool
 }
 
 func NewClient(server string, tokens Tokens) (*Client, error) {
@@ -40,7 +41,7 @@ func NewClient(server string, tokens Tokens) (*Client, error) {
 	}
 	return &Client{base: strings.TrimRight(u.String(), "/"), http: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, tokens: tokens}, nil
+	}, tokens: tokens, requireGitTLS: true}, nil
 }
 
 func (c *Client) request(ctx context.Context, method, path string, data any) (*http.Response, error) {
@@ -69,14 +70,18 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 		git = token
 	}
 	if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
+		var username string
 		if credential, ok := ctx.Value(gitCredentialKey{}).(gitCredential); ok {
-			git = credential.secret
-			if git != "" && credential.username != "" {
-				req.Header.Set("X-Heph-Git-Username", credential.username)
-			}
+			git, username = credential.secret, credential.username
 		}
 		if git != "" {
+			if c.requireGitTLS && req.URL.Scheme != "https" {
+				return nil, fmt.Errorf("Git credentials require an HTTPS server URL")
+			}
 			req.Header.Set(gitTokenHeader, git)
+			if username != "" {
+				req.Header.Set("X-Heph-Git-Username", username)
+			}
 		}
 	}
 	return c.do(req)
