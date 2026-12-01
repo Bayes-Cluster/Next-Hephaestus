@@ -100,6 +100,14 @@ func addDataTools(s *sdk.Server, c *Client) {
 		return c.ListSecrets(ctx)
 	})
 	addTool(s, "export_data", "Export a workspace or volume path to S3 asynchronously", c.ExportData)
+	addTool(s, "list_storage_sources", "List tenant storage sources", func(ctx context.Context, _ empty) ([]api.StorageSource, error) {
+		return c.ListStorageSources(ctx)
+	})
+	addTool(s, "retry_export", "Retry a failed export", func(ctx context.Context, in struct {
+		ID string `json:"id"`
+	}) (api.DataExport, error) {
+		return c.RetryExport(ctx, in.ID)
+	})
 	addTool(s, "list_exports", "List durable export attempts and status", func(ctx context.Context, _ empty) ([]api.DataExport, error) {
 		return c.ListExports(ctx)
 	})

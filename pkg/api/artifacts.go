@@ -8,6 +8,7 @@ import (
 type Artifact struct {
 	ID       string            `json:"id"`
 	Owner    string            `json:"owner"`
+	Owned    bool              `json:"owned,omitempty"`
 	Name     string            `json:"name"`
 	Type     string            `json:"type"`
 	Versions []ArtifactVersion `json:"versions"`

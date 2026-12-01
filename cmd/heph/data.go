@@ -11,11 +11,14 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 	"k8s.io/utils/ptr"
 )
 
@@ -35,12 +38,13 @@ func dataCommand(client commandClient) *cobra.Command {
 	var recursive bool
 	root := &cobra.Command{Use: "data", Short: "Manage tenant object storage and exports"}
 	for _, mode := range []string{"ls", "du"} {
-		root.AddCommand(clientCommand(client, mode+" [path]", "Read tenant object storage", cobra.MaximumNArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
+		var nested bool
+		read := clientCommand(client, mode+" [path]", "Read tenant object storage", cobra.MaximumNArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 			prefix := ""
 			if len(args) == 1 {
 				prefix = args[0]
 			}
-			list, err := c.ListData(cmd.Context(), prefix, false)
+			list, err := c.ListData(cmd.Context(), prefix, nested)
 			if err != nil {
 				return err
 			}
@@ -48,7 +52,9 @@ func dataCommand(client commandClient) *cobra.Command {
 				return printOutput(cmd, list.DataUsage)
 			}
 			return printOutput(cmd, list)
-		}))
+		})
+		read.Flags().BoolVar(&nested, "recursive", false, "include objects below the prefix")
+		root.AddCommand(read)
 	}
 	rm := clientCommand(client, "rm <path>", "Delete an object or prefix", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 		return printDeletion(cmd, "path", args[0], c.DeleteData(cmd.Context(), args[0], recursive))
@@ -65,7 +71,7 @@ func dataCommand(client commandClient) *cobra.Command {
 			if mode == "put" {
 				run = uploadData
 			}
-			usage, err := run(cmd.Context(), c, args[0], args[1])
+			usage, err := run(cmd.Context(), c, args[0], args[1], cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -136,6 +142,58 @@ func sourceCommand(client commandClient) *cobra.Command {
 	return root
 }
 
+type transientTransferError struct{ error }
+
+type transferBatch struct {
+	group    *errgroup.Group
+	ctx      context.Context
+	mu       sync.Mutex
+	usage    api.DataUsage
+	progress io.Writer
+}
+
+func newTransferBatch(ctx context.Context, progress io.Writer) *transferBatch {
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	return &transferBatch{group: group, ctx: ctx, progress: progress}
+}
+
+func (b *transferBatch) add(key string, transfer func(context.Context) (int64, error)) {
+	b.group.Go(func() error {
+		size, err := retryTransfer(b.ctx, transfer)
+		if err != nil {
+			return err
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.usage.ObjectCount++
+		b.usage.TotalBytes += size
+		fmt.Fprintf(b.progress, "Transferred %q (%d bytes, %d files complete)\n", key, size, b.usage.ObjectCount)
+		return nil
+	})
+}
+
+func retryTransfer(ctx context.Context, transfer func(context.Context) (int64, error)) (int64, error) {
+	for attempt := range 3 {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		size, err := transfer(ctx)
+		var transient transientTransferError
+		if attempt == 2 || !errors.As(err, &transient) {
+			return size, err
+		}
+		timer := time.NewTimer(time.Duration(1<<attempt) * 200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	panic("unreachable")
+}
+
 func directTransfer(ctx context.Context, c *heph.Client, method, key string, input io.Reader, size int64) (*http.Response, error) {
 	signed, err := c.PresignData(ctx, key, method == http.MethodPut)
 	if err != nil {
@@ -151,16 +209,20 @@ func directTransfer(ctx context.Context, c *heph.Client, method, key string, inp
 	}
 	response, err := storage.DirectHTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("S3 transfer failed for %q", key)
+		return nil, transientTransferError{fmt.Errorf("S3 transfer failed for %q", key)}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		response.Body.Close()
-		return nil, fmt.Errorf("S3 transfer for %q returned %s", key, response.Status)
+		err := fmt.Errorf("S3 transfer for %q returned %s", key, response.Status)
+		if response.StatusCode == 408 || response.StatusCode == 429 || response.StatusCode >= 500 {
+			return nil, transientTransferError{err}
+		}
+		return nil, err
 	}
 	return response, nil
 }
 
-func uploadData(ctx context.Context, c *heph.Client, local, remote string) (api.DataUsage, error) {
+func uploadData(ctx context.Context, c *heph.Client, local, remote string, progress io.Writer) (api.DataUsage, error) {
 	var out api.DataUsage
 	prefix, err := storage.Relative(remote)
 	if err != nil {
@@ -170,7 +232,11 @@ func uploadData(ctx context.Context, c *heph.Client, local, remote string) (api.
 	if err != nil {
 		return out, err
 	}
+	batch := newTransferBatch(ctx, progress)
 	err = filepath.WalkDir(local, func(filename string, entry fs.DirEntry, err error) error {
+		if batch.ctx.Err() != nil {
+			return batch.ctx.Err()
+		}
 		if err != nil {
 			return err
 		}
@@ -193,35 +259,39 @@ func uploadData(ctx context.Context, c *heph.Client, local, remote string) (api.
 		} else if prefix == "" || strings.HasSuffix(remote, "/") {
 			key = path.Join(prefix, filepath.Base(local))
 		}
-		file, err := os.Open(filename)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		stat, err := file.Stat()
-		if err != nil {
-			return err
-		}
-		if !stat.Mode().IsRegular() {
-			return fmt.Errorf("%q is not a regular file", filename)
-		}
-		var input io.Reader = file
-		if stat.Size() == 0 {
-			input = http.NoBody
-		}
-		response, err := directTransfer(ctx, c, http.MethodPut, key, input, stat.Size())
-		if err != nil {
-			return err
-		}
-		response.Body.Close()
-		out.ObjectCount++
-		out.TotalBytes += stat.Size()
+		batch.add(key, func(ctx context.Context) (int64, error) {
+			file, err := os.Open(filename)
+			if err != nil {
+				return 0, err
+			}
+			defer file.Close()
+			stat, err := file.Stat()
+			if err != nil {
+				return 0, err
+			}
+			if !stat.Mode().IsRegular() {
+				return 0, fmt.Errorf("%q is not a regular file", filename)
+			}
+			var input io.Reader = file
+			if stat.Size() == 0 {
+				input = http.NoBody
+			}
+			response, err := directTransfer(ctx, c, http.MethodPut, key, input, stat.Size())
+			if err != nil {
+				return 0, err
+			}
+			response.Body.Close()
+			return stat.Size(), nil
+		})
 		return nil
 	})
-	return out, err
+	if transferErr := batch.group.Wait(); transferErr != nil {
+		return batch.usage, transferErr
+	}
+	return batch.usage, err
 }
 
-func downloadData(ctx context.Context, c *heph.Client, remote, local string) (api.DataUsage, error) {
+func downloadData(ctx context.Context, c *heph.Client, remote, local string, progress io.Writer) (api.DataUsage, error) {
 	var out api.DataUsage
 	key, err := storage.Relative(remote)
 	if err != nil {
@@ -242,11 +312,10 @@ func downloadData(ctx context.Context, c *heph.Client, remote, local string) (ap
 		if stat, err := os.Stat(local); err == nil && stat.IsDir() {
 			local = filepath.Join(local, path.Base(key))
 		}
-		size, err := downloadFile(ctx, c, key, local)
-		if err != nil {
-			return out, err
-		}
-		return api.DataUsage{ObjectCount: 1, TotalBytes: size}, nil
+		batch := newTransferBatch(ctx, progress)
+		batch.add(key, func(ctx context.Context) (int64, error) { return downloadFile(ctx, c, key, local) })
+		err := batch.group.Wait()
+		return batch.usage, err
 	}
 	if len(list.Objects) == 0 {
 		return out, errors.New("object or prefix unavailable")
@@ -259,7 +328,11 @@ func downloadData(ctx context.Context, c *heph.Client, remote, local string) (ap
 		return out, err
 	}
 	defer root.Close()
+	batch := newTransferBatch(ctx, progress)
 	for _, obj := range list.Objects {
+		if batch.ctx.Err() != nil {
+			break
+		}
 		rel := obj.Path
 		if key != "" {
 			var ok bool
@@ -268,14 +341,15 @@ func downloadData(ctx context.Context, c *heph.Client, remote, local string) (ap
 				continue
 			}
 		}
-		size, err := downloadTreeFile(ctx, c, root, obj.Path, rel)
-		if err != nil {
-			return out, err
-		}
-		out.ObjectCount++
-		out.TotalBytes += size
+		batch.add(obj.Path, func(ctx context.Context) (int64, error) {
+			return downloadTreeFile(ctx, c, root, obj.Path, rel)
+		})
 	}
-	return out, nil
+	err = batch.group.Wait()
+	if err == nil {
+		err = ctx.Err()
+	}
+	return batch.usage, err
 }
 
 func downloadFile(ctx context.Context, c *heph.Client, key, local string) (int64, error) {
@@ -290,6 +364,9 @@ func downloadFile(ctx context.Context, c *heph.Client, key, local string) (int64
 	}
 	defer os.Remove(tmp.Name())
 	size, err := io.Copy(tmp, res.Body)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		err = transientTransferError{err}
+	}
 	if err := errors.Join(err, tmp.Close()); err != nil {
 		return size, err
 	}
@@ -317,10 +394,26 @@ func downloadTreeFile(ctx context.Context, c *heph.Client, root *os.Root, key, r
 		return 0, err
 	}
 	defer res.Body.Close()
-	out, err := root.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	tmp, err := os.CreateTemp("", "heph-download-*")
 	if err != nil {
 		return 0, err
 	}
-	size, err := io.Copy(out, res.Body)
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	size, err := io.Copy(tmp, res.Body)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return size, transientTransferError{err}
+	}
+	if err != nil {
+		return size, err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return size, err
+	}
+	out, err := root.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	if err != nil {
+		return size, err
+	}
+	_, err = io.Copy(out, tmp)
 	return size, errors.Join(err, out.Close())
 }

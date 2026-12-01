@@ -95,6 +95,30 @@ func newRoot() *cobra.Command {
 		return clientFor(base)
 	}
 	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand())
+	var jobLimit int
+	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {
+		if jobLimit < 0 {
+			return nil, fmt.Errorf("--limit must be non-negative")
+		}
+		return c.Jobs(ctx, jobLimit)
+	})
+	ps.Flags().IntVar(&jobLimit, "limit", 0, "maximum number of jobs")
+	var jobMetrics bool
+	get := namedCommand(client, "get", "Inspect a job", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		if jobMetrics {
+			result, err := c.JobMetrics(ctx, name)
+			if err != nil {
+				return err
+			}
+			return printOutput(cmd, result)
+		}
+		result, err := c.GetJob(ctx, name)
+		if err != nil {
+			return err
+		}
+		return printOutput(cmd, result)
+	})
+	get.Flags().BoolVar(&jobMetrics, "metrics", false, "show job metrics")
 	root.AddCommand(
 		jsonCommand(client, "whoami", "Show the current user and tenant", (*heph.Client).WhoAmI),
 		jsonCommand(client, "flavors", "List compute flavors", (*heph.Client).Flavors),
@@ -111,7 +135,7 @@ func newRoot() *cobra.Command {
 		artifactCommand(client),
 		dataCommand(client),
 		secretCommand(client),
-		jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) { return c.Jobs(ctx, 0) }),
+		ps, get,
 	)
 	input := heph.SubmitInput{}
 	var applyStorage func(*api.WorkloadStorage) error
@@ -219,7 +243,7 @@ func newRoot() *cobra.Command {
 
 func groupCommands(root *cobra.Command) {
 	for _, group := range []struct{ id, title, commands string }{
-		{"core", "CORE WORKLOADS", "run ps logs cancel flavors images datasets"},
+		{"core", "CORE WORKLOADS", "run ps get logs cancel flavors images datasets"},
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},

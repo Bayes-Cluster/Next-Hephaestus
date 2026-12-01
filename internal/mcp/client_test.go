@@ -216,6 +216,18 @@ func TestHTTPAndMCPTools(t *testing.T) {
 	if err != nil || len(list.Tools) == 0 {
 		t.Fatalf("tools = %v, %v", list, err)
 	}
+	tools := make(map[string]bool)
+	for _, tool := range list.Tools {
+		tools[tool.Name] = true
+	}
+	for _, name := range []string{"whoami", "new_artifact_version", "import_artifact", "list_storage_sources", "retry_export", "get_devpod_metrics", "get_job_metrics", "update_devpod"} {
+		if !tools[name] {
+			t.Errorf("missing tool %s", name)
+		}
+	}
+	if tools["resize_devpod"] {
+		t.Error("redundant resize_devpod tool is still registered")
+	}
 	for _, tc := range []struct {
 		name, want string
 		args       map[string]any
