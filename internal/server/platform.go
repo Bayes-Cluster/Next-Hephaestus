@@ -223,6 +223,8 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	}
 	const batchSize = 100
 	ctx := r.Context()
+	wake, unsubscribe := s.db.SubscribeEvents(u.TenantID)
+	defer unsubscribe()
 	events, err := s.db.Events(ctx, u.TenantID, after, batchSize)
 	if err != nil {
 		return err
@@ -232,7 +234,7 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
-	poll := time.NewTicker(time.Second)
+	poll := time.NewTicker(30 * time.Second)
 	defer poll.Stop()
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
@@ -252,7 +254,7 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 			return nil
 		}
 		_ = controller.SetWriteDeadline(time.Time{})
-		if len(events) < batchSize {
+		for len(events) < batchSize {
 			select {
 			case <-ctx.Done():
 				return nil
@@ -262,8 +264,11 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 					return nil
 				}
 				_ = controller.SetWriteDeadline(time.Time{})
+				continue
+			case <-wake:
 			case <-poll.C:
 			}
+			break
 		}
 		events, err = s.db.Events(ctx, u.TenantID, after, batchSize)
 		if err != nil {

@@ -31,6 +31,7 @@ type server struct {
 	interactive proxy.Interactive
 	db          *store.Store
 	directory   directory.Directory
+	identities  *identityCache
 	signer      *auth.Signer
 }
 
@@ -48,7 +49,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		opts = options[0]
 	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
-		db: opts.Store, directory: opts.Directory, signer: auth.NewSigner(cfg.Web.SigningKey)}
+		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})

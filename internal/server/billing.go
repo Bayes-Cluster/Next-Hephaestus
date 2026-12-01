@@ -168,19 +168,16 @@ func (s server) adminBilling(w http.ResponseWriter, r *http.Request, _ api.UserI
 	}
 	results := make([]tenantSpend, 0, len(tenants))
 	var month, total, balance int64
-	start := monthStart(time.Now())
+	spends, err := s.db.TenantSpends(r.Context(), monthStart(time.Now()))
+	if err != nil {
+		return err
+	}
 	for _, t := range tenants {
-		breakdown, m, spend, err := s.db.Spend(r.Context(), t.ID, start)
-		if err != nil {
-			return err
-		}
+		spend := spends[t.ID]
 		row := tenantSpend{TenantID: t.ID, Username: t.Username, Namespace: t.Namespace, BillingState: t.BillingState,
-			Balance: t.BalanceMicros, Month: m, Total: spend}
-		for _, b := range breakdown {
-			row.GPUHours += b.GPUHours
-		}
-		month += m
-		total += spend
+			Balance: t.BalanceMicros, Month: spend.Month, Total: spend.Total, GPUHours: spend.GPUHours}
+		month += spend.Month
+		total += spend.Total
 		balance += t.BalanceMicros
 		results = append(results, row)
 	}

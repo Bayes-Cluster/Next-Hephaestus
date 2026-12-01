@@ -88,7 +88,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 			u, token, err = s.auth.Authenticate(r)
 		}
 		if err == nil && s.db != nil {
-			t, err = s.identify(r, u)
+			t, err = s.identifyBearer(r, u)
 			if err != nil {
 				return denied("UNAVAILABLE", "tenant is unavailable")
 			}

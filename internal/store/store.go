@@ -16,6 +16,7 @@ import (
 )
 
 type Store struct {
+	events   eventSignals
 	db       *sql.DB
 	postgres bool
 }
@@ -114,10 +115,15 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error 
 		return err
 	}
 	defer tx.Rollback()
+	defer s.events.finish(tx, false)
 	if err := run(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.events.finish(tx, true)
+	return nil
 }
 
 const tenantFields = "id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at,max_storage,max_volumes,avatar_seed,avatar_source,avatar_gitea_synced,avatar_png<>''"
