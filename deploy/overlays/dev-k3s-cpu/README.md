@@ -50,7 +50,7 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
 
 Install the Argo Workflows 3.7 controller and CRDs with the emissary executor for pipeline testing. The controller must watch the dynamically provisioned `u-*` namespaces. Install the workflow executor ClusterRole from the control-plane base. The server creates the namespace-scoped ServiceAccount and RoleBinding on submission.
 
-The overlay supplies the [Argo controller Pod cleanup default](../../base/argo-workflows/README.md).
+After installing the controller, [enable Argo Workflow Pod cleanup](../../base/argo-workflows/README.md).
 
 ### Artifact storage and external S3
 

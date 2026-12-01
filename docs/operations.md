@@ -53,6 +53,8 @@ To retire an older bundled RustFS deployment, pause writes and exports, back up 
 
 ## Finished workload retention
 
+If this deployment runs pipelines, [enable Argo Workflow Pod cleanup](../deploy/base/argo-workflows/README.md) on the installed controller.
+
 `workload.finished_ttl_seconds` sets the retention period for newly submitted
 batch Jobs and JobSet member Jobs. It defaults to 86400 seconds (24 hours) and
 accepts positive whole seconds. Existing Jobs and JobSet templates keep their
@@ -68,7 +70,11 @@ The JobSet v0.13.1 controller copies the member Job spec from the template
 and does not recreate missing member Jobs once the outer JobSet is terminal.
 The member TTL leaves the outer JobSet and its JobSet-owned Kueue Workload
 in place. Deleting the outer JobSet also allows Kubernetes to garbage-collect
-its Workload. This behavior was checked in the controller source.
+its Workload. Keep enough retention for the JobSet controller to observe the
+member Job's terminal condition, including during controller downtime. If a
+member expires before the outer JobSet is marked terminal, the controller can
+recreate it. A very short TTL can also delete a batch Job before Hephaestus
+records its terminal event.
 [JobSet controller](https://github.com/kubernetes-sigs/jobset/blob/v0.13.1/pkg/controllers/jobset_controller.go)
 [Kueue Workload ownership](https://github.com/kubernetes-sigs/kueue/blob/v0.19.0/pkg/controller/jobframework/reconciler.go#L1346-L1372)
 

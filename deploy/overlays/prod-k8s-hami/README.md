@@ -18,6 +18,8 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 
    The example OIDC group `external-ml` uses `gpu-mig-cq` in the separate `external-gpu-pools` Cohort. Adjust the group mapping and queues for the teams in your issuer. Argo must watch tenant namespaces, including those created after installation.
 
+   [Enable Argo Workflow Pod cleanup](../../base/argo-workflows/README.md) on the installed controller.
+
    Provide `tenant.network_policy.cluster_cidrs` through your deployment configuration. Include all Pod, Service, and node ranges and any public addresses used to front internal services. The policy permits intra-namespace traffic and CoreDNS by its `k8s-app=kube-dns` label. For private Git outside those ranges, add the endpoint CIDRs for HTTP or HTTPS. Supply exact Kubernetes API endpoint CIDRs and port for Argo's executor and confirm the behavior with the cluster CNI. Keep the cluster-specific values outside this repository.
 
 3. Configure a cluster-pullable server image in `kustomization.yaml` and the Gitea HTTPS hostname in both `kustomization.yaml` and `config.yaml`. Route that hostname to `gitea:3000` in `hephaestus-system` and expose `hephaestus-server:8080` over HTTPS. Make the issuer reachable by both clients and Pods. Use a default CSI block storage class with a POSIX filesystem for the Gitea SQLite PVC, or patch that claim to select one.
@@ -40,4 +42,3 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 The bootstrap is tied to the pinned Gitea SQLite schema because the Gitea API generates its own client IDs. To rerun it after restoring or replacing the database, delete the completed bootstrap Job and reapply the overlay.
 
 For a future Kubernetes `1.36+` upgrade, validate HAMi `2.9+` DRA compatibility mode in staging. Keep the `nvidia.com/gpu`, `nvidia.com/gpumem`, and `nvidia.com/gpucores` workload contract and verify admission accounting and multi-replica placement before switching pools.
-The overlay supplies the [Argo controller Pod cleanup default](../../base/argo-workflows/README.md).

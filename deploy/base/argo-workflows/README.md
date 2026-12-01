@@ -1,13 +1,19 @@
 # Argo Workflow Pod cleanup
 
-The dev-k3s-cpu and prod-k8s-hami overlays render
-`argo/workflow-controller-configmap` for the separately installed Argo
-Workflows 3.7 controller. Install Argo before applying the overlay. For a
-custom namespace, ConfigMap name, or Helm-managed controller, put the same
-`workflowDefaults.spec.podGC` values in the configuration that controller
-reads. If the existing ConfigMap uses a `data.config` YAML document, merge
-the default into that document and omit the overlay ConfigMap. Preserve
-existing controller settings and any other workflow defaults.
+The Argo Workflows 3.7 controller is installed separately from the Hephaestus
+overlays. For a stock installation with an empty
+`argo/workflow-controller-configmap`, apply the cleanup settings after installing
+Argo:
+
+```sh
+kubectl apply -k deploy/base/argo-workflows
+```
+
+For an existing controller configuration, merge the provided
+`workflowDefaults.spec.podGC` values into the ConfigMap the controller reads.
+Preserve other settings and workflow defaults. If the ConfigMap uses a
+`data.config` YAML document, merge the values inside that document. For a
+Helm-managed controller, make the change in its Helm values.
 
 Argo applies `OnWorkflowCompletion` to Workflows that do not override Pod GC.
 It queues completed Pods from successful, failed, and errored runs when the
@@ -22,7 +28,7 @@ the terminal phase, finish time, and node status.
 
 ## Deployment smoke check
 
-1. Run `kubectl kustomize deploy/overlays/<overlay>` and check that the
+1. Run `kubectl kustomize deploy/base/argo-workflows` and check that the
    controller ConfigMap contains `OnWorkflowCompletion` with
    `deleteDelayDuration: 1h`. Confirm the running controller reads that
    ConfigMap and watches tenant namespaces.
