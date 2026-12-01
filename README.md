@@ -30,6 +30,12 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 - **Batch & Distributed Training**: Run single-node scripts (`job`) or multi-node distributed training (`jobset`) with coordinated networking, shared memory (`/dev/shm`), and node-local scratch storage (`/scratch`).
 - **Interactive DevPods**: Launch persistent development environments with web/port proxying, interactive TTY shells, non-TTY command execution for agents, live flavor resizing, `.gitignore`-aware incremental workspace sync (`heph sync`), and configurable idle auto-stop policies (`--on-idle stop|off`).
 - **DAG Pipeline Orchestration**: Submit sequential step pipelines or multi-stage DAG workflows with per-node status tracking, live log streaming, and cancellation.
+
+With the dev and production HAMi overlays, `heph workflow logs NAME` reads
+Pod logs during the run and for a configured one-hour window after the whole
+Workflow finishes, including failed runs. Download needed logs before cleanup.
+`heph workflow get NAME` continues to show terminal Workflow and node status
+after the Pods are removed. See the [Argo deployment settings](deploy/base/argo-workflows/README.md).
 - **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`.heph.yaml`).
 
 ### Agent-Native CLI & MCP

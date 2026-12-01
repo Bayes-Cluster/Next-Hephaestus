@@ -40,3 +40,4 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 The bootstrap is tied to the pinned Gitea SQLite schema because the Gitea API generates its own client IDs. To rerun it after restoring or replacing the database, delete the completed bootstrap Job and reapply the overlay.
 
 For a future Kubernetes `1.36+` upgrade, validate HAMi `2.9+` DRA compatibility mode in staging. Keep the `nvidia.com/gpu`, `nvidia.com/gpumem`, and `nvidia.com/gpucores` workload contract and verify admission accounting and multi-replica placement before switching pools.
+The overlay supplies the [Argo controller Pod cleanup default](../../base/argo-workflows/README.md).

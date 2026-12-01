@@ -50,6 +50,8 @@ Target `v1.36.5+k3s1` with the bundled Traefik ingress and `local-path` provisio
 
 Install the Argo Workflows 3.7 controller and CRDs with the emissary executor for pipeline testing. The controller must watch the dynamically provisioned `u-*` namespaces. Install the workflow executor ClusterRole from the control-plane base. The server creates the namespace-scoped ServiceAccount and RoleBinding on submission.
 
+The overlay supplies the [Argo controller Pod cleanup default](../../base/argo-workflows/README.md).
+
 ### Artifact storage and external S3
 
 On a stock k3s installation, the workspace uses `local-path`. To enable private and public artifacts, install an RWX CSI or NFS StorageClass and set `storage_pool.shared_storage_class` to its name. Set `tenant.workspace_pvc.storage_class` and `access_mode: ReadWriteMany` to use it for workspaces too. Update the tenant volume allowlist if users should provision additional volumes in that class.
