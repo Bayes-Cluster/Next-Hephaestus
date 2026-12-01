@@ -6,6 +6,8 @@ object_storage:
   region: us-east-1
   force_path_style: true
   # Set HEPH_S3_ACCESS_KEY and HEPH_S3_SECRET_KEY in the server environment.
+  # Platform exports require MinIO STS AssumeRole with a built-in user.
+  # The internal endpoint must be reachable from export Pods.
   # sync_image: registry.example.com/next-hephaestus/hephaestus-server:phase5
 
 storage_pool:

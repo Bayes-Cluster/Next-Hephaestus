@@ -172,8 +172,9 @@ func runStorageHelper(ctx context.Context, args []string) error {
 	case len(args) == 1 && args[0] == "wait":
 		<-ctx.Done()
 		return nil
-	case len(args) == 2 && args[0] == "archive":
-		return storage.ExportArchive(args[1], os.Stdout)
+	case len(args) == 3 && args[0] == "export-platform":
+		usage, err := storage.ExportPlatform(ctx, args[1], args[2], os.Stdin)
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))
 	case len(args) == 5 && args[0] == "artifact-copy":
 		return storage.CopyArtifact(args[1], args[2], args[3], args[4], true)
 	case len(args) == 4 && args[0] == "artifact-import-workspace":
