@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -11,10 +12,11 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
-	apie "k8s.io/apimachinery/pkg/api/errors"
+	batch "k8s.io/api/batch/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 )
 
 const devPodEventAnnotation = "next-hephaestus.io/pending-stop-event"
@@ -60,88 +62,118 @@ func (m *Manager) flushDevPodStop(ctx context.Context, db *store.Store, d *apps.
 	return m.client.AppsV1().Deployments(d.Namespace).Update(ctx, cleared, meta.UpdateOptions{})
 }
 
-func (m *Manager) scanTerminalEvents(ctx context.Context) error {
-	tenants, err := m.dataStore.Tenants(ctx)
-	if err != nil {
-		return err
+type terminalEvent struct {
+	namespace                                          string
+	key                                                string
+	kind, resourceKind, name, severity, title, message string
+}
+
+func terminalObservation(obj meta.Object, kind, status string) (terminalEvent, bool) {
+	if obj.GetUID() == "" || obj.GetLabels()[flavorLabel] == "" {
+		return terminalEvent{}, false
 	}
-	byNamespace := make(map[string]string, len(tenants))
-	for _, t := range tenants {
-		byNamespace[t.Namespace] = t.ID
+	event := api.PlatformEvent{ResourceKind: kind, ResourceName: obj.GetName()}
+	switch {
+	case kind == api.KindWorkflow && (status == "Failed" || status == "Error"):
+		event.Kind, event.Severity, event.Title = "workflow.failed", "error", "Workflow failed"
+	case kind != api.KindWorkflow && status == "Failed":
+		event.Kind, event.Severity, event.Title = "job.failed", "error", "Job failed"
+	case kind != api.KindWorkflow && status == "Succeeded":
+		event.Kind, event.Severity, event.Title = "job.succeeded", "info", "Job succeeded"
+	default:
+		return terminalEvent{}, false
 	}
-	record := func(obj meta.Object, kind, status string) {
-		id := byNamespace[obj.GetNamespace()]
-		if id == "" || obj.GetUID() == "" || obj.GetLabels()[flavorLabel] == "" {
-			return
-		}
-		event := api.PlatformEvent{ResourceKind: kind, ResourceName: obj.GetName()}
-		switch {
-		case kind == api.KindWorkflow && (status == "Failed" || status == "Error"):
-			event.Kind, event.Severity, event.Title = "workflow.failed", "error", "Workflow failed"
-		case kind != api.KindWorkflow && status == "Failed":
-			event.Kind, event.Severity, event.Title = "job.failed", "error", "Job failed"
-		case kind != api.KindWorkflow && status == "Succeeded":
-			event.Kind, event.Severity, event.Title = "job.succeeded", "info", "Job succeeded"
-		default:
-			return
-		}
-		event.Message = obj.GetName() + " reached " + status + "."
-		err = errors.Join(err, m.dataStore.RecordEvent(ctx, id, "terminal:"+kind+":"+string(obj.GetUID()), event))
-	}
-	// Queue and flavor labels also identify jobs admitted before T22.
-	jobOptions := meta.ListOptions{LabelSelector: queueLabel + "," + flavorLabel}
-	jobs, listErr := m.client.BatchV1().Jobs(meta.NamespaceAll).List(ctx, jobOptions)
-	if listErr != nil {
-		err = errors.Join(err, listErr)
-	} else {
-		for i := range jobs.Items {
-			if jobSetChild(&jobs.Items[i]) {
-				continue
-			}
-			w := describeJob(&jobs.Items[i])
-			record(w.object, w.kind, w.status)
-		}
-	}
-	if m.dynamic == nil {
-		return err
-	}
-	scan := func(resource dynamic.NamespaceableResourceInterface, options meta.ListOptions, observe func(*unstructured.Unstructured)) {
-		list, listErr := resource.List(ctx, options)
-		if listErr != nil {
-			if !apie.IsNotFound(listErr) {
-				err = errors.Join(err, listErr)
-			}
-			return
-		}
-		for i := range list.Items {
-			observe(&list.Items[i])
-		}
-	}
-	scan(m.dynamic.Resource(JobSets), jobOptions, func(obj *unstructured.Unstructured) {
-		w := describeJobSet(obj)
-		record(w.object, w.kind, w.status)
-	})
-	scan(m.dynamic.Resource(Workflows), meta.ListOptions{LabelSelector: managedLabel + "=" + managedValue}, func(obj *unstructured.Unstructured) {
-		phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
-		record(obj, api.KindWorkflow, phase)
-	})
-	return err
+	event.Message = obj.GetName() + " reached " + status + "."
+	return terminalEvent{obj.GetNamespace(), "terminal:" + kind + ":" + string(obj.GetUID()),
+		event.Kind, event.ResourceKind, event.ResourceName, event.Severity, event.Title, event.Message}, true
 }
 
 func (m *Manager) RunPlatformEvents(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		scanCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := m.scanTerminalEvents(scanCtx)
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			slog.Error("scan terminal workload events", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[terminalEvent]())
+	defer queue.ShutDown()
+	addHandler := func(informer cache.SharedIndexInformer, observe func(any) (terminalEvent, bool)) {
+		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(obj any) {
+				if event, ok := observe(obj); ok {
+					queue.Add(event)
+				}
+			},
+			UpdateFunc: func(old, current any) {
+				before, _ := observe(old)
+				if event, ok := observe(current); ok && before != event {
+					queue.Add(event)
+				}
+			},
+		})
+		if err != nil {
+			slog.Error("register terminal event handler", "error", err)
 		}
 	}
+	c := m.workloadCache
+	addHandler(c.jobs, func(obj any) (terminalEvent, bool) {
+		j := obj.(*batch.Job)
+		if _, queued := j.Labels[queueLabel]; !queued || jobSetChild(j) {
+			return terminalEvent{}, false
+		}
+		w := describeJob(j)
+		return terminalObservation(w.object, w.kind, w.status)
+	})
+	if sets := c.resources[JobSets]; sets != nil {
+		addHandler(sets, func(obj any) (terminalEvent, bool) {
+			set := obj.(*unstructured.Unstructured)
+			if _, queued := set.GetLabels()[queueLabel]; !queued {
+				return terminalEvent{}, false
+			}
+			w := describeJobSet(set)
+			return terminalObservation(w.object, w.kind, w.status)
+		})
+	}
+	if workflows := c.resources[Workflows]; workflows != nil {
+		addHandler(workflows, func(obj any) (terminalEvent, bool) {
+			w := obj.(*unstructured.Unstructured)
+			if w.GetLabels()[managedLabel] != managedValue {
+				return terminalEvent{}, false
+			}
+			phase, _, _ := unstructured.NestedString(w.Object, "status", "phase")
+			return terminalObservation(w, api.KindWorkflow, phase)
+		})
+	}
+	if c.dynamic != nil {
+		c.dynamic.Start(ctx.Done())
+		defer c.dynamic.Shutdown()
+	}
+	c.typed.Start(ctx.Done())
+	defer c.typed.Shutdown()
+	stop := context.AfterFunc(ctx, queue.ShutDown)
+	defer stop()
+	for ctx.Err() == nil {
+		event, shutdown := queue.Get()
+		if shutdown {
+			return
+		}
+		eventCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := m.recordTerminalEvent(eventCtx, event)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Error("record terminal workload event", "error", err)
+			queue.AddRateLimited(event)
+		} else {
+			queue.Forget(event)
+		}
+		queue.Done(event)
+	}
+}
+
+func (m *Manager) recordTerminalEvent(ctx context.Context, event terminalEvent) error {
+	tenant, err := m.dataStore.TenantByNamespace(ctx, event.namespace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return m.dataStore.RecordEvent(ctx, tenant.ID, event.key, api.PlatformEvent{
+		Kind: event.kind, ResourceKind: event.resourceKind, ResourceName: event.name,
+		Severity: event.severity, Title: event.title, Message: event.message,
+	})
 }

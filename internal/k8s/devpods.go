@@ -10,7 +10,6 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -176,7 +175,7 @@ func (m *Manager) devDeployment(ctx context.Context, ns, name string) (*apps.Dep
 }
 
 func (m *Manager) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo, error) {
-	items, err := m.client.AppsV1().Deployments(ns).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
+	items, err := m.listDeployments(ctx, ns, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +208,7 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	if out.Status == "Stopped" {
 		return out, nil
 	}
-	pod, err := m.currentDevPod(ctx, d)
+	pod, err := m.findDevPod(ctx, d, admission)
 	if err != nil {
 		return out, err
 	}
@@ -223,7 +222,7 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	}
 	out.PodName = pod.Name
 	if admission {
-		ws, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "workloads")).Namespace(ns).List(ctx, meta.ListOptions{})
+		ws, err := m.listDynamic(ctx, m.workloadResource(), ns, meta.ListOptions{})
 		if err != nil && !apie.IsNotFound(err) {
 			return out, err
 		}
@@ -257,12 +256,26 @@ func (m *Manager) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 }
 
 func (m *Manager) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
+	return m.findDevPod(ctx, d, false)
+}
+
+func (m *Manager) findDevPod(ctx context.Context, d *apps.Deployment, cached bool) (*core.Pod, error) {
 	opts := meta.ListOptions{LabelSelector: labels.Set{devPodLabel: d.Name}.String()}
-	sets, err := m.client.AppsV1().ReplicaSets(d.Namespace).List(ctx, opts)
+	listSets := m.listReplicaSets
+	listPods := m.listPods
+	if !cached {
+		listSets = func(ctx context.Context, ns string, opts meta.ListOptions) (*apps.ReplicaSetList, error) {
+			return m.client.AppsV1().ReplicaSets(ns).List(ctx, opts)
+		}
+		listPods = func(ctx context.Context, ns string, opts meta.ListOptions) (*core.PodList, error) {
+			return m.client.CoreV1().Pods(ns).List(ctx, opts)
+		}
+	}
+	sets, err := listSets(ctx, d.Namespace, opts)
 	if err != nil {
 		return nil, err
 	}
-	pods, err := m.client.CoreV1().Pods(d.Namespace).List(ctx, opts)
+	pods, err := listPods(ctx, d.Namespace, opts)
 	if err != nil {
 		return nil, err
 	}

@@ -12,11 +12,16 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/minio/minio-go/v7"
+	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
+
+const prefetchConcurrency = 4
 
 type Download struct {
 	Path string `json:"path"`
@@ -65,26 +70,22 @@ func (s *S3) DownloadManifest(ctx context.Context, tenant, prefix string) (Manif
 }
 
 func readManifest(ctx context.Context, filename string) (Manifest, error) {
-	wait, stop := context.WithTimeout(ctx, 4*time.Minute)
-	defer stop()
-	for {
+	var manifest Manifest
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 4*time.Minute, true, func(context.Context) (bool, error) {
 		raw, err := os.ReadFile(filename)
-		var manifest Manifest
 		if err != nil {
-			return manifest, err
+			return false, err
 		}
+		manifest = Manifest{}
 		if err := json.Unmarshal(raw, &manifest); err != nil {
-			return manifest, err
+			return false, err
 		}
-		if time.Until(manifest.ExpiresAt) > time.Minute {
-			return manifest, nil
-		}
-		select {
-		case <-wait.Done():
-			return Manifest{}, errors.New("prefetch manifest expired")
-		case <-time.After(5 * time.Second):
-		}
+		return time.Until(manifest.ExpiresAt) > time.Minute, nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return Manifest{}, errors.New("prefetch manifest expired")
 	}
+	return manifest, err
 }
 
 func Prefetch(ctx context.Context, filename, target string) error {
@@ -99,11 +100,16 @@ func Prefetch(ctx context.Context, filename, target string) error {
 	}
 	var refreshed map[string]Download
 	expires := manifest.ExpiresAt
-	for _, original := range manifest.Downloads {
+	var mu sync.Mutex
+	group, downloadCtx := errgroup.WithContext(ctx)
+	group.SetLimit(prefetchConcurrency)
+	resolve := func(original Download) (Download, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		if time.Until(expires) <= time.Minute {
-			current, err := readManifest(ctx, filename)
+			current, err := readManifest(downloadCtx, filename)
 			if err != nil {
-				return err
+				return Download{}, err
 			}
 			expires = current.ExpiresAt
 			refreshed = make(map[string]Download, len(current.Downloads))
@@ -111,32 +117,50 @@ func Prefetch(ctx context.Context, filename, target string) error {
 				refreshed[download.Path] = download
 			}
 		}
-		download := original
 		if refreshed != nil {
-			download = refreshed[original.Path]
+			return refreshed[original.Path], nil
 		}
-		if download.URL == "" {
-			return errors.New("object is unavailable in renewed prefetch manifest")
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, download.URL, nil)
-		if err != nil {
-			return errors.New("invalid prefetch URL")
-		}
-		response, err := DirectHTTP.Do(req)
-		if err != nil {
-			return errors.New("prefetch request failed")
-		}
-		if response.StatusCode != http.StatusOK {
-			response.Body.Close()
-			return fmt.Errorf("prefetch S3 response: %s", response.Status)
-		}
-		err = writeDownload(root, download.Path, response.Body)
-		response.Body.Close()
-		if err != nil {
-			return err
-		}
+		return original, nil
 	}
-	return nil
+	destinations := make(map[string]bool, len(manifest.Downloads))
+	for _, download := range manifest.Downloads {
+		name := path.Clean(download.Path)
+		if destinations[name] {
+			return fmt.Errorf("duplicate prefetch destination %q", name)
+		}
+		destinations[name] = true
+	}
+	for _, original := range manifest.Downloads {
+		if downloadCtx.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			download, err := resolve(original)
+			if err != nil {
+				return err
+			}
+			if download.URL == "" {
+				return errors.New("object is unavailable in renewed prefetch manifest")
+			}
+			req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, download.URL, nil)
+			if err != nil {
+				return errors.New("invalid prefetch URL")
+			}
+			response, err := DirectHTTP.Do(req)
+			if err != nil {
+				return errors.New("prefetch request failed")
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				return fmt.Errorf("prefetch S3 response: %s", response.Status)
+			}
+			return writeDownload(root, download.Path, response.Body)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func writeDownload(root *os.Root, name string, input io.Reader) error {
@@ -191,9 +215,14 @@ func PrefetchExternal(ctx context.Context, input, target string) error {
 	if directory != "" {
 		directory += "/"
 	}
-	for obj := range client.ListObjectsIter(ctx, spec.Source.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+	group, downloadCtx := errgroup.WithContext(ctx)
+	group.SetLimit(prefetchConcurrency)
+	destinations := map[string]bool{}
+	var listErr error
+	for obj := range client.ListObjectsIter(downloadCtx, spec.Source.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
 		if obj.Err != nil {
-			return obj.Err
+			listErr = obj.Err
+			break
 		}
 		if (obj.Key != prefix && !strings.HasPrefix(obj.Key, directory)) || strings.HasSuffix(obj.Key, "/") {
 			continue
@@ -202,17 +231,25 @@ func PrefetchExternal(ctx context.Context, input, target string) error {
 		if obj.Key == prefix {
 			name = path.Base(prefix)
 		}
-		file, err := client.GetObject(ctx, spec.Source.Bucket, obj.Key, minio.GetObjectOptions{})
-		if err != nil {
-			return err
+		clean := path.Clean(name)
+		if destinations[clean] {
+			listErr = fmt.Errorf("duplicate prefetch destination %q", clean)
+			break
 		}
-		err = writeDownload(root, name, file)
-		file.Close()
-		if err != nil {
-			return err
-		}
+		destinations[clean] = true
+		group.Go(func() error {
+			file, err := client.GetObject(downloadCtx, spec.Source.Bucket, obj.Key, minio.GetObjectOptions{})
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			return writeDownload(root, name, file)
+		})
 	}
-	return nil
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return listErr
 }
 
 func ExportExternal(ctx context.Context, input, source string) (api.DataUsage, error) {

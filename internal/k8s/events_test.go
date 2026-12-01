@@ -1,7 +1,9 @@
 package k8s
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
@@ -17,7 +19,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func TestTerminalEventsDeduplicateAcrossScans(t *testing.T) {
+func TestTerminalEventsInformer(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, "sqlite", ":memory:")
 	if err != nil {
@@ -49,17 +51,49 @@ func TestTerminalEventsDeduplicateAcrossScans(t *testing.T) {
 	workflow := object("workflow", "Workflow", workflowVersion, map[string]any{"phase": "Error"})
 	client := fake.NewSimpleClientset(job("original"))
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList"}, set, workflow)
-	scan := func() {
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow)
+	start := func() func() {
 		t.Helper()
-		manager := New(client, dyn, &config.Config{})
+		cfg := &config.Config{}
+		cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+		manager := New(client, dyn, cfg)
 		manager.dataStore = db
-		if err := manager.scanTerminalEvents(ctx); err != nil {
+		if err := manager.ConfigureWorkloadCache(ctx); err != nil {
 			t.Fatal(err)
 		}
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			manager.RunPlatformEvents(runCtx)
+		}()
+		return func() {
+			cancel()
+			<-done
+		}
 	}
-	scan()
-	scan()
+	waitForEvents := func(count int) []api.PlatformEvent {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			events, err := db.Events(ctx, u.ID, 0, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) == count {
+				return events
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("got %v, want %d events", events, count)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	stop := start()
+	waitForEvents(3)
+	stop()
+	stop = start()
+	defer stop()
 	var errDelete = client.BatchV1().Jobs(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{})
 	if errDelete != nil {
 		t.Fatal(errDelete)
@@ -67,14 +101,11 @@ func TestTerminalEventsDeduplicateAcrossScans(t *testing.T) {
 	if _, err := client.BatchV1().Jobs(u.Namespace).Create(ctx, job("replacement"), meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	scan()
-	events, err := db.Events(ctx, u.ID, 0, 10)
-	if err != nil || len(events) != 4 {
-		t.Fatalf("terminal events = %v, %v", events, err)
+	counts := map[string]int{}
+	for _, event := range waitForEvents(4) {
+		counts[event.Kind]++
 	}
-	for i, kind := range []string{"job.succeeded", "job.failed", "workflow.failed", "job.succeeded"} {
-		if events[i].Kind != kind {
-			t.Fatalf("event %d = %s, want %s", i, events[i].Kind, kind)
-		}
+	if counts["job.succeeded"] != 2 || counts["job.failed"] != 1 || counts["workflow.failed"] != 1 {
+		t.Fatalf("unexpected event counts: %v", counts)
 	}
 }

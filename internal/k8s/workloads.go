@@ -49,6 +49,7 @@ var (
 )
 
 type Manager struct {
+	workloadCache *workloadCache
 	reaperMu      sync.Mutex
 	metricsIdle   map[devPodIdentity]idleObservation
 	objectStorage *storage.S3
