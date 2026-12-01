@@ -53,7 +53,8 @@ web:
   # Register this origin plus /auth/callback in the OIDC client.
   public_url: "https://heph.example.com"
   proxy_wildcard_domain: "" # Example DNS pattern: "*.apps.heph.example.com"
-  # Set HEPH_WEB_SIGNING_KEY to a shared random value for multiple replicas.
+  # Postgres requires HEPH_WEB_SIGNING_KEY or signing_key (at least 32 bytes).
+  # Use the same secret on every replica.
   hami_scheduler_metrics_url: ""
   hami_device_metrics_url: ""
 

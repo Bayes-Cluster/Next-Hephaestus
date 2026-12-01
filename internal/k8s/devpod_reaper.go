@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -17,28 +18,22 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-type devPodIdentity struct {
-	namespace string
-	name      string
-	uid       types.UID
-}
+const idleObservationAnnotation = "next-hephaestus.io/idle-observation"
 
 type idleObservation struct {
-	podUID       types.UID
-	since        time.Time
-	observedAt   time.Time
-	sampledAt    time.Time
-	lastActivity time.Time
-	cpuThreshold float64
-	gpuThreshold float64
+	PodUID       types.UID `json:"podUID"`
+	Since        time.Time `json:"since"`
+	ObservedAt   time.Time `json:"observedAt"`
+	SampledAt    time.Time `json:"sampledAt"`
+	LastActivity time.Time `json:"lastActivity"`
+	CPUThreshold float64   `json:"cpuThreshold"`
+	GPUThreshold float64   `json:"gpuThreshold"`
 }
 
 func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	m.reaperMu.Lock()
 	defer m.reaperMu.Unlock()
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Metrics
-	previous := m.metricsIdle
-	m.metricsIdle = make(map[devPodIdentity]idleObservation)
 	client := m.client.AppsV1()
 	list, err := client.Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
@@ -57,31 +52,53 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 			d = current
 		}
 		info := devInfo(d)
+		encoded := d.Annotations[idleObservationAnnotation]
+		delete(d.Annotations, idleObservationAnnotation)
 		minutes := info.IdleTimeoutMinutes
 		if !strings.HasPrefix(d.Namespace, "u-") || d.Labels[devPodLabel] != d.Name || d.DeletionTimestamp != nil ||
 			info.OnIdle != api.DevPodIdleStop || info.StopReason != "" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() {
+			if encoded != "" && d.DeletionTimestamp == nil {
+				m.updateReapedDevPod(ctx, d)
+			}
 			continue
 		}
 		timeout := time.Duration(minutes) * time.Minute
 		lastActivity := info.LastActiveAt
 		if settings.Collect() {
-			identity := devPodIdentity{d.Namespace, d.Name, d.UID}
-			observation, active := m.observeDevPod(ctx, d, info, previous[identity], now, settings)
+			var previous idleObservation
+			if json.Unmarshal([]byte(encoded), &previous) != nil {
+				previous = idleObservation{}
+			}
+			observation, active := m.observeDevPod(ctx, d, info, previous, now, settings)
 			if active {
 				if now.After(lastActivity) {
 					touchDevPod(d, now)
+				}
+				if now.After(lastActivity) || encoded != "" {
 					m.updateReapedDevPod(ctx, d)
 				}
 				continue
 			}
-			if observation.since.IsZero() {
+			if observation.Since.IsZero() {
+				if encoded != "" {
+					m.updateReapedDevPod(ctx, d)
+				}
 				continue
 			}
-			m.metricsIdle[identity] = observation
-			if observation.sampledAt.Sub(observation.since) < timeout {
+			if observation.SampledAt.Sub(observation.Since) < timeout {
+				raw, marshalErr := json.Marshal(observation)
+				if marshalErr != nil {
+					err = errors.Join(err, marshalErr)
+					continue
+				}
+				d.Annotations[idleObservationAnnotation] = string(raw)
+				m.updateReapedDevPod(ctx, d)
 				continue
 			}
 		} else if now.Sub(lastActivity) <= timeout {
+			if encoded != "" {
+				m.updateReapedDevPod(ctx, d)
+			}
 			continue
 		}
 		markDevPodStop(d, stopIdle)
@@ -117,14 +134,14 @@ func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info ap
 	if sample.SampledAt.Before(info.LastActiveAt) {
 		return idleObservation{}, false
 	}
-	if previous.podUID != pod.UID || !previous.lastActivity.Equal(info.LastActiveAt) ||
-		previous.cpuThreshold != settings.IdleCPUThreshold || previous.gpuThreshold != settings.IdleGPUThreshold ||
-		now.Sub(previous.observedAt) > 2*m.cfg.Server.DevPodReaperInterval || sample.SampledAt.Before(previous.sampledAt) {
-		previous = idleObservation{podUID: pod.UID, since: sample.SampledAt, lastActivity: info.LastActiveAt,
-			cpuThreshold: settings.IdleCPUThreshold, gpuThreshold: settings.IdleGPUThreshold}
+	if previous.Since.IsZero() || previous.PodUID != pod.UID || !previous.LastActivity.Equal(info.LastActiveAt) ||
+		previous.CPUThreshold != settings.IdleCPUThreshold || previous.GPUThreshold != settings.IdleGPUThreshold ||
+		now.Before(previous.ObservedAt) || now.Sub(previous.ObservedAt) > 2*m.cfg.Server.DevPodReaperInterval || sample.SampledAt.Before(previous.SampledAt) {
+		previous = idleObservation{PodUID: pod.UID, Since: sample.SampledAt, LastActivity: info.LastActiveAt,
+			CPUThreshold: settings.IdleCPUThreshold, GPUThreshold: settings.IdleGPUThreshold}
 	}
-	previous.observedAt = now
-	previous.sampledAt = sample.SampledAt
+	previous.ObservedAt = now
+	previous.SampledAt = sample.SampledAt
 	return previous, false
 }
 

@@ -230,8 +230,7 @@ func cyclic(graph map[string][]string) bool {
 func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
 	ctx, prefetch := collectPrefetch(ctx)
-	m.storageMu.RLock()
-	defer m.storageMu.RUnlock()
+	defer m.lockTenantStorage(ns, false)()
 	manifest, err := parseWorkflow(req)
 	if err != nil {
 		return api.WorkflowInfo{}, err

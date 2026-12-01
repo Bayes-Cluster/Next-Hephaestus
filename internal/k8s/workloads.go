@@ -49,15 +49,15 @@ var (
 )
 
 type Manager struct {
-	reaperMu      sync.Mutex
-	metricsIdle   map[devPodIdentity]idleObservation
-	objectStorage *storage.S3
-	dataStore     *store.Store
-	syncImage     string
-	storageMu     sync.RWMutex
-	client        kubernetes.Interface
-	dynamic       dynamic.Interface
-	cfg           *config.Config
+	reaperMu       sync.Mutex
+	objectStorage  *storage.S3
+	dataStore      *store.Store
+	syncImage      string
+	storageLocksMu sync.Mutex
+	storageLocks   map[string]*tenantStorageLock
+	client         kubernetes.Interface
+	dynamic        dynamic.Interface
+	cfg            *config.Config
 }
 
 func New(client kubernetes.Interface, dynamic dynamic.Interface, cfg *config.Config) *Manager {
@@ -78,8 +78,7 @@ func randomName(prefix string) (string, error) {
 
 func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
 	ctx, prefetch := collectPrefetch(ctx)
-	m.storageMu.RLock()
-	defer m.storageMu.RUnlock()
+	defer m.lockTenantStorage(namespace, false)()
 	if req.Kind == "" {
 		req.Kind = api.KindJob
 	}

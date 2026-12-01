@@ -95,7 +95,6 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	}
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
 	defer stopCleanup()
-	go k8s.RunGitCredentialCleanup(cleanupCtx, secretMetadata)
 	manager := k8s.New(client, dyn, cfg)
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
@@ -114,47 +113,28 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
 	tenants := tenant.New(client, dyn, cfg, db)
-	artifactDone := make(chan struct{})
-	go func() {
-		defer close(artifactDone)
-		manager.RunArtifactCopies(cleanupCtx, tenants)
-	}()
-	defer func() { stopCleanup(); <-artifactDone }()
-	dataDone := make(chan struct{})
-	go func() {
-		defer close(dataDone)
-		manager.RunExports(cleanupCtx, restCfg)
-	}()
-	prefetchDone := make(chan struct{})
-	go func() {
-		defer close(prefetchDone)
-		manager.RunPrefetchRefresh(cleanupCtx)
-	}()
-	defer func() { stopCleanup(); <-dataDone; <-prefetchDone }()
 	var users directory.Directory
 	if cfg.Directory.Gitea.AdminToken != "" {
 		users = directory.NewGitea(cfg.Directory.Gitea.URL, cfg.Directory.Gitea.AdminToken)
 	}
-	billingDone := make(chan struct{})
-	go func() {
-		defer close(billingDone)
-		billing.Engine{Store: db, Source: manager, Config: cfg}.Run(cleanupCtx)
-	}()
-	defer func() { stopCleanup(); <-billingDone }()
-	reaperDone, eventsDone := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(reaperDone)
-		manager.RunDevPodReaper(cleanupCtx)
-	}()
-	go func() {
-		defer close(eventsDone)
-		manager.RunPlatformEvents(cleanupCtx)
-	}()
-	defer func() { stopCleanup(); <-reaperDone; <-eventsDone }()
 	webFS, err := web.DistFS()
 	if err != nil {
 		return fmt.Errorf("load embedded web dashboard: %w", err)
 	}
+	workersDone := make(chan struct{})
+	go func() {
+		defer close(workersDone)
+		runLeaderWorkers(cleanupCtx, client,
+			func(ctx context.Context) { k8s.RunGitCredentialCleanup(ctx, secretMetadata) },
+			func(ctx context.Context) { manager.RunArtifactCopies(ctx, tenants) },
+			func(ctx context.Context) { manager.RunExports(ctx, restCfg) },
+			manager.RunPrefetchRefresh,
+			billing.Engine{Store: db, Source: manager, Config: cfg}.Run,
+			manager.RunDevPodReaper,
+			manager.RunPlatformEvents,
+		)
+	}()
+	defer func() { stopCleanup(); <-workersDone }()
 	handler := server.New(cfg, verifier, tenants, manager, proxy.KubernetesLogs{Client: client},
 		proxy.KubernetesInteractive{Client: client, Config: restCfg}, server.Options{Store: db, Directory: users, WebFS: webFS})
 	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,

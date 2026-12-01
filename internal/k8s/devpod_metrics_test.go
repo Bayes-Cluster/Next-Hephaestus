@@ -111,6 +111,7 @@ func TestDevPodReaperRequiresContinuousIdleSamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			for tick, value := range tt.samples {
+				m = New(client, nil, cfg)
 				sample, sampleTime = value, now.Add(time.Duration(tick)*cfg.Server.DevPodReaperInterval)
 				if err := m.ReapIdleDevPods(ctx, sampleTime); err != nil {
 					t.Fatal(err)

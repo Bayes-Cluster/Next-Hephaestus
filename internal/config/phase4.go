@@ -128,6 +128,9 @@ func (c *Config) validatePhase4() error {
 			return errors.New("wildcard proxy requires a control-plane origin outside the app cookie domain")
 		}
 	}
+	if c.Storage.Driver == "postgres" && c.Web.SigningKey == "" {
+		return errors.New("web.signing_key (or HEPH_WEB_SIGNING_KEY) is required with postgres storage")
+	}
 	if c.Web.SigningKey != "" && len(c.Web.SigningKey) < 32 {
 		return errors.New("web.signing_key must contain at least 32 bytes")
 	}

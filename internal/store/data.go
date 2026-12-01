@@ -102,9 +102,13 @@ func (s *Store) RetryExport(ctx context.Context, tenant, id string) (bool, error
 
 // The attempt number fences completion and cleanup after a worker loses its lease.
 func (s *Store) ClaimExport(ctx context.Context, now time.Time, stale time.Duration) (api.DataExport, error) {
+	lock := ""
+	if s.postgres {
+		lock = " FOR UPDATE SKIP LOCKED"
+	}
 	return scanExport(s.db.QueryRowContext(ctx, s.bind(`UPDATE data_exports SET status='running',attempts=attempts+1,
 		error_message='',object_count=0,bytes_transferred=0,updated_at=? WHERE id=(
-		SELECT id FROM data_exports WHERE status='pending' OR (status='running' AND updated_at<?) ORDER BY created_at,id LIMIT 1
+	SELECT id FROM data_exports WHERE status='pending' OR (status='running' AND updated_at<?) ORDER BY created_at,id LIMIT 1`+lock+`
 		) AND (status='pending' OR (status='running' AND updated_at<?)) RETURNING `+exportFields),
 		now.Unix(), now.Add(-stale).Unix(), now.Add(-stale).Unix()))
 }
