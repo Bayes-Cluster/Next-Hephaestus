@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -36,6 +37,17 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	})
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	m := New(client, dyn, cfg)
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
 	req := api.SubmitJobRequest{Name: "cpu", Kind: "job", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"python", "train.py"}, Datasets: []string{"demo-data"},
 		Git: api.GitContext{RepoURL: cfg.Auth.IssuerURL + "/alice/demo.git", CommitSHA: strings.Repeat("a", 40), Patch: "a patch"}}
 	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
@@ -82,6 +94,9 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal("accepted zero replicas")
 	}
 	req.Replicas = ptr.To(int32(2))
+	if _, err := db.ChangeRuntimeSetting(ctx, cfg, "admin", "workload.finished_ttl_seconds", []byte("7200")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +119,8 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := jobTemplate.Spec
-	if got := ptr.Deref(spec.TTLSecondsAfterFinished, -1); got != 3600 {
-		t.Fatalf("JobSet member Job TTL = %d, want 3600", got)
+	if got := ptr.Deref(spec.TTLSecondsAfterFinished, -1); got != 7200 {
+		t.Fatalf("JobSet member Job TTL = %d, want 7200", got)
 	}
 	if ptr.Deref(spec.Parallelism, 0) != 2 || ptr.Deref(spec.Completions, 0) != 2 ||
 		ptr.Deref(spec.CompletionMode, "") != batch.IndexedCompletion || ptr.Deref(spec.BackoffLimit, -1) != 0 {

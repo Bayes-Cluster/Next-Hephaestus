@@ -222,8 +222,8 @@ func Decode(r io.Reader) (*Config, error) {
 }
 
 func (c *Config) Validate() error {
-	if c.Workload.FinishedTTLSeconds <= 0 {
-		return errors.New("workload.finished_ttl_seconds must be positive")
+	if err := c.ValidateRuntimeSetting("workload.finished_ttl_seconds"); err != nil {
+		return err
 	}
 	if err := c.Metrics.validate(); err != nil {
 		return err
@@ -236,12 +236,17 @@ func (c *Config) Validate() error {
 	}
 	_, port, err := net.SplitHostPort(c.Server.ListenAddr)
 	portNumber, portErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || portErr != nil || portNumber == 0 || c.Server.MaxPatchBytes <= 0 || c.Server.MaxPatchBytes > MaxConfigMapBytes || c.Server.ShutdownTimeout <= 0 {
-		return errors.New("invalid server listen_addr, max_patch_bytes, or shutdown_timeout")
+	if err != nil || portErr != nil || portNumber == 0 || c.Server.ShutdownTimeout <= 0 {
+		return errPatchBytes
 	}
-	if c.Server.DevPodIdleTimeoutMinutes < 1 || c.Server.DevPodMaxIdleTimeoutMinutes < c.Server.DevPodIdleTimeoutMinutes ||
-		c.Server.DevPodMaxIdleTimeoutMinutes > 525600 || c.Server.DevPodReaperInterval <= 0 {
-		return errors.New("invalid DevPod idle timeout or reaper interval")
+	if err := c.ValidateRuntimeSetting("server.max_patch_bytes"); err != nil {
+		return err
+	}
+	if c.Server.DevPodReaperInterval <= 0 {
+		return errIdleRange
+	}
+	if err := c.ValidateRuntimeSetting("server.devpod_idle_timeout_minutes"); err != nil {
+		return err
 	}
 	issuer, err := url.Parse(c.Auth.IssuerURL)
 	if err != nil || issuer.Hostname() == "" || (issuer.Scheme != "http" && issuer.Scheme != "https") || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
@@ -255,14 +260,12 @@ func (c *Config) Validate() error {
 			return errors.New("invalid auth.dev_static_tokens entry")
 		}
 	}
-	if strings.TrimSpace(c.Git.InitImage) == "" || len(c.Git.AllowedHosts) == 0 {
-		return errors.New("git requires init_image and allowed_hosts")
+	if strings.TrimSpace(c.Git.InitImage) == "" {
+		return errGitRequired
 	}
-	for _, hosts := range [][]string{c.Git.AllowedHosts, c.Git.CredentialHosts} {
-		for _, host := range hosts {
-			if net.ParseIP(host) == nil && (len(validation.IsDNS1123Subdomain(host)) != 0 || strings.Contains(host, "..")) {
-				return fmt.Errorf("invalid Git hostname %q", host)
-			}
+	for _, key := range []string{"git.allowed_hosts", "git.credential_hosts"} {
+		if err := c.ValidateRuntimeSetting(key); err != nil {
+			return err
 		}
 	}
 	if err := c.Git.validateManagedService(); err != nil {
@@ -316,8 +319,10 @@ func (c *Config) Validate() error {
 	if err := t.validateStorage(); err != nil {
 		return err
 	}
-	if !validOptionalStorageSize(c.Server.MaxSHMSize) || !validOptionalStorageSize(c.Server.MaxScratchSize) {
-		return errors.New("invalid server max_shm_size or max_scratch_size")
+	for _, key := range []string{"server.max_shm_size", "server.max_scratch_size"} {
+		if err := c.ValidateRuntimeSetting(key); err != nil {
+			return err
+		}
 	}
 	seen := map[string]bool{}
 	for _, image := range c.Images {

@@ -254,7 +254,7 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 
 func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 	var req api.SubmitWorkflowRequest
-	if err := readRequest(w, r, int64(s.cfg.Server.MaxPatchBytes)*6+(2<<20), &req); err != nil {
+	if err := readRequest(w, r, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(2<<20), &req); err != nil {
 		return err
 	}
 	if err := s.tenants.EnsureWorkflowExecutor(r.Context(), u.Namespace); err != nil {

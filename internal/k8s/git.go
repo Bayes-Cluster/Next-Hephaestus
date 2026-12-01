@@ -11,7 +11,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (m *Manager) gitCloneInput(git api.GitContext, token string) (api.GitContext, string, error) {
+func (m *Manager) gitCloneInput(settings *config.Config, git api.GitContext, token string) (api.GitContext, string, error) {
 	repo, err := url.Parse(git.RepoURL)
 	if err != nil || repo.Hostname() == "" || (repo.Scheme != "https" && repo.Scheme != "http") || gitPort(repo) == 0 ||
 		repo.User != nil || repo.ForceQuery || repo.RawQuery != "" || strings.Contains(git.RepoURL, "#") || !validRepoPath(repo) {
@@ -24,14 +24,14 @@ func (m *Manager) gitCloneInput(git api.GitContext, token string) (api.GitContex
 	public, _ := url.Parse(publicURL)
 	managed := sameGitOrigin(repo, public)
 	host := strings.ToLower(repo.Hostname())
-	if !managed && !slices.Contains(m.cfg.Git.AllowedHosts, host) {
+	if !managed && !slices.Contains(settings.Git.AllowedHosts, host) {
 		return api.GitContext{}, "", invalid("git.repo_url must use an allowed Git host")
 	}
 	if !commitSHA.MatchString(git.CommitSHA) {
 		return api.GitContext{}, "", invalid("git.commit must be a full hexadecimal Git commit ID")
 	}
-	if len(git.Patch) > m.cfg.Server.MaxPatchBytes {
-		return api.GitContext{}, "", invalid("git.patch exceeds %d bytes", m.cfg.Server.MaxPatchBytes)
+	if len(git.Patch) > settings.Server.MaxPatchBytes {
+		return api.GitContext{}, "", invalid("git.patch exceeds %d bytes", settings.Server.MaxPatchBytes)
 	}
 	if internalURL := m.cfg.Git.InternalCloneURL; internalURL != "" {
 		internal, err := config.ParseGitOrigin(internalURL)
@@ -47,7 +47,7 @@ func (m *Manager) gitCloneInput(git api.GitContext, token string) (api.GitContex
 			return git, "", nil
 		}
 	}
-	if repo.Scheme != "https" || (!managed && (gitPort(repo) != 443 || !slices.Contains(m.cfg.Git.CredentialHosts, host))) {
+	if repo.Scheme != "https" || (!managed && (gitPort(repo) != 443 || !slices.Contains(settings.Git.CredentialHosts, host))) {
 		token = ""
 	}
 	return git, token, nil

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/metrics"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
@@ -28,11 +29,14 @@ type idleObservation struct {
 	observedAt   time.Time
 	sampledAt    time.Time
 	lastActivity time.Time
+	cpuThreshold float64
+	gpuThreshold float64
 }
 
 func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	m.reaperMu.Lock()
 	defer m.reaperMu.Unlock()
+	settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Metrics
 	previous := m.metricsIdle
 	m.metricsIdle = make(map[devPodIdentity]idleObservation)
 	client := m.client.AppsV1()
@@ -60,9 +64,9 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 		}
 		timeout := time.Duration(minutes) * time.Minute
 		lastActivity := info.LastActiveAt
-		if m.cfg.Metrics.Collect() {
+		if settings.Collect() {
 			identity := devPodIdentity{d.Namespace, d.Name, d.UID}
-			observation, active := m.observeDevPod(ctx, d, info, previous[identity], now)
+			observation, active := m.observeDevPod(ctx, d, info, previous[identity], now, settings)
 			if active {
 				if now.After(lastActivity) {
 					touchDevPod(d, now)
@@ -91,7 +95,7 @@ func (m *Manager) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	return err
 }
 
-func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time) (idleObservation, bool) {
+func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {
 	pod, err := m.currentDevPod(ctx, d)
 	if err != nil || pod == nil || pod.Status.Phase != core.PodRunning {
 		slog.Debug("skip DevPod idle check without a current running pod", "namespace", d.Namespace, "name", d.Name, "error", err)
@@ -103,7 +107,7 @@ func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info ap
 		return idleObservation{}, false
 	}
 	gpu := sample.GPUUtilizationPercent
-	if sample.CPUMillicores > m.cfg.Metrics.IdleCPUThreshold || gpu != nil && *gpu > m.cfg.Metrics.IdleGPUThreshold {
+	if sample.CPUMillicores > settings.IdleCPUThreshold || gpu != nil && *gpu > settings.IdleGPUThreshold {
 		return idleObservation{}, true
 	}
 	if metrics.RequestsGPU(pod) && gpu == nil {
@@ -114,8 +118,10 @@ func (m *Manager) observeDevPod(ctx context.Context, d *apps.Deployment, info ap
 		return idleObservation{}, false
 	}
 	if previous.podUID != pod.UID || !previous.lastActivity.Equal(info.LastActiveAt) ||
+		previous.cpuThreshold != settings.IdleCPUThreshold || previous.gpuThreshold != settings.IdleGPUThreshold ||
 		now.Sub(previous.observedAt) > 2*m.cfg.Server.DevPodReaperInterval || sample.SampledAt.Before(previous.sampledAt) {
-		previous = idleObservation{podUID: pod.UID, since: sample.SampledAt, lastActivity: info.LastActiveAt}
+		previous = idleObservation{podUID: pod.UID, since: sample.SampledAt, lastActivity: info.LastActiveAt,
+			cpuThreshold: settings.IdleCPUThreshold, gpuThreshold: settings.IdleGPUThreshold}
 	}
 	previous.observedAt = now
 	previous.sampledAt = sample.SampledAt

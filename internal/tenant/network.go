@@ -60,7 +60,7 @@ func (r *Reconciler) ensureNetworkPolicy(ctx context.Context, ns string) error {
 		want.Spec.Egress = append(want.Spec.Egress, netv1.NetworkPolicyEgressRule{To: peers, Ports: []netv1.NetworkPolicyPort{port(core.ProtocolTCP, 443)}})
 	}
 	allowed := slices.Clone(cfg.AllowedEgressCIDRs)
-	for _, host := range r.cfg.Git.AllowedHosts {
+	for _, host := range r.db.EffectiveSettings(ctx, r.cfg).Git.AllowedHosts {
 		if ip, err := netip.ParseAddr(host); err == nil {
 			ip = ip.Unmap()
 			allowed = append(allowed, netip.PrefixFrom(ip, ip.BitLen()).String())

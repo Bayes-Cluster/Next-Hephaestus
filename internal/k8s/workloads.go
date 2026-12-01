@@ -120,7 +120,8 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if len(req.Command) == 0 || strings.TrimSpace(req.Command[0]) == "" {
 		return api.JobInfo{}, invalid("command is required")
 	}
-	req.Git, token, err = m.gitCloneInput(req.Git, token)
+	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
+	req.Git, token, err = m.gitCloneInput(&settings, req.Git, token)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -142,7 +143,7 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 		template.Annotations[runDirectoryAnnotation] = dir
 		m.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "", replicas > 1)
 	}
-	if err := m.applyStorage(ctx, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec); err != nil {
+	if err := m.applyStorage(ctx, settings.Server, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec); err != nil {
 		return api.JobInfo{}, err
 	}
 
@@ -162,13 +163,13 @@ func (m *Manager) SubmitJob(ctx context.Context, namespace string, groups []stri
 	if req.Kind == api.KindJob {
 		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
 			Suspend: ptr.To(true), Template: template, BackoffLimit: ptr.To(int32(0)),
-			TTLSecondsAfterFinished: ptr.To(m.cfg.Workload.FinishedTTLSeconds),
+			TTLSecondsAfterFinished: ptr.To(settings.Workload.FinishedTTLSeconds),
 		}}
 		object, err = m.client.BatchV1().Jobs(namespace).Create(ctx, job, meta.CreateOptions{})
 	} else {
 		kind, version = jobSetKind, jobSetVersion
 		labels[managedLabel], labels[kindLabel] = managedValue, api.KindJobSet
-		set, convErr := buildJobSet(metadata, template, replicas, m.cfg.Workload.FinishedTTLSeconds)
+		set, convErr := buildJobSet(metadata, template, replicas, settings.Workload.FinishedTTLSeconds)
 		if convErr != nil {
 			return api.JobInfo{}, convErr
 		}

@@ -228,6 +228,7 @@ func cyclic(graph map[string][]string) bool {
 }
 
 func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string) (api.WorkflowInfo, error) {
+	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
 	ctx, prefetch := collectPrefetch(ctx)
 	m.storageMu.RLock()
 	defer m.storageMu.RUnlock()
@@ -265,7 +266,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 	}
 	git := api.GitContext{RepoURL: req.RepoURL, CommitSHA: req.Commit, Patch: req.Patch}
 	if git.RepoURL != "" {
-		git, token, err = m.gitCloneInput(git, token)
+		git, token, err = m.gitCloneInput(&settings, git, token)
 		if err != nil {
 			return api.WorkflowInfo{}, err
 		}
@@ -312,7 +313,7 @@ func (m *Manager) SubmitWorkflow(ctx context.Context, ns string, groups []string
 			opts := req.WorkloadStorage
 			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
 			p := m.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
-			if err := m.applyStorage(ctx, ns, groups, opts, f, false, &p); err != nil {
+			if err := m.applyStorage(ctx, settings.Server, ns, groups, opts, f, false, &p); err != nil {
 				return api.WorkflowInfo{}, err
 			}
 			main := p.Containers[0]

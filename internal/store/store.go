@@ -66,6 +66,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 			"avatar_png TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
+		if err := migrateColumns(ctx, tx, "runtime-settings", "platform_settings", "value_json TEXT"); err != nil {
+			return err
+		}
 		return s.migrateEvents(ctx, tx)
 	}); err != nil {
 		db.Close()

@@ -110,6 +110,10 @@ func (s *Store) migrateEvents(ctx context.Context, tx *sql.Tx) error {
 }
 
 func migrateTenantColumns(ctx context.Context, tx *sql.Tx, name string, columns ...string) error {
+	return migrateColumns(ctx, tx, name, "tenants", columns...)
+}
+
+func migrateColumns(ctx context.Context, tx *sql.Tx, name, table string, columns ...string) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)"); err != nil {
 		return err
 	}
@@ -122,7 +126,7 @@ func migrateTenantColumns(ctx context.Context, tx *sql.Tx, name string, columns 
 		return err
 	}
 	for _, column := range columns {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE tenants ADD COLUMN "+column); err != nil {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column); err != nil {
 			return err
 		}
 	}

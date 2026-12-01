@@ -10,6 +10,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -30,10 +31,15 @@ type Reconciler struct {
 	client  kubernetes.Interface
 	dynamic dynamic.Interface
 	cfg     *config.Config
+	db      *store.Store
 }
 
-func New(client kubernetes.Interface, dynamic dynamic.Interface, cfg *config.Config) *Reconciler {
-	return &Reconciler{client: client, dynamic: dynamic, cfg: cfg}
+func New(client kubernetes.Interface, dynamic dynamic.Interface, cfg *config.Config, stores ...*store.Store) *Reconciler {
+	r := &Reconciler{client: client, dynamic: dynamic, cfg: cfg}
+	if len(stores) != 0 {
+		r.db = stores[0]
+	}
+	return r
 }
 
 func KueueResource(version, resource string) schema.GroupVersionResource {

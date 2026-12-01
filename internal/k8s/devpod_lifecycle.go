@@ -79,7 +79,7 @@ func (m *Manager) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 			if req.IdleTimeoutMinutes != nil {
 				minutes = *req.IdleTimeoutMinutes
 			}
-			minutes, err := m.idleMinutes(action, minutes)
+			minutes, err := idleMinutes(m.dataStore.EffectiveSettings(ctx, m.cfg).Server, action, minutes)
 			if err != nil {
 				return false, err
 			}

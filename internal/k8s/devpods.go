@@ -71,7 +71,8 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if action == "" {
 		action = api.DevPodIdleStop
 	}
-	minutes, err := m.idleMinutes(action, req.IdleTimeoutMinutes)
+	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
+	minutes, err := idleMinutes(settings.Server, action, req.IdleTimeoutMinutes)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -80,7 +81,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 		command = slices.Clone(img.DevPodCommand)
 	}
 	t := m.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
-	if err := m.applyStorage(ctx, ns, groups, req.WorkloadStorage, f, false, &t.Spec); err != nil {
+	if err := m.applyStorage(ctx, settings.Server, ns, groups, req.WorkloadStorage, f, false, &t.Spec); err != nil {
 		return api.DevPodInfo{}, err
 	}
 	t.Spec.RestartPolicy = core.RestartPolicyAlways
@@ -123,7 +124,7 @@ func (m *Manager) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	return devInfo(d), nil
 }
 
-func (m *Manager) idleMinutes(action string, minutes int) (int, error) {
+func idleMinutes(settings config.Server, action string, minutes int) (int, error) {
 	if minutes < 0 {
 		return 0, invalid("idle_timeout_minutes must be non-negative")
 	}
@@ -132,9 +133,9 @@ func (m *Manager) idleMinutes(action string, minutes int) (int, error) {
 		return 0, nil
 	case api.DevPodIdleStop:
 		if minutes == 0 {
-			minutes = m.cfg.Server.DevPodIdleTimeoutMinutes
+			minutes = settings.DevPodIdleTimeoutMinutes
 		}
-		return min(minutes, m.cfg.Server.DevPodMaxIdleTimeoutMinutes), nil
+		return min(minutes, settings.DevPodMaxIdleTimeoutMinutes), nil
 	default:
 		return 0, invalid("on_idle must be stop or off")
 	}

@@ -17,7 +17,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec) error {
+func (m *Manager) applyStorage(ctx context.Context, limits config.Server, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec) error {
 	main := &pod.Containers[0]
 	for _, name := range opts.EnvSecrets {
 		secret, err := m.vaultSecret(ctx, ns, name)
@@ -57,8 +57,8 @@ func (m *Manager) applyStorage(ctx context.Context, ns string, groups []string, 
 		medium             core.StorageMedium
 		caps               []string
 	}{
-		{"shm", "/dev/shm", opts.SHMSize, core.StorageMediumMemory, []string{f.Memory, f.MaxSHMSize, m.cfg.Server.MaxSHMSize}},
-		{"scratch", "/scratch", opts.ScratchSize, "", []string{f.MaxScratchSize, m.cfg.Server.MaxScratchSize}},
+		{"shm", "/dev/shm", opts.SHMSize, core.StorageMediumMemory, []string{f.Memory, f.MaxSHMSize, limits.MaxSHMSize}},
+		{"scratch", "/scratch", opts.ScratchSize, "", []string{f.MaxScratchSize, limits.MaxScratchSize}},
 	} {
 		if disk.size == "" {
 			continue

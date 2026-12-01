@@ -68,6 +68,6 @@ func (s server) serveMCP(w http.ResponseWriter, r *http.Request, stream http.Han
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "cross-origin MCP request denied")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, int64(s.cfg.Server.MaxPatchBytes)*6+(1<<20))
+	r.Body = http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(1<<20))
 	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpIdentityKey{}, user)))
 }

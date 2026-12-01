@@ -73,6 +73,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	s.registerPlatform(mux)
 	s.registerData(mux)
 	s.registerArtifacts(mux)
+	s.registerRuntimeSettings(mux)
 	mux.HandleFunc("GET /api/v1/volumes", s.protected(s.listVolumes))
 	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
 	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protected(s.resizeVolume))
@@ -169,7 +170,7 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 }
 
 func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo, token string) error {
-	body := http.MaxBytesReader(w, r.Body, int64(s.cfg.Server.MaxPatchBytes)*6+65536)
+	body := http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+65536)
 	defer body.Close()
 	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()

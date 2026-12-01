@@ -113,7 +113,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err := manager.ConfigureData(db); err != nil {
 		return fmt.Errorf("initialize object storage: %w", err)
 	}
-	tenants := tenant.New(client, dyn, cfg)
+	tenants := tenant.New(client, dyn, cfg, db)
 	artifactDone := make(chan struct{})
 	go func() {
 		defer close(artifactDone)
