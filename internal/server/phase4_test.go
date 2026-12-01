@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -134,8 +135,41 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"suspended"}`), 200, `"status":"suspended"`)
 	checkRequest(t, h, bear("GET", "/api/v1/jobs", "member", ""), 403, "TENANT_SUSPENDED")
 	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"active"}`), 200, `"status":"active"`)
-	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "pod", BucketStart: time.Now(), CostMicros: 100}, true); err != nil {
+	start := time.Now().UTC().Truncate(time.Minute)
+	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
 		t.Fatal(err)
+	}
+	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "other", BucketStart: start}, true); err != nil {
+		t.Fatal(err)
+	}
+	usage := "/api/v1/billing/usage?from=" + start.Format(time.RFC3339) + "&to=" + start.Add(time.Minute).Format(time.RFC3339)
+	w = checkRequest(t, h, bear("GET", usage, "member", ""), 200, `"storage_gib":1.25`)
+	var usageResult struct {
+		Buckets []struct {
+			StorageGiB *float64 `json:"storage_gib"`
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &usageResult); err != nil || len(usageResult.Buckets) != 2 {
+		t.Fatalf("usage JSON = %s, %v", w.Body, err)
+	}
+	quantities := map[float64]bool{}
+	for _, b := range usageResult.Buckets {
+		if b.StorageGiB == nil {
+			t.Fatal("usage bucket is missing storage_gib")
+		}
+		quantities[*b.StorageGiB] = true
+	}
+	if !quantities[0] || !quantities[1.25] {
+		t.Fatalf("usage quantities = %v", quantities)
+	}
+	w = checkRequest(t, h, bear("GET", usage+"&format=csv", "member", ""), 200, "storage_gib")
+	rows, err := csv.NewReader(w.Body).ReadAll()
+	if err != nil || len(rows) != 3 || rows[0][len(rows[0])-1] != "storage_gib" {
+		t.Fatalf("usage CSV = %v, %v", rows, err)
+	}
+	a, b := rows[1][len(rows[0])-1], rows[2][len(rows[0])-1]
+	if !(a == "0" && b == "1.25" || a == "1.25" && b == "0") {
+		t.Fatalf("CSV storage quantities = %q, %q", a, b)
 	}
 	if _, err := db.AdvanceArrears(ctx, time.Now(), 0); err != nil {
 		t.Fatal(err)

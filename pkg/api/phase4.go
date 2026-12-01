@@ -50,7 +50,7 @@ type UsageBucket struct {
 	CPUMillis    int64     `json:"cpu_millis"`
 	MemoryMiB    int64     `json:"memory_mib"`
 	VGPUFraction float64   `json:"vgpu_fraction"`
-	StorageGiB   float64   `json:"-"`
+	StorageGiB   float64   `json:"storage_gib"`
 	CostMicros   int64     `json:"cost_micros"`
 }
 
