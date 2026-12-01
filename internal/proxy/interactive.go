@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -128,6 +129,11 @@ func (w terminalWriter) Write(p []byte) (int, error) {
 }
 
 func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func()) {
+	serveTerminal(w, r, run, touch, 25*time.Second, 60*time.Second)
+}
+
+func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func(), pingInterval, readTimeout time.Duration) {
+	const inputBudget = 1 << 20
 	upgrader := websocket.Upgrader{}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -135,6 +141,12 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	}
 	defer conn.Close()
 	conn.SetReadLimit(128 << 10)
+	if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+		return
+	}
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(readTimeout))
+	})
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stdin, input := io.Pipe()
@@ -146,7 +158,23 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	})
 	defer stop()
 	resize := sizes{ctx: ctx, values: make(chan remotecommand.TerminalSize, 1)}
-	inputFrames := make(chan []byte, 8)
+	inputFrames := make(chan []byte, 128)
+	var queuedBytes atomic.Int64
+	go func() {
+		ticker := time.NewTicker(pingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		defer input.Close()
 		for {
@@ -154,6 +182,7 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 			case <-ctx.Done():
 				return
 			case data := <-inputFrames:
+				queuedBytes.Add(-int64(len(data)))
 				if _, err := input.Write(data); err != nil {
 					return
 				}
@@ -173,12 +202,16 @@ func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 					continue
 				}
 				touch()
-				// Keep receiving resize and close messages while the remote PTY is blocked.
-				select {
-				case inputFrames <- msg.Data:
-				default:
+				// Keep reading control frames while the remote PTY is blocked.
+				// This goroutine is the sole producer, so capacity can only increase.
+				if len(inputFrames) == cap(inputFrames) || queuedBytes.Load()+int64(len(msg.Data)) > inputBudget {
+					_ = conn.WriteControl(websocket.CloseMessage,
+						websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "terminal input buffer full"),
+						time.Now().Add(time.Second))
 					return
 				}
+				queuedBytes.Add(int64(len(msg.Data)))
+				inputFrames <- msg.Data
 			case "resize":
 				if msg.Width == 0 || msg.Height == 0 {
 					return
