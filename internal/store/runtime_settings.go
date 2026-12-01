@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -54,9 +55,10 @@ func readRuntimeOverrides(ctx context.Context, q runtimeSettingsQuery) (map[stri
 	values := make(map[string]json.RawMessage)
 	for rows.Next() {
 		var key, value string
-		if err := rows.Scan(&key, &value); err == nil {
-			values[key] = json.RawMessage(value)
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, fmt.Errorf("scan runtime override: %w", err)
 		}
+		values[key] = json.RawMessage(value)
 	}
 	return values, rows.Err()
 }
@@ -81,6 +83,7 @@ func (s *Store) runtimeSnapshot(ctx context.Context, defaults *config.Config) (c
 	}
 	overrides, err := readRuntimeOverrides(ctx, s.db)
 	if err != nil {
+		slog.WarnContext(ctx, "using default runtime settings", "error", err)
 		return *defaults, nil
 	}
 	return resolveRuntimeSettings(defaults, overrides)

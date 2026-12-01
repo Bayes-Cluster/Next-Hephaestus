@@ -1,13 +1,49 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
+
+func TestRuntimeSettingsWarnsOnReadFailure(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.db.ExecContext(ctx, `CREATE TEMP TABLE platform_settings (name TEXT, value_json TEXT);
+		INSERT INTO temp.platform_settings VALUES ('server.max_patch_bytes', '200'), (NULL, '300')`); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	cfg := &config.Config{Server: config.Server{MaxPatchBytes: 100}}
+	checkFallback := func() {
+		t.Helper()
+		if got := db.EffectiveSettings(ctx, cfg).Server.MaxPatchBytes; got != 100 {
+			t.Errorf("effective = %d, want 100", got)
+		}
+		if !strings.Contains(output.String(), "using default runtime settings") {
+			t.Errorf("missing fallback warning: %s", output.String())
+		}
+		output.Reset()
+	}
+	checkFallback()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkFallback()
+}
 
 func TestRuntimeSettings(t *testing.T) {
 	ctx := context.Background()

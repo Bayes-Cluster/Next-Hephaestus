@@ -52,25 +52,40 @@ func (s *Store) AvatarPNG(ctx context.Context, id string) (string, error) {
 	return image, err
 }
 
-// SyncAvatar serializes uploads using the tenant row lock (SQLite serializes writers).
+// SyncAvatar serializes uploads for each tenant within this store.
 func (s *Store) SyncAvatar(ctx context.Context, id string, upload func(api.AdminTenantInfo, string) error) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		t, err := scanTenant(tx.QueryRowContext(ctx, s.bind(`UPDATE tenants SET avatar_gitea_synced=FALSE
-			WHERE id=? AND avatar_gitea_synced=FALSE AND avatar_png<>'' RETURNING `+tenantFields), id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+	done := make(chan struct{})
+	for {
+		active, loaded := s.avatarUploads.LoadOrStore(id, done)
+		if !loaded {
+			break
 		}
-		if err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-active.(chan struct{}):
 		}
-		var image string
-		if err := tx.QueryRowContext(ctx, s.bind("SELECT avatar_png FROM tenants WHERE id=?"), id).Scan(&image); err != nil {
-			return err
-		}
-		if err := upload(t, image); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, s.bind("UPDATE tenants SET avatar_gitea_synced=TRUE WHERE id=?"), id)
+	}
+	defer func() {
+		s.avatarUploads.Delete(id)
+		close(done)
+	}()
+
+	t, err := scanTenant(s.db.QueryRowContext(ctx, s.bind("SELECT "+tenantFields+
+		" FROM tenants WHERE id=? AND avatar_gitea_synced=FALSE AND avatar_png<>''"), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
-	})
+	}
+	image, err := s.AvatarPNG(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := upload(t, image); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, s.bind("UPDATE tenants SET avatar_gitea_synced=TRUE WHERE id=?"), id)
+	return err
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -16,8 +17,9 @@ import (
 )
 
 type Store struct {
-	db       *sql.DB
-	postgres bool
+	db            *sql.DB
+	postgres      bool
+	avatarUploads sync.Map // tenant ID to upload completion channel
 }
 
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {
