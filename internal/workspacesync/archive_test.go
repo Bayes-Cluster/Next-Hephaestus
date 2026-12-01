@@ -52,7 +52,7 @@ func TestArchiveSanitizesFileMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(reader)
-	if err != nil || header.Name != "src/main" || header.Uid != 0 || header.Gid != 0 || header.Mode != 0755 || string(body) != "abc" {
+	if err != nil || header.Name != "upload/src/main" || header.Uid != 0 || header.Gid != 0 || header.Mode != 0755 || string(body) != "abc" {
 		t.Fatalf("header %+v, content %q, error %v", header, body, err)
 	}
 }

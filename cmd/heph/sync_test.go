@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
@@ -74,5 +77,40 @@ func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 	want = map[string]string{"src/script.sh": "echo changed", "src/new.txt": "new"}
 	if files := readFiles(archive); count != 2 || !reflect.DeepEqual(files, want) {
 		t.Fatalf("incremental archive (%d files) = %v", count, files)
+	}
+}
+
+func TestSyncWatchEvents(t *testing.T) {
+	root := t.TempDir()
+	source, err := openSyncSource(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	if err := source.watchDirectories(watcher); err != nil {
+		t.Fatal(err)
+	}
+	events, failures := syncWatchEvents(t.Context(), watcher)
+	select {
+	case <-events:
+		t.Fatal("unexpected event on idle workspace")
+	case err := <-failures:
+		t.Fatal(err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := os.WriteFile(filepath.Join(root, "new"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events:
+	case err := <-failures:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing workspace event")
 	}
 }
