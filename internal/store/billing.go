@@ -178,7 +178,7 @@ func (s *Store) Ledger(ctx context.Context, id string, limit, offset int) ([]api
 }
 
 func (s *Store) Usage(ctx context.Context, id string, from, to time.Time) ([]api.UsageBucket, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,workload_uid,workload_kind,workload_name,flavor,bucket_start,cpu_millis,memory_mib,vgpu_fraction,cost_micros FROM usage_buckets WHERE tenant_id=? AND bucket_start>=? AND bucket_start<? ORDER BY bucket_start DESC,id"), id, from.Unix(), to.Unix())
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,workload_uid,workload_kind,workload_name,flavor,bucket_start,cpu_millis,memory_mib,vgpu_fraction,storage_gib,cost_micros FROM usage_buckets WHERE tenant_id=? AND bucket_start>=? AND bucket_start<? ORDER BY bucket_start DESC,id"), id, from.Unix(), to.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +187,7 @@ func (s *Store) Usage(ctx context.Context, id string, from, to time.Time) ([]api
 	for rows.Next() {
 		var b api.UsageBucket
 		var start int64
-		if err := rows.Scan(&b.ID, &b.WorkloadUID, &b.WorkloadKind, &b.WorkloadName, &b.Flavor, &start, &b.CPUMillis, &b.MemoryMiB, &b.VGPUFraction, &b.CostMicros); err != nil {
+		if err := rows.Scan(&b.ID, &b.WorkloadUID, &b.WorkloadKind, &b.WorkloadName, &b.Flavor, &start, &b.CPUMillis, &b.MemoryMiB, &b.VGPUFraction, &b.StorageGiB, &b.CostMicros); err != nil {
 			return nil, err
 		}
 		b.BucketStart = time.Unix(start, 0).UTC()

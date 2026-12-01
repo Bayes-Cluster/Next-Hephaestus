@@ -48,6 +48,12 @@ func FractionalGPU(gpu, memory, cores, cardMemory int64) (float64, error) {
 }
 
 func Price(b api.UsageBucket, flavor *int64, r api.UnitRates) (int64, error) {
+	if math.IsNaN(b.VGPUFraction) || math.IsInf(b.VGPUFraction, 0) {
+		return 0, errors.New("vgpu_fraction must be finite")
+	}
+	if math.IsNaN(b.StorageGiB) || math.IsInf(b.StorageGiB, 0) {
+		return 0, errors.New("storage_gib must be finite")
+	}
 	cost := new(big.Rat)
 	if flavor != nil {
 		cost.SetFrac64(*flavor, 60)

@@ -99,10 +99,10 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		return nil
 	}
 	csv := csvWriter(w, "usage.csv")
-	_ = csv.Write([]string{"id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros"})
+	_ = csv.Write([]string{"id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"})
 	for _, b := range buckets {
 		_ = csv.Write([]string{b.ID, csvText(b.WorkloadUID), csvText(b.WorkloadKind), csvText(b.WorkloadName), csvText(b.Flavor), b.BucketStart.Format(time.RFC3339),
-			strconv.FormatInt(b.CPUMillis, 10), strconv.FormatInt(b.MemoryMiB, 10), strconv.FormatFloat(b.VGPUFraction, 'f', -1, 64), strconv.FormatInt(b.CostMicros, 10)})
+			strconv.FormatInt(b.CPUMillis, 10), strconv.FormatInt(b.MemoryMiB, 10), strconv.FormatFloat(b.VGPUFraction, 'f', -1, 64), strconv.FormatInt(b.CostMicros, 10), strconv.FormatFloat(b.StorageGiB, 'f', -1, 64)})
 	}
 	csv.Flush()
 	return nil
