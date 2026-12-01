@@ -114,3 +114,20 @@ func TestSyncWatchEvents(t *testing.T) {
 		t.Fatal("missing workspace event")
 	}
 }
+
+func TestSyncDeletesOnlyUnignoredPaths(t *testing.T) {
+	root := t.TempDir()
+	source, err := openSyncSource(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	uploaded := map[string]bool{"ignored": true, "tracked": true}
+	deleted, err := source.deletedFiles(t.Context(), uploaded, nil)
+	if err != nil || !reflect.DeepEqual(deleted, []string{"tracked"}) {
+		t.Fatalf("deleted paths = %v, %v, want [tracked]", deleted, err)
+	}
+}

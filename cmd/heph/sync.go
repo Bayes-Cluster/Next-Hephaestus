@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,20 +101,9 @@ func (s *syncSource) changes(ctx context.Context, baseline map[string]syncFileSt
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	args := append(s.gitArgs[:len(s.gitArgs):len(s.gitArgs)], "check-ignore", "--no-index", "--stdin", "-z")
-	git := exec.CommandContext(ctx, "git", args...)
-	git.Stdin = &paths
-	ignored, err := git.Output()
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		if exit != nil {
-			err = fmt.Errorf("%w: %s", err, exit.Stderr)
-		}
-		return nil, nil, 0, fmt.Errorf("read Git ignore rules: %w", err)
-	}
-	skip := map[string]bool{}
-	for name := range strings.SplitSeq(string(ignored), "\x00") {
-		skip[name] = true
+	skip, err := s.ignoredPaths(ctx, &paths)
+	if err != nil {
+		return nil, nil, 0, err
 	}
 	current := make(map[string]syncFileStamp)
 	var archive bytes.Buffer
@@ -157,6 +146,25 @@ func (s *syncSource) changes(ctx context.Context, baseline map[string]syncFileSt
 		return nil, nil, 0, fmt.Errorf("sync upload exceeds %d bytes", workspacesync.MaxArchiveBytes)
 	}
 	return archive.Bytes(), current, count, nil
+}
+
+func (s *syncSource) ignoredPaths(ctx context.Context, paths io.Reader) (map[string]bool, error) {
+	args := append(s.gitArgs[:len(s.gitArgs):len(s.gitArgs)], "check-ignore", "--no-index", "--stdin", "-z")
+	git := exec.CommandContext(ctx, "git", args...)
+	git.Stdin = paths
+	ignored, err := git.Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		if exit != nil {
+			err = fmt.Errorf("%w: %s", err, exit.Stderr)
+		}
+		return nil, fmt.Errorf("read Git ignore rules: %w", err)
+	}
+	skip := map[string]bool{}
+	for name := range strings.SplitSeq(string(ignored), "\x00") {
+		skip[name] = true
+	}
+	return skip, nil
 }
 
 func (s *syncSource) writeFile(writer *tar.Writer, name string, info fs.FileInfo) error {
@@ -235,7 +243,7 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 				}
 				var deletes []string
 				if deleteFiles {
-					deletes, err = workspace.deletedFiles(uploaded, current)
+					deletes, err = workspace.deletedFiles(ctx, uploaded, current)
 					if err != nil {
 						return err
 					}
@@ -359,19 +367,30 @@ func (s *syncSource) watchDirectories(watcher *fsnotify.Watcher) error {
 	})
 }
 
-func (s *syncSource) deletedFiles(uploaded map[string]bool, current map[string]syncFileStamp) ([]string, error) {
+func (s *syncSource) deletedFiles(ctx context.Context, uploaded map[string]bool, current map[string]syncFileStamp) ([]string, error) {
 	var deletes []string
+	var paths bytes.Buffer
 	for name := range uploaded {
 		if _, ok := current[name]; ok {
 			continue
 		}
 		if _, err := s.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 			deletes = append(deletes, name)
+			paths.WriteString(name)
+			paths.WriteByte(0)
 		} else if err != nil {
 			return nil, err
 		}
 	}
-	sort.Strings(deletes)
+	if len(deletes) == 0 {
+		return nil, nil
+	}
+	ignored, err := s.ignoredPaths(ctx, &paths)
+	if err != nil {
+		return nil, err
+	}
+	deletes = slices.DeleteFunc(deletes, func(name string) bool { return ignored[name] })
+	slices.Sort(deletes)
 	return deletes, nil
 }
 
