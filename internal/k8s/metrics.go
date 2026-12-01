@@ -7,6 +7,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/metrics"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,17 +37,33 @@ func (m *Manager) JobMetrics(ctx context.Context, ns, name string) (api.Workload
 	if err != nil {
 		return out, err
 	}
-	for _, status := range job.Pods {
-		pod, err := m.client.CoreV1().Pods(ns).Get(ctx, status.Name, meta.GetOptions{})
-		if apie.IsNotFound(err) {
-			out.Pods = append(out.Pods, api.PodMetrics{Pod: status.Name, Status: "unavailable"})
-			continue
-		}
-		if err != nil {
-			return out, err
-		}
-		out.Pods = append(out.Pods, m.podMetrics(ctx, pod))
+	results := make([]api.PodMetrics, len(job.Pods))
+	group, queryCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for i, status := range job.Pods {
+		group.Go(func() error {
+			var pod *core.Pod
+			var err error
+			if m.workloadCache == nil {
+				pod, err = m.client.CoreV1().Pods(ns).Get(queryCtx, status.Name, meta.GetOptions{})
+			} else {
+				pod, err = cachedGet[*core.Pod](m.workloadCache.pods, ns, status.Name, core.Resource("pods"))
+			}
+			if apie.IsNotFound(err) {
+				results[i] = api.PodMetrics{Pod: status.Name, Status: "unavailable"}
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			results[i] = m.podMetrics(queryCtx, pod)
+			return nil
+		})
 	}
+	if err := group.Wait(); err != nil {
+		return out, err
+	}
+	out.Pods = results
 	return out, nil
 }
 

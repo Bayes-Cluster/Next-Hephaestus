@@ -102,11 +102,11 @@ func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 }
 
 func (m *Manager) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInfo, error) {
-	jobs, err := m.client.BatchV1().Jobs(ns).List(ctx, meta.ListOptions{})
+	jobs, err := m.listJobs(ctx, ns, meta.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	sets, err := m.dynamic.Resource(JobSets).Namespace(ns).List(ctx, meta.ListOptions{})
+	sets, err := m.listDynamic(ctx, JobSets, ns, meta.ListOptions{})
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}
@@ -169,11 +169,11 @@ func (m *Manager) enrich(ctx context.Context, ns string, jobs []workload) ([]api
 	if len(jobs) == 1 && jobs[0].kind == api.KindJobSet {
 		podOptions.LabelSelector = labels.Set{jobSetLabel: jobs[0].object.GetName()}.String()
 	}
-	pods, err := m.client.CoreV1().Pods(ns).List(ctx, podOptions)
+	pods, err := m.listPods(ctx, ns, podOptions)
 	if err != nil {
 		return nil, err
 	}
-	workloads, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "workloads")).Namespace(ns).List(ctx, meta.ListOptions{})
+	workloads, err := m.listDynamic(ctx, m.workloadResource(), ns, meta.ListOptions{})
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}

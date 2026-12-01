@@ -49,6 +49,7 @@ var (
 )
 
 type Manager struct {
+	workloadCache  *workloadCache
 	reaperMu       sync.Mutex
 	objectStorage  *storage.S3
 	dataStore      *store.Store

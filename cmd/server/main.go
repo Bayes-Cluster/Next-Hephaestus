@@ -96,6 +96,12 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
 	defer stopCleanup()
 	manager := k8s.New(client, dyn, cfg)
+	cacheCtx, cancelCacheSetup := context.WithTimeout(cleanupCtx, 15*time.Second)
+	err = manager.ConfigureWorkloadCache(cacheCtx)
+	cancelCacheSetup()
+	if err != nil {
+		return err
+	}
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
 			return fmt.Errorf("create SQLite directory: %w", err)

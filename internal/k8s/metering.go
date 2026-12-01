@@ -12,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
+	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,7 +35,10 @@ func rateAnnotations(version int64, f api.FlavorInfo, defaultCardMemory int64) m
 }
 
 func (m *Manager) BillingSamples(ctx context.Context) ([]billing.Sample, error) {
-	pods, err := m.client.CoreV1().Pods("").List(ctx, meta.ListOptions{FieldSelector: "status.phase=Running"})
+	if m.workloadCache != nil && !m.workloadCache.jobs.HasSynced() {
+		return nil, apie.NewServiceUnavailable("job cache is synchronizing")
+	}
+	pods, err := m.listPods(ctx, "", meta.ListOptions{FieldSelector: "status.phase=Running"})
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +120,13 @@ func (m *Manager) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, 
 	if owner == nil || owner.Kind != "Job" || owner.APIVersion != "batch/v1" {
 		return "", "", ""
 	}
-	job, err := m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
+	var job *batch.Job
+	var err error
+	if m.workloadCache == nil {
+		job, err = m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
+	} else {
+		job, err = cachedGet[*batch.Job](m.workloadCache.jobs, p.Namespace, owner.Name, batch.Resource("jobs"))
+	}
 	if err != nil || job.UID != owner.UID || jobSetChild(job) {
 		return "", "", ""
 	}

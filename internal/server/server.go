@@ -288,6 +288,8 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusBadGateway
 		}
 		writeError(w, status, detail.Code, detail.Message)
+	case apie.IsServiceUnavailable(err):
+		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", err.Error())
 	case apie.IsNotFound(err):
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "resource not found")
 	case apie.IsAlreadyExists(err), apie.IsConflict(err):
