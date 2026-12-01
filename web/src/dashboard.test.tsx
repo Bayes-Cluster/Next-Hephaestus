@@ -72,8 +72,10 @@ test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and re
   expect(await screen.findByText("two.example")).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: `Reset ${key}` }))
   fireEvent.click(screen.getByRole("button", { name: "Reset to YAML default" }))
-  await waitFor(() => expect(screen.getByRole("button", { name: `Reset ${key}` })).toBeDisabled())
-  expect(screen.queryByText("two.example")).toBeNull()
+  await waitFor(() => {
+    expect(screen.queryByText("two.example")).toBeNull()
+    expect(screen.getByRole("button", { name: `Reset ${key}` })).toBeDisabled()
+  })
 })
 
 afterEach(() => {
