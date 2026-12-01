@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -42,18 +43,22 @@ func (s server) registerArtifacts(mux *http.ServeMux) {
 
 func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	kind := r.URL.Query().Get("type")
+	out, err := s.doListArtifacts(r.Context(), u, kind)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListArtifacts(ctx context.Context, u api.UserInfo, kind string) ([]api.Artifact, error) {
 	if kind != "" && !k8s.ValidArtifactType(kind) {
-		return invalid("type must be dataset or model")
+		return *new([]api.Artifact), invalid("type must be dataset or model")
 	}
-	items, err := s.db.Artifacts(r.Context(), u.TenantID, kind)
+	items, err := s.db.Artifacts(ctx, u.TenantID, kind)
 	if err != nil {
-		return err
+		return *new([]api.Artifact), err
 	}
 	if kind != "model" {
-		items = append(items, s.jobs.StaticArtifacts(r.Context(), u.Groups)...)
+		items = append(items, s.jobs.StaticArtifacts(ctx, u.Groups)...)
 	}
-	write(w, http.StatusOK, items)
-	return nil
+	return items, nil
 }
 
 func (s server) getArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -78,53 +83,59 @@ func (s server) requireStoragePool() error {
 }
 
 func (s server) createArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	if err := s.requireStoragePool(); err != nil {
-		return err
-	}
 	var req api.CreateArtifactRequest
 	if err := readRequest(w, r, 16<<10, &req); err != nil {
 		return err
 	}
+	out, err := s.doCreateArtifact(r.Context(), u, req)
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) doCreateArtifact(ctx context.Context, u api.UserInfo, req api.CreateArtifactRequest) (api.Artifact, error) {
+	if err := s.requireStoragePool(); err != nil {
+		return *new(api.Artifact), err
+	}
 	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
-		return invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+		return *new(api.Artifact), invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
 	}
-	a, _, err := s.db.CreateArtifact(r.Context(), u.TenantID, s.jobs.ArtifactOwner(u.Namespace), req.Type, req.Name)
-	if err == nil {
-		write(w, http.StatusCreated, a)
-	}
-	return err
+	a, _, err := s.db.CreateArtifact(ctx, u.TenantID, s.jobs.ArtifactOwner(u.Namespace), req.Type, req.Name)
+	return a, err
 }
 
 func (s server) createArtifactVersion(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.doNewArtifactVersion(r.Context(), u, r.PathValue("id"))
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) doNewArtifactVersion(ctx context.Context, u api.UserInfo, id string) (api.ArtifactVersion, error) {
 	if err := s.requireStoragePool(); err != nil {
-		return err
+		return api.ArtifactVersion{}, err
 	}
-	v, err := s.db.AddArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"))
-	if err == nil {
-		write(w, http.StatusCreated, v)
-	}
-	return err
+	return s.db.AddArtifactVersion(ctx, u.TenantID, id)
 }
 
 func (s server) publishArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	if err := s.requireStoragePool(); err != nil {
-		return err
-	}
 	var req api.PublishArtifactRequest
 	if err := readRequest(w, r, 16<<10, &req); err != nil {
 		return err
 	}
+	id := r.PathValue("id")
+	out, err := s.doPublishArtifact(r.Context(), u, id, req)
+	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+func (s server) doPublishArtifact(ctx context.Context, u api.UserInfo, id string, req api.PublishArtifactRequest) (api.ArtifactVersion, error) {
+	if err := s.requireStoragePool(); err != nil {
+		return *new(api.ArtifactVersion), err
+	}
 	if req.Version < 1 {
-		return invalid("version must be positive")
+		return *new(api.ArtifactVersion), invalid("version must be positive")
 	}
 	if u.Role == "admin" {
 		u.TenantID = ""
 	}
-	v, err := s.db.RequestPublication(r.Context(), u.TenantID, r.PathValue("id"), req.Version, s.cfg.StoragePool.ApprovalRequired())
-	if err == nil {
-		write(w, http.StatusAccepted, v)
-	}
-	return err
+	v, err := s.db.RequestPublication(ctx, u.TenantID, id, req.Version, s.cfg.StoragePool.ApprovalRequired())
+	return v, err
 }
 
 func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -135,22 +146,30 @@ func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	if err := readRequest(w, r, 16<<10, &req); err != nil {
 		return err
 	}
-	v, err := s.db.PrivateArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"), req.Version)
+	out, err := s.doImportArtifact(r.Context(), u, r.PathValue("id"), req)
+	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error) {
+	if err := s.requireStoragePool(); err != nil {
+		return api.ArtifactImport{}, err
+	}
+	v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, id, req.Version)
 	if err != nil {
-		return err
+		return api.ArtifactImport{}, err
 	}
-	name, err := s.jobs.ImportArtifact(r.Context(), u.TenantID, u.Namespace, req.Source, v)
-	if err == nil {
-		write(w, http.StatusAccepted, api.ArtifactImport{Job: name, Version: v})
-	}
-	return err
+	name, err := s.jobs.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
+	return api.ArtifactImport{Job: name, Version: v}, err
 }
 
 func (s server) deleteArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	err := s.db.DeleteArtifact(r.Context(), u.TenantID, r.PathValue("id"), u.Role == "admin")
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-	}
+	id := r.PathValue("id")
+	err := s.doDeleteArtifact(r.Context(), u, id)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doDeleteArtifact(ctx context.Context, u api.UserInfo, id string) error {
+	err := s.db.DeleteArtifact(ctx, u.TenantID, id, u.Role == "admin")
 	return err
 }
 

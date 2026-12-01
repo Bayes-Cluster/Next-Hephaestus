@@ -1,0 +1,59 @@
+package mcp
+
+import (
+	"context"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"io"
+)
+
+const WorkflowDescription = "Submit an Argo container workflow with sequential steps, a DAG, or a manifest"
+
+// Service supplies the operations exposed by MCP tools.
+type Service interface {
+	BillingSummary(ctx context.Context) (out api.BillingSummary, err error)
+	Cancel(ctx context.Context, name string) error
+	CancelWorkflow(ctx context.Context, name string) error
+	CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error)
+	CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error)
+	CreateVolume(ctx context.Context, req api.CreateVolumeRequest) (out api.VolumeInfo, err error)
+	Datasets(ctx context.Context) (out []api.DatasetInfo, err error)
+	DeleteArtifact(ctx context.Context, id string) error
+	DeleteData(ctx context.Context, path string, recursive bool) error
+	DeleteDevPod(ctx context.Context, name string) error
+	DeleteVolume(ctx context.Context, name string) error
+	DeleteWorkflow(ctx context.Context, name string) error
+	DevPodMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
+	Events(ctx context.Context, after int64, limit int) (out []api.PlatformEvent, err error)
+	ExecDevPod(ctx context.Context, name string, input api.DevPodExecRequest) (out api.DevPodExecResult, err error)
+	ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error)
+	Flavors(ctx context.Context) (out []api.FlavorInfo, err error)
+	GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
+	GetJob(ctx context.Context, name string) (out api.JobInfo, err error)
+	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
+	Images(ctx context.Context) (out []api.ImageInfo, err error)
+	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
+	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
+	Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error)
+	ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error)
+	ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error)
+	ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error)
+	ListExports(ctx context.Context) (out []api.DataExport, err error)
+	ListSecrets(ctx context.Context) (out []api.SecretInfo, err error)
+	ListStorageSources(ctx context.Context) ([]api.StorageSource, error)
+	ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error)
+	ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error)
+	Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error
+	NewArtifactVersion(ctx context.Context, id string) (api.ArtifactVersion, error)
+	PublishArtifact(ctx context.Context, id string, req api.PublishArtifactRequest) (out api.ArtifactVersion, err error)
+	Quota(ctx context.Context) (out api.QuotaResponse, err error)
+	ResizeVolume(ctx context.Context, name string, req api.ResizeVolumeRequest) (out api.VolumeInfo, err error)
+	RetryExport(ctx context.Context, id string) (api.DataExport, error)
+	StartDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
+	StopDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
+	Submit(ctx context.Context, req api.SubmitJobRequest) (out api.JobInfo, err error)
+	SubmitWorkflow(ctx context.Context, req api.SubmitWorkflowRequest) (out api.WorkflowInfo, err error)
+	UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error)
+	Usage(ctx context.Context) (out api.UsageSummary, err error)
+	WhoAmI(ctx context.Context) (api.UserInfo, error)
+	WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error
+}

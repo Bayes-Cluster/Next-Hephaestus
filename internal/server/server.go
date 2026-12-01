@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -115,43 +116,57 @@ func (s server) me(w http.ResponseWriter, _ *http.Request, user api.UserInfo, _ 
 	return nil
 }
 
-func (s server) flavors(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
-	catalog, err := store.ResolveCatalog(r.Context(), s.db, s.cfg)
-	if err != nil {
-		return err
-	}
-	write(w, http.StatusOK, catalog.Flavors)
-	return nil
+func (s server) flavors(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.doFlavors(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
 }
 
-func (s server) images(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
-	catalog, err := store.ResolveCatalog(r.Context(), s.db, s.cfg)
+func (s server) doFlavors(ctx context.Context, u api.UserInfo) ([]api.FlavorInfo, error) {
+	catalog, err := store.ResolveCatalog(ctx, s.db, s.cfg)
 	if err != nil {
-		return err
+		return *new([]api.FlavorInfo), err
+	}
+	return catalog.Flavors, nil
+}
+
+func (s server) images(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	out, err := s.doImages(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doImages(ctx context.Context, u api.UserInfo) ([]api.ImageInfo, error) {
+	catalog, err := store.ResolveCatalog(ctx, s.db, s.cfg)
+	if err != nil {
+		return *new([]api.ImageInfo), err
 	}
 	values := make([]api.ImageInfo, len(catalog.Images))
 	for i, image := range catalog.Images {
 		values[i] = api.ImageInfo{Name: image.Name, Image: image.Image, Description: image.Description, DefaultPorts: slices.Clone(image.DefaultPorts)}
 	}
-	write(w, http.StatusOK, values)
-	return nil
+	return values, nil
 }
 
 func (s server) datasets(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
+	out, err := s.doDatasets(r.Context(), user)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doDatasets(ctx context.Context, user api.UserInfo) ([]api.DatasetInfo, error) {
 	values := []api.DatasetInfo{}
-	for _, d := range s.cfg.TenantDatasets(r.Context(), user.Groups) {
+	for _, d := range s.cfg.TenantDatasets(ctx, user.Groups) {
 		values = append(values, d.DatasetInfo)
 	}
-	write(w, http.StatusOK, values)
-	return nil
+	return values, nil
 }
 
 func (s server) quota(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	result, err := s.jobs.GetQuota(r.Context(), user.Namespace)
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	out, err := s.doQuota(r.Context(), user)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doQuota(ctx context.Context, user api.UserInfo) (api.QuotaResponse, error) {
+	result, err := s.jobs.GetQuota(ctx, user.Namespace)
+	return result, err
 }
 
 func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
@@ -163,11 +178,13 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 			return invalid("limit must be a positive integer")
 		}
 	}
-	result, err := s.jobs.ListJobs(r.Context(), user.Namespace, limit)
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	out, err := s.doJobs(r.Context(), user, limit)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doJobs(ctx context.Context, user api.UserInfo, limit int) ([]api.JobInfo, error) {
+	result, err := s.jobs.ListJobs(ctx, user.Namespace, limit)
+	return result, err
 }
 
 func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo, token string) error {
@@ -187,28 +204,36 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 		token = gitToken
 		gitUsername = r.Header.Get("X-Heph-Git-Username")
 	}
-	result, err := mutateTenantStorage(r.Context(), s, user.Namespace, func() (api.JobInfo, error) {
-		return s.jobs.SubmitJob(r.Context(), user.Namespace, user.Groups, req, token, gitUsername)
+	out, err := s.doSubmit(r.Context(), user, req, token, gitUsername)
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) doSubmit(ctx context.Context, user api.UserInfo, req api.SubmitJobRequest, token, gitUsername string) (api.JobInfo, error) {
+	result, err := mutateTenantStorage(ctx, s, user.Namespace, func() (api.JobInfo, error) {
+		return s.jobs.SubmitJob(ctx, user.Namespace, user.Groups, req, token, gitUsername)
 	})
-	if err == nil {
-		write(w, http.StatusCreated, result)
-	}
-	return err
+	return result, err
 }
 
 func (s server) get(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	result, err := s.jobs.GetJob(r.Context(), user.Namespace, r.PathValue("name"))
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	name := r.PathValue("name")
+	out, err := s.doGetJob(r.Context(), user, name)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doGetJob(ctx context.Context, user api.UserInfo, name string) (api.JobInfo, error) {
+	result, err := s.jobs.GetJob(ctx, user.Namespace, name)
+	return result, err
 }
 
 func (s server) delete(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	err := s.jobs.DeleteJob(r.Context(), user.Namespace, r.PathValue("name"))
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-	}
+	name := r.PathValue("name")
+	err := s.doCancel(r.Context(), user, name)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doCancel(ctx context.Context, user api.UserInfo, name string) error {
+	err := s.jobs.DeleteJob(ctx, user.Namespace, name)
 	return err
 }
 
@@ -217,21 +242,28 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if err != nil {
 		return err
 	}
-	job, err := s.jobs.GetJob(r.Context(), user.Namespace, r.PathValue("name"))
+	pods, err := s.jobLogPods(r.Context(), user, r.PathValue("name"), r.URL.Query().Get("pod"))
 	if err != nil {
 		return err
 	}
+	return proxy.WriteContainer(w, r, s.logs, user.Namespace, pods, proxy.DevContainer, follow, tail)
+}
+
+func (s server) jobLogPods(ctx context.Context, user api.UserInfo, name, pod string) ([]string, error) {
+	job, err := s.jobs.GetJob(ctx, user.Namespace, name)
+	if err != nil {
+		return nil, err
+	}
 	var pods []string
-	pod := r.URL.Query().Get("pod")
 	for _, p := range job.Pods {
 		if pod == "" || pod == p.Name {
 			pods = append(pods, p.Name)
 		}
 	}
 	if len(pods) == 0 {
-		return api.Error{Code: "NOT_FOUND", Message: "no matching job pod"}
+		return nil, api.Error{Code: "NOT_FOUND", Message: "no matching job pod"}
 	}
-	return proxy.Write(w, r, s.logs, user.Namespace, pods, follow, tail)
+	return pods, nil
 }
 
 func logOptions(r *http.Request) (bool, int64, error) {
@@ -268,37 +300,47 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func respondError(w http.ResponseWriter, r *http.Request, err error) {
+	detail := publicError(err)
+	if detail.Code == "INTERNAL" {
+		slog.Error("API request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	}
+
+	status := http.StatusBadRequest
+	switch detail.Code {
+	case "INTERNAL":
+		status = http.StatusInternalServerError
+	case "FORBIDDEN", "TENANT_PENDING_APPROVAL", "TENANT_SUSPENDED", "QUOTA_EXCEEDED":
+		status = http.StatusForbidden
+	case "UNAUTHENTICATED":
+		status = http.StatusUnauthorized
+	case "PAYMENT_REQUIRED", "INSUFFICIENT_BALANCE", "BILLING_HOLD":
+		status = http.StatusPaymentRequired
+	case "UNAVAILABLE":
+		status = http.StatusServiceUnavailable
+	case "NOT_FOUND":
+		status = http.StatusNotFound
+	case "ALREADY_EXISTS", "NOT_READY", "CONFLICT", "DEV_POD_STOPPED":
+		status = http.StatusConflict
+	case "BAD_GATEWAY":
+		status = http.StatusBadGateway
+	}
+	writeError(w, status, detail.Code, detail.Message)
+}
+
+func publicError(err error) api.Error {
 	var detail api.Error
 	switch {
 	case errors.As(err, &detail):
-		status := http.StatusBadRequest
-		switch detail.Code {
-		case "FORBIDDEN", "TENANT_PENDING_APPROVAL", "TENANT_SUSPENDED", "QUOTA_EXCEEDED":
-			status = http.StatusForbidden
-		case "UNAUTHENTICATED":
-			status = http.StatusUnauthorized
-		case "PAYMENT_REQUIRED", "INSUFFICIENT_BALANCE", "BILLING_HOLD":
-			status = http.StatusPaymentRequired
-		case "UNAVAILABLE":
-			status = http.StatusServiceUnavailable
-		case "NOT_FOUND":
-			status = http.StatusNotFound
-		case "ALREADY_EXISTS", "NOT_READY", "CONFLICT", "DEV_POD_STOPPED":
-			status = http.StatusConflict
-		case "BAD_GATEWAY":
-			status = http.StatusBadGateway
-		}
-		writeError(w, status, detail.Code, detail.Message)
+		return detail
 	case apie.IsServiceUnavailable(err):
-		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", err.Error())
+		return api.Error{Code: "UNAVAILABLE", Message: err.Error()}
 	case apie.IsNotFound(err):
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "resource not found")
+		return api.Error{Code: "NOT_FOUND", Message: "resource not found"}
 	case apie.IsAlreadyExists(err), apie.IsConflict(err):
-		writeError(w, http.StatusConflict, "ALREADY_EXISTS", "resource already exists or changed")
+		return api.Error{Code: "ALREADY_EXISTS", Message: "resource already exists or changed"}
 	case apie.IsBadRequest(err), apie.IsInvalid(err):
-		writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Kubernetes rejected the request")
+		return api.Error{Code: "INVALID_ARGUMENT", Message: "Kubernetes rejected the request"}
 	default:
-		slog.Error("API request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "request failed")
+		return api.Error{Code: "INTERNAL", Message: "request failed"}
 	}
 }

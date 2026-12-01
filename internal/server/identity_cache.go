@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"sync"
 	"time"
 
@@ -55,7 +54,7 @@ func (c *identityCache) remember(key, id string) {
 	c.entries[key] = identityEntry{id: id, expires: time.Now().Add(30 * time.Second)}
 }
 
-func (s server) identifyBearer(r *http.Request, u api.UserInfo) (api.AdminTenantInfo, error) {
+func (s server) identifyBearer(ctx context.Context, u api.UserInfo) (api.AdminTenantInfo, error) {
 	c := s.identities
 	keyBytes, _ := json.Marshal(struct {
 		Issuer, Subject, Username, Email string
@@ -71,13 +70,13 @@ func (s server) identifyBearer(r *http.Request, u api.UserInfo) (api.AdminTenant
 		return t, err
 	}
 	if id := c.lookup(key); id != "" {
-		t, err := read(r.Context(), id)
+		t, err := read(ctx, id)
 		if !errors.Is(err, sql.ErrNoRows) {
 			return t, err
 		}
 	}
 	result := c.refresh.DoChan(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if id := c.lookup(key); id != "" {
 			t, err := read(ctx, id)
@@ -85,19 +84,19 @@ func (s server) identifyBearer(r *http.Request, u api.UserInfo) (api.AdminTenant
 				return t.ID, err
 			}
 		}
-		t, err := s.identify(r.WithContext(ctx), u)
+		t, err := s.identify(ctx, u)
 		if err == nil {
 			c.remember(key, t.ID)
 		}
 		return t.ID, err
 	})
 	select {
-	case <-r.Context().Done():
-		return api.AdminTenantInfo{}, r.Context().Err()
+	case <-ctx.Done():
+		return api.AdminTenantInfo{}, ctx.Err()
 	case res := <-result:
 		if res.Err != nil {
 			return api.AdminTenantInfo{}, res.Err
 		}
-		return read(r.Context(), res.Val.(string))
+		return read(ctx, res.Val.(string))
 	}
 }

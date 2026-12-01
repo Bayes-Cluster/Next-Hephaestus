@@ -40,35 +40,8 @@ func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns st
 	defer cancel()
 	opts := core.PodLogOptions{Follow: follow, TailLines: &tail, Container: container}
 	if !follow {
-		// Open and close each upstream response independently to bound connections.
-		for i, pod := range pods {
-			stream, err := source.Open(ctx, ns, pod, opts)
-			if err != nil {
-				if i == 0 {
-					return err
-				}
-				_, err = fmt.Fprintf(w, "\n[%s] Log stream unavailable\n", pod)
-				if err != nil {
-					return nil
-				}
-				continue
-			}
-			stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			if len(pods) > 1 {
-				_, err = fmt.Fprintf(w, "\n[%s]\n", pod)
-			}
-			if err == nil {
-				_, err = io.Copy(w, stream)
-			}
-			if stop() {
-				_ = stream.Close()
-			}
-			if err != nil {
-				return nil
-			}
-		}
-		return nil
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		return copyRecentLogs(ctx, w, source, ns, pods, opts)
 	}
 
 	flusher, ok := w.(http.Flusher)
@@ -143,4 +116,40 @@ func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns st
 			flusher.Flush()
 		}
 	}
+}
+
+// CopyRecentLogs writes a non-following log excerpt to a transport-neutral writer.
+func CopyRecentLogs(ctx context.Context, w io.Writer, source Source, ns string, pods []string, container string, tail int64) error {
+	return copyRecentLogs(ctx, w, source, ns, pods, core.PodLogOptions{TailLines: &tail, Container: container})
+}
+
+func copyRecentLogs(ctx context.Context, w io.Writer, source Source, ns string, pods []string, opts core.PodLogOptions) error {
+	// Open and close each upstream response independently to bound connections.
+	for i, pod := range pods {
+		stream, err := source.Open(ctx, ns, pod, opts)
+		if err != nil {
+			if i == 0 {
+				return err
+			}
+			_, err = fmt.Fprintf(w, "\n[%s] Log stream unavailable\n", pod)
+			if err != nil {
+				return nil
+			}
+			continue
+		}
+		stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
+		if len(pods) > 1 {
+			_, err = fmt.Fprintf(w, "\n[%s]\n", pod)
+		}
+		if err == nil {
+			_, err = io.Copy(w, stream)
+		}
+		if stop() {
+			_ = stream.Close()
+		}
+		if err != nil {
+			return nil
+		}
+	}
+	return nil
 }

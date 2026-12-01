@@ -63,36 +63,46 @@ func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
-	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.DevPodInfo, error) {
-		return s.jobs.CreateDevPod(r.Context(), u.Namespace, u.Groups, req)
+	out, err := s.doCreateDevPod(r.Context(), u, req)
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) doCreateDevPod(ctx context.Context, u api.UserInfo, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+	result, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.DevPodInfo, error) {
+		return s.jobs.CreateDevPod(ctx, u.Namespace, u.Groups, req)
 	})
-	if err == nil {
-		write(w, http.StatusCreated, result)
-	}
-	return err
+	return result, err
 }
 
 func (s server) listDevPods(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	result, err := s.jobs.ListDevPods(r.Context(), u.Namespace)
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	out, err := s.doListDevPods(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListDevPods(ctx context.Context, u api.UserInfo) ([]api.DevPodInfo, error) {
+	result, err := s.jobs.ListDevPods(ctx, u.Namespace)
+	return result, err
 }
 
 func (s server) getDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	result, err := s.jobs.GetDevPod(r.Context(), u.Namespace, r.PathValue("name"))
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	name := r.PathValue("name")
+	out, err := s.doGetDevPod(r.Context(), u, name)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doGetDevPod(ctx context.Context, u api.UserInfo, name string) (api.DevPodInfo, error) {
+	result, err := s.jobs.GetDevPod(ctx, u.Namespace, name)
+	return result, err
 }
 
 func (s server) deleteDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	err := s.jobs.DeleteDevPod(r.Context(), u.Namespace, r.PathValue("name"))
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-	}
+	name := r.PathValue("name")
+	err := s.doDeleteDevPod(r.Context(), u, name)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doDeleteDevPod(ctx context.Context, u api.UserInfo, name string) error {
+	err := s.jobs.DeleteDevPod(ctx, u.Namespace, name)
 	return err
 }
 
@@ -257,52 +267,67 @@ func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.Use
 	if err := readRequest(w, r, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(2<<20), &req); err != nil {
 		return err
 	}
-	if err := s.tenants.EnsureWorkflowExecutor(r.Context(), u.Namespace); err != nil {
-		return err
-	}
 	var gitUsername string
 	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
 		token = gitToken
 		gitUsername = r.Header.Get("X-Heph-Git-Username")
 	}
-	result, err := mutateTenantStorage(r.Context(), s, u.Namespace, func() (api.WorkflowInfo, error) {
-		return s.jobs.SubmitWorkflow(r.Context(), u.Namespace, u.Groups, req, token, gitUsername)
-	})
-	if err == nil {
-		write(w, http.StatusCreated, result)
+	out, err := s.doSubmitWorkflow(r.Context(), u, req, token, gitUsername)
+	return storageResult(w, http.StatusCreated, out, err)
+}
+
+func (s server) doSubmitWorkflow(ctx context.Context, u api.UserInfo, req api.SubmitWorkflowRequest, token, gitUsername string) (api.WorkflowInfo, error) {
+	if err := s.tenants.EnsureWorkflowExecutor(ctx, u.Namespace); err != nil {
+		return *new(api.WorkflowInfo), err
 	}
-	return err
+	result, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.WorkflowInfo, error) {
+		return s.jobs.SubmitWorkflow(ctx, u.Namespace, u.Groups, req, token, gitUsername)
+	})
+	return result, err
 }
 
 func (s server) listWorkflows(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	result, err := s.jobs.ListWorkflows(r.Context(), u.Namespace)
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	out, err := s.doListWorkflows(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doListWorkflows(ctx context.Context, u api.UserInfo) ([]api.WorkflowInfo, error) {
+	result, err := s.jobs.ListWorkflows(ctx, u.Namespace)
+	return result, err
 }
 
 func (s server) getWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	result, err := s.jobs.GetWorkflow(r.Context(), u.Namespace, r.PathValue("name"))
-	if err == nil {
-		write(w, http.StatusOK, result)
-	}
-	return err
+	name := r.PathValue("name")
+	out, err := s.doGetWorkflow(r.Context(), u, name)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doGetWorkflow(ctx context.Context, u api.UserInfo, name string) (api.WorkflowInfo, error) {
+	result, err := s.jobs.GetWorkflow(ctx, u.Namespace, name)
+	return result, err
 }
 
 func (s server) terminateWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	if err := s.jobs.TerminateWorkflow(r.Context(), u.Namespace, r.PathValue("name")); err != nil {
+	name := r.PathValue("name")
+	err := s.doCancelWorkflow(r.Context(), u, name)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doCancelWorkflow(ctx context.Context, u api.UserInfo, name string) error {
+	if err := s.jobs.TerminateWorkflow(ctx, u.Namespace, name); err != nil {
 		return err
 	}
-	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 func (s server) deleteWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	err := s.jobs.DeleteWorkflow(r.Context(), u.Namespace, r.PathValue("name"))
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-	}
+	name := r.PathValue("name")
+	err := s.doDeleteWorkflow(r.Context(), u, name)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func (s server) doDeleteWorkflow(ctx context.Context, u api.UserInfo, name string) error {
+	err := s.jobs.DeleteWorkflow(ctx, u.Namespace, name)
 	return err
 }
 
@@ -311,11 +336,18 @@ func (s server) workflowLogs(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err != nil {
 		return err
 	}
-	result, err := s.jobs.GetWorkflow(r.Context(), u.Namespace, r.PathValue("name"))
+	pods, err := s.workflowLogPods(r.Context(), u, r.PathValue("name"), r.URL.Query().Get("node"))
 	if err != nil {
 		return err
 	}
-	node := r.URL.Query().Get("node")
+	return proxy.WriteContainer(w, r, s.logs, u.Namespace, pods, "main", follow, tail)
+}
+
+func (s server) workflowLogPods(ctx context.Context, u api.UserInfo, name, node string) ([]string, error) {
+	result, err := s.jobs.GetWorkflow(ctx, u.Namespace, name)
+	if err != nil {
+		return nil, err
+	}
 	var pods []string
 	for _, n := range result.Nodes {
 		if n.PodName != "" && (node == "" || node == n.ID || node == n.Name || node == n.DisplayName) && !slices.Contains(pods, n.PodName) {
@@ -323,28 +355,32 @@ func (s server) workflowLogs(w http.ResponseWriter, r *http.Request, u api.UserI
 		}
 	}
 	if len(pods) == 0 {
-		return api.Error{Code: "NOT_FOUND", Message: "no matching workflow node pod"}
+		return nil, api.Error{Code: "NOT_FOUND", Message: "no matching workflow node pod"}
 	}
-	return proxy.WriteContainer(w, r, s.logs, u.Namespace, pods, "main", follow, tail)
+	return pods, nil
 }
 
 func (s server) usage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	ctx := r.Context()
+	out, err := s.doUsage(r.Context(), u)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, error) {
 	quota, err := s.jobs.GetQuota(ctx, u.Namespace)
 	if err != nil {
-		return err
+		return *new(api.UsageSummary), err
 	}
 	jobs, err := s.jobs.ListJobs(ctx, u.Namespace, 0)
 	if err != nil {
-		return err
+		return *new(api.UsageSummary), err
 	}
 	devs, err := s.jobs.ListDevPods(ctx, u.Namespace)
 	if err != nil {
-		return err
+		return *new(api.UsageSummary), err
 	}
 	workflows, err := s.jobs.ListWorkflows(ctx, u.Namespace)
 	if err != nil {
-		return err
+		return *new(api.UsageSummary), err
 	}
 	out := api.UsageSummary{Username: u.Username, Namespace: u.Namespace,
 		ClusterQueue: quota.ClusterQueue.Name, Cohort: quota.ClusterQueue.Cohort, Quota: quota, IsolationProfiles: []string{}}
@@ -372,6 +408,5 @@ func (s server) usage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ 
 		}
 	}
 	slices.Sort(out.IsolationProfiles)
-	write(w, http.StatusOK, out)
-	return nil
+	return out, nil
 }

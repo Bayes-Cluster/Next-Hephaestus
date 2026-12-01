@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -144,8 +145,8 @@ func (s server) yamlRates() api.RateCardVersion {
 	return card
 }
 
-func (s server) activeRates(r *http.Request) (api.RateCardVersion, error) {
-	active, err := s.db.RateVersion(r.Context(), 0)
+func (s server) activeRates(ctx context.Context) (api.RateCardVersion, error) {
+	active, err := s.db.RateVersion(ctx, 0)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.yamlRates(), nil
 	}
@@ -205,12 +206,16 @@ func (s server) events(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 			return invalid("limit must be between 1 and 500")
 		}
 	}
-	events, err := s.db.Events(r.Context(), u.TenantID, after, limit)
+	out, err := s.doEvents(r.Context(), u, after, limit)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+func (s server) doEvents(ctx context.Context, u api.UserInfo, after int64, limit int) ([]api.PlatformEvent, error) {
+	events, err := s.db.Events(ctx, u.TenantID, after, limit)
 	if err != nil {
-		return err
+		return *new([]api.PlatformEvent), err
 	}
-	write(w, http.StatusOK, events)
-	return nil
+	return events, nil
 }
 
 func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
