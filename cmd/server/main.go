@@ -102,6 +102,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err != nil {
 		return err
 	}
+	manager.StartWorkloadCache(cleanupCtx)
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
 			return fmt.Errorf("create SQLite directory: %w", err)

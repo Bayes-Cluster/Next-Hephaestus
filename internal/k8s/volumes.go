@@ -287,14 +287,15 @@ func (m *Manager) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 			}
 		}
 	}
-	devpods, err := m.listDeployments(ctx, ns, meta.ListOptions{LabelSelector: devSelector.String()})
+	// Deletion needs to see workloads submitted before acquiring the storage lock.
+	devpods, err := m.client.AppsV1().Deployments(ns).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range devpods.Items {
 		recordPod(d.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindDevPod, Name: d.Name})
 	}
-	jobs, err := m.listJobs(ctx, ns, meta.ListOptions{})
+	jobs, err := m.client.BatchV1().Jobs(ns).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +309,7 @@ func (m *Manager) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 		}
 	}
 	if m.dynamic != nil {
-		sets, err := m.listDynamic(ctx, JobSets, ns, meta.ListOptions{})
+		sets, err := m.dynamic.Resource(JobSets).Namespace(ns).List(ctx, meta.ListOptions{})
 		if err != nil && !apie.IsNotFound(err) {
 			return nil, err
 		}
@@ -326,7 +327,7 @@ func (m *Manager) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 				}
 			}
 		}
-		workflows, err := m.listDynamic(ctx, Workflows, ns, meta.ListOptions{})
+		workflows, err := m.dynamic.Resource(Workflows).Namespace(ns).List(ctx, meta.ListOptions{})
 		if err != nil && !apie.IsNotFound(err) {
 			return nil, err
 		}

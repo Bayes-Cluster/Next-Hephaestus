@@ -53,6 +53,14 @@ func (m *Manager) ConfigureWorkloadCache(ctx context.Context) error {
 	return nil
 }
 
+func (m *Manager) StartWorkloadCache(ctx context.Context) {
+	c := m.workloadCache
+	c.typed.Start(ctx.Done())
+	if c.dynamic != nil {
+		c.dynamic.Start(ctx.Done())
+	}
+}
+
 func (m *Manager) workloadResource() schema.GroupVersionResource {
 	return tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "workloads")
 }

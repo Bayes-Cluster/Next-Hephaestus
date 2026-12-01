@@ -91,8 +91,14 @@ func terminalObservation(obj meta.Object, kind, status string) (terminalEvent, b
 func (m *Manager) RunPlatformEvents(ctx context.Context) {
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[terminalEvent]())
 	defer queue.ShutDown()
+	var removeHandlers []func()
+	defer func() {
+		for _, remove := range removeHandlers {
+			remove()
+		}
+	}()
 	addHandler := func(informer cache.SharedIndexInformer, observe func(any) (terminalEvent, bool)) {
-		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		registration, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 			AddFunc: func(obj any) {
 				if event, ok := observe(obj); ok {
 					queue.Add(event)
@@ -107,7 +113,13 @@ func (m *Manager) RunPlatformEvents(ctx context.Context) {
 		})
 		if err != nil {
 			slog.Error("register terminal event handler", "error", err)
+			return
 		}
+		removeHandlers = append(removeHandlers, func() {
+			if err := informer.RemoveEventHandler(registration); err != nil {
+				slog.Error("remove terminal event handler", "error", err)
+			}
+		})
 	}
 	c := m.workloadCache
 	addHandler(c.jobs, func(obj any) (terminalEvent, bool) {
@@ -138,12 +150,6 @@ func (m *Manager) RunPlatformEvents(ctx context.Context) {
 			return terminalObservation(w, api.KindWorkflow, phase)
 		})
 	}
-	if c.dynamic != nil {
-		c.dynamic.Start(ctx.Done())
-		defer c.dynamic.Shutdown()
-	}
-	c.typed.Start(ctx.Done())
-	defer c.typed.Shutdown()
 	stop := context.AfterFunc(ctx, queue.ShutDown)
 	defer stop()
 	for ctx.Err() == nil {

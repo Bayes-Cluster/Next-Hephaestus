@@ -52,15 +52,15 @@ func TestTerminalEventsInformer(t *testing.T) {
 	client := fake.NewSimpleClientset(job("original"))
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow)
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	manager := New(client, dyn, cfg)
+	manager.dataStore = db
+	if err := manager.ConfigureWorkloadCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	manager.StartWorkloadCache(ctx)
 	start := func() func() {
-		t.Helper()
-		cfg := &config.Config{}
-		cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
-		manager := New(client, dyn, cfg)
-		manager.dataStore = db
-		if err := manager.ConfigureWorkloadCache(ctx); err != nil {
-			t.Fatal(err)
-		}
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
@@ -92,15 +92,26 @@ func TestTerminalEventsInformer(t *testing.T) {
 	stop := start()
 	waitForEvents(3)
 	stop()
-	stop = start()
-	defer stop()
-	var errDelete = client.BatchV1().Jobs(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{})
-	if errDelete != nil {
-		t.Fatal(errDelete)
+	if err := client.BatchV1().Jobs(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := client.BatchV1().Jobs(u.Namespace).Create(ctx, job("replacement"), meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		jobs, err := manager.listJobs(ctx, u.Namespace, meta.ListOptions{})
+		if err == nil && len(jobs.Items) == 1 && jobs.Items[0].UID == "replacement" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cache stopped following jobs after event worker stopped: %v, %v", jobs, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waitForEvents(3)
+	stop = start()
+	defer stop()
 	counts := map[string]int{}
 	for _, event := range waitForEvents(4) {
 		counts[event.Kind]++

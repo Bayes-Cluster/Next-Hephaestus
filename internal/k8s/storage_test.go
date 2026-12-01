@@ -24,6 +24,9 @@ func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
 		}}},
 	})
 	m := New(client, nil, cfg)
+	if err := m.ConfigureWorkloadCache(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "cache", Size: "2Gi"}); err != nil {
 		t.Fatal(err)
 	}
