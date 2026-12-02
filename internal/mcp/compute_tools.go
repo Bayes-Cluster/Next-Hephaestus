@@ -15,6 +15,20 @@ type workflowLogsInput struct {
 }
 
 func addComputeTools(s *sdk.Server, c Service) {
+	sdk.AddTool(s, &sdk.Tool{Name: "get_devpod_logs", Description: "Read recent DevPod logs"}, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Name      string `json:"name"`
+		TailLines *int   `json:"tail_lines,omitempty"`
+	}) (*sdk.CallToolResult, any, error) {
+		tail := api.DefaultTailLines
+		if in.TailLines != nil {
+			tail = *in.TailLines
+		}
+		var out strings.Builder
+		if err := c.DevPodLogExcerpt(ctx, in.Name, tail, &logExcerpt{w: &out, remaining: 1 << 20}); err != nil {
+			return nil, nil, err
+		}
+		return textResult(out.String()), nil, nil
+	})
 	AddTool(s, "create_devpod", "Create an interactive development pod", c.CreateDevPod)
 	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
 	AddTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })

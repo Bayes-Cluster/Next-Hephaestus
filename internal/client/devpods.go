@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"time"
 
@@ -59,6 +60,18 @@ func (c *Client) ExecDevPod(ctx context.Context, name string, input api.DevPodEx
 }
 
 const devPodsPath = "/devpods"
+
+func (c *Client) DevPodLogs(ctx context.Context, name string, tail int, follow bool, w io.Writer) error {
+	path, err := resourcePath(devPodsPath, name)
+	if err != nil {
+		return err
+	}
+	return c.logs(ctx, path, "", "", tail, follow, w)
+}
+
+func (c *Client) DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error {
+	return c.DevPodLogs(ctx, name, tail, false, w)
+}
 
 func (c *Client) CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error) {
 	err = c.json(ctx, http.MethodPost, devPodsPath, req, &out)

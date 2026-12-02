@@ -639,6 +639,26 @@ func (s remoteService) Usage(ctx context.Context) (out api.UsageSummary, err err
 	return out, remoteError(err)
 }
 
+func (s remoteService) DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(name) {
+		return fmt.Errorf("invalid resource name")
+	}
+	if tail < 0 {
+		return invalid("tail_lines must be a non-negative integer")
+	}
+	pods, err := s.jobs.DevPods.DevPodLogPods(ctx, u.Namespace, name)
+	if err != nil {
+		return remoteError(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return remoteError(proxy.CopyRecentLogs(ctx, w, s.logs, u.Namespace, pods, proxy.DevContainer, int64(tail)))
+}
+
 func (s remoteService) WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error {
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {

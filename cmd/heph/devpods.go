@@ -98,6 +98,18 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 			return c.PortForward(cmd.Context(), args[0], int(local), int(remote), cmd.OutOrStdout())
 		}})
+	var follow bool
+	var tail int
+	logs := namedCommand(client, "logs", "Read DevPod logs", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		err := c.DevPodLogs(ctx, name, tail, follow, cmd.OutOrStdout())
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	})
+	logs.Flags().BoolVarP(&follow, "follow", "f", false, "follow logs as they arrive")
+	logs.Flags().IntVar(&tail, "tail", api.DefaultTailLines, "number of lines to read")
+	dev.AddCommand(logs)
 	addDevPodLifecycleCommands(dev, client)
 	return dev
 }

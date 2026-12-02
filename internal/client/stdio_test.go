@@ -65,6 +65,11 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, `{"name":"dev"}`)
 		case "GET /api/v1/devpods":
 			io.WriteString(w, `[{"name":"dev"}]`)
+		case "GET /api/v1/devpods/dev/logs":
+			if r.URL.Query().Get("tail_lines") != "7" {
+				t.Errorf("unexpected DevPod log query: %s", r.URL.RawQuery)
+			}
+			io.WriteString(w, "startup output\n")
 		case "DELETE /api/v1/devpods/dev", "DELETE /api/v1/workflows/pipe":
 			w.WriteHeader(204)
 		case "POST /api/v1/workflows/pipe/terminate":
@@ -157,6 +162,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"create_devpod", "dev", map[string]any{"name": "dev", "flavor": "cpu-small", "image": "pytorch-cpu"}},
 		{"list_devpods", "dev", nil},
 		{"get_devpod", "dev", map[string]any{"name": "dev"}},
+		{"get_devpod_logs", "startup output", map[string]any{"name": "dev", "tail_lines": 7}},
 		{"delete_devpod", "dev", map[string]any{"name": "dev"}},
 		{"submit_workflow", "pipe", map[string]any{"working_dir": dir, "use_local_git_credential": true, "dag": []map[string]any{{"name": "train", "command": []string{"true"}}}}},
 		{"list_workflows", "pipe", nil},

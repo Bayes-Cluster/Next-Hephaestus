@@ -248,6 +248,94 @@ func (b interactiveBackend) Run(ctx context.Context, ns, pod string, argv []stri
 	return b.run(ctx, ns, pod, argv, opts)
 }
 
+func TestDevPodLogs(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = nil
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
+	v, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment", Labels: labels}}
+	rs := &apps.ReplicaSet{ObjectMeta: meta.ObjectMeta{Name: "rs", Namespace: d.Namespace, UID: "rs", Labels: labels,
+		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
+	p := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "studio-pod", Namespace: d.Namespace, Labels: labels,
+		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(rs, apps.SchemeGroupVersion.WithKind("ReplicaSet"))}},
+		Status: core.PodStatus{ContainerStatuses: []core.ContainerStatus{{State: core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}}}
+	unowned := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unowned", Namespace: d.Namespace, Labels: labels, CreationTimestamp: meta.Now()}}
+	client := fake.NewSimpleClientset(d, rs, p, unowned)
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	logs := logSource(func(_ context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
+		if ns != d.Namespace || pod != p.Name || opts.TailLines == nil || *opts.TailLines != 7 {
+			t.Errorf("unexpected log request for %s/%s: %#v", ns, pod, opts)
+		}
+		return io.NopCloser(strings.NewReader("startup failed\n")), nil
+	})
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil)
+	for _, tc := range []struct {
+		token, query, want string
+		status             int
+	}{
+		{"alice-token", "?tail_lines=7", "startup failed\n", 200},
+		{"alice-token", "?tail_lines=7&follow=true", `data: {"pod":"studio-pod","line":"startup failed"}`, 200},
+		{"alice-token", "?tail_lines=-1", "INVALID_ARGUMENT", 400},
+		{"bob-token", "?tail_lines=7", "NOT_FOUND", 404},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/devpods/studio/logs"+tc.query, nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s as %s: got %d %s, want %d containing %q", tc.query, tc.token, w.Code, w.Body, tc.status, tc.want)
+		}
+	}
+
+	t.Run("follow shutdown", func(t *testing.T) {
+		shutdown, stop := context.WithCancel(context.Background())
+		defer stop()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		defer reader.Close()
+		opened := make(chan struct{})
+		logs := logSource(func(_ context.Context, _, _ string, _ core.PodLogOptions) (io.ReadCloser, error) {
+			close(opened)
+			return reader, nil
+		})
+		h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{StreamShutdown: shutdown})
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/devpods/studio/logs?follow=true", nil).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer alice-token")
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.ServeHTTP(w, req)
+		}()
+		select {
+		case <-opened:
+		case <-time.After(3 * time.Second):
+			t.Fatal("upstream log stream did not open")
+		}
+		stop()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("follow handler did not return after shutdown")
+		}
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("unexpected follow response: %d %v", w.Code, w.Header())
+		}
+		if _, err := writer.Write(nil); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("upstream log reader was not closed: %v", err)
+		}
+	})
+}
+
 func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {

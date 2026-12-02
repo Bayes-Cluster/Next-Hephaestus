@@ -56,5 +56,6 @@ type Service interface {
 	UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error)
 	Usage(ctx context.Context) (out api.UsageSummary, err error)
 	WhoAmI(ctx context.Context) (api.UserInfo, error)
+	DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error
 	WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error
 }

@@ -252,6 +252,21 @@ func (m *DevPods) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 	return out, nil
 }
 
+func (m *DevPods) DevPodLogPods(ctx context.Context, ns, name string) ([]string, error) {
+	d, err := m.devDeployment(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	pod, err := m.currentDevPod(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if pod == nil {
+		return nil, api.Error{Code: "NOT_FOUND", Message: "DevPod has no pod"}
+	}
+	return []string{pod.Name}, nil
+}
+
 func (m *DevPods) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
 	return m.findDevPod(ctx, d, false)
 }

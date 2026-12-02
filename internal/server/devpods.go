@@ -44,6 +44,18 @@ func (s server) doListDevPods(ctx context.Context, u api.UserInfo) ([]api.DevPod
 	return result, err
 }
 
+func (s server) devPodLogs(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	follow, tail, err := logOptions(r)
+	if err != nil {
+		return err
+	}
+	pods, err := s.jobs.DevPods.DevPodLogPods(r.Context(), u.Namespace, r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	return s.writeLogs(w, r, u.Namespace, pods, proxy.DevContainer, follow, tail)
+}
+
 func (s server) getDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	name := r.PathValue("name")
 	out, err := s.doGetDevPod(r.Context(), u, name)
