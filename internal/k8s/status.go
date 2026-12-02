@@ -28,7 +28,7 @@ type workload struct {
 
 func (m *Jobs) getObject(ctx context.Context, ns, name string) (workload, error) {
 	job, err := m.client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
-	if err == nil && !jobSetChild(job) {
+	if err == nil && isUserJob(job) {
 		return describeJob(job), nil
 	}
 	if err != nil && !apie.IsNotFound(err) {
@@ -42,6 +42,10 @@ func (m *Jobs) getObject(ctx context.Context, ns, name string) (workload, error)
 		err = apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
 	}
 	return workload{}, err
+}
+
+func isUserJob(job *batch.Job) bool {
+	return job.Labels[flavorLabel] != "" && !jobSetChild(job)
 }
 
 func jobSetChild(job *batch.Job) bool {
@@ -114,7 +118,7 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptio
 	}
 	all := make([]workload, 0, len(jobs.Items))
 	for i := range jobs.Items {
-		if !jobSetChild(&jobs.Items[i]) {
+		if isUserJob(&jobs.Items[i]) {
 			all = append(all, describeJob(&jobs.Items[i]))
 		}
 	}

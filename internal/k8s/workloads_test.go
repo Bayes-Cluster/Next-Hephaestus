@@ -31,9 +31,10 @@ func TestListJobsFilters(t *testing.T) {
 	job := func(name string, created int64, queued bool) *batch.Job {
 		j := &batch.Job{ObjectMeta: meta.ObjectMeta{
 			Name: name, Namespace: "tenant", CreationTimestamp: meta.NewTime(time.Unix(created, 0)),
+			Labels: map[string]string{flavorLabel: "cpu-small"},
 		}}
 		if queued {
-			j.Labels = map[string]string{queueLabel: "default"}
+			j.Labels[queueLabel] = "default"
 		}
 		return j
 	}

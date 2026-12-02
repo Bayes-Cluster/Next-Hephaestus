@@ -89,7 +89,8 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := fake.NewSimpleClientset(
-		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid"}},
+		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid",
+			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small"}}},
 		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
 			{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)},
 		}}},

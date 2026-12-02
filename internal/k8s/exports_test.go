@@ -7,12 +7,60 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
+
+func TestExportCleansUpInternalJobOnStartupFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ObjectStorage = config.ObjectStorage{Enabled: true, Endpoint: "https://s3.example.com", PublicEndpoint: "https://s3.example.com"}
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Username: "alice", Issuer: "fixture", Subject: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := &core.PersistentVolumeClaim{ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: u.Namespace, UID: "workspace"}}
+	jobName := "heph-export-fixture-1"
+	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "export-pod", Namespace: u.Namespace,
+		Labels: map[string]string{"batch.kubernetes.io/job-name": jobName}, OwnerReferences: []meta.OwnerReference{
+			{APIVersion: "batch/v1", Kind: "Job", Name: jobName, UID: "export-uid", Controller: ptr.To(true)},
+		}}, Status: core.PodStatus{Phase: core.PodFailed, Reason: "fixture startup failure"}}
+	client := fake.NewSimpleClientset(claim, pod)
+	client.PrependReactor("create", "jobs", func(action ktesting.Action) (bool, runtime.Object, error) {
+		action.(ktesting.CreateAction).GetObject().(*batch.Job).UID = "export-uid"
+		return false, nil, nil
+	})
+	transfers := New(client, nil, cfg).Transfers
+	if err := transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	_, err = transfers.transferExport(ctx, nil, api.DataExport{ID: "fixture", Attempts: 1, TenantID: u.ID,
+		SourceType: "workspace", SourceName: claim.Name, SourceUID: string(claim.UID), Destination: "s3://output"})
+	if err == nil || !strings.Contains(err.Error(), "fixture startup failure") {
+		t.Fatalf("transferExport error = %v, want Pod startup failure", err)
+	}
+	if _, err := client.BatchV1().Jobs(u.Namespace).Get(ctx, jobName, meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("lookup after export cleanup = %v, want NotFound", err)
+	}
+}
 
 func TestExportOutputRetainsTail(t *testing.T) {
 	var output exportOutput
