@@ -224,13 +224,18 @@ function auditDetail(entry: AuditEntry) {
 export function Audit() {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState("")
-  const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?limit=${pageSize}&offset=${offset}`)
-  const term = filter.trim().toLowerCase()
-  const entries = (logs.data?.entries ?? []).filter((entry) => [entry.actor, entry.action, entry.target, auditDetail(entry)].some((value) => value?.toLowerCase().includes(term)))
+  const term = filter.trim()
+  const query = new URLSearchParams({ limit: String(pageSize), offset: String(offset) })
+  if (term) query.set("q", term)
+  const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?${query}`)
+  const entries = logs.data?.entries ?? []
   return <>
-    <Input type="search" aria-label="Search audit entries" placeholder="Search this page…" value={filter}
-      onChange={(event) => setFilter(event.target.value)} className="h-8 w-full sm:w-64" />
-    <QueryState query={logs}><GridTable columns={["Date", "Actor", "Action", "Target", "Detail"]} empty={term ? "No matching entries on this page" : "No audit entries"}>
+    <Input type="search" aria-label="Search audit entries" placeholder="Search audit entries…" value={filter}
+      onChange={(event) => {
+        setFilter(event.target.value)
+        setOffset(0)
+      }} className="h-8 w-full sm:w-64" />
+    <QueryState query={logs}><GridTable columns={["Date", "Actor", "Action", "Target", "Detail"]} empty={term ? "No matching entries" : "No audit entries"}>
       {entries.length ? entries.map((entry, index) => <TableRow key={entry.id ?? index}>
         <TableCell>{date(entry.created_at)}</TableCell><TableCell>{entry.actor}</TableCell>
         <TableCell className={numeric}>{entry.action}</TableCell><TableCell className={numeric}>{entry.target}</TableCell>

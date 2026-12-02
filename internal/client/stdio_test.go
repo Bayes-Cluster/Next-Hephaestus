@@ -42,6 +42,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		case "GET /api/v1/images":
 			io.WriteString(w, `[{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}]`)
 		case "GET /api/v1/jobs":
+			if r.URL.Query().Get("status") != "queued" || r.URL.Query().Get("kind") != "jobset" {
+				t.Error("missing job filters")
+			}
 			if r.URL.Query().Get("limit") != "2" {
 				t.Error("missing limit")
 			}
@@ -164,7 +167,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
-		{"list_jobs", "demo", map[string]any{"limit": 2}},
+		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "kind": "jobset"}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},
 		{"cancel_job", "demo", map[string]any{"name": "demo"}},

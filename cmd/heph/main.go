@@ -123,14 +123,16 @@ func newRoot() *cobra.Command {
 		return clientFor(base)
 	}
 	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand())
-	var jobLimit int
+	var jobOptions api.JobListOptions
 	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {
-		if jobLimit < 0 {
+		if jobOptions.Limit < 0 {
 			return nil, fmt.Errorf("--limit must be non-negative")
 		}
-		return c.Jobs(ctx, jobLimit)
+		return c.Jobs(ctx, jobOptions)
 	})
-	ps.Flags().IntVar(&jobLimit, "limit", 0, "maximum number of jobs")
+	ps.Flags().IntVar(&jobOptions.Limit, "limit", 0, "maximum number of matching jobs")
+	ps.Flags().StringVar(&jobOptions.Status, "status", "", "filter by job status")
+	ps.Flags().StringVar(&jobOptions.Kind, "kind", "", "filter by workload kind (job or jobset)")
 	var jobMetrics bool
 	get := namedCommand(client, "get", "Inspect a job", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		if jobMetrics {

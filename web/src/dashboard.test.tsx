@@ -282,17 +282,31 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
 })
 
-test("audit keywords filter events by actor, action, target, or detail", async () => {
+test("audit search resets pagination and displays matches from the server", async () => {
   history.replaceState({}, "", "/admin/audit")
-  mockAPI(admin, { "/api/v1/admin/audit?limit=50&offset=0": {
-    total: 2,
-    entries: [{ actor: "riley", action: "grant", target: "lee", detail_json: { note: "Research" } }, { actor: "lee", action: "login", target: "account" }],
-  } })
+  mockAPI(admin, {
+    "/api/v1/admin/audit?limit=50&offset=0": {
+      total: 101,
+      entries: [{ actor: "lee", action: "login", target: "account" }],
+    },
+    "/api/v1/admin/audit?limit=50&offset=50": {
+      total: 101,
+      entries: [{ actor: "sam", action: "logout", target: "account" }],
+    },
+    "/api/v1/admin/audit?limit=50&offset=0&q=research": {
+      total: 1,
+      entries: [{ actor: "riley", action: "grant", target: "lee", detail_json: { note: "Research" } }],
+    },
+  })
   render(<App />)
   expect(await screen.findByRole("row", { name: /lee login/ })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByRole("row", { name: /sam logout/ })).toBeVisible()
   fireEvent.change(screen.getByRole("searchbox", { name: "Search audit entries" }), { target: { value: "research" } })
-  expect(screen.queryByRole("row", { name: /lee login/ })).toBeNull()
-  expect(screen.getByRole("row", { name: /riley grant/ })).toBeVisible()
+  expect(await screen.findByRole("row", { name: /riley grant/ })).toBeVisible()
+  expect(screen.queryByRole("row", { name: /sam logout/ })).toBeNull()
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled()
 })
 
 test("pending accounts get a status message without loading workspace tables", async () => {

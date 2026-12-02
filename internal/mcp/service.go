@@ -34,7 +34,7 @@ type Service interface {
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
-	Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error)
+	Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error)
 	ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error)
 	ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error)
 	ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error)

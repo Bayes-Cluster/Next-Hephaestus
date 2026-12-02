@@ -19,7 +19,7 @@ func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, 
 	if err != nil {
 		return *new(api.UsageSummary), err
 	}
-	jobs, err := s.jobs.Jobs.ListJobs(ctx, u.Namespace, 0)
+	jobs, err := s.jobs.Jobs.ListJobs(ctx, u.Namespace, api.JobListOptions{})
 	if err != nil {
 		return *new(api.UsageSummary), err
 	}

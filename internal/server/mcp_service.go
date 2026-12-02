@@ -396,16 +396,12 @@ func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err err
 	return out, remoteError(err)
 }
 
-func (s remoteService) Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error) {
+func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new([]api.JobInfo), err
 	}
-	if limit < 0 {
-		return nil, fmt.Errorf("limit must be non-negative")
-	}
-
-	out, err = s.doJobs(ctx, u, limit)
+	out, err = s.doJobs(ctx, u, options)
 	return out, remoteError(err)
 }
 

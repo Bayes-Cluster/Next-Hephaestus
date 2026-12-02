@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
@@ -17,11 +18,39 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
+
+func TestListJobsFilters(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	job := func(name string, created int64, queued bool) *batch.Job {
+		j := &batch.Job{ObjectMeta: meta.ObjectMeta{
+			Name: name, Namespace: "tenant", CreationTimestamp: meta.NewTime(time.Unix(created, 0)),
+		}}
+		if queued {
+			j.Labels = map[string]string{queueLabel: "default"}
+		}
+		return j
+	}
+	client := fake.NewSimpleClientset(job("newer", 3, false), job("match", 2, true), job("older", 1, true))
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		JobSets: "JobSetList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList",
+	})
+	jobs := New(client, dyn, cfg).Jobs
+	got, err := jobs.ListJobs(t.Context(), "tenant", api.JobListOptions{Limit: 1, Status: "queued", Kind: "job"})
+	if err != nil || len(got) != 1 || got[0].Name != "match" || got[0].Status != "Queued" {
+		t.Fatalf("matching jobs = %v, err = %v", got, err)
+	}
+	got, err = jobs.ListJobs(t.Context(), "tenant", api.JobListOptions{Kind: "jobset"})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("matching jobsets = %v, err = %v", got, err)
+	}
+}
 
 func TestSubmitCPUAndJobSet(t *testing.T) {
 	ctx := context.Background()

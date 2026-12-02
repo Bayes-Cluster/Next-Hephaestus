@@ -354,12 +354,20 @@ func (s *Store) SuspendUsers(ctx context.Context, ids []string, actor, name stri
 	})
 }
 
-func (s *Store) AuditPage(ctx context.Context, limit, offset int) ([]api.AuditEntry, int, error) {
+func (s *Store) AuditPage(ctx context.Context, limit, offset int, search string) ([]api.AuditEntry, int, error) {
+	where := ""
+	var args []any
+	if term := strings.TrimSpace(search); term != "" {
+		term = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(term)
+		pattern := "%" + term + "%"
+		where = " WHERE LOWER(actor) LIKE LOWER(?) ESCAPE '!' OR LOWER(action) LIKE LOWER(?) ESCAPE '!' OR LOWER(target) LIKE LOWER(?) ESCAPE '!' OR LOWER(detail_json) LIKE LOWER(?) ESCAPE '!'"
+		args = []any{pattern, pattern, pattern, pattern}
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_logs").Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM audit_logs"+where), args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,actor,action,target,detail_json,created_at FROM audit_logs ORDER BY created_at DESC,id LIMIT ? OFFSET ?"), limit, offset)
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,actor,action,target,detail_json,created_at FROM audit_logs"+where+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?"), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

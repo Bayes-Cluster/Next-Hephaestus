@@ -77,7 +77,7 @@ func TestRuntimeSettings(t *testing.T) {
 	if _, err := db.ChangeRuntimeSetting(ctx, cfg, "admin", key, nil); err != nil {
 		t.Fatal(err)
 	}
-	entries, count, err := db.AuditPage(ctx, 10, 0)
+	entries, count, err := db.AuditPage(ctx, 10, 0, "")
 	if err != nil || count != 2 {
 		t.Fatalf("audit = %v, %d, %v", entries, count, err)
 	}

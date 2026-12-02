@@ -162,14 +162,21 @@ func (c *Client) Quota(ctx context.Context) (out api.QuotaResponse, err error) {
 	return
 }
 
-func (c *Client) Jobs(ctx context.Context, limit int) (out []api.JobInfo, err error) {
-	if limit < 0 {
+func (c *Client) Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error) {
+	if options.Limit < 0 {
 		return nil, fmt.Errorf("limit must be non-negative")
 	}
-	path := "/jobs"
-	if limit > 0 {
-		path += "?limit=" + strconv.Itoa(limit)
+	query := url.Values{}
+	if options.Limit > 0 {
+		query.Set("limit", strconv.Itoa(options.Limit))
 	}
+	if options.Status != "" {
+		query.Set("status", options.Status)
+	}
+	if options.Kind != "" {
+		query.Set("kind", options.Kind)
+	}
+	path := (&url.URL{Path: "/jobs", RawQuery: query.Encode()}).String()
 	err = c.json(ctx, http.MethodGet, path, nil, &out)
 	return
 }

@@ -3,8 +3,10 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -101,7 +103,7 @@ func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 	return j
 }
 
-func (m *Jobs) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInfo, error) {
+func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptions) ([]api.JobInfo, error) {
 	jobs, err := m.listJobs(ctx, ns, meta.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -121,6 +123,9 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInf
 			all = append(all, describeJobSet(&sets.Items[i]))
 		}
 	}
+	all = slices.DeleteFunc(all, func(w workload) bool {
+		return options.Kind != "" && !strings.EqualFold(options.Kind, w.kind)
+	})
 	sort.Slice(all, func(i, j int) bool {
 		a, b := all[i].object.GetCreationTimestamp(), all[j].object.GetCreationTimestamp()
 		if a.Equal(&b) {
@@ -128,10 +133,21 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, limit int) ([]api.JobInf
 		}
 		return b.Before(&a)
 	})
-	if limit > 0 && limit < len(all) {
+	limit := options.Limit
+	if options.Status == "" && limit > 0 && limit < len(all) {
 		all = all[:limit]
 	}
-	return m.enrich(ctx, ns, all)
+	results, err := m.enrich(ctx, ns, all)
+	if err != nil || options.Status == "" {
+		return results, err
+	}
+	results = slices.DeleteFunc(results, func(job api.JobInfo) bool {
+		return !strings.EqualFold(options.Status, job.Status)
+	})
+	if limit > 0 && limit < len(results) {
+		results = results[:limit]
+	}
+	return results, nil
 }
 
 func (m *Jobs) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error) {

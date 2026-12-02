@@ -19,9 +19,6 @@ type jobWaitInput struct {
 	Name           string `json:"name"`
 	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300)"`
 }
-type listInput struct {
-	Limit int `json:"limit,omitempty"`
-}
 type eventsInput struct {
 	After int64 `json:"after,omitempty" jsonschema:"Return events with IDs greater than this cursor"`
 	Limit int   `json:"limit,omitempty"`
@@ -48,7 +45,7 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	} else {
 		registerSubmissions(server)
 	}
-	AddTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in listInput) ([]api.JobInfo, error) { return c.Jobs(ctx, in.Limit) })
+	AddTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in api.JobListOptions) ([]api.JobInfo, error) { return c.Jobs(ctx, in) })
 	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInput) (api.JobInfo, error) { return c.GetJob(ctx, in.Name) })
 	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, up to 300 seconds", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
 		if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 300 {

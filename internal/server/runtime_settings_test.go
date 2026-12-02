@@ -53,7 +53,7 @@ func TestRuntimeSettingsAdmin(t *testing.T) {
 	request(admin, "PATCH", ttl, `{"value":123}`, 200, `"override":123`)
 	request(admin, "GET", base, "", 200, `"effective":123`)
 	request(admin, "DELETE", ttl, "", 200, `"override":null`)
-	entries, total, err := db.AuditPage(t.Context(), 10, 0)
+	entries, total, err := db.AuditPage(t.Context(), 10, 0, "")
 	if err != nil || total != 2 {
 		t.Fatalf("audit entries = %v, total = %d, error = %v", entries, total, err)
 	}

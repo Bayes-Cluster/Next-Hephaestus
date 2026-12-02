@@ -275,7 +275,7 @@ func (s server) auditPage(w http.ResponseWriter, r *http.Request, _ api.UserInfo
 	if err != nil {
 		return err
 	}
-	entries, total, err := s.db.AuditPage(r.Context(), limit, offset)
+	entries, total, err := s.db.AuditPage(r.Context(), limit, offset, r.URL.Query().Get("q"))
 	if err == nil {
 		write(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
 	}

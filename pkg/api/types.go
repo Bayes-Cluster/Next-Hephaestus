@@ -10,6 +10,12 @@ const (
 	DefaultTailLines = 200
 )
 
+type JobListOptions struct {
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum matching jobs"`
+	Status string `json:"status,omitempty" jsonschema:"Job status (pending, queued, running, succeeded, or failed)"`
+	Kind   string `json:"kind,omitempty" jsonschema:"Workload kind (job or jobset)"`
+}
+
 type ErrorResponse struct {
 	Error Error `json:"error"`
 }

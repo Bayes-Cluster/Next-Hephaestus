@@ -232,13 +232,17 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 			return invalid("limit must be a positive integer")
 		}
 	}
-	out, err := s.doJobs(r.Context(), user, limit)
+	out, err := s.doJobs(r.Context(), user, api.JobListOptions{
+		Limit: limit, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"),
+	})
 	return storageResult(w, http.StatusOK, out, err)
 }
 
-func (s server) doJobs(ctx context.Context, user api.UserInfo, limit int) ([]api.JobInfo, error) {
-	result, err := s.jobs.Jobs.ListJobs(ctx, user.Namespace, limit)
-	return result, err
+func (s server) doJobs(ctx context.Context, user api.UserInfo, options api.JobListOptions) ([]api.JobInfo, error) {
+	if options.Limit < 0 {
+		return nil, invalid("limit must be non-negative")
+	}
+	return s.jobs.Jobs.ListJobs(ctx, user.Namespace, options)
 }
 
 func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo, token string) error {
