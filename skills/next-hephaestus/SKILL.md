@@ -11,9 +11,9 @@ When a user asks to run local code, experiments, or model training on the remote
 
 Run `heph login [url]` to sign in to a self-hosted server and `heph logout` to clear local credentials. Use `heph config get`, `heph config set KEY=VALUE`, and `heph config unset KEY` to manage `server`, `default_flavor`, and `default_image`. Install this skill with `heph skills install -a claude-code,codex,gemini` or let the CLI detect installed agents by omitting `-a`.
 
-Use local stdio `heph mcp` for jobs that need Git checkout inspection or local patch extraction. Run `heph sync <devpod> [local_dir] [--watch]` from the CLI to send local workspace changes.
+Use local stdio `heph mcp` for jobs that need Git checkout inspection or local patch extraction. Run `heph sync <devpod> [local_dir] [--watch [--delete]]` from the CLI to send local workspace changes.
 
-Sync defaults to `/workspace` and accepts a subdirectory with `--dest`. It respects `.gitignore` and skips `.git`. Watch mode uploads new and modified files and preserves remote copies when local files are deleted. The DevPod image needs a shell, tar, and standard Linux file utilities.
+Sync defaults to `/workspace` and accepts a subdirectory with `--dest`. It respects `.gitignore` and skips `.git`. Watch mode uploads new and modified files and preserves remote copies by default. Run `heph sync <devpod> [local_dir] --watch --delete` to remove previously uploaded paths when they are deleted locally. The DevPod image needs a shell, tar, and standard Linux file utilities.
 
 The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Add it to Claude Code with `claude mcp add --transport http next-hephaestus https://<server>/mcp`. The server advertises its OAuth issuer through protected resource metadata when configured. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
 
@@ -44,6 +44,7 @@ approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on por
 
 3. **Monitor & Diagnose**:
    - Call `get_job` to inspect whether a workload is queued/suspended by Kueue or running on Pods.
+   - Call `get_job_metrics` with the job `name` to inspect CPU, memory, and GPU samples.
    - Call `get_job_logs` to diagnose OOM, missing packages, or NCCL/gloo issues, then fix locally and resubmit.
    - Call `cancel_job` for obsolete runs to release queue quota promptly.
 
@@ -51,13 +52,15 @@ approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on por
 
 Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. For bounded non-interactive commands, call `exec_in_devpod` with an argument array. Use `/workspace` for persistent files.
 
-An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `resize_devpod` to change flavor and `delete_devpod` when the environment is no longer needed.
+An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `update_devpod` with `name` and `flavor` to change flavor and `delete_devpod` when the environment is no longer needed.
 
-Use `heph dev get <name> [--show-metrics]` to inspect policy, stop reason, and optional CPU, memory, and GPU samples. Create a DevPod with `--on-idle off` to disable auto-stop. Use `heph dev update <name> --on-idle stop --idle-timeout-minutes 15` to enable it on an existing DevPod. In MCP, set `on_idle` on `create_devpod` or `update_devpod`. A `.heph.yaml` launch profile can set `on_idle` and `idle_timeout_minutes`.
+Use `heph dev get <name> [--show-metrics]` to inspect policy, stop reason, and optional CPU, memory, and GPU samples. Call `get_devpod_metrics` with the DevPod `name` to fetch the samples via MCP. Create a DevPod with `--on-idle off` to disable auto-stop. Use `heph dev update <name> --on-idle stop --idle-timeout-minutes 15` to enable it on an existing DevPod. In MCP, set `on_idle` on `create_devpod` or `update_devpod`. A `.heph.yaml` launch profile can set `on_idle` and `idle_timeout_minutes`.
 
 Use `--profile <name>` with `heph run` or `heph dev create` to apply a named entry under `profiles:` in `.heph.yaml`. Use `--profile-file <path>` to select a different file. Explicit flags override profile values, and `--env` overrides matching keys.
 
 ## Argo Pipelines
+
+Use `heph workflow submit --spec pipeline.json --profile <name>` to load defaults from `.heph.yaml`. The same profile flags work with `--manifest`. Explicit flags override profile defaults. When the spec supplies a flavor or image, that value also takes precedence over the profile default.
 
 Call `submit_workflow` with sequential `steps`, a `dag` of named tasks and dependencies, or `manifest_yaml` containing an Argo Workflow with local container, steps, and DAG templates. Choose a flavor supporting `workflow` and an allowed image. Pass this DAG to the tool or save it as JSON for `heph workflow submit --spec pipeline.json`.
 
@@ -83,7 +86,7 @@ Register data with `heph artifact create training --type dataset` or `heph artif
 
 Pass repeatable `--bind` flags to `heph run`, `heph dev create`, or `heph workflow submit`. Use `artifact:me/training@v1:/data:rw` to write or `:ro` to read. Use `artifact:<owner>/training@v1:/data:ro` for a public version or `run:<job-name>:/history:ro` for a retained Job working directory. Public and run bindings reject `:rw`. For Git-backed multi-replica JobSets, write retained outputs under `HEPH_RUN_DIR`. The workload MCP tools accept `bindings` objects with `type`, `source`, `mount_path`, and `mode`.
 
-Use `heph artifact publish training --version 1` to request publication, then check for `approved` in `heph artifact ls` after the copy finishes. Use `heph artifact delete training` to withdraw it. The registry MCP tools are `list_artifacts`, `create_artifact`, `publish_artifact`, and `delete_artifact`. Publish and delete take the artifact ID returned by list or create.
+Use `heph artifact publish training --version 1` to request publication, then check for `approved` in `heph artifact ls` after the copy finishes. Use `heph artifact delete training` to withdraw it. The registry MCP tools are `list_artifacts`, `create_artifact`, `publish_artifact`, and `delete_artifact`. Call `new_artifact_version` with the artifact `id` to allocate a private version. Call `import_artifact` with `id`, `version`, and `source` to populate it. Use the artifact ID returned by list or create for these operations, publication, and deletion.
 
 Use `heph volume list --json` to inspect persistent volumes and their workload references. Create a volume with `heph volume create cache --size 20Gi`. Specify `--storage-class` or `--access-mode` to select an operator-allowed profile. Use `heph volume resize cache --size 40Gi` if the class supports expansion, and `heph volume delete cache` once the volume is unused. The matching MCP tools are `list_volumes`, `create_volume`, `resize_volume`, and `delete_volume`. Suspended DevPods and queued workloads still hold volume references.
 
@@ -93,9 +96,9 @@ Use `heph data ls [path]`, `heph data du [path]`, `heph data put <local_file_or_
 
 Use `heph secret set <name> --from-env-file <file>` or `heph secret set <name> KEY=VAL...` to create or replace a tenant vault secret. Inspect key names with `heph secret list` or MCP `list_secrets` and remove secrets with `heph secret delete <name>`. Workloads can inject a secret's keys with repeatable `--env-secret <name>` or MCP `env_secrets`. Keep secret values out of prompts and tool arguments.
 
-Register external S3 with `heph data source add archive --endpoint https://s3.example.test --bucket my-bucket --secret archive-keys`. Store `ACCESS_KEY_ID` and `SECRET_ACCESS_KEY` in the referenced vault secret. The source supports `--prefix`, `--region`, and `--force-path-style=false`. Use `heph data source list` and `heph data source delete <name>` to manage registrations. External endpoints must be reachable under the tenant's network policy.
+Register external S3 with `heph data source add archive --endpoint https://s3.example.test --bucket my-bucket --secret archive-keys`. Store `ACCESS_KEY_ID` and `SECRET_ACCESS_KEY` in the referenced vault secret. The source supports `--prefix`, `--region`, and `--force-path-style=false`. Use `heph data source list` and `heph data source delete <name>` to manage registrations. Call `list_storage_sources` to discover the registered external sources via MCP. External endpoints must be reachable under the tenant's network policy.
 
-Queue durable exports with `heph data export --from workspace:/results --to s3://exports/run1`. Use `vol:<name>:/path` for a user volume, or `ext-s3://<source>/<prefix>` for an external destination. Check `heph data exports` or MCP `list_exports` for status, submit through MCP `export_data`, and retry failed attempts with `heph data export-retry <id>`. Exports copy regular files into the destination prefix and retries can overwrite objects from partial attempts. Pod-exit sync is best effort. Use an explicit export for durable output.
+Queue durable exports with `heph data export --from workspace:/results --to s3://exports/run1`. Use `vol:<name>:/path` for a user volume, or `ext-s3://<source>/<prefix>` for an external destination. Check `heph data exports` or MCP `list_exports` for status, submit through MCP `export_data`, and retry failed attempts with `heph data export-retry <id>` or MCP `retry_export` with the export `id`. Exports copy regular files into the destination prefix and retries can overwrite objects from partial attempts. Pod-exit sync is best effort. Use an explicit export for durable output.
 
 Platform prefetch mounts a workload-owned Secret containing short-lived, object-specific GET URLs into the init container. The control plane renews the manifest for queued and restarted workloads. For a platform export, a helper Job mounts the PVC read-only and streams files through Kubernetes exec to the control plane, which uploads into the immutable tenant ID prefix. Platform S3 credentials stay in the control plane and RustFS. External helpers receive only the named tenant vault credentials and use tenant pod egress. The helper runs as UID 65532 and needs read permission for exported files. A single-node PVC must be accessible to the helper pod. Set `object_storage.sync_image` when the default server image is unavailable to workload nodes.
 
@@ -104,6 +107,8 @@ DevPods and batch workloads mount the tenant workspace by default. Use `--no-wor
 Use `--shm-size 1Gi` for memory-backed `/dev/shm` and `--scratch-size 10Gi` for pod-local `/scratch`. The matching MCP fields are `shm_size` and `scratch_size`. These mounts are sized per pod and disappear when the pod is removed.
 
 ## Tenant Usage
+
+Call `whoami` or run `heph whoami` to check the authenticated user and tenant.
 
 Use `get_usage` or `heph usage` to check active jobs, DevPods, and workflows alongside the tenant's default ClusterQueue, Cohort, and quota. Use `list_flavors` to find workloads and node isolation supported by each flavor.
 
