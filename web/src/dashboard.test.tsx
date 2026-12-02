@@ -24,7 +24,8 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
     if (init?.method && init.method !== "GET") return new Response(null, { status: 204 })
     if (path === "/api/v1/me" && !me) return new Response(null, { status: 401 })
     const fallback = path === "/api/v1/usage" ? { active_jobs: 0, active_devpods: 0, active_workflows: 0 } : []
-    return Response.json(path === "/api/v1/me" ? me : routes[path] ?? fallback)
+    const body = path === "/api/v1/me" ? me : routes[path] ?? fallback
+    return body instanceof Response ? body : Response.json(body)
   })
   vi.stubGlobal("fetch", fetch)
   return fetch
@@ -107,12 +108,67 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   render(<App />)
   const navigation = await screen.findByRole("navigation", { name: "Account Portal" })
   expect(location.pathname).toBe("/")
-  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing", "Artifacts"])
+  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing", "Artifacts", "Workloads"])
   expect(screen.queryByRole("complementary")).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
   expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
+})
+
+test.each(["jobs", "devpods", "workflows"])("members can inspect %s and request a bounded log tail", async (kind) => {
+  history.replaceState({}, "", "/workloads")
+  const detail = `/api/v1/${kind}/training`
+  const logs = `${detail}/logs?tail_lines=100`
+  const fetch = mockAPI(member, {
+    [`/api/v1/${kind}`]: [{ name: "training", status: "Running" }],
+    [detail]: { name: "training", status: "Failed" },
+    [logs]: new Response("training failed\n"),
+  })
+  render(<App />)
+  const link = await screen.findByRole("link", { name: "training" })
+  expect(link).toHaveAttribute("href", `#${kind}/training`)
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain(detail)
+  fireEvent.click(link)
+  expect(await screen.findByText("Failed")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain(logs)
+  fireEvent.click(screen.getByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("training failed")).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(logs, expect.objectContaining({ credentials: "include" }))
+})
+
+test("oversized workload logs are truncated and the remaining stream is cancelled", async () => {
+  history.replaceState({}, "", "/workloads#jobs/training")
+  const limit = 256 * 1024
+  const cancel = vi.fn()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("é".repeat(limit / 2) + "discarded"))
+    },
+    cancel,
+  })
+  const logs = "/api/v1/jobs/training/logs?tail_lines=100"
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs/training": { name: "training", status: "Failed" },
+    [logs]: new Response(stream),
+  })
+  render(<App />)
+  const load = await screen.findByRole("button", { name: "Load logs" })
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain(logs)
+  fireEvent.click(load)
+  expect(await screen.findByText("Log output truncated at 256 KiB.")).toBeVisible()
+  expect(screen.getByLabelText("Log tail").textContent).toBe("é".repeat(limit / 2))
+  expect(cancel).toHaveBeenCalledOnce()
+})
+
+test("a workload link opens details directly without fetching logs", async () => {
+  history.replaceState({}, "", "/workloads#jobs/missing")
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs/missing": Response.json({ message: "Job not found" }, { status: 404 }),
+  })
+  render(<App />)
+  expect(await screen.findByText("Job not found")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/missing/logs?tail_lines=100")
 })
 
 test("members can switch from datasets to models", async () => {

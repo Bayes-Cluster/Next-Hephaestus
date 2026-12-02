@@ -20,6 +20,7 @@ import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
 import { PlatformSettings } from "@/pages/platform-settings"
 import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
+import { Workloads } from "@/pages/workloads"
 
 const administration = [
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
@@ -35,7 +36,7 @@ const billing = { path: "/billing", title: "Billing", icon: Wallet, Page: Billin
 const artifacts = { path: "/artifacts", title: "Artifacts", icon: Package, Page: Artifacts }
 const adminAccount = [account, billing, artifacts]
 const adminRoutes = [...administration, ...adminAccount]
-const portalRoutes = [{ ...account, path: "/" }, billing, artifacts]
+const portalRoutes = [{ ...account, path: "/" }, billing, artifacts, { path: "/workloads", title: "Workloads", Page: Workloads }]
 const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
 export function App() {
@@ -128,10 +129,10 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
   </SidebarProvider>
 
   return <div className="min-h-dvh">
-    <header className={headerClass}>
-      <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-2 sm:gap-3 sm:px-6">
+    <header className={cn(headerClass, "h-auto")}>
+      <div className="mx-auto flex min-h-12 w-full max-w-5xl flex-wrap items-center gap-x-1 px-2 sm:gap-x-3 sm:px-6">
         <Brand compact />
-        {!blocked && <nav aria-label="Account Portal" className="flex h-full items-stretch gap-1 sm:ml-3 sm:gap-3">
+        {!blocked && <nav aria-label="Account Portal" className="order-last flex min-h-10 w-full items-stretch gap-1 overflow-x-auto sm:order-none sm:h-12 sm:w-auto sm:gap-3">
           {portalRoutes.map((item) => <a key={item.path} href={item.path} onClick={(event) => navigate(event, item.path)}
             aria-current={page.path === item.path ? "page" : undefined}
             className="flex items-center border-b-2 border-transparent px-2 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground">

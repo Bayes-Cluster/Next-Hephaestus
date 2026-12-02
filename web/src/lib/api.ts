@@ -33,8 +33,8 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Request failed."
 }
 
-export function useQuery<T>(path: string) {
-  const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => get<T>(path, signal) })
+export function useQuery<T>(path: string, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>) {
+  const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => read(path, signal) })
   const status = query.error instanceof ApiError ? query.error.status : undefined
   return {
     data: status === undefined || status >= 500 ? query.data : undefined,
