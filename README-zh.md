@@ -95,6 +95,26 @@ heph config set default_flavor=cpu-small default_image=pytorch-cpu
 
 ### 4. 提交任务、DevPod 与 Artifact
 
+#### 在 CPU 上训练线性回归模型
+
+登录后，选择一个[线性回归样例](examples/)，从仓库根目录提交。
+Hephaestus 会从 `origin` 克隆当前提交。提交任务前，请将本地提交推送到集群可访问的
+HTTPS 远端，例如 `https://git.example.com/team/next-hephaestus.git`。
+
+```bash
+framework=jax  # 可选 jax、pytorch 或 sklearn
+heph run --name "regression-$framework" --flavor cpu-small --image pytorch-cpu -- \
+  sh -c "cd examples/$framework && python -m pip install -r requirements.txt && python -u regression.py"
+```
+
+Job 的 Pod 启动后，跟踪训练日志。
+
+```bash
+heph logs "regression-$framework" --follow
+```
+
+#### 更多任务命令
+
 ```bash
 # 创建私有模型 Artifact，并基于当前 Git 仓库提交训练任务（--dirty 包含未提交修改）
 heph artifact create my-model --type model

@@ -100,6 +100,27 @@ heph config set default_flavor=cpu-small default_image=pytorch-cpu
 
 ### 4. Run Workloads, DevPods & Artifacts
 
+#### Train a linear regression model on CPU
+
+Choose a [regression example](examples/) and run it from the
+repository root after signing in. Hephaestus clones your current commit from
+`origin`, so push any local commits to an HTTPS remote the cluster can access,
+such as `https://git.example.com/team/next-hephaestus.git`.
+
+```bash
+framework=jax  # jax, pytorch, or sklearn
+heph run --name "regression-$framework" --flavor cpu-small --image pytorch-cpu -- \
+  sh -c "cd examples/$framework && python -m pip install -r requirements.txt && python -u regression.py"
+```
+
+Once the Job's Pod starts, follow the training logs.
+
+```bash
+heph logs "regression-$framework" --follow
+```
+
+#### More workload commands
+
 ```bash
 # Create a private model artifact and train a batch job from the current Git repo
 heph artifact create my-model --type model
