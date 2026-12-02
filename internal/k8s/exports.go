@@ -265,8 +265,8 @@ func (m *Transfers) transferExport(ctx context.Context, restConfig *rest.Config,
 	var result, diagnostics exportOutput
 	execErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &result, Stderr: &diagnostics})
 	var usage api.DataUsage
-	if err := json.Unmarshal(result.Bytes(), &usage); err != nil || execErr != nil {
-		return usage, exportFailure(diagnostics.String())
+	if err := json.Unmarshal(result.buf.Bytes(), &usage); err != nil || execErr != nil {
+		return usage, exportFailure(diagnostics.buf.String())
 	}
 	return usage, nil
 }
@@ -337,18 +337,19 @@ func (m *Transfers) exportPod(ctx context.Context, ns, name string, job *batch.J
 	}
 }
 
-type exportOutput struct{ bytes.Buffer }
+// Keep ReadFrom off the writer so io.Copy uses the bounded Write method.
+type exportOutput struct{ buf bytes.Buffer }
 
 func (b *exportOutput) Write(p []byte) (int, error) {
 	const limit = 8 << 10
 	n := len(p)
 	if n >= limit {
-		b.Reset()
+		b.buf.Reset()
 		p = p[n-limit:]
-	} else if excess := b.Len() + n - limit; excess > 0 {
-		b.Next(excess)
+	} else if excess := b.buf.Len() + n - limit; excess > 0 {
+		b.buf.Next(excess)
 	}
-	_, _ = b.Buffer.Write(p)
+	_, _ = b.buf.Write(p)
 	return n, nil
 }
 

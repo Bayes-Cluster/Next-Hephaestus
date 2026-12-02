@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +21,25 @@ func TestExportOutputRetainsTail(t *testing.T) {
 			t.Fatalf("Write returned %d, %v", n, err)
 		}
 	}
-	if output.Len() != 8<<10 || !strings.HasSuffix(output.String(), "S3 upload failed (SlowDown)") {
-		t.Fatalf("output length = %d, missing expected tail or wrong length", output.Len())
+	if output.buf.Len() != 8<<10 || !strings.HasSuffix(output.buf.String(), "S3 upload failed (SlowDown)") {
+		t.Fatalf("output length = %d, missing expected tail or wrong length", output.buf.Len())
 	}
-	if got := exportFailure(output.String()).Error(); got != "S3 export failed (SlowDown)" {
+	if got := exportFailure(output.buf.String()).Error(); got != "S3 export failed (SlowDown)" {
 		t.Fatalf("export failure = %q", got)
+	}
+}
+
+func TestExportOutputRetainsTailFromReader(t *testing.T) {
+	const failure = "S3 upload failed (SlowDown)"
+	payload := strings.Repeat("a", 9000) + failure
+	// The Kubernetes exec stream is a reader without io.WriterTo.
+	reader := io.LimitReader(strings.NewReader(payload), int64(len(payload)))
+	var output exportOutput
+	if n, err := io.Copy(&output, reader); n != int64(len(payload)) || err != nil {
+		t.Fatalf("io.Copy returned %d, %v", n, err)
+	}
+	if output.buf.Len() != 8<<10 || !strings.HasSuffix(output.buf.String(), failure) {
+		t.Fatalf("io.Copy retained %d bytes, want 8192 bytes including the S3 error", output.buf.Len())
 	}
 }
 
