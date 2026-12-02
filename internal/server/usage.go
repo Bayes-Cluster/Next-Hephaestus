@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -50,7 +51,11 @@ func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, 
 			out.ActiveWorkflows++
 		}
 	}
-	for _, f := range s.cfg.Flavors {
+	catalog, err := store.ResolveCatalog(ctx, s.db, s.cfg)
+	if err != nil {
+		return api.UsageSummary{}, err
+	}
+	for _, f := range catalog.Flavors {
 		if f.IsolationProfile != "" && !slices.Contains(out.IsolationProfiles, f.IsolationProfile) {
 			out.IsolationProfiles = append(out.IsolationProfiles, f.IsolationProfile)
 		}

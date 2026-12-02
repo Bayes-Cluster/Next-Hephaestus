@@ -58,7 +58,19 @@ func TestPhaseEndpoints(t *testing.T) {
 		t.Fatal("a workflow with no pods must not open a log stream")
 		return nil, nil
 	})
-	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil)
+	db, err := store.Open(t.Context(), "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.SeedCatalog(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{Store: db})
+	flavor := api.FlavorInfo{Name: "new-flavor", IsolationProfile: "new-profile"}
+	if err := db.MutateFlavor(t.Context(), flavor, "create", "admin", api.RateCard{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		method, path, user, request, response string
 		status                                int
@@ -76,6 +88,7 @@ func TestPhaseEndpoints(t *testing.T) {
 		{"GET", "workflows/pipe", "bob", "", "NOT_FOUND", 404},
 		{"GET", "workflows/pipe/logs?node=unrelated", "alice", "", "NOT_FOUND", 404},
 		{"GET", "usage", "alice", "", `"active_devpods":1,"active_workflows":1`, 200},
+		{"GET", "usage", "alice", "", `"isolation_profiles":["new-profile"]`, 200},
 		{"POST", "workflows/pipe/terminate", "", "", "UNAUTHENTICATED", 401},
 		{"POST", "workflows/pipe/terminate", "bob", "", "NOT_FOUND", 404},
 		{"POST", "workflows/pipe/terminate", "alice", "", "", 204},
