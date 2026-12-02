@@ -16,6 +16,38 @@ import (
 	"golang.org/x/oauth2"
 )
 
+func TestCLIHeadlessRejectsHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("local HTTP server received a request")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer api-fixture" || r.Header.Get("X-Heph-Git-Token") != "" {
+			t.Error("unexpected HTTPS identity request credentials")
+		}
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer tlsServer.Close()
+	transport := http.DefaultTransport
+	http.DefaultTransport = tlsServer.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	t.Setenv("HEPH_TOKEN", "api-fixture")
+	t.Setenv("HEPH_GIT_TOKEN", "git-fixture")
+	t.Setenv("HEPH_SERVER", server.URL)
+	cmd := newRoot()
+	cmd.SetArgs([]string{"whoami", "--json"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("expected HTTPS requirement, got %v", err)
+	}
+	cmd = newRoot()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--server", tlsServer.URL, "whoami", "--json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCLIRepositoryCredential(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{
@@ -47,20 +79,24 @@ func TestCLIRepositoryCredential(t *testing.T) {
 		{"job", "/api/v1/jobs", []string{"run", "--working-dir", dir, "--", "true"}},
 		{"workflow", "/api/v1/workflows", []string{"workflow", "submit", "--working-dir", dir, "--manifest", manifest}},
 	} {
-		for _, withHelper := range []bool{true, false} {
-			name := tc.name + "/fallback"
-			if withHelper {
-				name = tc.name + "/helper"
-			}
-			t.Run(name, func(t *testing.T) {
-				helper, username, token := "", "", "login-fixture"
-				if withHelper {
+		for _, mode := range []string{"helper", "fallback", "environment"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				t.Setenv("HEPH_TOKEN", "")
+				t.Setenv("HEPH_GIT_TOKEN", "")
+				helper, username, token, bearer := "", "", "login-fixture", "id-fixture"
+				if mode != "fallback" {
 					helper = `!f() { input=$(cat); case "$input" in *host=git.example.test*path=team/repo.git*) printf 'username=cnb\npassword=helper-fixture\n';; esac; }; f`
 					username, token = "cnb", "helper-fixture"
 				}
+				if mode == "environment" {
+					username, token, bearer = "", "git-env-fixture", "id-env-fixture"
+					t.Setenv("HEPH_TOKEN", bearer)
+					t.Setenv("HEPH_GIT_TOKEN", token)
+				}
 				t.Setenv("GIT_CONFIG_VALUE_2", helper)
 				h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != tc.endpoint || r.Header.Get("X-Heph-Git-Token") != token || r.Header.Get("X-Heph-Git-Username") != username {
+					if r.URL.Path != tc.endpoint || r.Header.Get("Authorization") != "Bearer "+bearer || r.Header.Get("X-Heph-Git-Token") != token || r.Header.Get("X-Heph-Git-Username") != username {
 						t.Error("unexpected submission endpoint or credential headers")
 					}
 					_, _ = w.Write([]byte(`{"name":"demo"}`))
@@ -74,18 +110,21 @@ func TestCLIRepositoryCredential(t *testing.T) {
 					t.Fatal(err)
 				}
 				creds := auth.Credentials{Server: h.URL, Issuer: h.URL, ClientID: "fixture", IDToken: "id-fixture", IDExpiry: time.Now().Add(time.Hour), Token: &oauth2.Token{AccessToken: "login-fixture"}}
-				if err := creds.Save(path); err != nil {
-					t.Fatal(err)
+				if mode != "environment" {
+					if err := creds.Save(path); err != nil {
+						t.Fatal(err)
+					}
 				}
 				cmd := newRoot()
 				var out, stderr bytes.Buffer
 				cmd.SetOut(&out)
 				cmd.SetErr(&stderr)
-				cmd.SetArgs(append([]string{"--server", h.URL, "--json"}, tc.args...))
+				t.Setenv("HEPH_SERVER", h.URL)
+				cmd.SetArgs(append([]string{"--json"}, tc.args...))
 				if err := cmd.Execute(); err != nil {
 					t.Fatal(err)
 				}
-				if strings.Contains(stderr.String(), heph.MissingLocalGitCredential) == withHelper ||
+				if strings.Contains(stderr.String(), heph.MissingLocalGitCredential) != (mode == "fallback") ||
 					strings.Contains(out.String()+stderr.String(), token) {
 					t.Fatal("unexpected credential diagnostic")
 				}

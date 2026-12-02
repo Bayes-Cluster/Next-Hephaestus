@@ -140,6 +140,20 @@ Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-s
 | S3 `SignatureDoesNotMatch` or prefetch stalls | Check the public origin, preserved Host and path, region, clock skew, NetworkPolicy and S3 reachability from the assigned node. |
 | MCP returns 401 | Check the token expiry, issuer and audience, and that the ingress forwards `Authorization`. |
 
+### Headless CLI authentication
+
+Inject `HEPH_TOKEN` from your CI secret store with a short-lived IdP token
+accepted by the server's CLI OIDC verifier. Set `HEPH_SERVER` to the server's
+HTTPS URL, or specify `--server` to override it. Run `heph whoami` to check the
+identity. CLI commands use this token directly without browser login, local
+credential storage, or automatic refresh.
+
+For job and workflow submissions, set `HEPH_GIT_TOKEN` to the repository
+credential. It takes precedence over the local Git credential helper in this
+mode. The CLI sends a separate Git credential only over HTTPS. If neither the
+environment nor a local helper supplies a credential, the existing server
+submission path uses the API bearer token as its Git fallback.
+
 ### Git credentials for remote submissions
 
 For remote Streamable HTTP MCP, send `Authorization: Bearer <heph-access-token>`

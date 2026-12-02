@@ -33,6 +33,15 @@ func main() {
 	}
 }
 
+func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context {
+	if os.Getenv("HEPH_TOKEN") != "" && os.Getenv("HEPH_GIT_TOKEN") != "" {
+		return cmd.Context()
+	}
+	return heph.WithLocalGitCredential(cmd.Context(), dir, repo, func(message string) {
+		fmt.Fprintln(cmd.ErrOrStderr(), message)
+	})
+}
+
 func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().Bool("json", false, "output JSON instead of formatted tables/cards")
@@ -84,6 +93,23 @@ func newRoot() *cobra.Command {
 
 	client := func() (*heph.Client, error) {
 		base := serverOverride()
+		if token := os.Getenv("HEPH_TOKEN"); token != "" {
+			if strings.TrimSpace(base) == "" {
+				return nil, errors.New("HEPH_TOKEN requires HEPH_SERVER or --server")
+			}
+			base, err := normalizeServer(base)
+			if err != nil {
+				return nil, err
+			}
+			scheme, _, _ := strings.Cut(base, "://")
+			if !strings.EqualFold(scheme, "https") {
+				return nil, errors.New("HEPH_TOKEN requires an HTTPS server URL")
+			}
+			gitToken := os.Getenv("HEPH_GIT_TOKEN")
+			return heph.NewClient(base, func(context.Context) (string, string, error) {
+				return token, gitToken, nil
+			})
+		}
 		if base == "" {
 			var err error
 			base, err = savedServer()
@@ -192,9 +218,7 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		ctx := heph.WithLocalGitCredential(cmd.Context(), reqInput.WorkingDir, req.Git.RepoURL, func(message string) {
-			fmt.Fprintln(cmd.ErrOrStderr(), message)
-		})
+		ctx := submissionGitContext(cmd, reqInput.WorkingDir, req.Git.RepoURL)
 		result, err := c.Submit(ctx, req)
 		if err != nil {
 			return err
