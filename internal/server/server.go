@@ -322,15 +322,20 @@ func (s server) writeLogs(w http.ResponseWriter, r *http.Request, namespace stri
 }
 
 func (s server) streamRequest(r *http.Request) (*http.Request, func()) {
-	if s.streamShutdown == nil {
-		return r, func() {}
+	ctx, release := cancelOn(r.Context(), s.streamShutdown)
+	return r.WithContext(ctx), release
+}
+
+func cancelOn(ctx, trigger context.Context) (context.Context, func()) {
+	if trigger == nil {
+		return ctx, func() {}
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(s.streamShutdown, cancel)
-	if s.streamShutdown.Err() != nil {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(trigger, cancel)
+	if trigger.Err() != nil {
 		cancel()
 	}
-	return r.WithContext(ctx), func() {
+	return ctx, func() {
 		stop()
 		cancel()
 	}

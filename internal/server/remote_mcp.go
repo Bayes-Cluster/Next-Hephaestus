@@ -73,13 +73,15 @@ func (s server) serveMCP(w http.ResponseWriter, r *http.Request, stream http.Han
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, int64(s.db.EffectiveSettings(r.Context(), s.cfg).Server.MaxPatchBytes)*6+(1<<20))
-	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteCallerKey{}, remoteCaller{user: user})))
+	caller := remoteCaller{user: user, requestContext: r.Context()}
+	stream.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteCallerKey{}, caller)))
 }
 
 type remoteCaller struct {
-	user        api.UserInfo
-	gitToken    string
-	gitUsername string
+	user           api.UserInfo
+	requestContext context.Context
+	gitToken       string
+	gitUsername    string
 }
 
 func remoteToolMiddleware(next sdk.MethodHandler) sdk.MethodHandler {

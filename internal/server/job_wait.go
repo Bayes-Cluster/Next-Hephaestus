@@ -55,6 +55,8 @@ func (s server) jobWait(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if err != nil || seconds < 1 || seconds > 25 {
 		return invalid("timeout_seconds must be between 1 and 25")
 	}
+	r, release := s.streamRequest(r)
+	defer release()
 	job, err := s.doWaitJob(r.Context(), user, r.PathValue("name"), time.Duration(seconds)*time.Second)
 	if errors.Is(err, context.DeadlineExceeded) && job.Name != "" && r.Context().Err() == nil {
 		err = nil

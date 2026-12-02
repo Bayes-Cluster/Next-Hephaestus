@@ -54,6 +54,8 @@ func (s server) runDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
+	r, release := s.streamRequest(r)
+	defer release()
 	name := r.PathValue("name")
 	out, err := s.doExecDevPod(r.Context(), u, name, req)
 	return storageResult(w, http.StatusOK, out, err)

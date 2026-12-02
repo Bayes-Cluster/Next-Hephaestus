@@ -359,6 +359,12 @@ func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo
 }
 
 func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error) {
+	// The SDK detaches the tool context from the HTTP request.
+	caller, _ := ctx.Value(remoteCallerKey{}).(remoteCaller)
+	ctx, releaseRequest := cancelOn(ctx, caller.requestContext)
+	defer releaseRequest()
+	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
+	defer releaseStream()
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return api.JobInfo{}, err
