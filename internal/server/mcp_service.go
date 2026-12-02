@@ -127,6 +127,9 @@ func (s remoteService) BillingSummary(ctx context.Context) (out api.BillingSumma
 		return *new(api.BillingSummary), err
 	}
 
+	if s.db == nil {
+		return api.BillingSummary{}, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
 	out, err = s.doBillingSummary(ctx, u)
 	return out, remoteError(err)
 }
@@ -289,6 +292,9 @@ func (s remoteService) Events(ctx context.Context, after int64, limit int) (out 
 		return nil, invalid("limit must be between 1 and 500")
 	}
 
+	if s.db == nil {
+		return nil, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
 	out, err = s.doEvents(ctx, u, after, limit)
 	return out, remoteError(err)
 }

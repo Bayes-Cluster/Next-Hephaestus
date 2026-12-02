@@ -152,7 +152,7 @@ func (s server) auditWorkload(ctx context.Context, u api.UserInfo, method, path 
 	default:
 		return
 	}
-	kind, _, _ := strings.Cut(path, "/")
+	kind, resource, _ := strings.Cut(path, "/")
 	switch kind {
 	case "jobs", "devpods", "workflows":
 	default:
@@ -161,6 +161,11 @@ func (s server) auditWorkload(ctx context.Context, u api.UserInfo, method, path 
 	action := "workload.create"
 	if method == http.MethodDelete {
 		action = "workload.delete"
+	}
+	if kind == "workflows" && method == http.MethodPost {
+		if name, operation, _ := strings.Cut(resource, "/"); name != "" && operation == "terminate" {
+			action = "workload.terminate"
+		}
 	}
 	if kind == "devpods" {
 		switch {
