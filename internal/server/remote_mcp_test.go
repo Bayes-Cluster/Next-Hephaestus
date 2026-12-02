@@ -106,10 +106,16 @@ func TestRemoteMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"submit_job", "create_devpod", "update_devpod", "list_volumes", "list_data", "list_secrets", "get_billing_summary"} {
+	for _, name := range []string{"submit_job", "wait_for_job", "create_devpod", "update_devpod", "list_volumes", "list_data", "list_secrets", "get_billing_summary"} {
 		if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
 			t.Errorf("missing remote tool %s", name)
 		}
+	}
+	result, err := aliceSession.CallTool(t.Context(), &sdk.CallToolParams{
+		Name: "wait_for_job", Arguments: map[string]any{"name": "example", "timeout_seconds": 301},
+	})
+	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, "between 1 and 300") {
+		t.Fatalf("wait_for_job timeout validation: %+v, %v", result, err)
 	}
 	if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "sync" }) {
 		t.Error("remote tools include local workspace sync")

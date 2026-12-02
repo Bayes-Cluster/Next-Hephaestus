@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 
@@ -13,6 +14,10 @@ import (
 type empty struct{}
 type jobInput struct {
 	Name string `json:"name"`
+}
+type jobWaitInput struct {
+	Name           string `json:"name"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300)"`
 }
 type listInput struct {
 	Limit int `json:"limit,omitempty"`
@@ -45,6 +50,12 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	}
 	AddTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in listInput) ([]api.JobInfo, error) { return c.Jobs(ctx, in.Limit) })
 	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInput) (api.JobInfo, error) { return c.GetJob(ctx, in.Name) })
+	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, up to 300 seconds", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
+		if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 300 {
+			return api.JobInfo{}, fmt.Errorf("timeout_seconds must be between 1 and 300")
+		}
+		return c.WaitJob(ctx, in.Name, in.TimeoutSeconds)
+	})
 	AddTool(server, "get_job_metrics", "Read job metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
 	AddTool(server, "whoami", "Read the current user and tenant", func(ctx context.Context, _ empty) (api.UserInfo, error) { return c.WhoAmI(ctx) })
 	sdk.AddTool(server, &sdk.Tool{Name: "get_job_logs", Description: "Read recent logs for a job or a specific pod"}, func(ctx context.Context, _ *sdk.CallToolRequest, in logsInput) (*sdk.CallToolResult, any, error) {

@@ -29,6 +29,7 @@ type Service interface {
 	Flavors(ctx context.Context) (out []api.FlavorInfo, err error)
 	GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
 	GetJob(ctx context.Context, name string) (out api.JobInfo, err error)
+	WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error)
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)

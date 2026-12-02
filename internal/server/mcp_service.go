@@ -358,6 +358,21 @@ func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo
 	return out, remoteError(err)
 }
 
+func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error) {
+	ctx, u, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return api.JobInfo{}, err
+	}
+	if !validRemoteName(name) {
+		return api.JobInfo{}, fmt.Errorf("invalid resource name")
+	}
+	out, err := s.doWaitJob(ctx, u, name, time.Duration(timeoutSeconds)*time.Second)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return api.JobInfo{}, fmt.Errorf("timed out waiting for job %q", name)
+	}
+	return out, remoteError(err)
+}
+
 func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {

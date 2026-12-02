@@ -74,6 +74,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protected(s.get))
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
 	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
+	mux.HandleFunc("GET /api/v1/jobs/{name}/wait", s.protected(s.jobWait))
 	s.registerComputeRoutes(mux)
 	s.registerMetrics(mux)
 	s.registerRemoteMCP(mux)

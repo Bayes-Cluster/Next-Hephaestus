@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
@@ -142,7 +143,12 @@ func newRoot() *cobra.Command {
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
 	var replicas int32
+	var wait, followRun bool
+	var waitTimeout time.Duration
 	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if waitTimeout < 0 || (cmd.Flags().Changed("wait-timeout") && !wait && !followRun) {
+			return fmt.Errorf("--wait-timeout must be non-negative and requires --wait or --follow")
+		}
 		c, err := client()
 		if err != nil {
 			return err
@@ -184,9 +190,34 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return printOutput(cmd, result)
+		if !wait && !followRun {
+			return printOutput(cmd, result)
+		}
+		if waitTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, waitTimeout)
+			defer cancel()
+		}
+		if followRun {
+			result, err = followJob(ctx, c, result.Name, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		} else {
+			result, err = c.WaitJob(ctx, result.Name, 0)
+			if err == nil {
+				err = printOutput(cmd, result)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if result.Status == "Failed" {
+			return fmt.Errorf("job %q failed", result.Name)
+		}
+		return nil
 	}}
 	flags := run.Flags()
+	flags.BoolVar(&wait, "wait", false, "wait for the job to finish")
+	flags.BoolVarP(&followRun, "follow", "f", false, "stream job logs and wait for the job to finish")
+	flags.DurationVar(&waitTimeout, "wait-timeout", 0, "maximum time to wait after submission (0 means unlimited)")
 	flags.StringVar(&input.Name, "name", "", "job name")
 	flags.StringVar(&input.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&input.Image, "image", "", "workload image")

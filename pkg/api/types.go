@@ -142,6 +142,10 @@ type JobInfo struct {
 	Admission *AdmissionInfo  `json:"admission,omitempty"`
 }
 
+func (j JobInfo) Terminal() bool {
+	return j.Status == "Succeeded" || j.Status == "Failed"
+}
+
 type AdmissionInfo struct {
 	Admitted     bool   `json:"admitted"`
 	ClusterQueue string `json:"cluster_queue,omitempty"`
