@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -265,14 +266,7 @@ func (m *Transfers) transferExport(ctx context.Context, restConfig *rest.Config,
 	execErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &result, Stderr: &diagnostics})
 	var usage api.DataUsage
 	if err := json.Unmarshal(result.Bytes(), &usage); err != nil || execErr != nil {
-		message := "S3 export failed"
-		for _, reason := range []string{"AccessDenied", "ExpiredToken", "NoSuchBucket", "SignatureDoesNotMatch"} {
-			if strings.Contains(diagnostics.String(), "S3 upload failed ("+reason+")") {
-				message += " (" + reason + ")"
-				break
-			}
-		}
-		return usage, errors.New(message)
+		return usage, exportFailure(diagnostics.String())
 	}
 	return usage, nil
 }
@@ -287,27 +281,57 @@ func exportJobName(id string, attempt int) string {
 }
 
 func (m *Transfers) exportPod(ctx context.Context, ns, name string, job *batch.Job) (string, error) {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	var schedulingMessage string
+	startupError := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if schedulingMessage != "" {
+			return fmt.Errorf("export helper pod startup timed out (%s): %w", schedulingMessage, startup.Err())
+		}
+		return fmt.Errorf("export helper pod startup timed out: %w", startup.Err())
+	}
 	for {
-		pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+		pods, err := m.client.CoreV1().Pods(ns).List(startup, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+		if startup.Err() != nil {
+			return "", startupError()
+		}
 		if err != nil {
 			return "", errors.New("list export helper pods failed")
 		}
+		schedulingMessage = ""
 		for _, pod := range pods.Items {
 			if !meta.IsControlledBy(&pod, job) {
 				continue
 			}
 			if pod.Status.Phase == core.PodFailed {
-				return "", errors.New("export helper pod failed")
+				return "", fmt.Errorf("export helper pod %s failed: %s %s", pod.Name, pod.Status.Reason, pod.Status.Message)
+			}
+			for _, condition := range pod.Status.Conditions {
+				if condition.Type == core.PodScheduled && condition.Status == core.ConditionFalse {
+					schedulingMessage = strings.TrimSpace(condition.Reason + " " + condition.Message)
+				}
 			}
 			for _, state := range pod.Status.ContainerStatuses {
-				if state.Name == "export" && state.Ready {
+				if state.Name != "export" {
+					continue
+				}
+				if waiting := state.State.Waiting; waiting != nil {
+					switch waiting.Reason {
+					case "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError", "RunContainerError", "CrashLoopBackOff":
+						return "", fmt.Errorf("export helper pod %s startup failed (%s): %s", pod.Name, waiting.Reason, waiting.Message)
+					}
+				}
+				if state.Ready {
 					return pod.Name, nil
 				}
 			}
 		}
 		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
+		case <-startup.Done():
+			return "", startupError()
 		case <-time.After(2 * time.Second):
 		}
 	}
@@ -316,7 +340,24 @@ func (m *Transfers) exportPod(ctx context.Context, ns, name string, job *batch.J
 type exportOutput struct{ bytes.Buffer }
 
 func (b *exportOutput) Write(p []byte) (int, error) {
+	const limit = 8 << 10
 	n := len(p)
-	_, _ = b.Buffer.Write(p[:min(n, (8<<10)-b.Len())])
+	if n >= limit {
+		b.Reset()
+		p = p[n-limit:]
+	} else if excess := b.Len() + n - limit; excess > 0 {
+		b.Next(excess)
+	}
+	_, _ = b.Buffer.Write(p)
 	return n, nil
+}
+
+var exportS3ErrorCode = regexp.MustCompile(`S3 upload failed \(([A-Za-z][A-Za-z0-9._-]{0,127})\)`)
+
+func exportFailure(diagnostics string) error {
+	matches := exportS3ErrorCode.FindAllStringSubmatch(diagnostics, -1)
+	if len(matches) > 0 {
+		return fmt.Errorf("S3 export failed (%s)", matches[len(matches)-1][1])
+	}
+	return errors.New("S3 export failed")
 }
