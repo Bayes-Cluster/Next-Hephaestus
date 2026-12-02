@@ -4,15 +4,47 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/fsnotify/fsnotify"
+	"github.com/spf13/cobra"
 )
+
+func TestSyncJSON(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	root := &cobra.Command{Use: "heph"}
+	root.PersistentFlags().Bool("json", false, "")
+	root.AddCommand(syncCommand(func() (*heph.Client, error) {
+		return heph.NewClient(server.URL, nil)
+	}))
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--json", "sync", "pod", dir})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]int
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || !reflect.DeepEqual(result, map[string]int{"synced": 1, "deleted": 0}) {
+		t.Fatalf("sync JSON = %q, error = %v", out.String(), err)
+	}
+}
 
 func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 	root := t.TempDir()
@@ -80,6 +112,48 @@ func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 	}
 }
 
+func TestSyncWatchIgnoresDirectories(t *testing.T) {
+	root := t.TempDir()
+	source, err := openSyncSource(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	if err := os.MkdirAll(filepath.Join(root, "build", "nested"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.watchDirectories(t.Context(), watcher); err != nil {
+		t.Fatal(err)
+	}
+	build := filepath.Join(source.root.Name(), "build")
+	if !slices.Contains(watcher.WatchList(), build) {
+		t.Fatal("missing build watch before ignore rule")
+	}
+	examples := filepath.Join(source.root.Name(), "examples")
+	if err := os.Mkdir(examples, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(examples, "keep-new.txt"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	rules := "/build/\nexamples/*\n!examples/keep-*.txt\n"
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(rules), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.watchDirectories(t.Context(), watcher); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{source.root.Name(), examples}
+	if got := watcher.WatchList(); !reflect.DeepEqual(slices.Sorted(slices.Values(got)), want) {
+		t.Fatalf("watches = %v, want %v", got, want)
+	}
+}
+
 func TestSyncWatchEvents(t *testing.T) {
 	root := t.TempDir()
 	source, err := openSyncSource(t.Context(), root)
@@ -92,7 +166,7 @@ func TestSyncWatchEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer watcher.Close()
-	if err := source.watchDirectories(watcher); err != nil {
+	if err := source.watchDirectories(t.Context(), watcher); err != nil {
 		t.Fatal(err)
 	}
 	events, failures := syncWatchEvents(t.Context(), watcher)

@@ -233,7 +233,7 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 			uploaded := make(map[string]bool)
 			upload := func() error {
 				if watcher != nil {
-					if err := workspace.watchDirectories(watcher); err != nil {
+					if err := workspace.watchDirectories(ctx, watcher); err != nil {
 						return err
 					}
 				}
@@ -258,7 +258,9 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 					if err := c.SyncDevPod(ctx, args[0], dest, bytes.NewReader(archive)); err != nil {
 						return err
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "Synced %d files, deleted %d\n", count, len(deletes))
+					if !jsonEnabled(cmd) {
+						fmt.Fprintf(cmd.OutOrStdout(), "Synced %d files, deleted %d\n", count, len(deletes))
+					}
 				}
 				if deleteFiles {
 					for name := range current {
@@ -269,6 +271,9 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 					delete(uploaded, name)
 				}
 				baseline = current
+				if jsonEnabled(cmd) && (!watch || count > 0 || len(deletes) > 0) {
+					return printJSON(cmd.OutOrStdout(), map[string]int{"synced": count, "deleted": len(deletes)})
+				}
 				return nil
 			}
 			var events <-chan struct{}
@@ -352,19 +357,57 @@ func syncWatchEvents(ctx context.Context, watcher *fsnotify.Watcher) (<-chan str
 	return events, failures
 }
 
-func (s *syncSource) watchDirectories(watcher *fsnotify.Watcher) error {
-	return fs.WalkDir(s.root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+func (s *syncSource) watchDirectories(ctx context.Context, watcher *fsnotify.Watcher) error {
+	var dirs []string
+	var paths bytes.Buffer
+	err := fs.WalkDir(s.root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.IsDir() {
 			return err
 		}
 		if strings.EqualFold(entry.Name(), ".git") {
 			return fs.SkipDir
 		}
-		if err := watcher.Add(filepath.Join(s.root.Name(), filepath.FromSlash(name))); err != nil {
-			return fmt.Errorf("watch directory %q: %w", name, err)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		dirs = append(dirs, name)
+		if name != "." {
+			paths.WriteString(name)
+			paths.WriteByte(0)
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	ignored, err := s.ignoredPaths(ctx, &paths)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[string]bool)
+	for _, name := range dirs {
+		if ignored[name] {
+			continue
+		}
+		path := filepath.Join(s.root.Name(), filepath.FromSlash(name))
+		wanted[path] = true
+	}
+	for _, path := range watcher.WatchList() {
+		if !wanted[path] {
+			if err := watcher.Remove(path); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
+				return fmt.Errorf("unwatch directory %q: %w", path, err)
+			}
+		}
+	}
+	for _, name := range dirs {
+		path := filepath.Join(s.root.Name(), filepath.FromSlash(name))
+		if wanted[path] {
+			if err := watcher.Add(path); err != nil {
+				return fmt.Errorf("watch directory %q: %w", name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *syncSource) deletedFiles(ctx context.Context, uploaded map[string]bool, current map[string]syncFileStamp) ([]string, error) {
