@@ -82,10 +82,6 @@ export function SidebarContent(props: ComponentProps<"nav">) {
   return <nav data-slot="sidebar-content" className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto" {...props} />
 }
 
-export function SidebarFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="sidebar-footer" className={cn("shrink-0 p-2", className)} {...props} />
-}
-
 export function SidebarGroup(props: ComponentProps<"div">) {
   return <div data-slot="sidebar-group" className="min-w-0 px-2" {...props} />
 }

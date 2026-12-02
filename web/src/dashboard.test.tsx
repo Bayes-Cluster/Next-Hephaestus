@@ -161,14 +161,54 @@ test("oversized workload logs are truncated and the remaining stream is cancelle
   expect(cancel).toHaveBeenCalledOnce()
 })
 
-test("a workload link opens details directly without fetching logs", async () => {
-  history.replaceState({}, "", "/workloads#jobs/missing")
-  const fetch = mockAPI(member, {
+test.each([
+  { me: member, path: "/workloads" },
+  { me: admin, path: "/workloads" },
+  { me: admin, path: "/workloads/" },
+])("$me.role workload links open details directly from $path without fetching logs", async ({ me, path }) => {
+  history.replaceState({}, "", path + "?from=bookmark#jobs/missing")
+  const fetch = mockAPI(me, {
     "/api/v1/jobs/missing": Response.json({ message: "Job not found" }, { status: 404 }),
   })
   render(<App />)
   expect(await screen.findByText("Job not found")).toBeVisible()
+  expect(location.pathname + location.search + location.hash).toBe("/workloads?from=bookmark#jobs/missing")
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/missing/logs?tail_lines=100")
+})
+
+test.each([member, admin])("$role can navigate to personal workloads from the default page", async (me) => {
+  mockAPI(me, { "/api/v1/jobs": [{ name: "my-training", status: "Running" }] })
+  render(<App />)
+  const link = await screen.findByRole("link", { name: "Workloads" })
+  expect(location.pathname).toBe(me.role === "admin" ? "/admin/cluster" : "/")
+  expect(link).toHaveAttribute("href", "/workloads")
+  fireEvent.click(link)
+  expect(await screen.findByRole("link", { name: "my-training" })).toBeVisible()
+  expect(location.pathname).toBe("/workloads")
+  expect(link).toHaveAttribute("aria-current", "page")
+})
+
+test.each(["desktop", "narrow"])("admins have one working account menu on %s", async (viewport) => {
+  const narrow = viewport === "narrow"
+  vi.stubGlobal("matchMedia", () => ({
+    matches: narrow,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+  const fetch = mockAPI(admin)
+  render(<App />)
+  const label = "Account menu for riley"
+  const trigger = await screen.findByRole("button", { name: label })
+  if (narrow) {
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }))
+    const navigation = await screen.findByRole("dialog", { name: "Navigation" })
+    expect(within(navigation).queryByRole("button", { name: label })).toBeNull()
+    fireEvent.click(within(navigation).getByRole("button", { name: "Close" }))
+  }
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
+  expect(await screen.findByRole("heading", { name: "Sign in to Hephaestus" })).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith("/auth/logout", expect.objectContaining({ method: "POST" }))
 })
 
 test("members can switch from datasets to models", async () => {

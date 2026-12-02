@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleAlert, CircleUserRound, ClipboardList, Coins, Package, RefreshCw, Server, Settings, UsersRound, Wallet } from "lucide-react"
+import { CircleAlert, CircleUserRound, ClipboardList, Coins, Layers, Package, RefreshCw, Server, Settings, UsersRound, Wallet } from "lucide-react"
 import { AppSidebar, NavUser } from "@/components/app-sidebar"
 import { Brand } from "@/components/brand"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
@@ -34,9 +34,10 @@ const administration = [
 const account = { path: "/account", title: "Account", icon: CircleUserRound, Page: Account }
 const billing = { path: "/billing", title: "Billing", icon: Wallet, Page: Billing }
 const artifacts = { path: "/artifacts", title: "Artifacts", icon: Package, Page: Artifacts }
-const adminAccount = [account, billing, artifacts]
+const workloads = { path: "/workloads", title: "Workloads", icon: Layers, Page: Workloads }
+const adminAccount = [account, billing, artifacts, workloads]
 const adminRoutes = [...administration, ...adminAccount]
-const portalRoutes = [{ ...account, path: "/" }, billing, artifacts, { path: "/workloads", title: "Workloads", Page: Workloads }]
+const portalRoutes = [{ ...account, path: "/" }, billing, artifacts, workloads]
 const headerClass = "sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 backdrop-blur-md"
 
 export function App() {
@@ -74,7 +75,8 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
   const isAdmin = me.role === "admin"
   const blocked = me.status === "pending_approval" || me.status === "suspended"
   const routes = isAdmin ? adminRoutes : portalRoutes
-  const page = routes.find((route) => route.path === (path.replace(/\/$/, "") || "/")) ?? routes[0]
+  const matchedPage = routes.find((route) => route.path === (path.replace(/\/$/, "") || "/"))
+  const page = matchedPage ?? routes[0]
   const Page = page.Page
 
   useEffect(() => {
@@ -83,8 +85,11 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
     return () => window.removeEventListener("popstate", pop)
   }, [])
   useEffect(() => {
-    if (path !== page.path) history.replaceState(history.state, "", page.path)
-  }, [path, page.path])
+    if (path !== page.path) {
+      const suffix = matchedPage ? location.search + location.hash : ""
+      history.replaceState(history.state, "", page.path + suffix)
+    }
+  }, [path, page.path, matchedPage])
 
   function navigate(event: MouseEvent<HTMLAnchorElement>, target: string) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
@@ -95,11 +100,10 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
   }
 
   const refresh = () => { void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && query.queryKey[1] !== "/api/v1/me" }) }
-  const user = { me, onLogout: () => { onLogout().catch((err) => setError(messageOf(err))) } }
   const controls = <>
     <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
     <ThemeSwitcher dark={dark} onTheme={onTheme} />
-    <NavUser {...user} />
+    <NavUser me={me} onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }} />
   </>
   const heading = blocked ? "Account" : page.title
   const title = <h1 className="min-w-0 truncate text-sm font-semibold">{heading}</h1>
@@ -117,7 +121,7 @@ function Dashboard({ me: session, dark, onTheme, onLogout, onRefresh }: {
 
   if (isAdmin) return <SidebarProvider>
     <AppSidebar brand={<Brand compact />} groups={blocked ? [] : [{ label: "Admin", items: administration }, { label: "My Account", items: adminAccount }]}
-      current={page.path} navigate={navigate} user={user} />
+      current={page.path} navigate={navigate} />
     <SidebarInset>
       <header className={cn(headerClass, "px-4 md:rounded-t-xl")}>
         <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />

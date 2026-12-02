@@ -1,24 +1,20 @@
 import type { MouseEvent, ReactNode } from "react"
-import { ChevronsUpDown, LogOut, type LucideIcon } from "lucide-react"
+import { LogOut, type LucideIcon } from "lucide-react"
 import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
 import type { MeResponse } from "@/lib/types"
 
 type UserMenuProps = { me: MeResponse; onLogout: () => void }
 
-export function NavUser({ me, onLogout, inSidebar = false }: UserMenuProps & { inSidebar?: boolean }) {
+export function NavUser({ me, onLogout }: UserMenuProps) {
   const label = `Account menu for ${me.username}`
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      {inSidebar ? <SidebarMenuButton aria-label={label} tooltip={me.username} className="h-10">
-        <UserAvatar account={me} />
-        <span className="min-w-0 flex-1 truncate font-medium group-data-[state=collapsed]/sidebar:sr-only">{me.username}</span>
-        <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
-      </SidebarMenuButton> : <Button size="icon-sm" variant="ghost" aria-label={label} title={label}><UserAvatar account={me} className="size-6" /></Button>}
+      <Button size="icon-sm" variant="ghost" aria-label={label} title={label}><UserAvatar account={me} className="size-6" /></Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent side={inSidebar ? "top" : "bottom"} align={inSidebar ? "start" : "end"} className="min-w-40">
+    <DropdownMenuContent align="end" className="min-w-40">
       <DropdownMenuLabel className="max-w-64 truncate">{me.username}</DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuItem onSelect={onLogout}><LogOut />Sign out</DropdownMenuItem>
@@ -28,12 +24,11 @@ export function NavUser({ me, onLogout, inSidebar = false }: UserMenuProps & { i
 
 type NavItem = { path: string; title: string; icon: LucideIcon }
 
-export function AppSidebar({ brand, groups, current, navigate, user }: {
+export function AppSidebar({ brand, groups, current, navigate }: {
   brand: ReactNode
   groups: { label: string; items: NavItem[] }[]
   current: string
   navigate: (event: MouseEvent<HTMLAnchorElement>, path: string) => boolean
-  user: UserMenuProps
 }) {
   const { setMobileOpen } = useSidebar()
   return <Sidebar variant="inset" collapsible="icon">
@@ -54,6 +49,5 @@ export function AppSidebar({ brand, groups, current, navigate, user }: {
         </SidebarMenu>
       </SidebarGroup>)}
     </SidebarContent>
-    <SidebarFooter><NavUser {...user} inSidebar /></SidebarFooter>
   </Sidebar>
 }
