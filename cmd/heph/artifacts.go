@@ -13,7 +13,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	root := &cobra.Command{Use: "artifact", Short: "Manage datasets and models"}
 	var kind string
 	root.PersistentFlags().StringVar(&kind, "type", "", "artifact type (dataset or model)")
-	root.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+	validateType := func(_ *cobra.Command, _ []string) error {
 		if kind != "" && kind != "dataset" && kind != "model" {
 			return fmt.Errorf("--type must be dataset or model")
 		}
@@ -83,6 +83,9 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		return printDeletion(cmd, "name", name, c.DeleteArtifact(ctx, a.ID))
 	})
 	root.AddCommand(create, publish, load, remove)
+	for _, cmd := range root.Commands() {
+		cmd.PreRunE = validateType
+	}
 	return root
 }
 
