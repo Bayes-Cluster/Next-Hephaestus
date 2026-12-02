@@ -7,6 +7,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
 	"k8s.io/client-go/tools/remotecommand"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -72,6 +73,8 @@ func (s server) execDevPod(w http.ResponseWriter, r *http.Request, u api.UserInf
 		}
 		return invalid("a WebSocket upgrade is required")
 	}
+	r, release := s.streamRequest(r)
+	defer release()
 	pod, touch, err := s.jobs.DevPods.OpenDevPod(r.Context(), u.Namespace, r.PathValue("name"), 0)
 	if err != nil {
 		return err
@@ -148,6 +151,8 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	stopStream := func() {}
+	defer func() { stopStream() }()
 	address, err := s.interactive.Forward(ctx, u.Namespace, pod, port)
 	if err != nil {
 		return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
@@ -195,6 +200,14 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+			if s.streamShutdown != nil && (resp.StatusCode == http.StatusSwitchingProtocols || mediaType == "text/event-stream") {
+				stop := context.AfterFunc(s.streamShutdown, cancel)
+				stopStream = func() { stop() }
+				if s.streamShutdown.Err() != nil {
+					cancel()
+				}
+			}
 			proxy.ProxyLocation(resp, prefix, appHost, address, r.Host)
 			resp.Header.Del("Clear-Site-Data")
 			resp.Header.Del("Service-Worker-Allowed")

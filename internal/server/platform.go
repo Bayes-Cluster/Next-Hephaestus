@@ -228,6 +228,8 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 		return err
 	}
 	const batchSize = 100
+	r, release := s.streamRequest(r)
+	defer release()
 	ctx := r.Context()
 	checkAccess := func() error {
 		var status string

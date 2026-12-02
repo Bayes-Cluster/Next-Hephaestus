@@ -27,24 +27,26 @@ import (
 )
 
 type server struct {
-	cfg         *config.Config
-	auth        *auth.Verifier
-	tenants     *tenant.Reconciler
-	jobs        *k8s.Services
-	logs        proxy.Source
-	interactive proxy.Interactive
-	db          *store.Store
-	directory   directory.Directory
-	identities  *identityCache
-	signer      *auth.Signer
+	cfg            *config.Config
+	auth           *auth.Verifier
+	tenants        *tenant.Reconciler
+	jobs           *k8s.Services
+	logs           proxy.Source
+	interactive    proxy.Interactive
+	db             *store.Store
+	directory      directory.Directory
+	identities     *identityCache
+	signer         *auth.Signer
+	streamShutdown context.Context
 }
 
 type handler func(http.ResponseWriter, *http.Request, api.UserInfo, string) error
 
 type Options struct {
-	Store     *store.Store
-	Directory directory.Directory
-	WebFS     fs.FS
+	Store          *store.Store
+	Directory      directory.Directory
+	WebFS          fs.FS
+	StreamShutdown context.Context
 }
 
 func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Services, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
@@ -53,7 +55,8 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		opts = options[0]
 	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
-		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+		streamShutdown: opts.StreamShutdown,
+		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -290,7 +293,31 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if err != nil {
 		return err
 	}
-	return proxy.WriteContainer(w, r, s.logs, user.Namespace, pods, proxy.DevContainer, follow, tail)
+	return s.writeLogs(w, r, user.Namespace, pods, proxy.DevContainer, follow, tail)
+}
+
+func (s server) writeLogs(w http.ResponseWriter, r *http.Request, namespace string, pods []string, container string, follow bool, tail int64) error {
+	if follow {
+		stream, release := s.streamRequest(r)
+		defer release()
+		r = stream
+	}
+	return proxy.WriteContainer(w, r, s.logs, namespace, pods, container, follow, tail)
+}
+
+func (s server) streamRequest(r *http.Request) (*http.Request, func()) {
+	if s.streamShutdown == nil {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(s.streamShutdown, cancel)
+	if s.streamShutdown.Err() != nil {
+		cancel()
+	}
+	return r.WithContext(ctx), func() {
+		stop()
+		cancel()
+	}
 }
 
 func (s server) jobLogPods(ctx context.Context, user api.UserInfo, name, pod string) ([]string, error) {

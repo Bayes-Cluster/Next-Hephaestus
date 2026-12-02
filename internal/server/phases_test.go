@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -267,7 +269,27 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 		Status: core.PodStatus{Phase: core.PodRunning}}
 	client := fake.NewSimpleClientset(d, rs, p)
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	shutdown, stopStreams := context.WithCancel(context.Background())
+	defer stopStreams()
+	finiteStarted := make(chan struct{})
+	finiteRelease := make(chan struct{})
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/events":
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, "data: ready\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		case "/finite":
+			close(finiteStarted)
+			select {
+			case <-finiteRelease:
+				_, _ = io.WriteString(w, "finished")
+			case <-r.Context().Done():
+			}
+			return
+		}
 		if r.Host != "127.0.0.1:8888" {
 			t.Errorf("application Host = %q", r.Host)
 		}
@@ -305,6 +327,7 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 				return
 			}
 			_ = ws.WriteMessage(mt, data)
+			_, _, _ = ws.ReadMessage()
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "app", Value: "test", Path: "/"})
@@ -355,7 +378,7 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 			return appURL.Host, nil
 		},
 	}
-	h := httptest.NewServer(New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, backend))
+	h := httptest.NewServer(New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, backend, Options{StreamShutdown: shutdown}))
 	defer h.Close()
 	headers := http.Header{"Authorization": {"Bearer alice-token"}, "X-Heph-Git-Token": {"test-git-token"}}
 	headers.Set("Cookie", "heph_session=fixture; heph_app_token=fixture; heph_login=fixture; app_session=fixture")
@@ -462,6 +485,58 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	}
 	if _, message, err := socket.ReadMessage(); err != nil || string(message) != "kernel" {
 		t.Fatalf("proxied WebSocket = %q, %v", message, err)
+	}
+	testCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	get := func(path string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(testCtx, http.MethodGet, h.URL+base+"/proxy/8888/"+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header = headers
+		return h.Client().Do(req)
+	}
+	events, err := get("events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Body.Close()
+	if events.StatusCode != http.StatusOK {
+		t.Fatalf("event stream status = %d", events.StatusCode)
+	}
+	ready := make([]byte, len("data: ready\n\n"))
+	if _, err := io.ReadFull(events.Body, ready); err != nil || string(ready) != "data: ready\n\n" {
+		t.Fatalf("event stream readiness = %q, %v", ready, err)
+	}
+	finiteDone := make(chan string, 1)
+	go func() {
+		resp, err := get("finite")
+		if err != nil {
+			finiteDone <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		finiteDone <- fmt.Sprintf("%d %s %v", resp.StatusCode, body, err)
+	}()
+	select {
+	case <-finiteStarted:
+	case <-testCtx.Done():
+		t.Fatal("finite request did not reach upstream")
+	}
+	stopStreams()
+	if err := socket.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := socket.ReadMessage(); err == nil || os.IsTimeout(err) {
+		t.Fatalf("WebSocket did not close promptly: %v", err)
+	}
+	if _, err := events.Body.Read(ready); err == nil || testCtx.Err() != nil {
+		t.Fatalf("event stream did not close promptly: %v", err)
+	}
+	close(finiteRelease)
+	if got := <-finiteDone; got != "200 finished <nil>" {
+		t.Fatalf("finite request did not drain: %s", got)
 	}
 	updated, err := client.AppsV1().Deployments("u-alice").Get(context.Background(), "studio", meta.GetOptions{})
 	if err != nil || updated.Annotations["next-hephaestus.io/last-active"] == "" {

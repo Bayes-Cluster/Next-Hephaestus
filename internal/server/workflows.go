@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -87,7 +86,7 @@ func (s server) workflowLogs(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err != nil {
 		return err
 	}
-	return proxy.WriteContainer(w, r, s.logs, u.Namespace, pods, "main", follow, tail)
+	return s.writeLogs(w, r, u.Namespace, pods, "main", follow, tail)
 }
 
 func (s server) workflowLogPods(ctx context.Context, u api.UserInfo, name, node string) ([]string, error) {

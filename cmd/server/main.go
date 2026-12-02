@@ -93,16 +93,18 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err != nil {
 		return err
 	}
-	cleanupCtx, stopCleanup := context.WithCancel(ctx)
-	defer stopCleanup()
+	servingCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+	shutdownCtx, stopStreams := context.WithCancel(ctx)
+	defer stopStreams()
 	manager := k8s.New(client, dyn, cfg)
-	cacheCtx, cancelCacheSetup := context.WithTimeout(cleanupCtx, 15*time.Second)
+	cacheCtx, cancelCacheSetup := context.WithTimeout(ctx, 15*time.Second)
 	err = manager.Observer.ConfigureWorkloadCache(cacheCtx)
 	cancelCacheSetup()
 	if err != nil {
 		return err
 	}
-	manager.Observer.StartWorkloadCache(cleanupCtx)
+	manager.Observer.StartWorkloadCache(servingCtx)
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
 			return fmt.Errorf("create SQLite directory: %w", err)
@@ -113,7 +115,16 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer db.Close()
-	go db.ListenEvents(ctx, cfg.Storage.DSN)
+	listenerCtx, stopListener := context.WithCancel(ctx)
+	listenerDone := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		db.ListenEvents(listenerCtx, cfg.Storage.DSN)
+	}()
+	defer func() {
+		stopListener()
+		<-listenerDone
+	}()
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		return fmt.Errorf("seed catalog: %w", err)
 	}
@@ -132,7 +143,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	workersDone := make(chan struct{})
 	go func() {
 		defer close(workersDone)
-		runLeaderWorkers(cleanupCtx, client,
+		runLeaderWorkers(shutdownCtx, client,
 			func(ctx context.Context) { k8s.RunGitCredentialCleanup(ctx, secretMetadata) },
 			func(ctx context.Context) { manager.Transfers.RunArtifactCopies(ctx, tenants) },
 			func(ctx context.Context) { manager.Transfers.RunExports(ctx, restCfg) },
@@ -142,11 +153,13 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 			manager.Observer.RunPlatformEvents,
 		)
 	}()
-	defer func() { stopCleanup(); <-workersDone }()
+	defer func() { stopStreams(); stopServing(); <-workersDone }()
 	handler := server.New(cfg, verifier, tenants, manager, proxy.KubernetesLogs{Client: client},
-		proxy.KubernetesInteractive{Client: client, Config: restCfg}, server.Options{Store: db, Directory: users, WebFS: webFS})
+		proxy.KubernetesInteractive{Client: client, Config: restCfg}, server.Options{
+			Store: db, Directory: users, WebFS: webFS, StreamShutdown: shutdownCtx,
+		})
 	httpServer := &http.Server{Addr: cfg.Server.ListenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
-		BaseContext: func(net.Listener) context.Context { return cleanupCtx }}
+		BaseContext: func(net.Listener) context.Context { return servingCtx }}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.ListenAndServe() }()
 	slog.Info("serving HTTP", "addr", cfg.Server.ListenAddr)
@@ -154,9 +167,11 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+		stopStreams()
 		drain, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 		if err := httpServer.Shutdown(drain); err != nil {
+			stopServing()
 			_ = httpServer.Close()
 			<-done
 			return err
