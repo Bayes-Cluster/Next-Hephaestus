@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,4 +56,105 @@ func TestFollowClosesUpstreamOnCancellation(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+type logText string
+
+func (text logText) Open(context.Context, string, string, core.PodLogOptions) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(string(text))), nil
+}
+
+func TestLogRecordsResumeInStreamOrder(t *testing.T) {
+	const stamp = "2026-12-02T12:00:00.123456789Z"
+	logs := logText(stamp + " repeat\n" +
+		"2026-12-02T12:00:01Z already printed\n" +
+		stamp + " repeat\n" + stamp + " repeat\n")
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if err := WriteLogRecords(w, r, logs, "tenant", "pod", false, stamp+"/2"); err != nil {
+		t.Fatal(err)
+	}
+	want := "data: {\"pod\":\"pod\",\"line\":\"repeat\",\"cursor\":\"" + stamp + "/3\"}\n\nevent: complete\ndata: {}\n\n"
+	if got := w.Body.String(); got != want {
+		t.Fatalf("resume body = %q, want %q", got, want)
+	}
+}
+
+func TestLogRecordsWarnWhenCursorRotated(t *testing.T) {
+	for _, stamp := range []string{"2026-12-02T12:00:01Z", "2026-12-02T12:00:02Z"} {
+		t.Run(stamp, func(t *testing.T) {
+			logs := logText(stamp + " retained\n")
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if err := WriteLogRecords(w, r, logs, "tenant", "pod", false, "2026-12-02T12:00:00.123456789Z/1"); err != nil {
+				t.Fatal(err)
+			}
+			want := "event: warning\ndata: {\"pod\":\"pod\",\"line\":\"resume position is no longer available\"}\n\n" +
+				"data: {\"pod\":\"pod\",\"line\":\"retained\",\"cursor\":\"" + stamp + "/1\"}\n\n" +
+				"event: complete\ndata: {}\n\n"
+			if got := w.Body.String(); got != want {
+				t.Fatalf("rotation body = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLogRecordsFlushRotatedOverlapBeforeContinuing(t *testing.T) {
+	logs := logText("2026-12-02T12:00:00Z older\n" +
+		"2026-12-02T12:00:01Z retained\n2026-12-02T12:00:01Z retained\n" +
+		"2026-12-02T12:00:02Z next\n")
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if err := WriteLogRecords(w, r, logs, "tenant", "pod", true, "2026-12-02T12:00:00.123456789Z/1"); err != nil {
+		t.Fatal(err)
+	}
+	want := "event: warning\ndata: {\"pod\":\"pod\",\"line\":\"resume position is no longer available\"}\n\n" +
+		"data: {\"pod\":\"pod\",\"line\":\"retained\",\"cursor\":\"2026-12-02T12:00:01Z/1\"}\n\n" +
+		"data: {\"pod\":\"pod\",\"line\":\"retained\",\"cursor\":\"2026-12-02T12:00:01Z/2\"}\n\n" +
+		"data: {\"pod\":\"pod\",\"line\":\"next\",\"cursor\":\"2026-12-02T12:00:02Z/1\"}\n\n"
+	if got := w.Body.String(); got != want {
+		t.Fatalf("rotation body = %q, want %q", got, want)
+	}
+}
+
+func TestLogRecordsOverlapByteLimit(t *testing.T) {
+	const stamp = "2026-12-02T12:00:01Z"
+	const cursor = "2026-12-02T12:00:00.123456789Z/1"
+	const frame = `{"pod":"pod","line":"","cursor":"2026-12-02T12:00:01Z/1"}` + "\n"
+	const limit = 256 << 10
+	payload := strings.Repeat("x", limit/2-len(frame))
+	record := stamp + " " + payload + "\n"
+
+	t.Run("exact limit still matches anchor", func(t *testing.T) {
+		logs := logText(record + record + "2026-12-02T12:00:00.123456789Z anchor\n" + stamp + " after\n")
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if err := WriteLogRecords(w, r, logs, "tenant", "pod", false, cursor); err != nil {
+			t.Fatal(err)
+		}
+		want := "data: {\"pod\":\"pod\",\"line\":\"after\",\"cursor\":\"" + stamp + "/3\"}\n\n" +
+			"event: complete\ndata: {}\n\n"
+		if got := w.Body.String(); got != want {
+			t.Fatalf("response length %d, want %d with only the post-anchor record", len(got), len(want))
+		}
+	})
+
+	t.Run("overflow warns and streams whole records", func(t *testing.T) {
+		logs := logText(record + record + stamp + " overflow\n" + stamp + " after\n")
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if err := WriteLogRecords(w, r, logs, "tenant", "pod", false, cursor); err != nil {
+			t.Fatal(err)
+		}
+		want := "event: warning\ndata: {\"pod\":\"pod\",\"line\":\"resume overlap exceeded 256 KiB, so some log records may be repeated\"}\n\n" +
+			"data: {\"pod\":\"pod\",\"line\":\"" + payload + "\",\"cursor\":\"" + stamp + "/1\"}\n\n" +
+			"data: {\"pod\":\"pod\",\"line\":\"" + payload + "\",\"cursor\":\"" + stamp + "/2\"}\n\n" +
+			"data: {\"pod\":\"pod\",\"line\":\"overflow\",\"cursor\":\"" + stamp + "/3\"}\n\n" +
+			"data: {\"pod\":\"pod\",\"line\":\"after\",\"cursor\":\"" + stamp + "/4\"}\n\n" +
+			"event: complete\ndata: {}\n\n"
+		if got := w.Body.String(); got != want {
+			warning, _, _ := strings.Cut(got, "\n\n")
+			t.Fatalf("response starts with %q and is %d bytes, want an overflow warning and %d bytes", warning, len(got), len(want))
+		}
+	})
 }

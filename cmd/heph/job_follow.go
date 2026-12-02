@@ -5,105 +5,119 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+const terminalLogDrainTimeout = 15 * time.Second
+
+type podLogReader struct {
+	liveDone chan struct{}
+	cursor   string
+	writeErr error
+}
+
 func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostics io.Writer) (api.JobInfo, error) {
-	parent := ctx
-	ctx, cancel := context.WithCancel(parent)
+	live, stopLive := context.WithCancel(ctx)
 	var streams sync.WaitGroup
-	var terminal atomic.Bool
 	defer func() {
-		cancel()
+		stopLive()
 		streams.Wait()
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	seen := make(map[string]bool)
+	pods := make(map[string]*podLogReader)
 	var outputMu sync.Mutex
-	warn := func(pod, message string) {
-		outputMu.Lock()
-		defer outputMu.Unlock()
-		fmt.Fprintf(diagnostics, "warning: logs for pod %q may be incomplete (%s)\n", pod, message)
+	read := func(readCtx context.Context, pod string, reader *podLogReader, follow bool, delay time.Duration) {
+		warn := func(message string) {
+			outputMu.Lock()
+			defer outputMu.Unlock()
+			fmt.Fprintf(diagnostics, "warning: logs for pod %q may be incomplete (%s)\n", pod, message)
+		}
+		emit := func(event api.LogEvent) error {
+			outputMu.Lock()
+			defer outputMu.Unlock()
+			if _, err := fmt.Fprintf(out, "[%s] %s\n", pod, event.Line); err != nil {
+				reader.writeErr = err
+				return err
+			}
+			reader.cursor = event.Cursor
+			return nil
+		}
+		const maxAttempts = 4
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			if readCtx.Err() != nil || reader.writeErr != nil {
+				break
+			}
+			err := c.JobLogRecords(readCtx, name, pod, reader.cursor, follow, emit, warn)
+			switch {
+			case reader.writeErr != nil:
+				warn(reader.writeErr.Error())
+				return
+			case err == nil:
+				return
+			case readCtx.Err() != nil:
+				continue
+			case attempt == maxAttempts:
+				warn(err.Error())
+				return
+			}
+			select {
+			case <-readCtx.Done():
+			case <-time.After(delay):
+			}
+		}
+		if !follow && readCtx.Err() != nil && ctx.Err() == nil {
+			warn("terminal drain expired")
+		}
 	}
+
 	for {
 		job, err := c.GetJob(ctx, name)
 		if err != nil {
 			return job, err
 		}
-		terminal.Store(job.Terminal())
+		if job.Terminal() {
+			stopLive()
+			for _, pod := range job.Pods {
+				if pods[pod.Name] == nil {
+					pods[pod.Name] = &podLogReader{}
+				}
+			}
+			for pod, reader := range pods {
+				streams.Add(1)
+				go func() {
+					defer streams.Done()
+					if reader.liveDone != nil {
+						<-reader.liveDone
+					}
+					drain, cancel := context.WithTimeout(ctx, terminalLogDrainTimeout)
+					defer cancel()
+					read(drain, pod, reader, false, 250*time.Millisecond)
+				}()
+			}
+			streams.Wait()
+			return job, ctx.Err()
+		}
 		for _, pod := range job.Pods {
 			switch pod.Phase {
 			case "Running", "Succeeded", "Failed":
 			default:
 				continue
 			}
-			if seen[pod.Name] {
+			if pods[pod.Name] != nil {
 				continue
 			}
-			seen[pod.Name] = true
+			reader := &podLogReader{liveDone: make(chan struct{})}
+			pods[pod.Name] = reader
 			streams.Add(1)
 			go func() {
 				defer streams.Done()
-				wrote := false
-				var writeErr error
-				writer := logWriter(func(line []byte) (int, error) {
-					outputMu.Lock()
-					defer outputMu.Unlock()
-					if _, err := fmt.Fprintf(out, "[%s] %s", pod.Name, line); err != nil {
-						writeErr = err
-						return 0, err
-					}
-					wrote = true
-					return len(line), nil
-				})
-				const maxAttempts = 4
-				for attempt := 1; ; attempt++ {
-					err := c.Logs(ctx, name, pod.Name, api.DefaultTailLines, true, writer)
-					if ctx.Err() != nil {
-						if terminal.Load() && parent.Err() == nil {
-							warn(pod.Name, "terminal drain expired")
-						}
-						return
-					}
-					if err == nil && terminal.Load() {
-						return
-					}
-					if writeErr != nil {
-						warn(pod.Name, writeErr.Error())
-						return
-					}
-					if err == nil {
-						err = io.ErrUnexpectedEOF
-					}
-					if terminal.Load() || attempt == maxAttempts {
-						warn(pod.Name, err.Error())
-						return
-					}
-					if wrote {
-						warn(pod.Name, "stream interrupted, reconnecting")
-						wrote = false
-					}
-					select {
-					case <-ctx.Done():
-						if terminal.Load() && parent.Err() == nil {
-							warn(pod.Name, "terminal drain expired before reconnect")
-						}
-						return
-					case <-time.After(time.Second):
-					}
-				}
+				defer close(reader.liveDone)
+				read(live, pod.Name, reader, true, time.Second)
 			}()
-		}
-		if job.Terminal() {
-			drain := time.AfterFunc(2*time.Second, cancel)
-			defer drain.Stop()
-			streams.Wait()
-			return job, parent.Err()
 		}
 		select {
 		case <-ctx.Done():
@@ -111,10 +125,4 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 		case <-tick.C:
 		}
 	}
-}
-
-type logWriter func([]byte) (int, error)
-
-func (w logWriter) Write(p []byte) (int, error) {
-	return w(p)
 }

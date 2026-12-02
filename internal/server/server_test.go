@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -100,6 +101,15 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 	reads := 0
 	logs := logSource(func(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 		reads++
+		if opts.Timestamps {
+			wantSince := time.Date(2026, 12, 2, 11, 59, 59, 0, time.UTC)
+			if ns != "u-alice" || pod != "alice-pod" || opts.TailLines != nil || opts.Follow ||
+				opts.SinceTime == nil || !opts.SinceTime.Time.Equal(wantSince) {
+				t.Errorf("unexpected resume options for %s/%s: %+v", ns, pod, opts)
+			}
+			return io.NopCloser(strings.NewReader("2026-12-02T12:00:00.123456788Z earlier\n" +
+				strings.Repeat("2026-12-02T12:00:00.123456789Z training\n", 3))), nil
+		}
 		if ns != "u-alice" || pod != "alice-pod" || *opts.TailLines != 7 {
 			return nil, fmt.Errorf("unexpected log request")
 		}
@@ -124,8 +134,10 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		{"GET", "/api/v1/jobs/alice-job/logs?pod=unrelated", "alice-token", "NOT_FOUND", 404},
 		{"GET", "/api/v1/jobs/alice-job/logs?tail_lines=7", "alice-token", "training\n", 200},
 		{"GET", "/api/v1/jobs/alice-job/logs?follow=true&tail_lines=7", "alice-token", `data: {"pod":"alice-pod","line":"training"}`, 200},
-		{"DELETE", "/api/v1/jobs/alice-job", "alice-token", "", 204},
-		{"GET", "/api/v1/jobs/alice-job", "alice-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs?format=records&pod=alice-pod", "bob-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs?format=records&pod=unrelated", "alice-token", "NOT_FOUND", 404},
+		{"GET", "/api/v1/jobs/alice-job/logs?format=records", "alice-token", "INVALID_ARGUMENT", 400},
+		{"GET", "/api/v1/jobs/alice-job/logs?format=records&pod=alice-pod&cursor=invalid", "alice-token", "INVALID_ARGUMENT", 400},
 	} {
 		req := httptest.NewRequest(test.method, test.path, nil)
 		if test.token != "" {
@@ -137,8 +149,30 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 			t.Errorf("%s %s as %q = %d %s, want %d with %q", test.method, test.path, test.token, w.Code, w.Body, test.status, test.body)
 		}
 	}
-	if reads != 2 {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/alice-job/logs?format=records&pod=alice-pod&cursor=2026-12-02T12:00:00.123456789Z%2F2", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	wantRecords := "data: {\"pod\":\"alice-pod\",\"line\":\"training\",\"cursor\":\"2026-12-02T12:00:00.123456789Z/3\"}\n\nevent: complete\ndata: {}\n\n"
+	if w.Code != http.StatusOK || w.Body.String() != wantRecords {
+		t.Errorf("resume status %d, body %q", w.Code, w.Body.String())
+	}
+	if reads != 3 {
 		t.Errorf("upstream logs opened %d times", reads)
+	}
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/jobs/alice-job", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete status %d, body %q", w.Code, w.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/jobs/alice-job", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "NOT_FOUND") {
+		t.Errorf("deleted job status %d, body %q", w.Code, w.Body.String())
 	}
 }
 

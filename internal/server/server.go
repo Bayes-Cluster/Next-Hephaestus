@@ -294,9 +294,20 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if err != nil {
 		return err
 	}
-	pods, err := s.jobLogPods(r.Context(), user, r.PathValue("name"), r.URL.Query().Get("pod"))
+	q := r.URL.Query()
+	pod := q.Get("pod")
+	records := q.Get("format") == "records"
+	if records && (pod == "" || q.Has("tail_lines")) {
+		return invalid("record logs require one pod and no tail_lines")
+	}
+	pods, err := s.jobLogPods(r.Context(), user, r.PathValue("name"), pod)
 	if err != nil {
 		return err
+	}
+	if records {
+		stream, release := s.streamRequest(r)
+		defer release()
+		return proxy.WriteLogRecords(w, stream, s.logs, user.Namespace, pod, follow, q.Get("cursor"))
 	}
 	return s.writeLogs(w, r, user.Namespace, pods, proxy.DevContainer, follow, tail)
 }

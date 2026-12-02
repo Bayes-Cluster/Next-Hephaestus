@@ -170,8 +170,9 @@ type PodStatusInfo struct {
 }
 
 type LogEvent struct {
-	Pod  string `json:"pod"`
-	Line string `json:"line"`
+	Pod    string `json:"pod"`
+	Line   string `json:"line"`
+	Cursor string `json:"cursor,omitempty"`
 }
 
 type CreateDevPodRequest struct {

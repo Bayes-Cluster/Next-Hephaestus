@@ -200,7 +200,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `GET` | `/api/v1/jobs` | List workloads in the caller's namespace |
 | `GET` | `/api/v1/jobs/{name}` | Get workload details, Pod statuses, and Kueue admission/pending reason |
 | `DELETE` | `/api/v1/jobs/{name}` | Cancel and delete a workload |
-| `GET` | `/api/v1/jobs/{name}/logs` | Fetch or SSE-stream Pod logs (`follow`, `pod`, `tail_lines`) |
+| `GET` | `/api/v1/jobs/{name}/logs` | Fetch or SSE-stream Pod logs (`follow`, `pod`, `tail_lines`). For resumable SSE use `format=records` with one `pod`, omit `tail_lines`, and pass the last emitted `cursor` on reconnect. With `follow=false`, a successful read ends with a `complete` event. |
 | `POST`, `GET` | `/api/v1/devpods` | Create or list interactive DevPods |
 | `GET`, `DELETE` | `/api/v1/devpods/{name}` | Inspect or delete a DevPod |
 | `GET` | `/api/v1/devpods/{name}/exec` | Open a WebSocket shell |

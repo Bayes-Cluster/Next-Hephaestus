@@ -43,15 +43,10 @@ func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns st
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		return copyRecentLogs(ctx, w, source, ns, pods, opts)
 	}
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return fmt.Errorf("streaming is unavailable")
+	flusher, err := startLogStream(w)
+	if err != nil {
+		return err
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	flusher.Flush()
 	type event struct {
 		pod, line string
 		failed    bool
@@ -116,6 +111,18 @@ func WriteContainer(w http.ResponseWriter, r *http.Request, source Source, ns st
 			flusher.Flush()
 		}
 	}
+}
+
+func startLogStream(w http.ResponseWriter) (http.Flusher, error) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return nil, fmt.Errorf("streaming is unavailable")
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+	return flusher, nil
 }
 
 // CopyRecentLogs writes a non-following log excerpt to a transport-neutral writer.

@@ -229,6 +229,51 @@ func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bo
 	return c.logs(ctx, path, "pod", pod, tail, follow, w)
 }
 
+// JobLogRecords reads one Pod's logs starting after the last emitted cursor.
+func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, follow bool, emit func(api.LogEvent) error, warn func(string)) error {
+	path, err := jobPath(name)
+	if err != nil {
+		return err
+	}
+	q := url.Values{"format": {"records"}, "pod": {pod}, "follow": {strconv.FormatBool(follow)}}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	resp, err := c.request(ctx, http.MethodGet, path+"/logs?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return fmt.Errorf("server did not return an SSE stream")
+	}
+	complete := false
+	err = readSSE(resp.Body, func(kind string, data []byte) error {
+		var event api.LogEvent
+		if err := json.Unmarshal(data, &event); err != nil {
+			return err
+		}
+		switch kind {
+		case "complete":
+			complete = !follow
+		case "error":
+			return fmt.Errorf("%s", event.Line)
+		case "warning":
+			warn(event.Line)
+		case "":
+			if event.Pod != pod || event.Cursor == "" {
+				return fmt.Errorf("invalid log record for pod %q", pod)
+			}
+			return emit(event)
+		}
+		return nil
+	})
+	if err == nil && !complete {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 func (c *Client) logs(ctx context.Context, path, key, selection string, tail int, follow bool, w io.Writer) error {
 	if tail < 0 {
 		return fmt.Errorf("tail_lines must be non-negative")

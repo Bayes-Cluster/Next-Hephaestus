@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/semaphore"
 )
 
 func main() {
@@ -49,7 +49,7 @@ func newRoot() *cobra.Command {
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		cmd.SetContext(withProgress(cmd))
 	}
-	var credentialMu sync.Mutex
+	credentialLock := semaphore.NewWeighted(1)
 	serverOverride := func() string {
 		if root.PersistentFlags().Changed("server") {
 			return *server
@@ -66,8 +66,10 @@ func newRoot() *cobra.Command {
 			return nil, err
 		}
 		return heph.NewClient(base, func(ctx context.Context) (string, string, error) {
-			credentialMu.Lock()
-			defer credentialMu.Unlock()
+			if err := credentialLock.Acquire(ctx, 1); err != nil {
+				return "", "", err
+			}
+			defer credentialLock.Release(1)
 			creds, err := auth.LoadCredentials(path)
 			if errors.Is(err, os.ErrNotExist) {
 				return "", "", errors.New("run heph login first")
