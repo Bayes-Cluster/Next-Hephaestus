@@ -154,7 +154,7 @@ func newRoot() *cobra.Command {
 		jsonCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
 		jsonCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
 		jsonCommand(client, "usage", "Show active workloads and tenant quota", (*heph.Client).Usage),
-		jsonCommand(client, "billing", "Show the current balance and usage costs", (*heph.Client).BillingSummary),
+		billingCommand(client),
 		eventsCommand(client),
 		devCommand(client),
 		syncCommand(client),

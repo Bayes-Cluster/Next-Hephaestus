@@ -1,10 +1,12 @@
 package stdio
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"log/slog"
@@ -19,7 +21,34 @@ func localGitWarning(message string) { slog.Warn(message) }
 
 func NewServer(c *client.Client) *sdk.Server {
 	return mcp.NewServer(c, func(server *sdk.Server) {
-
+		mcp.AddTool(server, "sync_devpod", "Upload files from a local directory to a DevPod, respecting Git ignore rules", func(ctx context.Context, in struct {
+			Name     string `json:"name"`
+			LocalDir string `json:"local_dir"`
+			Dest     string `json:"dest,omitempty"`
+		}) (map[string]int, error) {
+			if in.LocalDir == "" {
+				return nil, fmt.Errorf("local_dir is required")
+			}
+			dest, err := workspacesync.Destination(in.Dest)
+			if err != nil {
+				return nil, err
+			}
+			source, err := workspacesync.OpenSource(ctx, in.LocalDir)
+			if err != nil {
+				return nil, err
+			}
+			defer source.Close()
+			archive, _, count, err := source.Changes(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			if count > 0 {
+				if err := c.SyncDevPod(ctx, in.Name, dest, bytes.NewReader(archive)); err != nil {
+					return nil, err
+				}
+			}
+			return map[string]int{"synced": count}, nil
+		})
 		mcp.AddTool(server, "submit_job", "Submit a Job or Indexed JobSet using the Git checkout in a local directory", func(ctx context.Context, in localJobInput) (api.JobInfo, error) {
 			req, err := in.Request(ctx)
 			if err != nil {

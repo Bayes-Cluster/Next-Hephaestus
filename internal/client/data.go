@@ -35,12 +35,20 @@ func (c *Client) ListSecrets(ctx context.Context) (out []api.SecretInfo, err err
 }
 
 func (c *Client) SetSecret(ctx context.Context, name string, values map[string]string) (out api.SecretInfo, err error) {
-	err = c.json(ctx, http.MethodPut, "/secrets/"+url.PathEscape(name), values, &out)
+	path, err := resourcePath("/secrets", name)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodPut, path, values, &out)
 	return
 }
 
 func (c *Client) DeleteSecret(ctx context.Context, name string) error {
-	return c.json(ctx, http.MethodDelete, "/secrets/"+url.PathEscape(name), nil, nil)
+	path, err := resourcePath("/secrets", name)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodDelete, path, nil, nil)
 }
 
 func (c *Client) ListStorageSources(ctx context.Context) (out []api.StorageSource, err error) {
@@ -54,7 +62,11 @@ func (c *Client) AddStorageSource(ctx context.Context, req api.StorageSource) (o
 }
 
 func (c *Client) DeleteStorageSource(ctx context.Context, name string) error {
-	return c.json(ctx, http.MethodDelete, "/storage-sources/"+url.PathEscape(name), nil, nil)
+	path, err := resourcePath("/storage-sources", name)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodDelete, path, nil, nil)
 }
 
 func (c *Client) ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error) {
@@ -68,6 +80,19 @@ func (c *Client) ListExports(ctx context.Context) (out []api.DataExport, err err
 }
 
 func (c *Client) RetryExport(ctx context.Context, id string) (out api.DataExport, err error) {
-	err = c.json(ctx, http.MethodPost, "/exports/"+url.PathEscape(id)+"/retry", nil, &out)
+	path, err := resourcePath("/exports", id)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodPost, path+"/retry", nil, &out)
+	return
+}
+
+func (c *Client) GetExport(ctx context.Context, id string) (out api.DataExport, err error) {
+	path, err := resourcePath("/exports", id)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodGet, path, nil, &out)
 	return
 }

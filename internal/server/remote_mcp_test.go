@@ -117,7 +117,7 @@ func TestRemoteMCP(t *testing.T) {
 	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, "between 1 and 300") {
 		t.Fatalf("wait_for_job timeout validation: %+v, %v", result, err)
 	}
-	if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "sync" }) {
+	if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "sync_devpod" }) {
 		t.Error("remote tools include local workspace sync")
 	}
 

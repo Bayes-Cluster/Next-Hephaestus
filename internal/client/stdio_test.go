@@ -28,6 +28,13 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			return
 		}
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/data":
+			if r.URL.Query().Get("recursive") != "true" {
+				t.Error("missing recursive listing flag")
+			}
+			io.WriteString(w, `{"object_count":1}`)
+		case "POST /api/v1/devpods/dev/sync":
+			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v1/quota":
 			io.WriteString(w, `{"local_queue":{"name":"default"}}`)
 		case "GET /api/v1/flavors", "GET /api/v1/datasets":
@@ -149,6 +156,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		args       map[string]any
 	}{
 		{"list_volumes", "cache", nil},
+		{"list_data", "object_count", map[string]any{"recursive": true}},
+		{"sync_devpod", "synced", map[string]any{"name": "dev", "local_dir": dir}},
 		{"create_volume", "cache", map[string]any{"name": "cache", "size": "2Gi"}},
 		{"resize_volume", "2Gi", map[string]any{"name": "cache", "size": "2Gi"}},
 		{"delete_volume", "deleted", map[string]any{"name": "cache"}},

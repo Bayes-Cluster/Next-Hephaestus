@@ -16,6 +16,7 @@ import (
 	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 )
@@ -68,12 +69,12 @@ func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 	if err := os.Symlink("src/script.sh", filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	workspace, err := openSyncSource(context.Background(), root)
+	workspace, err := workspacesync.OpenSource(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer workspace.Close()
-	archive, baseline, count, err := workspace.changes(context.Background(), nil)
+	archive, baseline, count, err := workspace.Changes(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 	}
 	writeFile("src/script.sh", "echo changed")
 	writeFile("src/new.txt", "new")
-	archive, _, count, err = workspace.changes(context.Background(), baseline)
+	archive, _, count, err = workspace.Changes(context.Background(), baseline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestSyncFiltersGitignoreAndSendsChanges(t *testing.T) {
 
 func TestSyncWatchIgnoresDirectories(t *testing.T) {
 	root := t.TempDir()
-	source, err := openSyncSource(t.Context(), root)
+	source, err := workspacesync.OpenSource(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +128,14 @@ func TestSyncWatchIgnoresDirectories(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "build", "nested"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := source.watchDirectories(t.Context(), watcher); err != nil {
+	if err := watchDirectories(t.Context(), source, watcher); err != nil {
 		t.Fatal(err)
 	}
-	build := filepath.Join(source.root.Name(), "build")
+	build := filepath.Join(source.Root().Name(), "build")
 	if !slices.Contains(watcher.WatchList(), build) {
 		t.Fatal("missing build watch before ignore rule")
 	}
-	examples := filepath.Join(source.root.Name(), "examples")
+	examples := filepath.Join(source.Root().Name(), "examples")
 	if err := os.Mkdir(examples, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +146,10 @@ func TestSyncWatchIgnoresDirectories(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(rules), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := source.watchDirectories(t.Context(), watcher); err != nil {
+	if err := watchDirectories(t.Context(), source, watcher); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{source.root.Name(), examples}
+	want := []string{source.Root().Name(), examples}
 	if got := watcher.WatchList(); !reflect.DeepEqual(slices.Sorted(slices.Values(got)), want) {
 		t.Fatalf("watches = %v, want %v", got, want)
 	}
@@ -156,7 +157,7 @@ func TestSyncWatchIgnoresDirectories(t *testing.T) {
 
 func TestSyncWatchEvents(t *testing.T) {
 	root := t.TempDir()
-	source, err := openSyncSource(t.Context(), root)
+	source, err := workspacesync.OpenSource(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestSyncWatchEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer watcher.Close()
-	if err := source.watchDirectories(t.Context(), watcher); err != nil {
+	if err := watchDirectories(t.Context(), source, watcher); err != nil {
 		t.Fatal(err)
 	}
 	events, failures := syncWatchEvents(t.Context(), watcher)
@@ -191,7 +192,7 @@ func TestSyncWatchEvents(t *testing.T) {
 
 func TestSyncDeletesOnlyUnignoredPaths(t *testing.T) {
 	root := t.TempDir()
-	source, err := openSyncSource(t.Context(), root)
+	source, err := workspacesync.OpenSource(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestSyncDeletesOnlyUnignoredPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	uploaded := map[string]bool{"ignored": true, "tracked": true}
-	deleted, err := source.deletedFiles(t.Context(), uploaded, nil)
+	deleted, err := deletedFiles(t.Context(), source, uploaded, nil)
 	if err != nil || !reflect.DeepEqual(deleted, []string{"tracked"}) {
 		t.Fatalf("deleted paths = %v, %v, want [tracked]", deleted, err)
 	}

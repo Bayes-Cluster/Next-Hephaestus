@@ -13,6 +13,15 @@ func (c *Client) ListArtifacts(ctx context.Context, kind string) (out []api.Arti
 	return
 }
 
+func (c *Client) GetArtifact(ctx context.Context, id string) (out api.Artifact, err error) {
+	path, err := resourcePath("/artifacts", id)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodGet, path, nil, &out)
+	return
+}
+
 func (c *Client) CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error) {
 	err = c.json(ctx, http.MethodPost, "/artifacts", req, &out)
 	return

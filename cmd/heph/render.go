@@ -139,6 +139,15 @@ func (r terminalRenderer) write(value any) error {
 			"Status", v.Status, "Balance", currency(v.BalanceMicros, ""), "Billing Mode", v.BillingMode)
 	case api.BillingSummary:
 		output = r.billing(v)
+	case api.BillingLedger:
+		rows := rowsFor(v.Entries, func(e api.LedgerEntry) []string {
+			return []string{e.CreatedAt.Format(time.RFC3339), e.EntryType, strconv.FormatInt(e.AmountMicros, 10), strconv.FormatInt(e.BalanceAfterMicros, 10), e.Note}
+		})
+		output = fmt.Sprintf("Ledger entries (%d total)\n", v.Total) + r.list([]string{"Time", "Type", "Amount (micros)", "Balance (micros)", "Note"}, "ledger entries", -1, rows)
+	case api.BillingUsage:
+		output = r.list([]string{"Time", "Kind", "Workload", "Flavor", "Cost (micros)"}, "usage buckets", -1, rowsFor(v.Buckets, func(b api.UsageBucket) []string {
+			return []string{b.BucketStart.Format(time.RFC3339), b.WorkloadKind, b.WorkloadName, b.Flavor, strconv.FormatInt(b.CostMicros, 10)}
+		}))
 	case api.QuotaResponse:
 		output = r.quota(v, strconv.FormatInt(v.LocalQueue.AdmittedWorkloads, 10))
 	case api.UsageSummary:
@@ -146,6 +155,20 @@ func (r terminalRenderer) write(value any) error {
 		output = r.quota(v.Quota, active)
 	case api.JobInfo:
 		output = r.card("Job", "Name", v.Name, "Kind", v.Kind, "Flavor", v.Flavor, "Queue", v.Queue, "Status", v.Status)
+		if a := v.Admission; a != nil {
+			output += "\n\n" + r.card("Admission", "Admitted", strconv.FormatBool(a.Admitted),
+				"Cluster Queue", a.ClusterQueue, "Reason", a.Reason, "Message", a.Message)
+		}
+		if len(v.Pods) > 0 {
+			rows := rowsFor(v.Pods, func(p api.PodStatusInfo) []string {
+				exitCode := "--"
+				if p.ExitCode != nil {
+					exitCode = strconv.FormatInt(int64(*p.ExitCode), 10)
+				}
+				return []string{p.Name, p.Replica, p.Phase, exitCode, p.Reason}
+			})
+			output += "\n\n" + r.heading("Pods") + "\n" + r.list([]string{"Name", "Replica", "Phase", "Exit Code", "Reason"}, "pods", 2, rows)
+		}
 	case api.DevPodInfo:
 		output = r.devPod(v)
 	case api.WorkloadMetrics:

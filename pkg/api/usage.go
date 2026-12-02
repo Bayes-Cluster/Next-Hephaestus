@@ -4,6 +4,10 @@ import (
 	"time"
 )
 
+type BillingUsage struct {
+	Buckets []UsageBucket `json:"buckets"`
+}
+
 type UsageBucket struct {
 	ID           string    `json:"id"`
 	WorkloadUID  string    `json:"workload_uid"`

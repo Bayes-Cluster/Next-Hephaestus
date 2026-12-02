@@ -45,7 +45,7 @@ func TestBillingCommand(t *testing.T) {
 			root := newRoot()
 			original, _, _ := root.Find([]string{"billing"})
 			root.RemoveCommand(original)
-			root.AddCommand(jsonCommand(func() (*heph.Client, error) { return c, nil }, "billing", "", (*heph.Client).BillingSummary))
+			root.AddCommand(billingCommand(func() (*heph.Client, error) { return c, nil }))
 			var output bytes.Buffer
 			root.SetOut(&output)
 			root.SetArgs(tt.args)
@@ -54,6 +54,44 @@ func TestBillingCommand(t *testing.T) {
 			}
 			if !strings.Contains(output.String(), tt.want) || strings.Contains(output.String(), "\x1b") {
 				t.Fatalf("billing output: %q", output.String())
+			}
+		})
+	}
+}
+
+func TestReadCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args                        []string
+		path, query, response, want string
+	}{
+		{[]string{"data", "export-get", "ex-1"}, "/exports/ex-1", "", `{"id":"ex-1","status":"Failed","error_message":"export failed"}`, "ex-1"},
+		{[]string{"artifact", "get", "a-1"}, "/artifacts/a-1", "", `{"id":"a-1","owner":"alice","name":"model"}`, "alice/model"},
+		{[]string{"billing", "ledger", "--limit", "2", "--offset", "3"}, "/billing/ledger", "limit=2&offset=3", `{"entries":[{"entry_type":"grant"}],"total":7}`, "7 total"},
+		{[]string{"billing", "usage", "--from", "2026-01-01T00:00:00+01:00"}, "/billing/usage", "from=2026-01-01T00%3A00%3A00%2B01%3A00&to=", `{"buckets":[{"workload_name":"training"}]}`, "training"},
+	} {
+		t.Run(tc.args[0]+"/"+tc.args[1], func(t *testing.T) {
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1"+tc.path || r.URL.RawQuery != tc.query {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			defer endpoint.Close()
+			c, err := heph.NewClient(endpoint.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := func() (*heph.Client, error) { return c, nil }
+			root := &cobra.Command{Use: "heph"}
+			root.AddCommand(dataCommand(client), artifactCommand(client), billingCommand(client))
+			var output bytes.Buffer
+			root.SetOut(&output)
+			root.SetArgs(tc.args)
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), tc.want) {
+				t.Fatalf("output %q does not contain %q", output.String(), tc.want)
 			}
 		})
 	}

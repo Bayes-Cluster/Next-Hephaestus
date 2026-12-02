@@ -90,6 +90,13 @@ func dataCommand(client commandClient) *cobra.Command {
 	export.Flags().StringVar(&req.To, "to", "", "s3://prefix or ext-s3://source/prefix")
 	_ = export.MarkFlagRequired("from")
 	_ = export.MarkFlagRequired("to")
+	root.AddCommand(clientCommand(client, "export-get <id>", "Show an export by ID", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
+		item, err := c.GetExport(cmd.Context(), args[0])
+		if err != nil {
+			return err
+		}
+		return printOutput(cmd, item)
+	}))
 	root.AddCommand(export, clientCommand(client, "exports", "List durable exports", cobra.NoArgs, func(cmd *cobra.Command, c *heph.Client, _ []string) error {
 		items, err := c.ListExports(cmd.Context())
 		if err != nil {

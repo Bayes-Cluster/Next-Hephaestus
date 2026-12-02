@@ -4,6 +4,11 @@ import (
 	"time"
 )
 
+type BillingLedger struct {
+	Entries []LedgerEntry `json:"entries"`
+	Total   int           `json:"total"`
+}
+
 type LedgerEntry struct {
 	ID                 string    `json:"id"`
 	TenantID           string    `json:"tenant_id"`

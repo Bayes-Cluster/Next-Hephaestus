@@ -7,8 +7,11 @@ import (
 )
 
 func addDataTools(s *sdk.Server, c Service) {
-	AddTool(s, "list_data", "List platform objects and common prefixes in the tenant namespace", func(ctx context.Context, in dataPrefix) (api.DataListing, error) {
-		return c.ListData(ctx, in.Prefix, false)
+	AddTool(s, "list_data", "List platform objects and common prefixes in the tenant namespace", func(ctx context.Context, in struct {
+		dataPrefix
+		Recursive bool `json:"recursive,omitempty"`
+	}) (api.DataListing, error) {
+		return c.ListData(ctx, in.Prefix, in.Recursive)
 	})
 	AddTool(s, "data_usage", "Read object count and size under a tenant prefix", func(ctx context.Context, in dataPrefix) (api.DataUsage, error) {
 		out, err := c.ListData(ctx, in.Prefix, false)
