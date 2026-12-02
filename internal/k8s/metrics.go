@@ -44,7 +44,7 @@ func (m *Observer) JobMetrics(ctx context.Context, ns, name string) (api.Workloa
 		group.Go(func() error {
 			var pod *core.Pod
 			var err error
-			if m.workloadCache == nil {
+			if m.workloadCache == nil || !m.workloadCache.pods.HasSynced() {
 				pod, err = m.client.CoreV1().Pods(ns).Get(queryCtx, status.Name, meta.GetOptions{})
 			} else {
 				pod, err = cachedGet[*core.Pod](m.workloadCache.pods, ns, status.Name, core.Resource("pods"))

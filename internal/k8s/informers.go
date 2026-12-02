@@ -9,8 +9,10 @@ import (
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/dynamicinformer"
@@ -27,7 +29,7 @@ type workloadCache struct {
 
 // ConfigureWorkloadCache registers informers before serving requests.
 func (m *Observer) ConfigureWorkloadCache(ctx context.Context) error {
-	factory := informers.NewSharedInformerFactory(m.client, 0)
+	factory := informers.NewSharedInformerFactoryWithOptions(m.client, 0, informers.WithTransform(stripManagedFields))
 	c := &workloadCache{
 		typed:       factory,
 		pods:        factory.Core().V1().Pods().Informer(),
@@ -46,11 +48,24 @@ func (m *Observer) ConfigureWorkloadCache(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("check API for %s: %w", gvr, err)
 			}
-			c.resources[gvr] = c.dynamic.ForResource(gvr).Informer()
+			informer := c.dynamic.ForResource(gvr).Informer()
+			if err := informer.SetTransform(stripManagedFields); err != nil {
+				return err
+			}
+			c.resources[gvr] = informer
 		}
 	}
 	m.workloadCache = c
 	return nil
+}
+
+func stripManagedFields(obj any) (any, error) {
+	metadata, err := apimeta.Accessor(obj)
+	if err != nil {
+		return nil, err
+	}
+	metadata.SetManagedFields(nil)
+	return obj, nil
 }
 
 func (m *Observer) StartWorkloadCache(ctx context.Context) {
@@ -67,9 +82,6 @@ func (m *dependencies) workloadResource() schema.GroupVersionResource {
 
 // Copy cached values because callers may mutate nested slices or maps.
 func cachedList[T any](informer cache.SharedIndexInformer, ns string, opts meta.ListOptions, copyObject func(any) T) ([]T, error) {
-	if !informer.HasSynced() {
-		return nil, apie.NewServiceUnavailable("workload cache is synchronizing")
-	}
 	selector, err := labels.Parse(opts.LabelSelector)
 	if err != nil {
 		return nil, err
@@ -82,15 +94,34 @@ func cachedList[T any](informer cache.SharedIndexInformer, ns string, opts meta.
 }
 
 func (m *dependencies) listPods(ctx context.Context, ns string, opts meta.ListOptions) (*core.PodList, error) {
-	if m.workloadCache == nil {
+	if m.workloadCache == nil || !m.workloadCache.pods.HasSynced() {
 		return m.client.CoreV1().Pods(ns).List(ctx, opts)
 	}
-	items, err := cachedList(m.workloadCache.pods, ns, opts, func(o any) core.Pod { return *o.(*core.Pod).DeepCopy() })
+	fieldSelector, err := fields.ParseSelector(opts.FieldSelector)
+	if err != nil {
+		return nil, err
+	}
+	for _, requirement := range fieldSelector.Requirements() {
+		if requirement.Field != "status.phase" {
+			return m.client.CoreV1().Pods(ns).List(ctx, opts)
+		}
+	}
+	labelSelector, err := labels.Parse(opts.LabelSelector)
+	if err != nil {
+		return nil, err
+	}
+	var items []core.Pod
+	err = cache.ListAllByNamespace(m.workloadCache.pods.GetIndexer(), ns, labelSelector, func(obj any) {
+		pod := obj.(*core.Pod)
+		if fieldSelector.Matches(fields.Set{"status.phase": string(pod.Status.Phase)}) {
+			items = append(items, *pod.DeepCopy())
+		}
+	})
 	return &core.PodList{Items: items}, err
 }
 
 func (m *dependencies) listDeployments(ctx context.Context, ns string, opts meta.ListOptions) (*apps.DeploymentList, error) {
-	if m.workloadCache == nil {
+	if m.workloadCache == nil || !m.workloadCache.deployments.HasSynced() {
 		return m.client.AppsV1().Deployments(ns).List(ctx, opts)
 	}
 	items, err := cachedList(m.workloadCache.deployments, ns, opts, func(o any) apps.Deployment { return *o.(*apps.Deployment).DeepCopy() })
@@ -98,7 +129,7 @@ func (m *dependencies) listDeployments(ctx context.Context, ns string, opts meta
 }
 
 func (m *dependencies) listReplicaSets(ctx context.Context, ns string, opts meta.ListOptions) (*apps.ReplicaSetList, error) {
-	if m.workloadCache == nil {
+	if m.workloadCache == nil || !m.workloadCache.replicas.HasSynced() {
 		return m.client.AppsV1().ReplicaSets(ns).List(ctx, opts)
 	}
 	items, err := cachedList(m.workloadCache.replicas, ns, opts, func(o any) apps.ReplicaSet { return *o.(*apps.ReplicaSet).DeepCopy() })
@@ -106,7 +137,7 @@ func (m *dependencies) listReplicaSets(ctx context.Context, ns string, opts meta
 }
 
 func (m *dependencies) listJobs(ctx context.Context, ns string, opts meta.ListOptions) (*batch.JobList, error) {
-	if m.workloadCache == nil {
+	if m.workloadCache == nil || !m.workloadCache.jobs.HasSynced() {
 		return m.client.BatchV1().Jobs(ns).List(ctx, opts)
 	}
 	items, err := cachedList(m.workloadCache.jobs, ns, opts, func(o any) batch.Job { return *o.(*batch.Job).DeepCopy() })
@@ -121,15 +152,15 @@ func (m *dependencies) listDynamic(ctx context.Context, gvr schema.GroupVersionR
 	if informer == nil {
 		return nil, apie.NewNotFound(gvr.GroupResource(), "")
 	}
+	if !informer.HasSynced() {
+		return m.dynamic.Resource(gvr).Namespace(ns).List(ctx, opts)
+	}
 	items, err := cachedList(informer, ns, opts, func(o any) unstructured.Unstructured { return *o.(*unstructured.Unstructured).DeepCopy() })
 	return &unstructured.UnstructuredList{Items: items}, err
 }
 
 func cachedGet[T any](informer cache.SharedIndexInformer, ns, name string, resource schema.GroupResource) (T, error) {
 	var zero T
-	if !informer.HasSynced() {
-		return zero, apie.NewServiceUnavailable("workload cache is synchronizing")
-	}
 	obj, exists, err := informer.GetIndexer().GetByKey(ns + "/" + name)
 	if err != nil {
 		return zero, err

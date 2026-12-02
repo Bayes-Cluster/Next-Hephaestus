@@ -122,7 +122,7 @@ func (m *Observer) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name,
 	}
 	var job *batch.Job
 	var err error
-	if m.workloadCache == nil {
+	if m.workloadCache == nil || !m.workloadCache.jobs.HasSynced() {
 		job, err = m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
 	} else {
 		job, err = cachedGet[*batch.Job](m.workloadCache.jobs, p.Namespace, owner.Name, batch.Resource("jobs"))

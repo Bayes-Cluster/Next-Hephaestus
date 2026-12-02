@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -15,6 +16,7 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 )
@@ -177,12 +179,13 @@ func (m *DevPods) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo,
 		return nil, err
 	}
 	out := make([]api.DevPodInfo, 0, len(items.Items))
+	admissions := m.devPodAdmissions(ctx, ns)
 	for i := range items.Items {
 		d := &items.Items[i]
 		if d.DeletionTimestamp != nil {
 			continue
 		}
-		info, err := m.describeDevPod(ctx, ns, d, true)
+		info, err := m.describeDevPod(ctx, d, admissions)
 		if err != nil {
 			return nil, err
 		}
@@ -197,15 +200,44 @@ func (m *DevPods) GetDevPod(ctx context.Context, ns, name string) (api.DevPodInf
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	return m.describeDevPod(ctx, ns, d, true)
+	return m.describeDevPod(ctx, d, m.devPodAdmissions(ctx, ns))
 }
 
-func (m *DevPods) describeDevPod(ctx context.Context, ns string, d *apps.Deployment, admission bool) (api.DevPodInfo, error) {
+type devPodIdentity struct {
+	name string
+	uid  types.UID
+}
+
+func (m *DevPods) devPodAdmissions(ctx context.Context, ns string) func() (map[devPodIdentity]*api.AdmissionInfo, error) {
+	return sync.OnceValues(func() (map[devPodIdentity]*api.AdmissionInfo, error) {
+		if m.dynamic == nil {
+			return nil, nil
+		}
+		ws, err := m.listDynamic(ctx, m.workloadResource(), ns, meta.ListOptions{})
+		if apie.IsNotFound(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		admissions := make(map[devPodIdentity]*api.AdmissionInfo)
+		for _, w := range ws.Items {
+			for _, owner := range w.GetOwnerReferences() {
+				if owner.Kind == "Pod" {
+					admissions[devPodIdentity{owner.Name, owner.UID}] = admissionStatus(w)
+				}
+			}
+		}
+		return admissions, nil
+	})
+}
+
+func (m *DevPods) describeDevPod(ctx context.Context, d *apps.Deployment, admissions func() (map[devPodIdentity]*api.AdmissionInfo, error)) (api.DevPodInfo, error) {
 	out := devInfo(d)
 	if out.Status == "Stopped" {
 		return out, nil
 	}
-	pod, err := m.findDevPod(ctx, d, admission)
+	pod, err := m.findDevPod(ctx, d, admissions != nil)
 	if err != nil {
 		return out, err
 	}
@@ -218,20 +250,12 @@ func (m *DevPods) describeDevPod(ctx context.Context, ns string, d *apps.Deploym
 		return out, nil
 	}
 	out.PodName = pod.Name
-	if admission {
-		ws, err := m.listDynamic(ctx, m.workloadResource(), ns, meta.ListOptions{})
-		if err != nil && !apie.IsNotFound(err) {
+	if admissions != nil {
+		byPod, err := admissions()
+		if err != nil {
 			return out, err
 		}
-		if ws != nil {
-			for _, w := range ws.Items {
-				for _, owner := range w.GetOwnerReferences() {
-					if owner.Kind == "Pod" && owner.Name == pod.Name && owner.UID == pod.UID {
-						out.Admission = admissionStatus(w)
-					}
-				}
-			}
-		}
+		out.Admission = byPod[devPodIdentity{pod.Name, pod.UID}]
 	}
 	switch pod.Status.Phase {
 	case core.PodRunning:
@@ -357,7 +381,7 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 	if waking {
 		return "", nil, api.Error{Code: "NOT_READY", Message: "DevPod is resuming"}
 	}
-	info, err := m.describeDevPod(ctx, ns, current, false)
+	info, err := m.describeDevPod(ctx, current, nil)
 	if err != nil {
 		return "", nil, err
 	}

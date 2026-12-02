@@ -11,10 +11,62 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
+
+func TestDevPodListReadsWorkloadsOnce(t *testing.T) {
+	const ns = "test"
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	gvr := schema.GroupVersionResource{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}
+	var objects, workloads []runtime.Object
+	for _, name := range []string{"first", "second"} {
+		deployment := &apps.Deployment{
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(name), Labels: devSelector},
+			Spec:       apps.DeploymentSpec{Replicas: ptr.To[int32](1)},
+		}
+		rs := &apps.ReplicaSet{ObjectMeta: meta.ObjectMeta{
+			Name: name, Namespace: ns, UID: types.UID(name + "-rs"), Labels: map[string]string{devPodLabel: name},
+			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(deployment, apps.SchemeGroupVersion.WithKind("Deployment"))},
+		}}
+		pod := &core.Pod{ObjectMeta: meta.ObjectMeta{
+			Name: name, Namespace: ns, UID: types.UID(name + "-pod"), Labels: map[string]string{devPodLabel: name},
+			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(rs, apps.SchemeGroupVersion.WithKind("ReplicaSet"))},
+		}}
+		objects = append(objects, deployment, rs, pod)
+		workload := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "Workload",
+			"status": map[string]any{"admission": map[string]any{"clusterQueue": name}},
+		}}
+		workload.SetName(name)
+		workload.SetNamespace(ns)
+		uid := pod.UID
+		if name == "second" {
+			uid = "stale"
+		}
+		workload.SetOwnerReferences([]meta.OwnerReference{{Kind: "Pod", Name: pod.Name, UID: uid}})
+		workloads = append(workloads, workload)
+	}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "WorkloadList"}, workloads...)
+	manager := New(fake.NewSimpleClientset(objects...), dyn, cfg)
+	got, err := manager.DevPods.ListDevPods(t.Context(), ns)
+	if err != nil || len(got) != 2 || got[0].Admission == nil || got[0].Admission.ClusterQueue != "first" || got[1].Admission != nil {
+		t.Fatalf("unexpected DevPod admissions: %+v, %v", got, err)
+	}
+	actions := dyn.Actions()
+	if len(actions) != 1 || !actions[0].Matches("list", "workloads") || actions[0].GetNamespace() != ns {
+		t.Fatalf("expected one namespace Workload list, got %v", actions)
+	}
+}
 
 func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
