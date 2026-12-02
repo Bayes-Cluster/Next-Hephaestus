@@ -148,9 +148,10 @@ func (r terminalRenderer) write(value any) error {
 		output = r.card("Job", "Name", v.Name, "Kind", v.Kind, "Flavor", v.Flavor, "Queue", v.Queue, "Status", v.Status)
 	case api.DevPodInfo:
 		output = r.devPod(v)
+	case api.WorkloadMetrics:
+		output = r.metrics(v)
 	case devPodDetails:
-		output = r.devPod(v.DevPodInfo) + "\n\n" + r.heading("Metrics") + "\n" + r.list(
-			[]string{"Pod", "Status", "CPU", "Memory", "GPU", "Sampled"}, "metric samples", -1, rowsFor(v.Metrics.Pods, r.metricsRow))
+		output = r.devPod(v.DevPodInfo) + "\n\n" + r.metrics(v.Metrics)
 	case api.VolumeInfo:
 		row := volumeRow(v)
 		output = r.card("Volume", "Name", row[0], "StorageClass", row[1], "Access", row[2], "Size", row[3], "Phase", row[4], "Mounted By", row[5])
@@ -198,6 +199,11 @@ func (r terminalRenderer) devPod(v api.DevPodInfo) string {
 		fields = append(fields, "Stop Reason", v.StopReason)
 	}
 	return r.card("DevPod", fields...)
+}
+
+func (r terminalRenderer) metrics(v api.WorkloadMetrics) string {
+	return r.heading("Metrics") + "\n" + r.list(
+		[]string{"Pod", "Status", "CPU", "Memory", "GPU", "Sampled"}, "metric samples", -1, rowsFor(v.Pods, r.metricsRow))
 }
 
 func (r terminalRenderer) metricsRow(pod api.PodMetrics) []string {
