@@ -58,6 +58,70 @@ func TestFollowJobInterrupt(t *testing.T) {
 
 const testLogTime = "2026-12-02T12:00:00.123456789Z"
 
+func TestFollowJobKeepsOtherPodFollowing(t *testing.T) {
+	var finishedFollows, finishedDrains, pollsAfterFinish atomic.Int32
+	var workerLogged atomic.Bool
+	continueWorker := make(chan struct{})
+	runFollowTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/jobs/example" {
+			phase, status, workerPhase := "Running", "Running", "Running"
+			if workerLogged.Load() {
+				status, workerPhase = "Succeeded", "Succeeded"
+			}
+			if finishedFollows.Load() > 0 {
+				phase = "Succeeded"
+				// Keep the job running across live retry intervals after the first Pod exits.
+				if pollsAfterFinish.Add(1) == 3 {
+					close(continueWorker)
+				}
+			}
+			fmt.Fprintf(w, `{"status":%q,"pods":[{"name":"finished","phase":%q},{"name":"worker","phase":%q}]}`, status, phase, workerPhase)
+			return
+		}
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "text/event-stream")
+		if q.Get("pod") == "finished" {
+			if q.Get("follow") == "true" {
+				if finishedFollows.Add(1) == 1 {
+					writeFollowTestRecord(w, "finished", "finished early", 1)
+				}
+			} else {
+				finishedDrains.Add(1)
+				if got := q.Get("cursor"); got != testLogTime+"/1" {
+					t.Errorf("finished Pod drain cursor = %q", got)
+				}
+				writeFollowTestRecord(w, "finished", "tail after live EOF", 2)
+			}
+			fmt.Fprint(w, "event: complete\ndata: {}\n\n")
+			return
+		}
+		if q.Get("follow") == "false" {
+			if q.Get("cursor") != testLogTime+"/1" {
+				t.Errorf("worker drain cursor = %q", q.Get("cursor"))
+			}
+			writeFollowTestRecord(w, "worker", "drained at completion", 2)
+			fmt.Fprint(w, "event: complete\ndata: {}\n\n")
+			return
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-continueWorker:
+		case <-r.Context().Done():
+			return
+		}
+		writeFollowTestRecord(w, "worker", "still running", 1)
+		w.(http.Flusher).Flush()
+		workerLogged.Store(true)
+		<-r.Context().Done()
+	}, nil, "[finished] finished early\n[finished] tail after live EOF\n[worker] still running\n[worker] drained at completion\n", "")
+	if got := finishedFollows.Load(); got != 1 {
+		t.Errorf("finished Pod follow connections = %d, want 1", got)
+	}
+	if got := finishedDrains.Load(); got != 1 {
+		t.Errorf("finished Pod drain connections = %d, want 1", got)
+	}
+}
+
 func TestFollowJobResumesRepeatedLines(t *testing.T) {
 	var reconnected atomic.Bool
 	var attempts atomic.Int32
@@ -84,9 +148,9 @@ func TestFollowJobResumesRepeatedLines(t *testing.T) {
 			return
 		}
 		if attempts.Add(1) == 1 {
+			w.Header().Set("Content-Length", "4096")
 			writeFollowTestRecord(w, "worker", "training", 1)
 			writeFollowTestRecord(w, "worker", "training", 2)
-			fmt.Fprint(w, "event: error\ndata: {\"line\":\"connection dropped\"}\n\n")
 			return
 		}
 		if q.Get("cursor") != testLogTime+"/2" {
@@ -102,6 +166,7 @@ func TestFollowJobResumesRepeatedLines(t *testing.T) {
 
 func TestFollowJobDrainsRetryPodAtCompletion(t *testing.T) {
 	var attached atomic.Bool
+	var attempts atomic.Int32
 	runFollowTest(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/jobs/example" {
 			if attached.Load() {
@@ -115,7 +180,14 @@ func TestFollowJobDrainsRetryPodAtCompletion(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch {
 		case q.Get("pod") == "first" && q.Get("follow") == "true":
-			writeFollowTestRecord(w, "first", "first-attempt-exit-17", 1)
+			if attempts.Add(1) == 1 {
+				w.Header().Set("Content-Length", "4096")
+				writeFollowTestRecord(w, "first", "first-attempt-exit-17", 1)
+				return
+			}
+			if got := q.Get("cursor"); got != testLogTime+"/1" {
+				t.Errorf("first Pod reconnect cursor = %q", got)
+			}
 			w.(http.Flusher).Flush()
 			attached.Store(true)
 			<-r.Context().Done()
@@ -134,6 +206,57 @@ func TestFollowJobDrainsRetryPodAtCompletion(t *testing.T) {
 			<-r.Context().Done()
 		}
 	}, nil, "[first] first-attempt-exit-17\n[retry] second-attempt-clean-checkout\n", `pod "stalled" may be incomplete (terminal drain expired)`)
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("first Pod live connections = %d, want 2", got)
+	}
+}
+
+type followTestWriter func([]byte) (int, error)
+
+func (write followTestWriter) Write(p []byte) (int, error) { return write(p) }
+
+func TestFollowJobWarnsAfterRetryExhaustion(t *testing.T) {
+	var attempts, polls atomic.Int32
+	warned := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/jobs/example" {
+			if polls.Add(1) == 1 {
+				fmt.Fprint(w, `{"status":"Running","pods":[{"name":"worker","phase":"Running"}]}`)
+				return
+			}
+			select {
+			case <-warned:
+				fmt.Fprint(w, `{"status":"Succeeded","pods":[{"name":"worker","phase":"Succeeded"}]}`)
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Query().Get("follow") == "true" {
+			attempts.Add(1)
+			w.Header().Set("Content-Length", "4096")
+			return
+		}
+		fmt.Fprint(w, "event: complete\ndata: {}\n\n")
+	}))
+	defer server.Close()
+	client, err := heph.NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	diagnostics := followTestWriter(func(p []byte) (int, error) {
+		if got := string(p); got != "warning: logs for pod \"worker\" may be incomplete (unexpected EOF)\n" {
+			t.Errorf("diagnostics = %q", got)
+		}
+		close(warned)
+		return len(p), nil
+	})
+	job, err := followJob(ctx, client, "example", io.Discard, diagnostics)
+	if got := attempts.Load(); got != 4 || err != nil || job.Status != "Succeeded" {
+		t.Fatalf("live connections = %d, status = %q, error = %v", got, job.Status, err)
+	}
 }
 
 func TestFollowJobDrainsDelayedTerminalPods(t *testing.T) {

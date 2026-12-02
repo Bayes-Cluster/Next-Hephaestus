@@ -19,6 +19,25 @@ import (
 
 const maxLogOverlapBytes = 256 << 10
 
+func (l KubernetesLogs) logFinished(ctx context.Context, ns, name string) bool {
+	pod, err := l.Client.CoreV1().Pods(ns).Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		return false
+	}
+	if pod.Status.Phase == core.PodSucceeded || pod.Status.Phase == core.PodFailed {
+		return true
+	}
+	if pod.Spec.RestartPolicy == core.RestartPolicyNever {
+		container := workloadContainerName(pod)
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name == container && status.State.Terminated != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // WriteLogRecords streams resumable records for one job Pod.
 func WriteLogRecords(w http.ResponseWriter, r *http.Request, source Source, ns, pod string, follow bool, cursor string) error {
 	opts := core.PodLogOptions{Container: DevContainer, Follow: follow, Timestamps: true}
@@ -94,7 +113,6 @@ func WriteLogRecords(w http.ResponseWriter, r *http.Request, source Source, ns, 
 			_ = stream.Close()
 		}
 	}()
-
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	scanner.Split(scanLogRecord)
@@ -160,9 +178,16 @@ func WriteLogRecords(w http.ResponseWriter, r *http.Request, source Source, ns, 
 	if resuming && !recoverOverlap(gap) {
 		return nil
 	}
-	if !follow {
-		send("complete", []byte("{}"))
+	if follow {
+		// A clean EOF can mask a kubelet copy error. Stop following only after termination.
+		status, ok := source.(interface {
+			logFinished(context.Context, string, string) bool
+		})
+		if !ok || ctx.Err() != nil || !status.logFinished(ctx, ns, pod) {
+			return nil
+		}
 	}
+	send("complete", []byte("{}"))
 	return nil
 }
 

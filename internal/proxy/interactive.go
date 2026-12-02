@@ -84,11 +84,15 @@ func workloadContainer(ctx context.Context, client kubernetes.Interface, ns, nam
 	if err != nil {
 		return "", err
 	}
+	return workloadContainerName(pod), nil
+}
+
+func workloadContainerName(pod *core.Pod) string {
 	// Existing single-container pods keep their original container name.
 	if len(pod.Spec.Containers) == 1 {
-		return pod.Spec.Containers[0].Name, nil
+		return pod.Spec.Containers[0].Name
 	}
-	return DevContainer, nil
+	return DevContainer
 }
 
 func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port int) (string, error) {

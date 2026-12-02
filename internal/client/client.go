@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -229,7 +230,7 @@ func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bo
 	return c.logs(ctx, path, "pod", pod, tail, follow, w)
 }
 
-// JobLogRecords reads one Pod's logs starting after the last emitted cursor.
+// JobLogRecords reads one Pod's logs after the cursor, returning nil on a completed stream.
 func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, follow bool, emit func(api.LogEvent) error, warn func(string)) error {
 	path, err := jobPath(name)
 	if err != nil {
@@ -248,6 +249,7 @@ func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, fo
 		return fmt.Errorf("server did not return an SSE stream")
 	}
 	complete := false
+	followComplete := errors.New("log follow complete")
 	err = readSSE(resp.Body, func(kind string, data []byte) error {
 		var event api.LogEvent
 		if err := json.Unmarshal(data, &event); err != nil {
@@ -255,7 +257,10 @@ func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, fo
 		}
 		switch kind {
 		case "complete":
-			complete = !follow
+			if follow {
+				return followComplete
+			}
+			complete = true
 		case "error":
 			return fmt.Errorf("%s", event.Line)
 		case "warning":
@@ -268,6 +273,9 @@ func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, fo
 		}
 		return nil
 	})
+	if err == followComplete {
+		return nil
+	}
 	if err == nil && !complete {
 		return io.ErrUnexpectedEOF
 	}

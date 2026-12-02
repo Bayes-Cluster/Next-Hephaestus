@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -64,11 +65,50 @@ func (text logText) Open(context.Context, string, string, core.PodLogOptions) (i
 	return io.NopCloser(strings.NewReader(string(text))), nil
 }
 
+func (logText) logFinished(context.Context, string, string) bool { return true }
+
+type runningLogs struct{ Source }
+
+func (runningLogs) logFinished(context.Context, string, string) bool { return false }
+
+type interruptedLogs string
+
+func (text interruptedLogs) Open(context.Context, string, string, core.PodLogOptions) (io.ReadCloser, error) {
+	return io.NopCloser(io.MultiReader(strings.NewReader(string(text)), iotest.ErrReader(io.ErrUnexpectedEOF))), nil
+}
+
+func TestLogRecordsFollowEnd(t *testing.T) {
+	const stamp = "2026-12-02T12:00:00.123456789Z"
+	const record = "data: {\"pod\":\"pod\",\"line\":\"finished\",\"cursor\":\"" + stamp + "/1\"}\n\n"
+	for _, tc := range []struct {
+		name string
+		logs Source
+		want string
+	}{
+		{"clean EOF", logText(stamp + " finished\n"), record + "event: complete\ndata: {}\n\n"},
+		{"clean EOF with terminal fragment", logText(stamp + " finished\n" + stamp + " fragment"), record + "event: complete\ndata: {}\n\n"},
+		{"clean EOF while running", runningLogs{logText(stamp + " finished\n" + stamp + " fragment")}, record},
+		{"clean EOF on record boundary while running", runningLogs{logText(stamp + " finished\n")}, record},
+		{"interrupted", interruptedLogs(stamp + " finished\n" + stamp + " fragment"), record + "event: error\ndata: {\"pod\":\"pod\",\"line\":\"Log stream unavailable\"}\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if err := WriteLogRecords(w, r, tc.logs, "tenant", "pod", true, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.Body.String(); got != tc.want {
+				t.Fatalf("body = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLogRecordsResumeInStreamOrder(t *testing.T) {
 	const stamp = "2026-12-02T12:00:00.123456789Z"
 	logs := logText(stamp + " repeat\n" +
 		"2026-12-02T12:00:01Z already printed\n" +
-		stamp + " repeat\n" + stamp + " repeat\n")
+		stamp + " repeat\n" + stamp + " repeat")
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	if err := WriteLogRecords(w, r, logs, "tenant", "pod", false, stamp+"/2"); err != nil {
@@ -111,7 +151,8 @@ func TestLogRecordsFlushRotatedOverlapBeforeContinuing(t *testing.T) {
 	want := "event: warning\ndata: {\"pod\":\"pod\",\"line\":\"resume position is no longer available\"}\n\n" +
 		"data: {\"pod\":\"pod\",\"line\":\"retained\",\"cursor\":\"2026-12-02T12:00:01Z/1\"}\n\n" +
 		"data: {\"pod\":\"pod\",\"line\":\"retained\",\"cursor\":\"2026-12-02T12:00:01Z/2\"}\n\n" +
-		"data: {\"pod\":\"pod\",\"line\":\"next\",\"cursor\":\"2026-12-02T12:00:02Z/1\"}\n\n"
+		"data: {\"pod\":\"pod\",\"line\":\"next\",\"cursor\":\"2026-12-02T12:00:02Z/1\"}\n\n" +
+		"event: complete\ndata: {}\n\n"
 	if got := w.Body.String(); got != want {
 		t.Fatalf("rotation body = %q, want %q", got, want)
 	}

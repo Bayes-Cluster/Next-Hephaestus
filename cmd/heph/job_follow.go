@@ -93,6 +93,7 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 					if reader.liveDone != nil {
 						<-reader.liveDone
 					}
+					// A completed follow response can still leave terminal records to read.
 					drain, cancel := context.WithTimeout(ctx, terminalLogDrainTimeout)
 					defer cancel()
 					read(drain, pod, reader, false, 250*time.Millisecond)

@@ -6,12 +6,53 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
+
+func TestJobLogRecordsFollowEnd(t *testing.T) {
+	const record = "data: {\"pod\":\"worker\",\"line\":\"finished\",\"cursor\":\"2026-12-02T12:00:00Z/1\"}\n\n"
+	const complete = "event: complete\ndata: {}\n\n"
+	for _, tc := range []struct {
+		name      string
+		end       string
+		truncated bool
+		want      error
+	}{
+		{name: "completed", end: complete},
+		{name: "completed before HTTP truncation", end: complete, truncated: true},
+		{name: "missing completion", want: io.ErrUnexpectedEOF},
+		{name: "incomplete completion", end: "event: complete\ndata: {}\n", want: io.ErrUnexpectedEOF},
+		{name: "truncated HTTP response", truncated: true, want: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.truncated {
+					w.Header().Set("Content-Length", "4096")
+				}
+				_, _ = io.WriteString(w, record+tc.end)
+			}))
+			defer server.Close()
+			client, err := NewClient(server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			err = client.JobLogRecords(t.Context(), "example", "worker", "", true, func(event api.LogEvent) error {
+				lines = append(lines, event.Line)
+				return nil
+			}, func(warning string) { t.Errorf("unexpected warning: %s", warning) })
+			if !errors.Is(err, tc.want) || !slices.Equal(lines, []string{"finished"}) {
+				t.Fatalf("lines = %q, error = %v, want one line and %v", lines, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestOpenTerminalReturnsStopReason(t *testing.T) {
 	for _, tc := range []struct {
