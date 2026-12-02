@@ -114,15 +114,17 @@ type QueueInfo struct {
 
 type SubmitJobRequest struct {
 	WorkloadStorage
-	Name     string            `json:"name,omitempty"`
-	Kind     string            `json:"kind"`
-	Flavor   string            `json:"flavor"`
-	Image    string            `json:"image"`
-	Command  []string          `json:"command"`
-	Env      map[string]string `json:"env,omitempty"`
-	Datasets []string          `json:"datasets,omitempty"`
-	Git      GitContext        `json:"git"`
-	Replicas *int32            `json:"replicas,omitempty" jsonschema:"JobSet replica count (minimum 1, default 1)"`
+	ActiveDeadlineSeconds *int64            `json:"active_deadline_seconds,omitempty" jsonschema:"Job active deadline in seconds (minimum 1, starts on admission)"`
+	BackoffLimit          *int32            `json:"backoff_limit,omitempty" jsonschema:"Job retry limit (0 to 5, default 0)"`
+	Name                  string            `json:"name,omitempty"`
+	Kind                  string            `json:"kind"`
+	Flavor                string            `json:"flavor"`
+	Image                 string            `json:"image"`
+	Command               []string          `json:"command"`
+	Env                   map[string]string `json:"env,omitempty"`
+	Datasets              []string          `json:"datasets,omitempty"`
+	Git                   GitContext        `json:"git"`
+	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"JobSet replica count (minimum 1, default 1)"`
 }
 
 type GitContext struct {

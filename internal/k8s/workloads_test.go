@@ -2,6 +2,10 @@ package k8s
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +30,7 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Workload.FinishedTTLSeconds = 3600
+	cfg.StoragePool.SharedStorageClass = "shared"
 	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", LocalQueue: "gpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindJobSet}})
 	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
 		ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: "u-alice"},
@@ -50,6 +55,27 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	}
 	req := api.SubmitJobRequest{Name: "cpu", Kind: "job", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"python", "train.py"}, Datasets: []string{"demo-data"},
 		Git: api.GitContext{RepoURL: cfg.Auth.IssuerURL + "/alice/demo.git", CommitSHA: strings.Repeat("a", 40), Patch: "a patch"}}
+	req.ActiveDeadlineSeconds = ptr.To(int64(600))
+	req.BackoffLimit = ptr.To(int32(5))
+	for _, tc := range []struct {
+		kind     string
+		deadline int64
+		retries  int32
+		message  string
+	}{
+		{"job", 0, 0, "active_deadline_seconds"},
+		{"job", -1, 0, "active_deadline_seconds"},
+		{"job", 9223372037, 0, "active_deadline_seconds"},
+		{"job", 600, -1, "backoff_limit"},
+		{"job", 600, 6, "backoff_limit"},
+		{"jobset", 600, 0, "JobSet"},
+	} {
+		bad := req
+		bad.Kind, bad.ActiveDeadlineSeconds, bad.BackoffLimit = tc.kind, &tc.deadline, &tc.retries
+		if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, bad, ""); err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Fatalf("expected %q validation error, got %v", tc.message, err)
+		}
+	}
 	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +86,27 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	if got := ptr.Deref(job.Spec.TTLSecondsAfterFinished, -1); got != 3600 {
 		t.Fatalf("batch Job TTL = %d, want 3600", got)
 	}
+	if !ptr.Deref(job.Spec.Suspend, false) || ptr.Deref(job.Spec.ActiveDeadlineSeconds, 0) != 600 || ptr.Deref(job.Spec.BackoffLimit, -1) != 5 {
+		t.Fatalf("unexpected Job execution policy: %+v", job.Spec)
+	}
 	pod := job.Spec.Template.Spec
 	main := pod.Containers[0]
+	source := pod.InitContainers[0].VolumeMounts[0]
+	if source.Name != "source" || source.SubPath != "" {
+		t.Fatalf("Git init must use a fresh checkout on each Pod attempt: %+v", source)
+	}
+	if !slices.ContainsFunc(pod.Volumes, func(v core.Volume) bool {
+		return v.Name == source.Name && v.EmptyDir != nil
+	}) {
+		t.Fatal("Git checkout must be backed by Pod-local storage")
+	}
+	runDir := job.Annotations[runDirectoryAnnotation]
+	if runDir == "" || !slices.ContainsFunc(main.VolumeMounts, func(m core.VolumeMount) bool {
+		return m.Name == "workspace" && m.MountPath == "/heph-run" && m.SubPath == runDir
+	}) {
+		t.Fatal("retry attempts must share the retained run output directory")
+	}
+	testGitRetryCheckouts(t, pod.InitContainers[0].Command)
 	if *pod.AutomountServiceAccountToken || *main.SecurityContext.Privileged || *main.SecurityContext.AllowPrivilegeEscalation ||
 		main.Resources.Requests.Cpu().String() != "2" || main.Resources.Requests.Memory().String() != "4Gi" || len(main.Resources.Requests) != 2 {
 		t.Fatalf("unexpected CPU pod: %+v", pod)
@@ -84,6 +129,8 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal("Git inputs lack workload ownership or content")
 	}
 	req.Name, req.Kind, req.Flavor, req.Git.Patch = "distributed", "jobset", "vgpu", ""
+	cfg.StoragePool.SharedStorageClass = ""
+	req.ActiveDeadlineSeconds, req.BackoffLimit = nil, nil
 	req.Replicas = ptr.To(int32(2))
 	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
 		t.Fatalf("expected RWX guard for multiple replicas, got %v", err)
@@ -155,6 +202,35 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		if source := env[name].ValueFrom; source == nil || source.FieldRef == nil ||
 			source.FieldRef.FieldPath != "metadata.annotations['batch.kubernetes.io/job-completion-index']" {
 			t.Errorf("%s must use the Job completion index", name)
+		}
+	}
+}
+
+func testGitRetryCheckouts(t *testing.T, command []string) {
+	t.Helper()
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init")
+	runGit("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+	commit := runGit("rev-parse", "HEAD")
+	for attempt := 0; attempt < 2; attempt++ {
+		source := t.TempDir()
+		// Use a local fixture repository and map the init container's mounts to temp paths.
+		script := strings.NewReplacer("/source", `"$3"`, "/git-auth", `"$3/../git-auth"`, "/git-patch", `"$3/../git-patch"`,
+			"protocol.https.allow=always", "protocol.file.allow=always").Replace(command[2])
+		out, err := exec.Command(command[0], command[1], script, command[3], repo, commit, source).CombinedOutput()
+		if err != nil {
+			t.Fatalf("checkout attempt %d: %v: %s", attempt+1, err, out)
+		}
+		if err := os.WriteFile(filepath.Join(source, "attempt-output"), nil, 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

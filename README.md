@@ -140,6 +140,20 @@ heph sync studio . --watch
 heph dev shell studio
 ```
 
+For an ordinary Job, use `heph run --timeout 3600 --retries 2 -- python train.py`.
+The optional deadline is in seconds. It starts when Kueue admits and unsuspends the Job
+and covers all attempts during that activation. Queue time is excluded. Kubernetes
+resets the deadline timer when a suspended Job resumes.
+Retries range from 0 to 5 and default to 0.
+With retries enabled, every Pod gets a fresh checkout. On shared storage,
+write checkpoints and artifacts to `$HEPH_RUN_DIR` to retain them across attempts.
+The maximum deadline is 9,223,372,036 seconds.
+The `--wait-timeout` flag from #78 governs client-side waiting after submission.
+
+Use `active_deadline_seconds` and `backoff_limit` in a named `.heph.yaml` launch
+profile, the submission API, or MCP `submit_job`. Explicit CLI flags override
+profile values. JobSets reject both fields.
+
 ### 5. Connect AI Agents (MCP & Skills)
 
 ```bash

@@ -13,17 +13,19 @@ import (
 )
 
 type launchProfile struct {
-	Flavor             string            `yaml:"flavor"`
-	Image              string            `yaml:"image"`
-	Mounts             []profileMount    `yaml:"mounts"`
-	EnvSecrets         []string          `yaml:"env_secrets"`
-	Env                map[string]string `yaml:"env"`
-	SHMSize            string            `yaml:"shm_size"`
-	ScratchSize        string            `yaml:"scratch_size"`
-	MountWorkspace     *bool             `yaml:"mount_workspace"`
-	Ports              []int             `yaml:"ports"`
-	OnIdle             string            `yaml:"on_idle"`
-	IdleTimeoutMinutes int               `yaml:"idle_timeout_minutes"`
+	ActiveDeadlineSeconds *int64            `yaml:"active_deadline_seconds"`
+	BackoffLimit          *int32            `yaml:"backoff_limit"`
+	Flavor                string            `yaml:"flavor"`
+	Image                 string            `yaml:"image"`
+	Mounts                []profileMount    `yaml:"mounts"`
+	EnvSecrets            []string          `yaml:"env_secrets"`
+	Env                   map[string]string `yaml:"env"`
+	SHMSize               string            `yaml:"shm_size"`
+	ScratchSize           string            `yaml:"scratch_size"`
+	MountWorkspace        *bool             `yaml:"mount_workspace"`
+	Ports                 []int             `yaml:"ports"`
+	OnIdle                string            `yaml:"on_idle"`
+	IdleTimeoutMinutes    int               `yaml:"idle_timeout_minutes"`
 }
 
 func applyUserDefaults(cmd *cobra.Command, flavor, image *string) error {

@@ -143,6 +143,8 @@ func newRoot() *cobra.Command {
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
 	var replicas int32
+	var timeout int64
+	var retries int32
 	var wait, followRun bool
 	var waitTimeout time.Duration
 	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -178,6 +180,13 @@ func newRoot() *cobra.Command {
 		}
 		if cmd.Flags().Changed("replicas") {
 			reqInput.Replicas = &replicas
+		}
+		reqInput.ActiveDeadlineSeconds, reqInput.BackoffLimit = profile.ActiveDeadlineSeconds, profile.BackoffLimit
+		if cmd.Flags().Changed("timeout") {
+			reqInput.ActiveDeadlineSeconds = &timeout
+		}
+		if cmd.Flags().Changed("retries") {
+			reqInput.BackoffLimit = &retries
 		}
 		req, err := reqInput.Request(cmd.Context())
 		if err != nil {
@@ -223,6 +232,8 @@ func newRoot() *cobra.Command {
 	flags.StringVar(&input.Image, "image", "", "workload image")
 	flags.StringVar(&input.Kind, "kind", api.KindJob, "workload kind (job or jobset)")
 	flags.Int32Var(&replicas, "replicas", 1, "number of indexed JobSet pods")
+	flags.Int64Var(&timeout, "timeout", 0, "Job runtime limit in seconds after admission")
+	flags.Int32Var(&retries, "retries", 0, "Job retry limit (0 to 5)")
 	flags.StringArrayVar(&input.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&input.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.BoolVar(&input.IncludeDirtyDiff, "dirty", false, "include tracked staged and unstaged changes")

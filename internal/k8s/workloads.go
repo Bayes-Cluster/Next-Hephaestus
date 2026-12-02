@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -64,6 +65,18 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 	if req.Kind != api.KindJob && req.Kind != api.KindJobSet {
 		return api.JobInfo{}, invalid("kind must be job or jobset")
 	}
+	if req.Kind == api.KindJobSet && (req.ActiveDeadlineSeconds != nil || req.BackoffLimit != nil) {
+		return api.JobInfo{}, invalid("active_deadline_seconds and backoff_limit are unsupported for JobSets")
+	}
+	const maxDeadlineSeconds = math.MaxInt64 / int64(time.Second)
+	if req.ActiveDeadlineSeconds != nil && (*req.ActiveDeadlineSeconds <= 0 || *req.ActiveDeadlineSeconds > maxDeadlineSeconds) {
+		return api.JobInfo{}, invalid("active_deadline_seconds must be between 1 and %d", maxDeadlineSeconds)
+	}
+	const maxJobRetries = 5
+	retries := ptr.Deref(req.BackoffLimit, 0)
+	if retries < 0 || retries > maxJobRetries {
+		return api.JobInfo{}, invalid("backoff_limit must be between 0 and %d", maxJobRetries)
+	}
 	if req.Name == "" {
 		name, err := randomName("job-")
 		if err != nil {
@@ -119,7 +132,8 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 			template.Annotations = map[string]string{}
 		}
 		template.Annotations[runDirectoryAnnotation] = dir
-		m.storage.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "", replicas > 1)
+		// Retry Pods need a fresh checkout, while their run outputs share the PVC.
+		m.storage.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "" && retries == 0, replicas > 1)
 	}
 	if err := m.storage.applyStorage(ctx, settings.Server, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
 		return api.JobInfo{}, err
@@ -140,7 +154,8 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 	var object meta.Object
 	if req.Kind == api.KindJob {
 		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
-			Suspend: ptr.To(true), Template: template, BackoffLimit: ptr.To(int32(0)),
+			Suspend: ptr.To(true), Template: template, BackoffLimit: ptr.To(retries),
+			ActiveDeadlineSeconds:   req.ActiveDeadlineSeconds,
 			TTLSecondsAfterFinished: ptr.To(settings.Workload.FinishedTTLSeconds),
 		}}
 		object, err = m.client.BatchV1().Jobs(namespace).Create(ctx, job, meta.CreateOptions{})
