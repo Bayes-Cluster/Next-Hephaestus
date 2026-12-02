@@ -70,7 +70,7 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 	update.Flags().SetNormalizeFunc(normalizeIdleTimeout)
 	update.Flags().IntVar(&minutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout, 0 uses the server default)")
 	dev.AddCommand(lifecycle("stop", "Stop a development pod", (*heph.Client).StopDevPod),
-		lifecycle("start", "Start a development pod", (*heph.Client).StartDevPod), resize, get, update, devPodExecCommand(client))
+		lifecycle("start", "Start a development pod", (*heph.Client).StartDevPod), resize, get, update, devPodExecCommand(client), devPodCopyCommand(client))
 }
 
 type devPodDetails struct {
