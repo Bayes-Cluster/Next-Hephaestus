@@ -80,9 +80,10 @@ type devPodDetails struct {
 
 func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var input api.DevPodExecRequest
+	var interactive, tty bool
 	cmd := &cobra.Command{
 		Use:   "exec name [flags] -- command [args...]",
-		Short: "Run a non-interactive command in a DevPod",
+		Short: "Run a command in a DevPod",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 1 || len(args) < 2 {
 				return fmt.Errorf("expected a DevPod name and a command after --")
@@ -90,12 +91,22 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if interactive || tty {
+				for _, flag := range []string{"timeout", "max-output-bytes"} {
+					if cmd.Flags().Changed(flag) {
+						return fmt.Errorf("--%s is only supported for non-streaming exec", flag)
+					}
+				}
+			}
 			c, err := client()
 			if err != nil {
 				return err
 			}
 			req := input
 			req.Command = args[1:]
+			if interactive || tty {
+				return streamDevPodCommand(cmd, c, args[0], req, interactive, tty)
+			}
 			out, err := c.ExecDevPod(cmd.Context(), args[0], req)
 			if err != nil {
 				return err
@@ -124,7 +135,9 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&input.Workdir, "workdir", "", "absolute container working directory")
+	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "attach stdin")
+	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "allocate a terminal")
+	cmd.Flags().StringVarP(&input.Workdir, "workdir", "w", "", "absolute container working directory")
 	cmd.Flags().IntVar(&input.TimeoutSeconds, "timeout", api.DefaultDevPodExecTimeoutSeconds, "command timeout in seconds")
 	cmd.Flags().IntVar(&input.MaxOutputBytes, "max-output-bytes", api.DefaultDevPodExecOutputBytes, "maximum captured bytes per stream")
 	return cmd

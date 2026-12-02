@@ -191,6 +191,14 @@ type DevPodInfo struct {
 }
 
 // TerminalMessage carries base64-encoded terminal bytes or a window size.
+type TerminalStart struct {
+	Type    string   `json:"type"`
+	Command []string `json:"command"`
+	Workdir string   `json:"workdir,omitempty"`
+	Stdin   bool     `json:"stdin"`
+	TTY     bool     `json:"tty"`
+}
+
 type TerminalMessage struct {
 	Type    string `json:"type"`
 	Data    []byte `json:"data,omitempty"`

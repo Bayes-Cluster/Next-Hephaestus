@@ -22,7 +22,7 @@ func TestTerminalHeartbeat(t *testing.T) {
 			<-ctx.Done()
 			close(exited)
 			return ctx.Err()
-		}, func() {}, 10*time.Millisecond, 250*time.Millisecond)
+		}, func() {}, 10*time.Millisecond, 250*time.Millisecond, nil)
 	}))
 	defer server.Close()
 	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)

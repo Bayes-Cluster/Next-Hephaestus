@@ -60,17 +60,32 @@ func (s server) runDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo
 }
 
 func (s server) doExecDevPod(ctx context.Context, u api.UserInfo, name string, req api.DevPodExecRequest) (api.DevPodExecResult, error) {
+	argv, err := devPodCommand(req)
+	if err != nil {
+		return api.DevPodExecResult{}, err
+	}
+	return s.captureDevPodCommand(ctx, u, name, req, argv)
+}
+
+func devPodCommand(req api.DevPodExecRequest) ([]string, error) {
 	if len(req.Command) == 0 || req.Command[0] == "" {
-		return *new(api.DevPodExecResult), invalid("command must contain an executable")
+		return nil, invalid("command must contain an executable")
 	}
 	for _, arg := range req.Command {
 		if strings.ContainsRune(arg, 0) {
-			return *new(api.DevPodExecResult), invalid("command arguments cannot contain NUL bytes")
+			return nil, invalid("command arguments cannot contain NUL bytes")
 		}
 	}
 	if req.Workdir != "" && (!path.IsAbs(req.Workdir) || strings.ContainsRune(req.Workdir, 0)) {
-		return *new(api.DevPodExecResult), invalid("workdir must be an absolute container path")
+		return nil, invalid("workdir must be an absolute container path")
 	}
+	if req.Workdir == "" {
+		return req.Command, nil
+	}
+	return append([]string{"/bin/sh", "-c", `cd "$1" || exit; shift; exec "$@"`, "heph-exec", req.Workdir}, req.Command...), nil
+}
+
+func (s server) captureDevPodCommand(ctx context.Context, u api.UserInfo, name string, req api.DevPodExecRequest, argv []string) (api.DevPodExecResult, error) {
 	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > api.MaxDevPodExecTimeoutSeconds {
 		return *new(api.DevPodExecResult), invalid("timeout_seconds must be between 0 and 600")
 	}
@@ -90,10 +105,6 @@ func (s server) doExecDevPod(ctx context.Context, u api.UserInfo, name string, r
 	backend, ok := s.interactive.(proxy.NonInteractive)
 	if !ok {
 		return *new(api.DevPodExecResult), api.Error{Code: "BAD_GATEWAY", Message: "DevPod command execution is unavailable"}
-	}
-	argv := req.Command
-	if req.Workdir != "" {
-		argv = append([]string{"/bin/sh", "-c", `cd "$1" || exit; shift; exec "$@"`, "heph-exec", req.Workdir}, argv...)
 	}
 	out, err := proxy.CaptureExec(ctx, time.Duration(req.TimeoutSeconds)*time.Second, req.MaxOutputBytes, func(ctx context.Context, opts remotecommand.StreamOptions) error {
 		ctx, cancel := context.WithCancel(ctx)

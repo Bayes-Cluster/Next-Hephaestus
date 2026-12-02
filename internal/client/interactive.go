@@ -18,6 +18,29 @@ import (
 )
 
 func (c *Client) OpenTerminal(ctx context.Context, name string) (*websocket.Conn, error) {
+	return c.openTerminal(ctx, name, nil)
+}
+
+func (c *Client) OpenExec(ctx context.Context, name string, req api.DevPodExecRequest, stdin, tty bool) (*websocket.Conn, error) {
+	conn, err := c.openTerminal(ctx, name, url.Values{"stream": {"exec"}})
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	err = conn.WriteJSON(api.TerminalStart{Type: "start", Command: req.Command, Workdir: req.Workdir, Stdin: stdin, TTY: tty})
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (c *Client) openTerminal(ctx context.Context, name string, query url.Values) (*websocket.Conn, error) {
 	path, err := resourcePath(devPodsPath, name)
 	if err != nil {
 		return nil, err
@@ -32,6 +55,7 @@ func (c *Client) OpenTerminal(ctx context.Context, name string) (*websocket.Conn
 	case "https":
 		u.Scheme = "wss"
 	}
+	u.RawQuery = query.Encode()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {

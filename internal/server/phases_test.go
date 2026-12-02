@@ -337,6 +337,13 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	appURL, _ := url.Parse(app.URL)
 	backend := interactiveBackend{
 		run: func(ctx context.Context, ns, pod string, argv []string, opts remotecommand.StreamOptions) error {
+			if slices.Equal(argv, []string{"cat", "-"}) {
+				if opts.Stdin == nil || opts.Tty || opts.Stderr == nil {
+					return errors.New("invalid pipe options")
+				}
+				_, err := io.Copy(opts.Stdout, opts.Stdin)
+				return err
+			}
 			if ns != "u-alice" || pod != "studio-pod" || opts.Tty || opts.Stdin != nil || opts.Stdout == nil || opts.Stderr == nil {
 				t.Error("non-interactive command did not use independent output streams")
 				return errors.New("wrong exec target or options")
@@ -399,6 +406,28 @@ func TestDevPodTerminalAndHTTPProxy(t *testing.T) {
 	p.Status.Conditions = []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}
 	if _, err := client.CoreV1().Pods(p.Namespace).UpdateStatus(t.Context(), p, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
+	}
+	query := url.Values{"stream": {"exec"}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(h.URL, "http")+base+"/exec?"+query.Encode(), headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.WriteJSON(map[string]any{"type": "start", "command": []string{"cat", "-"}, "stdin": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []api.TerminalMessage{{Type: "stdin", Data: []byte("piped")}, {Type: "stdin-eof"}} {
+		if err := conn.WriteJSON(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var frame api.TerminalMessage
+	if err := conn.ReadJSON(&frame); err != nil || frame.Type != "stdout" || string(frame.Data) != "piped" {
+		t.Fatalf("pipe output = %+v, %v", frame, err)
+	}
+	if err := conn.ReadJSON(&frame); err != nil || frame.Type != "done" {
+		t.Fatalf("pipe completion = %+v, %v", frame, err)
 	}
 	for _, tc := range []struct {
 		body               string

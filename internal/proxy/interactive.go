@@ -2,12 +2,15 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/transport/spdy"
+	utilexec "k8s.io/client-go/util/exec"
 )
 
 const DevContainer = "workload"
@@ -152,24 +156,35 @@ func (s sizes) Next() *remotecommand.TerminalSize {
 }
 
 type terminalWriter struct {
-	ws    *websocket.Conn
-	touch func()
+	ws     *websocket.Conn
+	touch  func()
+	mu     *sync.Mutex
+	stream string
 }
 
 func (w terminalWriter) Write(p []byte) (int, error) {
 	w.touch()
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	_ = w.ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	if err := w.ws.WriteJSON(api.TerminalMessage{Type: "stdout", Data: p}); err != nil {
+	if err := w.ws.WriteJSON(api.TerminalMessage{Type: w.stream, Data: p}); err != nil {
 		return 0, err
 	}
 	return len(p), nil
 }
 
 func ServeTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func()) {
-	serveTerminal(w, r, run, touch, 25*time.Second, 60*time.Second)
+	serveTerminal(w, r, run, touch, 25*time.Second, 60*time.Second, nil)
 }
 
-func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func(), pingInterval, readTimeout time.Duration) {
+func ServeExec(w http.ResponseWriter, r *http.Request, run func(context.Context, api.TerminalStart, remotecommand.StreamOptions) error, touch func()) {
+	var start api.TerminalStart
+	serveTerminal(w, r, func(ctx context.Context, opts remotecommand.StreamOptions) error {
+		return run(ctx, start, opts)
+	}, touch, 25*time.Second, 60*time.Second, &start)
+}
+
+func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Context, remotecommand.StreamOptions) error, touch func(), pingInterval, readTimeout time.Duration, start *api.TerminalStart) {
 	const inputBudget = 1 << 20
 	upgrader := websocket.Upgrader{}
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -178,6 +193,17 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	}
 	defer conn.Close()
 	conn.SetReadLimit(128 << 10)
+	attachStdin, tty := true, true
+	if start != nil {
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		kind, payload, err := conn.ReadMessage()
+		if err != nil || kind != websocket.TextMessage || json.Unmarshal(payload, start) != nil || start.Type != "start" {
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_ = conn.WriteJSON(api.TerminalMessage{Type: "error", Message: "invalid DevPod exec start frame"})
+			return
+		}
+		attachStdin, tty = start.Stdin, start.TTY
+	}
 	if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
 		return
 	}
@@ -218,7 +244,10 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 			select {
 			case <-ctx.Done():
 				return
-			case data := <-inputFrames:
+			case data, ok := <-inputFrames:
+				if !ok {
+					return
+				}
 				queuedBytes.Add(-int64(len(data)))
 				if _, err := input.Write(data); err != nil {
 					return
@@ -228,6 +257,7 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	}()
 	go func() {
 		defer cancel()
+		inputOpen := attachStdin
 		for {
 			var msg api.TerminalMessage
 			if conn.ReadJSON(&msg) != nil {
@@ -235,6 +265,9 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 			}
 			switch msg.Type {
 			case "stdin":
+				if !inputOpen {
+					return
+				}
 				if len(msg.Data) == 0 {
 					continue
 				}
@@ -249,8 +282,14 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 				}
 				queuedBytes.Add(int64(len(msg.Data)))
 				inputFrames <- msg.Data
+			case "stdin-eof":
+				if !inputOpen {
+					return
+				}
+				inputOpen = false
+				close(inputFrames)
 			case "resize":
-				if msg.Width == 0 || msg.Height == 0 {
+				if !tty || msg.Width == 0 || msg.Height == 0 {
 					return
 				}
 				touch()
@@ -265,9 +304,34 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 			}
 		}
 	}()
-	if err := run(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: terminalWriter{ws: conn, touch: touch}, Tty: true, TerminalSizeQueue: resize}); err != nil && ctx.Err() == nil {
+	var mu sync.Mutex
+	opts := remotecommand.StreamOptions{Stdout: terminalWriter{ws: conn, touch: touch, mu: &mu, stream: "stdout"}, Tty: tty}
+	if attachStdin {
+		opts.Stdin = stdin
+	}
+	if tty {
+		opts.TerminalSizeQueue = resize
+	} else {
+		opts.Stderr = terminalWriter{ws: conn, touch: touch, mu: &mu, stream: "stderr"}
+	}
+	err = run(ctx, opts)
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		message := "DevPod terminal exited with an error"
+		var exit utilexec.ExitError
+		var detail api.Error
+		if errors.As(err, &exit) {
+			message = fmt.Sprintf("DevPod command exited with status %d", exit.ExitStatus())
+		} else if errors.As(err, &detail) {
+			message = detail.Message
+		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		_ = conn.WriteJSON(api.TerminalMessage{Type: "error", Message: "DevPod terminal exited with an error"})
+		_ = conn.WriteJSON(api.TerminalMessage{Type: "error", Message: message})
+	} else if start != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.WriteJSON(api.TerminalMessage{Type: "done"})
 	}
 	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
 }

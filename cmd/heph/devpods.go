@@ -80,16 +80,9 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	dev.AddCommand(namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		return printDeletion(cmd, "name", name, c.DeleteDevPod(ctx, name))
 	}))
-	dev.AddCommand(namedCommand(client, "shell", "Open an interactive terminal", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		input, ok := cmd.InOrStdin().(*os.File)
-		if !ok || !term.IsTerminal(int(input.Fd())) {
-			return fmt.Errorf("heph dev shell requires a terminal")
-		}
-		conn, err := c.OpenTerminal(ctx, name)
-		if err != nil {
-			return err
-		}
-		return runTerminal(ctx, input, cmd.OutOrStdout(), conn)
+	dev.AddCommand(namedCommand(client, "shell", "Open an interactive terminal", func(_ context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		req := api.DevPodExecRequest{Command: []string{"/bin/sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -i; fi; exec /bin/sh -i`}}
+		return streamDevPodCommand(cmd, c, name, req, true, true)
 	}))
 	dev.AddCommand(&cobra.Command{Use: "port-forward name localPort:remotePort", Short: "Forward a development HTTP or WebSocket service to loopback",
 		Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -109,36 +102,57 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	return dev
 }
 
-func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *websocket.Conn) error {
-	defer conn.Close()
-	fd := int(input.Fd())
-	saved, err := term.MakeRaw(fd)
+func streamDevPodCommand(cmd *cobra.Command, c *heph.Client, name string, req api.DevPodExecRequest, stdin, tty bool) error {
+	conn, err := c.OpenExec(cmd.Context(), name, req, stdin, tty)
 	if err != nil {
 		return err
 	}
-	defer term.Restore(fd, saved)
+	var input io.Reader
+	if stdin {
+		input = cmd.InOrStdin()
+	}
+	return runTerminal(cmd.Context(), input, cmd.OutOrStdout(), cmd.ErrOrStderr(), conn, tty)
+}
+
+func runTerminal(ctx context.Context, input io.Reader, output, stderr io.Writer, conn *websocket.Conn, tty bool) error {
+	defer conn.Close()
+	fd := -1
+	if file, ok := input.(*os.File); tty && ok && term.IsTerminal(int(file.Fd())) {
+		fd = int(file.Fd())
+		saved, err := term.MakeRaw(fd)
+		if err != nil {
+			return err
+		}
+		defer term.Restore(fd, saved)
+	} else if file, ok := output.(*os.File); tty && ok && term.IsTerminal(int(file.Fd())) {
+		fd = int(file.Fd())
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	data := make(chan []byte)
-	go func() {
-		defer close(data)
-		buf := make([]byte, 8192)
-		for {
-			n, err := input.Read(buf)
-			if n > 0 {
-				select {
-				case data <- append([]byte(nil), buf[:n]...):
-				case <-ctx.Done():
+	var data <-chan []byte
+	if input != nil {
+		frames := make(chan []byte)
+		data = frames
+		go func() {
+			defer close(frames)
+			buf := make([]byte, 8192)
+			for {
+				n, err := input.Read(buf)
+				if n > 0 {
+					select {
+					case frames <- append([]byte(nil), buf[:n]...):
+					case <-ctx.Done():
+						return
+					}
+				}
+				if err != nil || ctx.Err() != nil {
 					return
 				}
 			}
-			if err != nil || ctx.Err() != nil {
-				return
-			}
-		}
-	}()
+		}()
+	}
 	go func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
@@ -148,6 +162,9 @@ func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *we
 		}
 		width, height := 0, 0
 		resize := func() bool {
+			if fd < 0 {
+				return true
+			}
 			w, h, _ := term.GetSize(fd)
 			if w <= 0 || h <= 0 || w > 65535 || h > 65535 || (w == width && h == height) {
 				return true
@@ -168,7 +185,12 @@ func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *we
 					return
 				}
 			case buf, ok := <-data:
-				if !ok || !send(api.TerminalMessage{Type: "stdin", Data: buf}) {
+				msg := api.TerminalMessage{Type: "stdin", Data: buf}
+				if !ok {
+					data = nil
+					msg.Type = "stdin-eof"
+				}
+				if !send(msg) {
 					return
 				}
 			}
@@ -176,15 +198,22 @@ func runTerminal(ctx context.Context, input *os.File, output io.Writer, conn *we
 	}()
 	for {
 		var msg api.TerminalMessage
-		if err := conn.ReadJSON(&msg); err != nil {
-			if ctx.Err() != nil || websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				return nil
-			}
-			return err
+		err := conn.ReadJSON(&msg)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return fmt.Errorf("DevPod command interrupted before completion: %w", err)
 		}
 		switch msg.Type {
+		case "done":
+			return nil
 		case "stdout":
 			if _, err := output.Write(msg.Data); err != nil {
+				return err
+			}
+		case "stderr":
+			if _, err := stderr.Write(msg.Data); err != nil {
 				return err
 			}
 		case "error":

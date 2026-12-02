@@ -82,6 +82,20 @@ func (s server) execDevPod(w http.ResponseWriter, r *http.Request, u api.UserInf
 	if s.interactive == nil {
 		return api.Error{Code: "BAD_GATEWAY", Message: "DevPod streaming is unavailable"}
 	}
+	if r.URL.Query().Get("stream") == "exec" {
+		backend, ok := s.interactive.(proxy.NonInteractive)
+		if !ok {
+			return api.Error{Code: "BAD_GATEWAY", Message: "DevPod command execution is unavailable"}
+		}
+		proxy.ServeExec(w, r, func(ctx context.Context, start api.TerminalStart, opts remotecommand.StreamOptions) error {
+			argv, err := devPodCommand(api.DevPodExecRequest{Command: start.Command, Workdir: start.Workdir})
+			if err != nil {
+				return err
+			}
+			return backend.Run(ctx, u.Namespace, pod, argv, opts)
+		}, activity(r.Context(), touch))
+		return nil
+	}
 	proxy.ServeTerminal(w, r, func(ctx context.Context, opts remotecommand.StreamOptions) error {
 		return s.interactive.Exec(ctx, u.Namespace, pod, opts)
 	}, activity(r.Context(), touch))
