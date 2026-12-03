@@ -861,6 +861,42 @@ test("a stale DevPod delete confirmation cannot delete a replacement until it is
   ])
 })
 
+test("DevPod detail copies the sync and exec command for the selected DevPod", async () => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const lab = { ...studioPod, name: "lab" }
+  const writeText = vi.fn(async (_text: string) => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  mockAPI(member, { [devPods]: [studioPod, lab], [studio]: studioPod, [`${devPods}/lab`]: lab })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const detail = within(await screen.findByRole("dialog", { name: "studio" }))
+  const commands = within(await detail.findByRole("group", { name: "DevPod commands" }))
+  expect(commands.getByText("heph dev exec --sync studio --", { normalizer: (text) => text })).toBeVisible()
+  fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync studio --"))
+  fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  fireEvent.click(await screen.findByRole("link", { name: "lab" }))
+  const next = within(await screen.findByRole("dialog", { name: "lab" }))
+  const nextCommands = within(await next.findByRole("group", { name: "DevPod commands" }))
+  expect(nextCommands.getByText("heph dev exec --sync lab --", { normalizer: (text) => text })).toBeVisible()
+  expect(nextCommands.queryByText("heph dev exec --sync studio --")).toBeNull()
+  fireEvent.click(nextCommands.getByRole("button", { name: "Copy sync command" }))
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync lab --"))
+})
+
+test("DevPod detail reports when its command cannot be copied", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), {
+    clipboard: { writeText: vi.fn(async (_text: string) => { throw new Error("denied") }) },
+  }))
+  mockAPI(member, { [devPods]: [studioPod], [studio]: studioPod })
+  render(<App />)
+  const detail = within(await screen.findByRole("dialog", { name: "studio" }))
+  const commands = within(await detail.findByRole("group", { name: "DevPod commands" }))
+  fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
+  expect(await commands.findByRole("alert")).toHaveTextContent("Clipboard access failed. Select the text to copy it manually.")
+})
+
 test("DevPod metrics preserve zero GPU utilization and port links follow the selected DevPod, including idle pods", async () => {
   history.replaceState({}, "", "/workloads/devpods")
   const lab = { ...studioPod, name: "lab", status: "Stopped", stop_reason: "idle", ports: [8888] }
