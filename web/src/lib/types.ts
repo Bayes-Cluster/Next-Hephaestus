@@ -71,7 +71,7 @@ export interface JobInfo {
   queue?: string
   status: string
   created_at?: string
-  pods: { name: string; phase: string; replica?: string }[] | null
+  pods: { name: string; phase: string; replica?: string; reason?: string; exit_code?: number }[] | null
   admission?: AdmissionInfo
 }
 export interface DevPodInfo {

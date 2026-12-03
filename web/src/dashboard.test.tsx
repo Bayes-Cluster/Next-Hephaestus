@@ -115,14 +115,16 @@ test("the OAuth return path follows browser history after sign-out", async () =>
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "Active Workloads" }))
   fireEvent.click(await screen.findByRole("link", { name: "training" }))
+  history.back()
+  await waitFor(() => expect(location.pathname).toBe("/workloads"))
   fireEvent.keyDown(screen.getByRole("button", { name: "Account menu for riley" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
   const signIn = await screen.findByRole("link", { name: "Sign in with OAuth2" })
-  expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining")
-  history.back()
-  await waitFor(() => expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads"))
+  expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads")
   history.forward()
   await waitFor(() => expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining"))
+  history.back()
+  await waitFor(() => expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads"))
 })
 
 test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("members opening %s land on Overview", async (path) => {
@@ -332,25 +334,105 @@ test.each([
   expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
 })
 
-test.each(["jobs", "devpods", "workflows"])("members can inspect %s and request a bounded log tail", async (kind) => {
+test.each([
+  { kind: "jobs", label: "Jobs", fields: {
+    queue: "gpu-queue", pods: [{ name: "training-worker", phase: "Failed", reason: "OOMKilled" }],
+    admission: { admitted: true, cluster_queue: "gpu-cluster" },
+  }, details: ["gpu-queue", "training-worker", "OOMKilled", "gpu-cluster"] },
+  { kind: "devpods", label: "DevPods", fields: {
+    image: "heph/pytorch:latest", ports: [8888, 8080], on_idle: "stop", idle_timeout_minutes: 30,
+  }, details: ["heph/pytorch:latest", "8888, 8080", "Stop after 30 min"] },
+  { kind: "workflows", label: "Workflows", fields: {
+    nodes: [{ id: "training-1", name: "training.compile", display_name: "compile", type: "Pod", phase: "Succeeded" }],
+  }, details: ["compile", "Succeeded"] },
+])("members can inspect $kind in a sheet and request a bounded log tail", async ({ kind, label, fields, details }) => {
   history.replaceState({}, "", "/workloads")
   const detail = `/api/v1/${kind}/training`
   const logs = `${detail}/logs?tail_lines=100`
   const fetch = mockAPI(member, {
     [`/api/v1/${kind}`]: [{ name: "training", status: "Running" }],
-    [detail]: { name: "training", status: "Failed" },
+    [detail]: { name: "training", status: "Running", ...fields },
     [logs]: new Response("training failed\n"),
   })
   render(<App />)
-  const link = await screen.findByRole("link", { name: "training" })
+  const tab = await screen.findByRole("tab", { name: label })
+  if (kind !== "jobs") fireEvent.mouseDown(tab, { button: 0 })
+  expect(tab).toHaveAttribute("aria-selected", "true")
+  const panel = screen.getByRole("tabpanel", { name: label })
+  const link = await within(panel).findByRole("link", { name: "training" })
   expect(link).toHaveAttribute("href", `/workloads/${kind}/training`)
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(detail)
   fireEvent.click(link)
-  expect(await screen.findByText("Failed")).toBeVisible()
+  const drawer = await screen.findByRole("dialog", { name: "training" })
+  for (const value of details) expect(await within(drawer).findByText(value)).toBeVisible()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(logs)
-  fireEvent.click(screen.getByRole("button", { name: "Load logs" }))
-  expect(await screen.findByText("training failed")).toBeVisible()
+  fireEvent.click(within(drawer).getByRole("button", { name: "Load logs" }))
+  expect(await within(drawer).findByText("training failed")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(logs, expect.objectContaining({ credentials: "include" }))
+})
+
+test("workload tabs and selection follow browser history and closing returns to the originating list", async () => {
+  history.replaceState({}, "", "/workloads")
+  mockAPI(member, {
+    "/api/v1/devpods": [{ name: "workspace", status: "Running" }],
+    "/api/v1/devpods/workspace": { name: "workspace", status: "Running", image: "heph/pytorch" },
+    "/api/v1/workflows": [{ name: "pipeline", status: "Succeeded" }],
+  })
+  render(<App />)
+  fireEvent.keyDown(await screen.findByRole("tab", { name: "DevPods" }), { key: "Enter" })
+  expect(location.pathname).toBe("/workloads/devpods")
+  const rowLink = await screen.findByRole("link", { name: "workspace" })
+  fireEvent.click(rowLink)
+  expect(await screen.findByRole("dialog", { name: "workspace" })).toBeVisible()
+  expect(rowLink).toHaveAttribute("aria-current", "true")
+  expect(location.pathname).toBe("/workloads/devpods/workspace")
+  history.back()
+  expect(await screen.findByRole("tabpanel", { name: "DevPods" })).toBeVisible()
+  expect(screen.queryByRole("dialog")).toBeNull()
+  history.forward()
+  expect(await screen.findByRole("dialog", { name: "workspace" })).toBeVisible()
+
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  expect(await screen.findByRole("tabpanel", { name: "DevPods" })).toBeVisible()
+  expect(location.pathname).toBe("/workloads/devpods")
+  await waitFor(() => expect(rowLink).toHaveFocus())
+  expect(rowLink).not.toHaveAttribute("aria-current")
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Workflows" }), { button: 0 })
+  expect(await screen.findByRole("link", { name: "pipeline" })).toBeVisible()
+  expect(screen.queryByRole("link", { name: "workspace" })).toBeNull()
+  history.back()
+  expect(await screen.findByRole("link", { name: "workspace" })).toBeVisible()
+  expect(screen.queryByRole("dialog")).toBeNull()
+  history.forward()
+  expect(await screen.findByRole("tabpanel", { name: "Workflows" })).toBeVisible()
+})
+
+test("an administrator can reload a workflow deep link and close it to its list", async () => {
+  history.replaceState({}, "", "/workloads/workflows/pipeline")
+  mockAPI(admin, {
+    "/api/v1/workflows": [{ name: "pipeline", status: "Succeeded" }],
+    "/api/v1/workflows/pipeline": { name: "pipeline", status: "Succeeded" },
+  })
+  const first = render(<App />)
+  expect(await screen.findByRole("dialog", { name: "pipeline" })).toBeVisible()
+  first.unmount()
+  render(<App />)
+  const drawer = await screen.findByRole("dialog", { name: "pipeline" })
+  fireEvent.click(within(drawer).getByRole("button", { name: "Close" }))
+  const panel = await screen.findByRole("tabpanel", { name: "Workflows" })
+  expect(await within(panel).findByRole("link", { name: "pipeline" })).toBeVisible()
+  expect(location.pathname).toBe("/workloads/workflows")
+  expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+test.each(["/workloads/invalid", "/workloads/jobs/invalid%2Fname"])("invalid workload route %s opens the default list", async (path) => {
+  history.replaceState({}, "", path)
+  const fetch = mockAPI(member)
+  render(<App />)
+  expect(await screen.findByRole("tabpanel", { name: "Jobs" })).toBeVisible()
+  expect(location.pathname).toBe("/workloads")
+  expect(screen.queryByRole("dialog")).toBeNull()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me", "/api/v1/jobs"])
 })
 
 test("oversized workload logs are truncated and the remaining stream is cancelled", async () => {
