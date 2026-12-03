@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
@@ -29,14 +30,23 @@ func (c *Client) GetWorkflow(ctx context.Context, name string) (out api.Workflow
 	return
 }
 
-func (c *Client) WaitWorkflow(ctx context.Context, name string) (api.WorkflowInfo, error) {
+// WaitWorkflowWindow returns the status from a single bounded REST wait.
+func (c *Client) WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (out api.WorkflowInfo, err error) {
+	if _, err := api.WorkloadWaitTimeout(timeoutSeconds); err != nil {
+		return out, err
+	}
 	path, err := resourcePath(workflowsPath, name)
 	if err != nil {
-		return api.WorkflowInfo{}, err
+		return out, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid workflow name"}
 	}
+	err = c.json(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(timeoutSeconds), nil, &out)
+	return
+}
+
+func (c *Client) WaitWorkflow(ctx context.Context, name string) (api.WorkflowInfo, error) {
 	for {
-		var workflow api.WorkflowInfo
-		if err := c.json(ctx, http.MethodGet, path+"/wait?timeout_seconds=25", nil, &workflow); err != nil {
+		workflow, err := c.WaitWorkflowWindow(ctx, name, api.MaxWorkloadWaitSeconds)
+		if err != nil {
 			return api.WorkflowInfo{}, fmt.Errorf("waiting for workflow %q: %w", name, err)
 		}
 		if workflow.Terminal() {

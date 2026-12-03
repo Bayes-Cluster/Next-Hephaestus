@@ -31,6 +31,7 @@ type Service interface {
 	GetJob(ctx context.Context, name string) (out api.JobInfo, err error)
 	WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error)
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
+	WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error)
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)

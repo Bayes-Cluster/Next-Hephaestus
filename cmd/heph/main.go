@@ -313,7 +313,7 @@ func newRoot() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		err = stdio.NewServer(c).Run(cmd.Context(), &sdk.StdioTransport{})
+		err = stdio.Run(cmd.Context(), c, &sdk.StdioTransport{})
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}

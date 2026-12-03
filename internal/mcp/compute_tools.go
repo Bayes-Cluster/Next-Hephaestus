@@ -57,6 +57,12 @@ func addComputeTools(s *sdk.Server, c Service) {
 
 	AddTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) ([]api.WorkflowInfo, error) { return c.ListWorkflows(ctx) })
 	AddTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
+	AddTool(s, "wait_for_workflow", "Wait for an Argo workflow to finish or return its latest status at the timeout", func(ctx context.Context, in struct {
+		Name           string `json:"name"`
+		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 25)"`
+	}) (api.WorkflowInfo, error) {
+		return c.WaitWorkflowWindow(ctx, in.Name, in.TimeoutSeconds)
+	})
 	AddTool(s, "cancel_workflow", "Request termination of an Argo workflow and retain its record", func(ctx context.Context, in jobInput) (map[string]string, error) {
 		if err := c.CancelWorkflow(ctx, in.Name); err != nil {
 			return nil, err

@@ -56,10 +56,10 @@ func (s server) doWaitJob(ctx context.Context, user api.UserInfo, name string, t
 
 func workloadWaitTimeout(r *http.Request) (time.Duration, error) {
 	seconds, err := strconv.Atoi(r.URL.Query().Get("timeout_seconds"))
-	if err != nil || seconds < 1 || seconds > 25 {
-		return 0, invalid("timeout_seconds must be between 1 and 25")
+	if err != nil {
+		seconds = 0
 	}
-	return time.Duration(seconds) * time.Second, nil
+	return api.WorkloadWaitTimeout(seconds)
 }
 
 func (s server) jobWait(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {

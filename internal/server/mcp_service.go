@@ -392,6 +392,25 @@ func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.Wo
 	return out, remoteError(err)
 }
 
+func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error) {
+	timeout, err := api.WorkloadWaitTimeout(timeoutSeconds)
+	if err != nil {
+		return api.WorkflowInfo{}, err
+	}
+	// The SDK detaches the tool context from the HTTP request.
+	caller, _ := ctx.Value(remoteCallerKey{}).(remoteCaller)
+	ctx, releaseRequest := cancelOn(ctx, caller.requestContext)
+	defer releaseRequest()
+	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
+	defer releaseStream()
+	ctx, user, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return api.WorkflowInfo{}, err
+	}
+	workflow, err := s.doWaitWorkflow(ctx, user, name, timeout)
+	return workflow, remoteError(err)
+}
+
 func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
