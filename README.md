@@ -140,6 +140,9 @@ heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py
 heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
 heph sync studio . --watch
 heph dev shell studio
+
+# Sync local files, then rerun in the warm DevPod instead of queueing a job
+heph dev exec --sync studio -- python train.py
 ```
 
 For an ordinary Job, use `heph run --timeout 3600 --retries 2 -- python train.py`.
@@ -161,7 +164,9 @@ profiles:
     run: python train.py
 ```
 
-`heph dev create studio --profile train` runs `setup` once after the new DevPod becomes ready, before any `heph sync`. If setup fails, the CLI reports the error and leaves the DevPod available for inspection. `heph run --profile train` submits `run` as a job. An explicit command after `--` overrides `run`. Both fields use `/bin/sh -c`. Jobs run only `run`, so put dependency installation in `run` or the job image.
+`heph dev exec --sync studio -- <cmd>` uploads the current directory to the working directory (`-w`, default `/workspace`) before the command, so an edit can be rerun without queueing or a cold start.
+
+`heph dev create studio --profile train` runs `setup` once after the new DevPod becomes ready, before any `heph sync`. If setup fails, the CLI reports the error and leaves the DevPod available for inspection. `heph run --profile train` submits `run` as a job, and `heph run --dev studio --profile train` uploads the current directory to that DevPod and streams `run` there instead. An explicit command after `--` overrides `run`. Both fields use `/bin/sh -c`. Jobs run only `run`, so put dependency installation in `run` or the job image.
 
 Use `active_deadline_seconds` and `backoff_limit` in a named `heph.yaml` launch
 profile, the submission API, or MCP `submit_job`. Explicit CLI flags override

@@ -60,6 +60,8 @@ Use `--profile <name>` with `heph run` or `heph dev create` to apply a named ent
 
 Set `setup` to a shell script to run once when `heph dev create --profile <name>` creates a DevPod. It runs after the DevPod is ready and before any `heph sync`, so keep it independent of project files. Set `run` to the shell command submitted by `heph run --profile <name>`. Pass an explicit command after `--` to override `run`. Jobs run only `run`, so put dependency installation in `run` or the job image. Both fields run under `/bin/sh -c`.
 
+To iterate without queueing a Job, run `heph dev exec --sync <name> -- <command>` to upload the current directory to the working directory (`-w`, default `/workspace`) before the command. Run `heph run --dev <name> --profile <name>` to upload it and stream `run` in the DevPod until it ends. With `--dev`, only the profile flags and an explicit command after `--` apply; flags that describe a Job are rejected.
+
 ## Argo Pipelines
 
 Use `heph workflow submit --spec pipeline.json --profile <name>` to load defaults from `heph.yaml`. The same profile flags work with `--manifest`. Explicit flags override profile defaults. When the spec supplies a flavor or image, that value also takes precedence over the profile default.

@@ -132,6 +132,9 @@ heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py
 heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
 heph sync studio . --watch
 heph dev shell studio
+
+# 同步本地文件，并在热 DevPod 中重跑，无需排队新任务
+heph dev exec --sync studio -- python train.py
 ```
 
 在项目根目录使用 `heph.yaml` 定义启动配置：
@@ -143,7 +146,9 @@ profiles:
     run: python train.py
 ```
 
-`heph dev create studio --profile train` 会在新 DevPod 就绪后、任何 `heph sync` 之前执行一次 `setup`。若 setup 失败，CLI 报告错误并保留 DevPod 供排查。`heph run --profile train` 将 `run` 作为任务提交，`--` 之后的显式命令会覆盖 `run`。两个字段均通过 `/bin/sh -c` 执行。任务只执行 `run`，依赖安装请写入 `run` 或任务镜像。
+`heph dev exec --sync studio -- <cmd>` 会先把当前目录上传到工作目录（`-w`，默认 `/workspace`）再执行命令，修改后无需排队或冷启动即可重跑。
+
+`heph dev create studio --profile train` 会在新 DevPod 就绪后、任何 `heph sync` 之前执行一次 `setup`。若 setup 失败，CLI 报告错误并保留 DevPod 供排查。`heph run --profile train` 将 `run` 作为任务提交，`heph run --dev studio --profile train` 则把当前目录上传到该 DevPod 并在其中流式执行 `run`。`--` 之后的显式命令会覆盖 `run`。两个字段均通过 `/bin/sh -c` 执行。任务只执行 `run`，依赖安装请写入 `run` 或任务镜像。
 
 ### 5. 接入 AI Agent（MCP 与 Skills）
 

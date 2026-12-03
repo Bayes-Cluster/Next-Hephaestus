@@ -1,7 +1,6 @@
 package stdio
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
@@ -33,19 +32,9 @@ func NewServer(c *client.Client) *sdk.Server {
 			if err != nil {
 				return nil, err
 			}
-			source, err := workspacesync.OpenSource(ctx, in.LocalDir)
+			count, err := c.SyncWorkspace(ctx, in.Name, dest, in.LocalDir)
 			if err != nil {
 				return nil, err
-			}
-			defer source.Close()
-			archive, _, count, err := source.Changes(ctx, nil)
-			if err != nil {
-				return nil, err
-			}
-			if count > 0 {
-				if err := c.SyncDevPod(ctx, in.Name, dest, bytes.NewReader(archive)); err != nil {
-					return nil, err
-				}
 			}
 			return map[string]int{"synced": count}, nil
 		})

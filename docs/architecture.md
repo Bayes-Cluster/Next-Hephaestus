@@ -241,8 +241,9 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 - `heph whoami` — Verify identity and trigger tenant onboarding
 - `heph flavors` / `heph datasets` / `heph quota` — Inspect cluster catalog and queue status
 - `heph run --flavor <f> --image <img> [--kind job|jobset] [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
+- `heph run --dev studio [--profile train] -- <cmd...>` — Upload the current directory to a DevPod and stream the command there instead of submitting
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
-- `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
+- `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev exec --sync studio -- <cmd...>` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
 - `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ps` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow cancel <name>` / `heph workflow delete <name>`
 - `heph usage` — Show active workload counts, quota, cohort, and configured isolation profiles
 - `heph mcp` — Start the stdio MCP server
@@ -427,6 +428,7 @@ Key contracts and guardrails:
    - `heph sync <devpod> [dir] [--watch]` streams `.gitignore`-aware incremental changes from local workspace into `/workspace` (keeping local Git diff extraction strictly client-side).
    - `heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
    - A profile's `setup` runs once via non-interactive exec after `heph dev create` brings up a DevPod (a failed setup is reported and the DevPod is kept for inspection), and its `run` is the `/bin/sh -c` command submitted by `heph run` unless an explicit command follows `--`. Jobs do not run `setup`.
+   - `heph dev exec --sync <name> -- <cmd>` uploads the current directory to the working directory (`-w`, default `/workspace`) before the command, and `heph run --dev <name>` does the same for a profile's `run`, streaming its output instead of submitting a Job. Flags that describe a Job are rejected with `--dev`. The DevPod dashboard detail offers the sync command for copying.
    - Control plane exposes Streamable HTTP `/mcp` authenticated via resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`.
 4. **Versioned Dynamic Catalog & Deduplicated Event Stream**:
    - Images, Flavors, and Rate Cards can be managed dynamically in the persistent store (YAML config remains bootstrap seed/fallback). Pricing changes create immutable rate versions; workloads pin their rate version ID at admission and `resize` so live price edits never drift in-flight billing.
