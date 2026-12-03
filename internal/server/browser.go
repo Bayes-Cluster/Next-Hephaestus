@@ -99,7 +99,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	admin := strings.HasPrefix(p, "/api/v1/admin/")
 	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
 		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
-		!admin && !strings.HasPrefix(p, "/api/v1/billing/")
+		!admin && !strings.HasPrefix(p, "/api/v1/billing/") && !strings.HasPrefix(p, "/api/v1/groups")
 	submit := r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods" ||
 		r.Pattern == "POST /api/v1/artifacts/{id}/import")
 	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, submit, s.db == nil && p == "/api/v1/me")
