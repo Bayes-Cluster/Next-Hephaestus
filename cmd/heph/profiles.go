@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/spf13/cobra"
@@ -13,6 +14,8 @@ import (
 )
 
 type launchProfile struct {
+	Setup                 string            `yaml:"setup"`
+	Run                   string            `yaml:"run"`
 	ActiveDeadlineSeconds *int64            `yaml:"active_deadline_seconds"`
 	BackoffLimit          *int32            `yaml:"backoff_limit"`
 	Flavor                string            `yaml:"flavor"`
@@ -26,6 +29,16 @@ type launchProfile struct {
 	Ports                 []int             `yaml:"ports"`
 	OnIdle                string            `yaml:"on_idle"`
 	IdleTimeoutMinutes    int               `yaml:"idle_timeout_minutes"`
+}
+
+func (p launchProfile) runCommand(args []string) ([]string, error) {
+	if len(args) != 0 {
+		return args, nil
+	}
+	if strings.TrimSpace(p.Run) == "" {
+		return nil, errors.New("specify a command after -- or set run in the launch profile")
+	}
+	return []string{"/bin/sh", "-c", p.Run}, nil
 }
 
 func applyUserDefaults(cmd *cobra.Command, flavor, image *string) error {
@@ -77,7 +90,7 @@ func (m *profileMount) UnmarshalYAML(node *yaml.Node) error {
 func profileFlags(cmd *cobra.Command) func() (launchProfile, error) {
 	flags := cmd.Flags()
 	name := flags.String("profile", "", "launch profile name")
-	filename := flags.String("profile-file", ".heph.yaml", "launch profile YAML file")
+	filename := flags.String("profile-file", "heph.yaml", "launch profile YAML file")
 	return func() (launchProfile, error) {
 		if *name == "" {
 			if flags.Changed("profile") || flags.Changed("profile-file") {

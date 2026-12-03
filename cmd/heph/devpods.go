@@ -62,6 +62,11 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if strings.TrimSpace(profile.Setup) != "" {
+			if err := setupDevPod(cmd, c, result.Name, profile.Setup); err != nil {
+				return fmt.Errorf("DevPod %q was created but setup failed: %w", result.Name, err)
+			}
+		}
 		return printOutput(cmd, result)
 	}}
 	flags := create.Flags()
@@ -112,6 +117,16 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	dev.AddCommand(logs)
 	addDevPodLifecycleCommands(dev, client)
 	return dev
+}
+
+// setupDevPod runs the setup once the new DevPod is ready. OpenExec waits for readiness, and the
+// script is never started again once it has run or failed.
+func setupDevPod(cmd *cobra.Command, c *heph.Client, name, script string) error {
+	conn, err := c.OpenExec(cmd.Context(), name, api.DevPodExecRequest{Command: []string{"/bin/sh", "-c", script}}, false, false)
+	if err != nil {
+		return err
+	}
+	return runTerminal(cmd.Context(), nil, cmd.ErrOrStderr(), cmd.ErrOrStderr(), conn, false)
 }
 
 func streamDevPodCommand(cmd *cobra.Command, c *heph.Client, name string, req api.DevPodExecRequest, stdin, tty bool) error {
