@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { Status, numeric } from "@/components/dashboard"
 import { Card } from "@/components/ui/card"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -25,6 +26,8 @@ export interface FleetNode {
   devices: FleetDevice[]
   /** GPUs the node advertises without a HAMi device. */
   unreported: number
+  /** Devices per model, in order of first device. A device without a model on record is not counted. */
+  models: [model: string, count: number][]
   free: number
   unknown: number
   total: number
@@ -51,26 +54,27 @@ function deviceOf(gpu: HamiGPU): FleetDevice {
   const total = gpu.memory_total_bytes ?? 0
   const allocated = gpu.memory_allocated_bytes ?? 0
   const cores = gpu.core_allocated_ratio ?? 0
+  // Memory, cores or containers: any of them holds the device, whatever else is reported.
+  const held = allocated > 0 || cores > 0 || (gpu.shared_containers ?? 0) > 0
   // Zeroes are also what an unscraped metric looks like, so a free device needs its card memory on record.
   if (total > 0) {
     const reserved = Math.min(1, Math.max(0, allocated / total))
-    return { gpu, reserved, state: reserved > 0 ? "allocated" : "free" }
+    return { gpu, reserved, state: held ? "allocated" : "free" }
   }
-  if (allocated > 0 || cores > 0 || (gpu.shared_containers ?? 0) > 0) {
-    return { gpu, reserved: cores > 0 ? Math.min(1, cores) : undefined, state: "allocated" }
-  }
+  if (held) return { gpu, reserved: cores > 0 ? Math.min(1, cores) : undefined, state: "allocated" }
   return { gpu, state: "unknown" }
 }
 
 function fleetNode(node: ClusterNode | undefined, name: string, gpus: HamiGPU[]): FleetNode {
   const devices = gpus.map(deviceOf)
+  const models = new Map<string, number>()
+  for (const { gpu } of devices) if (gpu.model) models.set(gpu.model, (models.get(gpu.model) ?? 0) + 1)
   const advertised = node ? quantity(node.gpu_allocatable ?? "") : 0
   const unreported = Math.max(0, (Number.isFinite(advertised) ? advertised : 0) - devices.length)
   const sized = devices.length > 0 && devices.every(({ gpu }) => memoryOf(gpu) > 0)
   const utilization = devices.flatMap(({ gpu }) => gpu.core_utilization_ratio == null ? [] : [gpu.core_utilization_ratio])
   return {
-    node, name, devices, unreported,
-    model: devices.every(({ gpu }) => gpu.model) ? devices[0]?.gpu.model : undefined,
+    node, name, devices, models: [...models], unreported,
     free: devices.filter((device) => device.state === "free").length,
     unknown: devices.filter((device) => device.state === "unknown").length + unreported,
     total: devices.length + unreported,
@@ -148,8 +152,10 @@ function Slot({ state, reserved }: { state: DeviceState | "unreported"; reserved
       state !== "free" && "border-dashed")}>{state === "free" ? "" : "?"}</span>
 }
 
-function GpuCell({ device, index }: { device: FleetDevice; index: number }) {
-  const lines = describe(device)
+function GpuCell({ device, index, mixed }: { device: FleetDevice; index: number; mixed: boolean }) {
+  const details = describe(device)
+  // Only a node whose devices do not all share one model needs each device to name its own.
+  const lines = mixed && device.gpu.model ? [device.gpu.model, ...details] : details
   return <Tooltip>
     <TooltipTrigger asChild>
       <span role="img" tabIndex={0} aria-label={`GPU ${index} ${device.gpu.device_uuid}: ${lines.join(", ")}`}
@@ -170,8 +176,13 @@ function taintsOf(node: ClusterNode) {
 }
 
 function NodeCard({ entry }: { entry: FleetNode }) {
-  const { node, devices, total } = entry
+  const { node, devices, models, total } = entry
   const taints = node && taintsOf(node)
+  // GPUs without a model on record are counted in the totals but never given one.
+  const inventory = models.length
+    ? models.map(([model, count], index) => <Fragment key={model}>{index > 0 && " · "}<span className="whitespace-nowrap">{count} × {model}</span></Fragment>)
+    : `${total} GPU${total === 1 ? "" : "s"}`
+  const mixed = models.length !== 1 || models[0][1] !== devices.length
   const capacity = [
     entry.memory && `${inGib(entry.memory.reserved)} / ${inGib(entry.memory.total)} GiB reserved`,
     entry.utilization != null && `Util ${Math.round(entry.utilization * 100)}%`,
@@ -183,12 +194,12 @@ function NodeCard({ entry }: { entry: FleetNode }) {
     </div>
     {total === 0 ? <p className="text-sm text-muted-foreground">CPU only</p> : <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
-        <span>{entry.model ? `${total} × ${entry.model}` : `${total} GPU${total === 1 ? "" : "s"}`}</span>
+        <span className="flex-1">{inventory}</span>
         <span className={numeric}>{devices.length
           ? `${entry.free} of ${total} free${entry.unknown > 0 ? ` · ${entry.unknown} unknown` : ""}` : "Telemetry unavailable"}</span>
       </div>
       <div className="flex flex-wrap gap-1">
-        {devices.map((device, index) => <GpuCell key={device.gpu.device_uuid} device={device} index={index} />)}
+        {devices.map((device, index) => <GpuCell key={device.gpu.device_uuid} device={device} index={index} mixed={mixed} />)}
         {Array.from({ length: entry.unreported }, (_, index) =>
           <span key={index} aria-hidden="true" className="grid justify-items-center gap-1"><Slot state="unreported" /><span className="text-[10px] leading-none">&nbsp;</span></span>)}
       </div>

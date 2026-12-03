@@ -50,7 +50,7 @@ test("gpuFleet derives each device's reserved share and state from HAMi memory",
   expect(states(fleet)).toEqual([
     ["allocated", 0.5], ["allocated", 1], ["allocated", 1], ["free", 0], ["unknown", undefined],
   ])
-  expect(fleet.nodes[0]).toMatchObject({ name: "gpu-01", model: "NVIDIA A100-SXM4-80GB", free: 1, unknown: 1, total: 5 })
+  expect(fleet.nodes[0]).toMatchObject({ name: "gpu-01", models: [["NVIDIA A100-SXM4-80GB", 5]], free: 1, unknown: 1, total: 5 })
   expect(fleet).toMatchObject({ telemetry: "live", total: 5, free: 1, allocated: 3, unknown: 1 })
 })
 
@@ -60,6 +60,23 @@ test("allocated cores or shared containers mark a device allocated when card mem
     gpu({ device_uuid: "shared", memory_total_bytes: 0, shared_containers: 2 }),
   ]))
   expect(states(fleet)).toEqual([["allocated", 0.25], ["allocated", undefined]])
+})
+
+test("allocated cores or shared containers keep a device from counting as free when card memory is reported", () => {
+  const fleet = gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "3" })], [
+    gpu({ device_uuid: "GPU-cores", core_allocated_ratio: 0.25 }),
+    gpu({ device_uuid: "GPU-shared", shared_containers: 2 }),
+    gpu({ device_uuid: "GPU-idle" }),
+  ]))
+  expect(states(fleet)).toEqual([["allocated", 0], ["allocated", 0], ["free", 0]])
+  expect(fleet).toMatchObject({ free: 1, allocated: 2, unknown: 0 })
+  // Their card memory is still unreserved.
+  expect(gpuMetric(fleet)).toEqual({ label: "Free GPUs", value: "1 / 3", subtitle: "2 allocated · 240 GiB free" })
+  expect(fleet.nodes[0].memory).toEqual({ reserved: 0, total: 240 * GiB })
+  render(<GpuFleet fleet={fleet} />)
+  expect(screen.getByRole("img", { name: /^GPU 0 GPU-cores: 0% reserved · 0 \/ 80 GiB, 25% cores, / })).toBeInTheDocument()
+  expect(screen.getByRole("img", { name: /^GPU 1 GPU-shared: 0% reserved · 0 \/ 80 GiB, 2 containers, / })).toBeInTheDocument()
+  expect(screen.getByText("1 of 3 free")).toBeVisible()
 })
 
 test("GPUs the node reports without a HAMi device count as unreported", () => {
@@ -163,11 +180,46 @@ test("node cards show health, GPU model, free count and one cell per GPU", () =>
   expect(within(second).getAllByRole("img")).toHaveLength(2)
 })
 
-test("nodes with mixed or unreported GPU models are labelled by count", () => {
+test("node cards count each GPU model instead of adopting the first device's", () => {
   render(<GpuFleet fleet={gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "3" })], [
-    gpu({ device_uuid: "a", model: "NVIDIA L40S-48GB", memory_total_bytes: 48 * GiB }), gpu({ device_uuid: "b" }), gpu({ device_uuid: "c", model: undefined }),
+    gpu({ device_uuid: "GPU-1111", model: "NVIDIA L40S-48GB", memory_total_bytes: 48 * GiB }),
+    gpu({ device_uuid: "GPU-2222", memory_allocated_bytes: 80 * GiB }),
+    gpu({ device_uuid: "GPU-3333" }),
   ]))} />)
-  expect(screen.getByText("3 GPUs")).toBeVisible()
+  const card = screen.getByRole("listitem")
+  const groups = within(card).getAllByText(/^\d+ × /)
+  expect(groups.map((group) => group.textContent)).toEqual(["1 × NVIDIA L40S-48GB", "2 × NVIDIA A100-SXM4-80GB"])
+  // A model name stays on one line; only the groups wrap.
+  for (const group of groups) expect(group).toHaveClass("whitespace-nowrap")
+  expect(within(card).getByText("2 of 3 free")).toBeVisible()
+  expect(within(card).getByText("80 / 208 GiB reserved · Util 0%")).toBeVisible()
+  // Only here, where the node holds several models, does a device name its own.
+  expect(within(card).getByRole("img", { name: /^GPU 0 GPU-1111: NVIDIA L40S-48GB, / })).toBeInTheDocument()
+  expect(within(card).getByRole("img", { name: /^GPU 1 GPU-2222: NVIDIA A100-SXM4-80GB, / })).toBeInTheDocument()
+})
+
+test("GPUs without a model on record are counted without being given one", () => {
+  render(<GpuFleet fleet={gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "5" }), node("gpu-02", { gpu_allocatable: "1" })], [
+    gpu({ device_uuid: "GPU-1111", model: "NVIDIA L40S-48GB" }), gpu({ device_uuid: "GPU-2222" }),
+    gpu({ device_uuid: "GPU-3333", model: undefined }), gpu({ device_uuid: "GPU-4444", node: "gpu-02", model: undefined }),
+  ]))} />)
+  const [mixed, unnamed] = screen.getAllByRole("listitem")
+  // One of three devices and two unreported GPUs carry no model: none is named for them.
+  expect(within(mixed).getAllByText(/^\d+ × /).map((group) => group.textContent)).toEqual(["1 × NVIDIA L40S-48GB", "1 × NVIDIA A100-SXM4-80GB"])
+  expect(within(mixed).getByText("3 of 5 free · 2 unknown")).toBeVisible()
+  expect(within(mixed).getByRole("img", { name: /^GPU 0 GPU-1111: NVIDIA L40S-48GB, / })).toBeInTheDocument()
+  expect(within(mixed).getByRole("img", { name: "GPU 2 GPU-3333: 0% reserved · 0 / 80 GiB, 0% utilization · 0 / 80 GiB used" })).toBeInTheDocument()
+  expect(within(unnamed).getByText("1 GPU")).toBeVisible()
+})
+
+test("a node whose devices all share one model does not repeat it per device", () => {
+  render(<GpuFleet fleet={gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "4" })], [
+    gpu({ device_uuid: "GPU-1111" }), gpu({ device_uuid: "GPU-2222", memory_allocated_bytes: 80 * GiB }),
+  ]))} />)
+  const card = screen.getByRole("listitem")
+  expect(within(card).getByText("2 × NVIDIA A100-SXM4-80GB")).toBeVisible()
+  expect(within(card).getByRole("img", { name: /^GPU 0 GPU-1111: 0% reserved/ })).toBeInTheDocument()
+  expect(within(card).queryByRole("img", { name: /NVIDIA A100/ })).toBeNull()
 })
 
 test("CPU-only nodes show their role without GPU cells", () => {
