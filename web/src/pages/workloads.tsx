@@ -70,9 +70,8 @@ export function Workloads() {
           <SheetTitle className="wrap-anywhere">{name}</SheetTitle>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <Detail key={`${collection.kind}/${name}`} path={resource(collection.kind, name)} onJobRemoved={{
-            acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval,
-          }} />
+          <Detail key={`${collection.kind}/${name}`} path={resource(collection.kind, name)}
+            onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
         </div>
       </SheetContent>}
     </Sheet>

@@ -1,11 +1,13 @@
-import type { ReactNode } from "react"
-import { QueryState, Status } from "@/components/dashboard"
-import { WorkloadLogs } from "@/components/workload-logs"
-import { useQuery } from "@/lib/api"
-import type { DevPodInfo, JobInfo, WorkflowInfo } from "@/lib/types"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { FileText, Square, Trash2 } from "lucide-react"
+import { useRef, useState, type ReactNode } from "react"
+import { FormDialog, QueryState, Status } from "@/components/dashboard"
+import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { WorkloadLogs } from "@/components/workload-logs"
+import { mutate, useQuery } from "@/lib/api"
 import { date, number } from "@/lib/format"
-import type { WorkloadMetrics } from "@/lib/types"
+import type { DevPodInfo, JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
 
 type DetailProps = { path: string }
@@ -60,6 +62,82 @@ export function JobDetail({ path, onJobRemoved }: JobDetailProps) {
   </>}</WorkloadDetail>
 }
 
+type WorkflowAction = "Terminate" | "Delete"
+
+export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: () => void }) {
+  const query = useQuery<WorkflowInfo | null>(path)
+  const client = useQueryClient()
+  const [action, setAction] = useState<WorkflowAction>()
+  const [nodeId, setNodeId] = useState<string>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const deleteButton = useRef<HTMLButtonElement>(null)
+  const operation = useMutation({
+    mutationFn: ({ action }: { action: WorkflowAction; name: string }) =>
+      action === "Terminate" ? mutate(`${path}/terminate`, "POST") : mutate(path, "DELETE"),
+    onSuccess: async (_, { action, name }) => {
+      const detail = { queryKey: ["api", path], exact: true }
+      const list = { queryKey: ["api", "/api/v1/workflows"], exact: true }
+      if (action === "Terminate") {
+        await Promise.all([client.invalidateQueries(list), client.invalidateQueries(detail)])
+      } else {
+        await Promise.all([client.cancelQueries(list), client.cancelQueries(detail)])
+        client.setQueryData<WorkflowInfo[] | null>(list.queryKey, (workflows) =>
+          workflows?.filter((workflow) => workflow.name !== name) ?? workflows,
+        )
+        // The detail is still mounted until the drawer closes.
+        client.setQueryData<WorkflowInfo | null>(detail.queryKey, null)
+        client.removeQueries({ predicate: ({ queryKey: [scope, url] }) =>
+          scope === "api" && typeof url === "string" && url.split("?", 1)[0] === `${path}/logs`,
+        })
+        void client.invalidateQueries(list)
+      }
+    },
+  })
+
+  return <WorkloadDetail<WorkflowInfo> path={path} query={query} showLogs={false}>{({ name, status, nodes }) => {
+    const selectedNode = nodes?.find((node) => node.id === nodeId && node.pod_name)
+    const endpoint = `${path}/logs${selectedNode ? `?${new URLSearchParams({ node: selectedNode.id })}` : ""}`
+
+    return <>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={["Succeeded", "Failed", "Error"].includes(status)}
+          onClick={(event) => { trigger.current = event.currentTarget; setAction("Terminate") }}><Square />Terminate</Button>
+        <Button ref={deleteButton} size="sm" variant="outline"
+          onClick={(event) => { trigger.current = event.currentTarget; setAction("Delete") }}><Trash2 />Delete</Button>
+      </div>
+      <section className="space-y-2">
+        <h3 className="text-sm font-semibold">Nodes</h3>
+        {nodes?.length ? <ul className="divide-y rounded-md border">
+          {nodes.map((node) => <li key={node.id} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {node.pod_name ? <Button size="sm" variant={nodeId === node.id ? "secondary" : "ghost"}
+                className="h-auto min-w-0 justify-start py-1 text-left whitespace-normal wrap-anywhere"
+                aria-pressed={nodeId === node.id} onClick={() => setNodeId(nodeId === node.id ? undefined : node.id)}>
+                <FileText />{node.display_name || node.name}
+              </Button> : <span className="font-medium">{node.display_name || node.name}</span>}
+              <Status value={node.phase} />
+            </div>
+            {!node.pod_name && <p className="text-muted-foreground">No pod logs</p>}
+            {node.message && <p className="text-muted-foreground">{node.message}</p>}
+          </li>)}
+        </ul> : <p className="text-sm text-muted-foreground">No nodes</p>}
+      </section>
+      <WorkloadLogs key={endpoint} endpoint={endpoint} defaultOpen={Boolean(selectedNode)} />
+      {action && <FormDialog title={`${action} ${name}?`} submit={action} destructive
+        onClose={() => setAction(undefined)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const button = trigger.current
+          if (button?.isConnected && !button.disabled) button.focus()
+          else deleteButton.current?.focus()
+        }}
+        onSubmit={async () => {
+          await operation.mutateAsync({ action, name }, { onSuccess: action === "Delete" ? onDeleted : undefined })
+        }} />}
+    </>
+  }}</WorkloadDetail>
+}
+
 function JobMetrics({ path }: DetailProps) {
   const query = useQuery<WorkloadMetrics>(`${path}/metrics`)
   const pods = query.data?.pods
@@ -90,21 +168,6 @@ function JobMetrics({ path }: DetailProps) {
   </section>
 }
 
-export function WorkflowDetail({ path }: DetailProps) {
-  const query = useQuery<WorkflowInfo>(path)
-  return <WorkloadDetail<WorkflowInfo> path={path} query={query}>{({ nodes }) => <section className="space-y-2">
-    <h3 className="text-sm font-semibold">Nodes</h3>
-    {nodes?.length ? <ul className="divide-y rounded-md border">
-      {nodes.map((node) => <li key={node.id} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-medium">{node.display_name || node.name}</span><Status value={node.phase} />
-        </div>
-        {node.message && <p className="text-muted-foreground">{node.message}</p>}
-      </li>)}
-    </ul> : <p className="text-sm text-muted-foreground">No nodes</p>}
-  </section>}</WorkloadDetail>
-}
-
 function DetailField({ label, children }: { label: string; children: ReactNode }) {
   return <div className="min-w-0 space-y-1 text-sm">
     <dt className="text-muted-foreground">{label}</dt>
@@ -112,17 +175,17 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   </div>
 }
 
-function WorkloadDetail<T extends Workload>({ path, query, children }: DetailProps & {
-  query: ReturnType<typeof useQuery<T>>; children: (detail: T) => ReactNode
+function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true }: DetailProps & {
+  query: ReturnType<typeof useQuery<T | null>>; children: (detail: T) => ReactNode; showLogs?: boolean
 }) {
-  return <QueryState query={query}>
+  return <QueryState query={{ ...query, data: query.data ?? undefined }}>
     {query.data && <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <Status value={query.data.status} />
         {query.data.created_at && <time dateTime={query.data.created_at}>{new Date(query.data.created_at).toLocaleString()}</time>}
       </div>
       {children(query.data)}
-      <WorkloadLogs endpoint={`${path}/logs`} />
+      {showLogs && <WorkloadLogs endpoint={`${path}/logs`} />}
     </div>}
   </QueryState>
 }

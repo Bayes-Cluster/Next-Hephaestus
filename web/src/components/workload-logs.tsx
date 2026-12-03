@@ -21,8 +21,8 @@ const truncatedAnsi = new RegExp(`${ansi.source}|(?:${partialCsi}|${partialOsc}|
 type LogOutput = { text: string; truncated: boolean }
 type LogProps = { endpoint: string }
 
-export function WorkloadLogs({ endpoint }: LogProps) {
-  const [showLogs, setShowLogs] = useState(false)
+export function WorkloadLogs({ endpoint, defaultOpen = false }: LogProps & { defaultOpen?: boolean }) {
+  const [showLogs, setShowLogs] = useState(defaultOpen)
   return <section className="space-y-2">
     <Button size="sm" variant="outline" aria-expanded={showLogs} onClick={() => setShowLogs((show) => !show)}>
       <FileText />{showLogs ? "Hide logs" : "Load logs"}

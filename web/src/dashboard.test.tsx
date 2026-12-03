@@ -979,6 +979,222 @@ test("an administrator can reload a workflow deep link and close it to its list"
   expect(screen.queryByRole("dialog")).toBeNull()
 })
 
+const workflowPath = "/api/v1/workflows/pipeline"
+const pipeline = {
+  name: "pipeline", status: "Running", nodes: [
+    { id: "pipeline", name: "pipeline", display_name: "Pipeline DAG", type: "DAG", phase: "Running" },
+    { id: "pipeline-compile", name: "pipeline.compile", display_name: "compile", type: "Pod", phase: "Succeeded", pod_name: "compile-pod" },
+    { id: "pipeline-report", name: "pipeline.report", display_name: "report", type: "Pod", phase: "Pending", pod_name: "report-pod" },
+  ],
+}
+
+test("workflow node logs isolate late responses and refresh the selected node", async () => {
+  history.replaceState({}, "", "/workloads/workflows/pipeline")
+  const compileLogs = `${workflowPath}/logs?node=pipeline-compile&tail_lines=100`
+  const reportLogs = `${workflowPath}/logs?node=pipeline-report&tail_lines=100`
+  let finishCompile!: (response: Response) => void
+  let compileSignal: AbortSignal | null | undefined
+  let reportReads = 0
+  let nodes = pipeline.nodes
+  const fetch = mockAPI(member, {
+    "/api/v1/workflows": [pipeline],
+    [workflowPath]: () => Response.json({ ...pipeline, nodes }),
+    [compileLogs]: (init: RequestInit) => {
+      compileSignal = init.signal
+      return new Promise<Response>((resolve) => { finishCompile = resolve })
+    },
+    [reportLogs]: () => {
+      reportReads++
+      if (reportReads === 1) return new Response("")
+      if (reportReads === 2) return Response.json({ error: { message: "Report pod logs unavailable" } }, { status: 404 })
+      return new Response("report output")
+    },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  const compile = await drawer.findByRole("button", { name: "compile" })
+  const report = drawer.getByRole("button", { name: "report" })
+  expect(drawer.getByText("Pipeline DAG")).toBeVisible()
+  expect(drawer.getByText("No pod logs")).toBeVisible()
+  expect(drawer.getByText("Succeeded")).toBeVisible()
+  expect(drawer.getByText("Pending")).toBeVisible()
+
+  fireEvent.click(compile)
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(compileLogs, expect.anything()))
+  fireEvent.click(report)
+  expect(report).toHaveAttribute("aria-pressed", "true")
+  expect(compileSignal?.aborted).toBe(true)
+  expect(await drawer.findByText("No log output")).toBeVisible()
+  await act(async () => finishCompile(new Response("stale compile output")))
+  expect(drawer.queryByText("stale compile output")).toBeNull()
+
+  fireEvent.click(drawer.getByRole("button", { name: "Refresh logs" }))
+  expect(await drawer.findByRole("alert")).toHaveTextContent("Report pod logs unavailable")
+  fireEvent.click(drawer.getByRole("button", { name: "Refresh logs" }))
+  expect(await drawer.findByText("report output")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path).filter((path) => String(path).includes("/logs")))
+    .toEqual([compileLogs, reportLogs, reportLogs, reportLogs])
+
+  fireEvent.click(compile)
+  expect(drawer.queryByText("report output")).toBeNull()
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === compileLogs)).toHaveLength(2))
+  await act(async () => finishCompile(new Response("compile output")))
+  expect(await drawer.findByText("compile output")).toBeVisible()
+
+  nodes = nodes.map((node) => node.id === "pipeline-compile" ? { ...node, pod_name: undefined } : node)
+  act(() => streams[0].dispatchEvent(new MessageEvent("workflow.succeeded", { data: '{"resource_name":"pipeline"}' })))
+  await waitFor(() => expect(drawer.queryByRole("button", { name: "compile" })).toBeNull())
+  expect(drawer.queryByLabelText("Log tail")).toBeNull()
+  expect(drawer.getByRole("button", { name: "Load logs" })).toBeVisible()
+})
+
+test.each(["Terminate", "Delete"] as const)("workflow %s confirms, shows API errors and refreshes on success", async (action) => {
+  history.replaceState({}, "", "/workloads/workflows/pipeline")
+  const terminating = action === "Terminate"
+  const operation = terminating ? `${workflowPath}/terminate` : workflowPath
+  const method = terminating ? "POST" : "DELETE"
+  let attempts = 0
+  let changed = false
+  const updated = { ...pipeline, status: "Failed", nodes: pipeline.nodes.map((node) => ({ ...node, phase: "Failed" })) }
+  const error = `${action} conflict`
+  const apply = () => {
+    if (++attempts === 1) return Response.json({ error: { message: error } }, { status: 409 })
+    changed = true
+    return new Response(null, { status: 204 })
+  }
+  const fetch = mockAPI(member, {
+    "/api/v1/workflows": () => Response.json(changed ? (terminating ? [updated] : []) : [pipeline]),
+    [workflowPath]: (init: RequestInit) => init.method === "DELETE" ? apply() : Response.json(changed ? updated : pipeline),
+    [`${workflowPath}/terminate`]: apply,
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  const trigger = await drawer.findByRole("button", { name: action })
+  fireEvent.click(trigger)
+  let dialog = within(await screen.findByRole("dialog", { name: `${action} pipeline?` }))
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
+  expect(attempts).toBe(0)
+
+  fireEvent.click(trigger)
+  dialog = within(await screen.findByRole("dialog", { name: `${action} pipeline?` }))
+  fireEvent.click(dialog.getByRole("button", { name: action }))
+  expect(await dialog.findByRole("alert")).toHaveTextContent(error)
+  fireEvent.click(dialog.getByRole("button", { name: action }))
+  if (terminating) {
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Terminate pipeline?" })).toBeNull())
+    expect(drawer.getByRole("button", { name: "Terminate" })).toBeDisabled()
+    expect(drawer.getByRole("button", { name: "Delete" })).toBeEnabled()
+    expect(drawer.getAllByText("Failed")).toHaveLength(4)
+    fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+    const row = within(await screen.findByRole("row", { name: "pipeline Failed" }))
+    expect(row.getByText("Failed")).toBeVisible()
+  } else {
+    expect(await screen.findByText("No workflows")).toBeVisible()
+    await waitFor(() => {
+      expect(location.pathname).toBe("/workloads/workflows")
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+  }
+  expect(fetch.mock.calls.filter(([path, init]) => path === operation && init?.method === method)).toHaveLength(2)
+})
+
+test("workflow deletion removes the row despite a failed refresh and allows a same-name replacement", async () => {
+  history.replaceState({}, "", "/workloads/workflows")
+  const survivor = { name: "another-pipeline", status: "Running" }
+  let deleted = false
+  let replacementReady = false
+  let reads = 0
+  let staleSignal: AbortSignal | null | undefined
+  let finishStale!: (response: Response) => void
+  mockAPI(member, {
+    "/api/v1/workflows": (init: RequestInit) => {
+      reads++
+      if (reads === 1) return Response.json([pipeline, survivor])
+      if (!deleted) {
+        staleSignal = init.signal
+        return new Promise<Response>((resolve) => { finishStale = resolve })
+      }
+      if (replacementReady) return Response.json([{ ...pipeline, status: "Pending" }, survivor])
+      return Response.json({ error: { message: "Workflow inventory unavailable" } }, { status: 500 })
+    },
+    [workflowPath]: (init: RequestInit) => {
+      if (init.method === "DELETE") {
+        deleted = true
+        return new Response(null, { status: 204 })
+      }
+      return Response.json(pipeline)
+    },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "pipeline" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Delete" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Delete pipeline?" }))
+  const refreshInventory = () => act(() => streams[0].dispatchEvent(new MessageEvent("workflow.succeeded", {
+    data: '{"resource_name":"another-pipeline"}',
+  })))
+  refreshInventory()
+  await waitFor(() => expect(staleSignal).toBeDefined())
+  fireEvent.click(confirmation.getByRole("button", { name: "Delete" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Workflow inventory unavailable")
+  expect(staleSignal?.aborted).toBe(true)
+  await act(async () => finishStale(Response.json([pipeline, survivor])))
+  expect(screen.getByRole("link", { name: survivor.name })).toBeVisible()
+  expect(screen.queryByRole("link", { name: "pipeline" })).toBeNull()
+
+  replacementReady = true
+  refreshInventory()
+  expect(await screen.findByRole("row", { name: "pipeline Pending" })).toBeVisible()
+  expect(screen.queryByRole("alert")).toBeNull()
+})
+
+test("workflow deletion clears cached detail and logs before reopening a reused name", async () => {
+  history.replaceState({}, "", "/workloads/workflows")
+  const logs = `${workflowPath}/logs?node=pipeline-compile&tail_lines=100`
+  let deleted = false
+  let reopening = false
+  let finishDetail!: (response: Response) => void
+  let finishLogs!: (response: Response) => void
+  mockAPI(member, {
+    "/api/v1/workflows": () => Response.json(deleted ? [] : [pipeline]),
+    [workflowPath]: (init: RequestInit) => {
+      if (init.method === "DELETE") {
+        deleted = true
+        return new Response(null, { status: 204 })
+      }
+      if (reopening) return new Promise<Response>((resolve) => { finishDetail = resolve })
+      return deleted ? new Response(null, { status: 404 }) : Response.json(pipeline)
+    },
+    [logs]: () => deleted ? new Promise<Response>((resolve) => { finishLogs = resolve }) : new Response("deleted workflow logs"),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "pipeline" }))
+  let drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "compile" }))
+  expect(await drawer.findByText("deleted workflow logs")).toBeVisible()
+  fireEvent.click(drawer.getByRole("button", { name: "Delete" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Delete pipeline?" }))
+  fireEvent.click(confirmation.getByRole("button", { name: "Delete" }))
+  expect(await screen.findByText("No workflows")).toBeVisible()
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/workflows")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  reopening = true
+  history.forward()
+  drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  expect(drawer.queryByText("Pipeline DAG")).toBeNull()
+  await waitFor(() => expect(finishDetail).toBeDefined())
+  await act(async () => finishDetail(Response.json(pipeline)))
+  fireEvent.click(await drawer.findByRole("button", { name: "compile" }))
+  expect(drawer.queryByText("deleted workflow logs")).toBeNull()
+  await waitFor(() => expect(finishLogs).toBeDefined())
+  await act(async () => finishLogs(new Response("new workflow logs")))
+  expect(await drawer.findByText("new workflow logs")).toBeVisible()
+})
+
 test.each(["/workloads/invalid", "/workloads/jobs/invalid%2Fname"])("invalid workload route %s opens the default list", async (path) => {
   history.replaceState({}, "", path)
   const fetch = mockAPI(member)
