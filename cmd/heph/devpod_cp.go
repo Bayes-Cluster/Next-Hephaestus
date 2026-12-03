@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -45,7 +46,8 @@ func devPodCopyArgs(source string) []string {
 }
 
 func devPodCopyCommand(client func() (*heph.Client, error)) *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "cp name:/workspace/path local_path",
 		Short: "Copy a regular file (up to 128 KiB) from a DevPod",
 		Args:  cobra.ExactArgs(2),
@@ -85,7 +87,14 @@ func devPodCopyCommand(client func() (*heph.Client, error)) *cobra.Command {
 				if !filepath.IsLocal(base) || filepath.Base(base) != base {
 					return fmt.Errorf("remote filename is invalid on the local filesystem")
 				}
-				dst = filepath.Join(dst, base)
+				// Preserve how the filesystem resolves symlinks followed by "..".
+				if !os.IsPathSeparator(dst[len(dst)-1]) {
+					dst += string(os.PathSeparator)
+				}
+				dst += base
+			}
+			if force {
+				return replaceDevPodCopy(dst, data)
 			}
 			f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 			if err != nil {
@@ -102,6 +111,32 @@ func devPodCopyCommand(client func() (*heph.Client, error)) *cobra.Command {
 			return err
 		},
 	}
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "Overwrite an existing local regular file")
+	return cmd
+}
+
+func replaceDevPodCopy(dst string, data []byte) error {
+	dir, _ := filepath.Split(dst)
+	if dir == "" {
+		dir = "."
+	}
+	tmp, err := os.CreateTemp(dir, ".heph-cp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dst)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("local destination %q must be a regular file", dst)
+	}
+	return os.Rename(tmp.Name(), dst)
 }
 
 func readDevPodCopy(encoded, name string) ([]byte, error) {
