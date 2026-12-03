@@ -526,22 +526,6 @@ func (s remoteService) Quota(ctx context.Context) (out api.QuotaResponse, err er
 	return out, remoteError(err)
 }
 
-func (s remoteService) ResizeDevPod(ctx context.Context, name, flavor string) (api.DevPodInfo, error) {
-	ctx, u, err := s.prepare(ctx, true, false)
-	if err != nil {
-		return *new(api.DevPodInfo), err
-	}
-	if !validRemoteName(name) {
-		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
-	}
-
-	out, err := s.doUpdateDevPod(ctx, u, name, api.UpdateDevPodRequest{Flavor: flavor})
-	if err == nil && s.db != nil {
-		s.auditWorkload(ctx, u, "PATCH", "devpods/"+name)
-	}
-	return out, remoteError(err)
-}
-
 func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.ResizeVolumeRequest) (out api.VolumeInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {

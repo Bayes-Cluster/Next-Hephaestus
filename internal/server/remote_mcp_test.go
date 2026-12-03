@@ -114,6 +114,9 @@ func TestRemoteMCP(t *testing.T) {
 			t.Errorf("missing remote tool %s", name)
 		}
 	}
+	if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "resize_devpod" }) {
+		t.Error("redundant resize_devpod tool is still registered remotely")
+	}
 	result, err := aliceSession.CallTool(t.Context(), &sdk.CallToolParams{
 		Name: "wait_for_job", Arguments: map[string]any{"name": "example", "timeout_seconds": 301},
 	})
