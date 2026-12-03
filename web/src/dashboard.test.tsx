@@ -319,7 +319,7 @@ test("the OAuth return path follows browser history after sign-out", async () =>
   fireEvent.click(await screen.findByRole("link", { name: "training" }))
   history.back()
   await waitFor(() => expect(location.pathname).toBe("/workloads"))
-  fireEvent.keyDown(screen.getByRole("button", { name: "Account menu for riley" }), { key: "Enter" })
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Account menu for riley" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
   const signIn = await screen.findByRole("link", { name: "Sign in with OAuth2" })
   expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads")
@@ -1580,7 +1580,7 @@ test.each([
   expect(await screen.findByRole("heading", { name: "Sign in to Hephaestus" })).toBeVisible()
   expect(fetch).toHaveBeenCalledWith("/auth/logout", expect.objectContaining({ method: "POST" }))
   expect(streams).toHaveLength(1)
-  expect(streams[0].close).toHaveBeenCalledOnce()
+  await waitFor(() => expect(streams[0].close).toHaveBeenCalledOnce())
 })
 
 test("Artifacts tabs switch from datasets to models", async () => {
