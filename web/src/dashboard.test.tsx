@@ -131,6 +131,7 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
   const routes = {
     "/api/v1/jobs": [{ name: "training", status: "Running" }],
     "/api/v1/jobs/training": { name: "training", status: "Running" },
+    "/api/v1/jobs/training/metrics": { name: "training", pods: [] },
   }
   const fetch = mockAPI(member, routes)
   const { unmount } = render(<App />)
@@ -149,7 +150,9 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
   setStatus("Succeeded")
   act(() => stream.dispatchEvent(new Event("open")))
   await waitFor(() => expect(screen.getAllByText("Succeeded")).toHaveLength(2))
-  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/me"])
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
+    "/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/jobs/training/metrics", "/api/v1/me",
+  ])
 
   fetch.mockClear()
   act(() => {
@@ -164,7 +167,9 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
     lastEventId: "18",
   })))
   await waitFor(() => expect(screen.getAllByText("Completed")).toHaveLength(2))
-  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/jobs", "/api/v1/jobs/training"])
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
+    "/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/jobs/training/metrics",
+  ])
   expect(streams).toHaveLength(1)
   expect(stream.close).not.toHaveBeenCalled()
   unmount()
@@ -685,6 +690,239 @@ test.each([
   fireEvent.click(within(drawer).getByRole("button", { name: "Load logs" }))
   expect(await within(drawer).findByText("training failed")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(logs, expect.objectContaining({ credentials: "include" }))
+})
+
+test("Job drawer shows Pod usage and keeps a zero GPU sample visible", async () => {
+  history.replaceState({}, "", "/workloads/jobs/train")
+  const path = "/api/v1/jobs/train"
+  mockAPI(member, {
+    [path]: {
+      name: "train", kind: "job", status: "Running", queue: "gpu",
+      pods: [{ name: "train-pod", phase: "Running" }],
+      admission: { admitted: true, cluster_queue: "research" },
+    },
+    [`${path}/metrics`]: {
+      name: "train",
+      pods: [{ pod: "train-pod", status: "available", sample: {
+        source: "prometheus", sampled_at: "2026-12-03T00:00:00Z",
+        cpu_millicores: 250, memory_bytes: 536870912, gpu_utilization_percent: 0,
+      } }],
+    },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  const metrics = within(await drawer.findByRole("region", { name: "Metrics" }))
+  for (const value of ["train-pod", "250 mCPU", "512 MiB", "0%"]) {
+    expect(await metrics.findByText(value)).toBeVisible()
+  }
+  for (const value of ["gpu", "Kueue admission", "Admitted", "research"]) {
+    expect(drawer.getByText(value)).toBeVisible()
+  }
+})
+
+test.each([
+  {
+    status: "Queued", pods: [], metrics: [],
+    admission: { admitted: false, reason: "Pending", message: "Waiting for quota" },
+    details: ["Not admitted", /Waiting for quota/, "No pods"], sampling: "No metric samples", action: "Cancel job",
+  },
+  {
+    status: "Failed", pods: [{ name: "distributed-worker", phase: "Failed", replica: "1", reason: "OOMKilled", exit_code: 137 }],
+    metrics: [{ pod: "distributed-worker", status: "unavailable" }],
+    details: [/OOMKilled · Exit code 137/], sampling: "No sample available", action: "Delete job",
+  },
+  {
+    status: "Succeeded", pods: [{ name: "distributed-worker", phase: "Succeeded", reason: "Completed", exit_code: 0 }],
+    metrics: [{ pod: "distributed-worker", status: "disabled" }],
+    details: ["Completed · Exit code 0"], sampling: "Metrics collection disabled", action: "Delete job",
+  },
+])("JobSet drawer shows $status diagnostics and sampling status", async ({ status, pods, admission, metrics, details, sampling, action }) => {
+  history.replaceState({}, "", "/workloads/jobs/distributed")
+  const path = "/api/v1/jobs/distributed"
+  mockAPI(member, {
+    [path]: { name: "distributed", uid: "distributed-uid", kind: "jobset", queue: "training", status, pods, admission },
+    [`${path}/metrics`]: { name: "distributed", pods: metrics },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "distributed" }))
+  expect(await drawer.findAllByText(status)).not.toHaveLength(0)
+  for (const value of details) expect(drawer.getByText(value)).toBeVisible()
+  expect(await drawer.findByText(sampling)).toBeVisible()
+  expect(drawer.getByRole("button", { name: action })).toBeEnabled()
+})
+
+test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the removed UID with created_at %s", async (created_at) => {
+  history.replaceState({}, "", "/workloads")
+  const base = "/api/v1/jobs"
+  const job = { name: "train", uid: "train-old", kind: "job", status: "Running", pods: [], created_at }
+  let jobs = [job]
+  function remove() {
+    jobs = [job, { ...job, name: "next-job", uid: "next-job" }]
+    return new Response(null, { status: 204 })
+  }
+  const fetch = mockAPI(member, {
+    [base]: () => Response.json(jobs),
+    [`${base}/train`]: job,
+    [`${base}/train?uid=train-old`]: remove,
+    [`${base}/train/metrics`]: { name: "train", pods: [] },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  const confirmation = await screen.findByRole("dialog", { name: "Cancel job?" })
+  expect(within(confirmation).getByText(/This also deletes/)).toBeVisible()
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel job" }))
+  expect(await screen.findByText("Job cancelled.")).toBeVisible()
+  expect(await screen.findByRole("link", { name: "next-job" })).toBeVisible()
+  expect(screen.queryByRole("link", { name: "train" })).toBeNull()
+  expect(location.pathname).toBe("/workloads")
+  jobs = [{ ...job, uid: "train-new" }]
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(`${base}/train?uid=train-old`, expect.objectContaining({ method: "DELETE" }))
+})
+
+test("deleting a completed JobSet from a direct link reports failure and supports retry", async () => {
+  history.replaceState({}, "", "/workloads/jobs/distributed")
+  const base = "/api/v1/jobs"
+  const job = { name: "distributed", uid: "set-old", kind: "jobset", status: "Succeeded", pods: [] }
+  let jobs = [job]
+  let attempts = 0
+  function remove() {
+    if (++attempts === 1) return Response.json({ error: { message: "Deletion failed" } }, { status: 500 })
+    jobs = []
+    return new Response(null, { status: 204 })
+  }
+  mockAPI(member, {
+    [base]: () => Response.json(jobs),
+    [`${base}/distributed`]: job,
+    [`${base}/distributed?uid=set-old`]: remove,
+    [`${base}/distributed/metrics`]: { name: "distributed", pods: [] },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Delete job" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Delete job?" }))
+  fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
+  expect(await confirmation.findByRole("alert")).toHaveTextContent("Deletion failed")
+  expect(location.pathname).toBe("/workloads/jobs/distributed")
+  fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
+  expect(await screen.findByText("Job deleted.")).toBeVisible()
+  expect(await screen.findByText("No jobs")).toBeVisible()
+  expect(location.pathname).toBe("/workloads/jobs")
+})
+
+test("revisiting a removed JobSet waits for fresh details, metrics and logs", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const base = "/api/v1/jobs"
+  const path = `${base}/distributed`
+  const oldJob = { name: "distributed", uid: "old", kind: "jobset", status: "Succeeded", pods: [], queue: "previous-queue" }
+  const newJob = { ...oldJob, uid: "new", status: "Running", queue: "current-queue" }
+  let current = oldJob
+  let metrics = { name: "distributed", pods: [{ pod: "previous-pod", status: "unavailable" }] }
+  let logs = "previous logs"
+  let detailPending: Promise<Response> | undefined
+  let metricsPending: Promise<Response> | undefined
+  let logsPending: Promise<Response> | undefined
+  const fetch = mockAPI(member, {
+    [base]: () => Response.json([current]),
+    [path]: () => detailPending ?? Response.json(current),
+    [`${path}?uid=old`]: remove,
+    [`${path}/metrics`]: () => metricsPending ?? Response.json(metrics),
+    [`${path}/logs?tail_lines=100`]: () => logsPending ?? new Response(logs),
+  })
+  function remove() {
+    current = newJob
+    metrics = { name: "distributed", pods: [{ pod: "current-pod", status: "unavailable" }] }
+    logs = "current logs"
+    return new Response(null, { status: 204 })
+  }
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "distributed" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("previous logs")).toBeVisible()
+  expect(await screen.findByText("previous-pod")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Delete job" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Delete job?" }))
+  fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
+  expect(await screen.findByText("Job deleted.")).toBeVisible()
+  await screen.findByRole("row", { name: /distributed Running/ })
+
+  let finishDetail!: (response: Response) => void
+  let finishMetrics!: (response: Response) => void
+  let finishLogs!: (response: Response) => void
+  detailPending = new Promise((resolve) => { finishDetail = resolve })
+  metricsPending = new Promise((resolve) => { finishMetrics = resolve })
+  logsPending = new Promise((resolve) => { finishLogs = resolve })
+  fireEvent.click(screen.getByRole("link", { name: "distributed" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "distributed" }))
+  expect(drawer.queryByText("previous-queue")).toBeNull()
+  expect(drawer.queryByRole("button", { name: "Delete job" })).toBeNull()
+  finishDetail(Response.json(newJob))
+  expect(await drawer.findByText("current-queue")).toBeVisible()
+  expect(drawer.queryByText("previous-pod")).toBeNull()
+  fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
+  expect(drawer.queryByText("previous logs")).toBeNull()
+  finishMetrics(Response.json(metrics))
+  finishLogs(new Response(logs))
+  expect(await drawer.findByText("current-pod")).toBeVisible()
+  expect(await drawer.findByText("current logs")).toBeVisible()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1)
+})
+
+test("a cancelled Job stays hidden if the drawer closes before DELETE completes", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const base = "/api/v1/jobs"
+  const job = { name: "train", uid: "old", kind: "job", status: "Running", pods: [] }
+  let jobs = [job]
+  let finishRemoval!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finishRemoval = resolve })
+  const fetch = mockAPI(member, {
+    [base]: () => Response.json(jobs),
+    [`${base}/train`]: job,
+    [`${base}/train?uid=old`]: () => pending,
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Cancel job?" }))
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel job" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${base}/train?uid=old`, expect.objectContaining({ method: "DELETE" })))
+  history.back()
+  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+  jobs = [job, { ...job, name: "next-job", uid: "next" }]
+  finishRemoval(new Response(null, { status: 204 }))
+  expect(await screen.findByRole("link", { name: "next-job" })).toBeVisible()
+  expect(screen.queryByRole("link", { name: "train" })).toBeNull()
+  expect(location.pathname).toBe("/workloads/jobs")
+})
+
+test("a Job confirmation cannot submit during detail revalidation", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const base = "/api/v1/jobs"
+  const path = `${base}/train`
+  const job = { name: "train", uid: "old", kind: "job", status: "Running", pods: [] }
+  let pending: Promise<Response> | undefined
+  const fetch = mockAPI(member, {
+    [base]: [job],
+    [path]: () => pending ?? Response.json(job),
+  })
+  render(<App />)
+  const link = await screen.findByRole("link", { name: "train" })
+  const refresh = screen.getByRole("button", { name: "Refresh" })
+  fireEvent.click(link)
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  const confirmation = within(await screen.findByRole("dialog", { name: "Cancel job?" }))
+  const submit = confirmation.getByRole("button", { name: "Cancel job" })
+  let finishRefresh!: (response: Response) => void
+  pending = new Promise((resolve) => { finishRefresh = resolve })
+  fireEvent.click(refresh)
+  await waitFor(() => expect(submit).toBeDisabled())
+  fireEvent.click(submit)
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
+  finishRefresh(Response.json({ ...job, uid: "new", status: "Succeeded" }))
+  expect(await screen.findByRole("button", { name: "Delete job" })).toBeEnabled()
+  expect(screen.queryByRole("dialog", { name: "Cancel job?" })).toBeNull()
 })
 
 test("workload tabs and selection follow browser history and closing returns to the originating list", async () => {

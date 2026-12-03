@@ -66,6 +66,7 @@ export interface AdmissionInfo {
 }
 export interface JobInfo {
   name: string
+  uid: string
   kind: string
   flavor?: string
   queue?: string
@@ -73,6 +74,20 @@ export interface JobInfo {
   created_at?: string
   pods: { name: string; phase: string; replica?: string; reason?: string; exit_code?: number }[] | null
   admission?: AdmissionInfo
+}
+export interface WorkloadMetrics {
+  name: string
+  pods: {
+    pod: string
+    status: "available" | "unavailable" | "disabled"
+    sample?: {
+      source: string
+      sampled_at: string
+      cpu_millicores: number
+      memory_bytes: number
+      gpu_utilization_percent?: number
+    }
+  }[]
 }
 export interface DevPodInfo {
   name: string

@@ -143,7 +143,7 @@ func (s remoteService) Cancel(ctx context.Context, name string) error {
 		return fmt.Errorf("invalid resource name")
 	}
 
-	err = s.doCancel(ctx, u, name)
+	err = s.doCancel(ctx, u, name, "")
 	if err == nil && s.db != nil {
 		s.auditWorkload(ctx, u, "DELETE", "jobs/"+name)
 	}

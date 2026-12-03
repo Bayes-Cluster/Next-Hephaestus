@@ -100,7 +100,7 @@ func describeJobSet(j *unstructured.Unstructured) workload {
 }
 
 func jobInfo(o meta.Object, kind, status string) api.JobInfo {
-	j := api.JobInfo{Name: o.GetName(), Kind: kind, Flavor: o.GetLabels()[flavorLabel], Queue: o.GetLabels()[queueLabel], Status: status, Pods: []api.PodStatusInfo{}}
+	j := api.JobInfo{Name: o.GetName(), UID: string(o.GetUID()), Kind: kind, Flavor: o.GetLabels()[flavorLabel], Queue: o.GetLabels()[queueLabel], Status: status, Pods: []api.PodStatusInfo{}}
 	if ts := o.GetCreationTimestamp(); !ts.IsZero() {
 		j.CreatedAt = &ts.Time
 	}
@@ -166,12 +166,16 @@ func (m *Jobs) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error)
 	return jobs[0], nil
 }
 
-func (m *Jobs) DeleteJob(ctx context.Context, ns, name string) error {
+func (m *Jobs) DeleteJob(ctx context.Context, ns, name, expectedUID string) error {
 	w, err := m.getObject(ctx, ns, name)
 	if err != nil {
 		return err
 	}
-	return m.deleteObject(ctx, ns, name, w.kind, w.object.GetUID())
+	uid := w.object.GetUID()
+	if expectedUID != "" && expectedUID != string(uid) {
+		return api.Error{Code: "CONFLICT", Message: "Job instance changed. Reopen the job to continue."}
+	}
+	return m.deleteObject(ctx, ns, name, w.kind, uid)
 }
 
 type ownerKey struct {

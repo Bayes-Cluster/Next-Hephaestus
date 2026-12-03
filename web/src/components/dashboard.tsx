@@ -21,9 +21,11 @@ export function ErrorAlert({ children }: { children: ReactNode }) {
   return <Alert variant="destructive"><AlertCircle /><AlertTitle className="whitespace-normal">{children}</AlertTitle></Alert>
 }
 
-export function QueryState({ query, children }: { query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode }) {
+export function QueryState({ query, children, loadingText = "Loading…" }: {
+  query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode; loadingText?: string
+}) {
   if (query.error) return <><ErrorAlert>{query.error}</ErrorAlert>{query.data !== undefined && children}</>
-  if (query.loading && query.data === undefined) return <p role="status" className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading…</p>
+  if (query.loading && query.data === undefined) return <p role="status" className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{loadingText}</p>
   return children
 }
 
@@ -121,8 +123,8 @@ export function Choice({ label, options, value, onChange }: {
   </Select>}</Field>
 }
 
-export function FormDialog({ title, description, submit, destructive, onClose, onCloseAutoFocus, onSubmit, children }: {
-  title: string; description?: string; submit: string; destructive?: boolean
+export function FormDialog({ title, description, submit, destructive, submitDisabled, onClose, onCloseAutoFocus, onSubmit, children }: {
+  title: string; description?: string; submit: string; destructive?: boolean; submitDisabled?: boolean
   onCloseAutoFocus?: (event: Event) => void
   onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
@@ -131,7 +133,7 @@ export function FormDialog({ title, description, submit, destructive, onClose, o
 
   async function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || submitDisabled) return
     const form = new FormData(event.currentTarget)
     setBusy(true)
     setError("")
@@ -152,7 +154,7 @@ export function FormDialog({ title, description, submit, destructive, onClose, o
         {error && <ErrorAlert>{error}</ErrorAlert>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}{submit}</Button>
+          <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy || submitDisabled}>{busy && <LoaderCircle className="animate-spin" />}{submit}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

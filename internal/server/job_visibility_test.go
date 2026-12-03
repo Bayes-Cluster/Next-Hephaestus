@@ -65,6 +65,7 @@ func TestUserJobVisibility(t *testing.T) {
 		return obj
 	}
 	set := resource("jobset.x-k8s.io/v1alpha2", "JobSet", ns, "distributed")
+	set.SetUID("distributed-uid")
 	cluster := resource(cfg.Tenant.KueueAPIVersion, "ClusterQueue", "", cfg.Tenant.DefaultClusterQueue)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
@@ -127,6 +128,17 @@ func TestUserJobVisibility(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+	for _, target := range []struct{ name, uid string }{{userJob.Name, string(userJob.UID)}, {set.GetName(), string(set.GetUID())}} {
+		t.Run(target.name+" UID precondition", func(t *testing.T) {
+			path := "/api/v1/jobs/" + target.name
+			request(t, "GET", "/api/v1/jobs", 200, `"uid":"`+target.uid+`"`)
+			request(t, "GET", path, 200, `"uid":"`+target.uid+`"`)
+			request(t, "DELETE", path+"?uid=previous-instance", 409, "Job instance changed")
+			request(t, "GET", path, 200, `"uid":"`+target.uid+`"`)
+			request(t, "DELETE", path+"?uid="+target.uid, 204, "")
+			request(t, "GET", path, 404, "")
 		})
 	}
 }

@@ -141,6 +141,7 @@ type GitContext struct {
 
 type JobInfo struct {
 	Name      string          `json:"name"`
+	UID       string          `json:"uid"`
 	Kind      string          `json:"kind"`
 	Flavor    string          `json:"flavor,omitempty"`
 	Queue     string          `json:"queue,omitempty"`

@@ -280,12 +280,12 @@ func (s server) doGetJob(ctx context.Context, user api.UserInfo, name string) (a
 
 func (s server) delete(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
 	name := r.PathValue("name")
-	err := s.doCancel(r.Context(), user, name)
+	err := s.doCancel(r.Context(), user, name, r.URL.Query().Get("uid"))
 	return storageResult(w, http.StatusNoContent, nil, err)
 }
 
-func (s server) doCancel(ctx context.Context, user api.UserInfo, name string) error {
-	err := s.jobs.Jobs.DeleteJob(ctx, user.Namespace, name)
+func (s server) doCancel(ctx context.Context, user api.UserInfo, name, expectedUID string) error {
+	err := s.jobs.Jobs.DeleteJob(ctx, user.Namespace, name, expectedUID)
 	return err
 }
 

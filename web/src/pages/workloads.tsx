@@ -1,10 +1,11 @@
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
 import { GridTable, QueryState, Status } from "@/components/dashboard"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
+import type { JobInfo } from "@/lib/types"
 import { DevPodDetail, JobDetail, WorkflowDetail } from "./workload-details"
 
 const collections = [
@@ -18,6 +19,8 @@ export function Workloads() {
   const { state } = useLocation()
   const navigate = useNavigate()
   const tabs = useRef<HTMLDivElement>(null)
+  const [jobNotice, setJobNotice] = useState("")
+  const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
   const collection = collections.find((item) => item.kind === (kind ?? "jobs"))
   // Workload names are Kubernetes resource names.
   if (!collection || (name && !/^[a-z0-9][a-z0-9.-]*$/.test(name))) return <Navigate replace to="/workloads" />
@@ -29,13 +32,26 @@ export function Workloads() {
     else navigate(listPath, { replace: true })
   }
 
+  function acknowledgeJobRemoval(uid: string) {
+    // The list can still contain the deleted instance while Kubernetes informers catch up.
+    setRemovedJobs((previous) => new Set(previous).add(uid))
+  }
+
+  function closeAfterJobRemoval(message: string) {
+    setJobNotice(message)
+    closeDetail()
+  }
+
   return <>
     <Tabs ref={tabs} value={collection.kind} activationMode="manual" onValueChange={(value) => navigate(`/workloads/${value}`)}>
       <TabsList aria-label="Workload types">
         {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
       </TabsList>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
-        {kind === collection.kind && <WorkloadList kind={kind} label={label} selected={name} />}
+        {kind === collection.kind && <>
+          {kind === "jobs" && jobNotice && !name && <p role="status" className="mb-2 text-sm">{jobNotice}</p>}
+          <WorkloadList kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />
+        </>}
       </TabsContent>)}
     </Tabs>
     <Sheet open={Boolean(name)} onOpenChange={(open) => { if (!open) closeDetail() }}>
@@ -54,18 +70,23 @@ export function Workloads() {
           <SheetTitle className="wrap-anywhere">{name}</SheetTitle>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <Detail key={`${collection.kind}/${name}`} path={resource(collection.kind, name)} />
+          <Detail key={`${collection.kind}/${name}`} path={resource(collection.kind, name)} onJobRemoved={{
+            acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval,
+          }} />
         </div>
       </SheetContent>}
     </Sheet>
   </>
 }
 
-function WorkloadList({ kind, label, selected }: { kind: string; label: string; selected?: string }) {
-  const query = useQuery<{ name: string; status: string }[] | null>(`/api/v1/${kind}`)
+function WorkloadList({ kind, label, selected, removed }: {
+  kind: string; label: string; selected?: string; removed?: ReadonlySet<string>
+}) {
+  const query = useQuery<(Pick<JobInfo, "name" | "status"> & { uid?: string })[] | null>(`/api/v1/${kind}`)
+  const items = query.data?.filter(({ uid }) => !uid || !removed?.has(uid))
   return <QueryState query={query}>
     <GridTable columns={["Name", "Status"]} empty={`No ${label.toLowerCase()}`}>
-      {query.data?.length ? query.data.map((item) => <TableRow key={item.name} data-state={selected === item.name ? "selected" : undefined}>
+      {items?.length ? items.map((item) => <TableRow key={item.name} data-state={selected === item.name ? "selected" : undefined}>
         <TableCell className="whitespace-normal wrap-anywhere">
           <Link
             aria-current={selected === item.name ? "true" : undefined}
