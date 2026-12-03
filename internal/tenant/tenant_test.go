@@ -14,6 +14,38 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestEnsureArtifactAliasAfterSourceExpansionSecretAdded(t *testing.T) {
+	ctx := t.Context()
+	backing := &core.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "backing"}, Spec: core.PersistentVolumeSpec{
+		PersistentVolumeSource: core.PersistentVolumeSource{CSI: &core.CSIPersistentVolumeSource{Driver: "csi.example", VolumeHandle: "public"}},
+	}}
+	source := &core.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: PublicArtifacts, Namespace: ArtifactNamespace},
+		Spec:   core.PersistentVolumeClaimSpec{VolumeName: backing.Name, AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteMany}},
+		Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound}}
+	client := fake.NewSimpleClientset(backing, source)
+	r := New(client, nil, &config.Config{})
+	size := resource.MustParse(publicPoolSize)
+	if _, err := r.EnsureArtifactAlias(ctx, ArtifactNamespace, PublicArtifacts, "u-alice", PublicArtifactsRO, size); err != nil {
+		t.Fatal(err)
+	}
+	backing.Spec.CSI.ControllerExpandSecretRef = &core.SecretReference{Name: "expansion", Namespace: "kube-system"}
+	if _, err := client.CoreV1().PersistentVolumes().Update(ctx, backing, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, namespace := range []string{"u-alice", "u-bob"} {
+		if _, err := r.EnsureArtifactAlias(ctx, ArtifactNamespace, PublicArtifacts, namespace, PublicArtifactsRO, size); err != nil {
+			t.Fatalf("%s: %v", namespace, err)
+		}
+		alias, err := client.CoreV1().PersistentVolumes().Get(ctx, staticVolumeName(namespace, PublicArtifactsRO), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !alias.Spec.CSI.ReadOnly || alias.Spec.CSI.ControllerExpandSecretRef != nil {
+			t.Errorf("%s: expected a read-only alias without expansion credentials", namespace)
+		}
+	}
+}
+
 func TestEnsureTenantPreservesBoundWorkspaceSpecAndReservesStorage(t *testing.T) {
 	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "workspace-pvc", Namespace: "u-alice"},

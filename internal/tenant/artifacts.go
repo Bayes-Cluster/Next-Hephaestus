@@ -64,6 +64,7 @@ func (r *Reconciler) EnsureArtifactAlias(ctx context.Context, sourceNS, sourceNa
 	case backing.Spec.CSI != nil:
 		pvSource.CSI = backing.Spec.CSI.DeepCopy()
 		pvSource.CSI.ReadOnly = true
+		pvSource.CSI.ControllerExpandSecretRef = nil
 	case backing.Spec.NFS != nil:
 		pvSource.NFS = backing.Spec.NFS.DeepCopy()
 		pvSource.NFS.ReadOnly = true
@@ -83,8 +84,14 @@ func (r *Reconciler) EnsureArtifactAlias(ctx context.Context, sourceNS, sourceNa
 	if err != nil {
 		return false, err
 	}
+	actualSource := pv.Spec.PersistentVolumeSource
+	if actualSource.CSI != nil && actualSource.CSI.ControllerExpandSecretRef != nil {
+		// A read-only alias does not expand the backing volume.
+		actualSource.CSI = actualSource.CSI.DeepCopy()
+		actualSource.CSI.ControllerExpandSecretRef = nil
+	}
 	if pv.DeletionTimestamp != nil || pv.Spec.ClaimRef == nil || pv.Spec.ClaimRef.Namespace != destNS || pv.Spec.ClaimRef.Name != destName ||
-		!reflect.DeepEqual(pv.Spec.PersistentVolumeSource, pvSource) || !slices.Equal(pv.Spec.AccessModes, access) ||
+		!reflect.DeepEqual(actualSource, pvSource) || !slices.Equal(pv.Spec.AccessModes, access) ||
 		pv.Spec.PersistentVolumeReclaimPolicy != core.PersistentVolumeReclaimRetain {
 		return false, fmt.Errorf("artifact alias volume %s does not match its source", pvName)
 	}
