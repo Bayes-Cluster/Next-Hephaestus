@@ -146,6 +146,7 @@ export interface AdminTenantInfo extends AvatarAccount {
   allowed_datasets?: string[] | null
   datasets_overridden: boolean
   isolation_profile?: string
+  public_approval_exempt: boolean
 }
 export interface AdminTenants {
   tenants: AdminTenantInfo[] | null

@@ -28,6 +28,8 @@ type AdminTenantInfo struct {
 	WarningSince       *time.Time `json:"-"`
 	CreatedAt          time.Time  `json:"created_at"`
 	LastSeenAt         *time.Time `json:"last_seen_at"`
+
+	PublicApprovalExempt bool `json:"public_approval_exempt"`
 }
 
 type TenantPatch struct {

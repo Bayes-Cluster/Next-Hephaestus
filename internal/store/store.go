@@ -118,7 +118,8 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error 
 	return nil
 }
 
-const tenantFields = "id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at,max_storage,max_volumes,avatar_seed,avatar_source,avatar_gitea_synced,avatar_png<>''"
+const tenantFields = `id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at,max_storage,max_volumes,avatar_seed,avatar_source,avatar_gitea_synced,avatar_png<>'',
+	COALESCE((SELECT enabled FROM platform_settings WHERE name='approval_exempt:' || tenants.id), FALSE)`
 
 type scanner interface{ Scan(...any) error }
 
@@ -128,7 +129,7 @@ func scanTenant(row scanner) (api.AdminTenantInfo, error) {
 	var created int64
 	var last, warning sql.NullInt64
 	var hasAvatarPNG bool
-	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last, &t.MaxStorage, &t.MaxVolumes, &t.AvatarSeed, &t.AvatarSource, &t.AvatarGiteaSynced, &hasAvatarPNG)
+	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last, &t.MaxStorage, &t.MaxVolumes, &t.AvatarSeed, &t.AvatarSource, &t.AvatarGiteaSynced, &hasAvatarPNG, &t.PublicApprovalExempt)
 	if err != nil {
 		return t, err
 	}

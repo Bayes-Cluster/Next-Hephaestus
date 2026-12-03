@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
 import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { UserAvatar } from "@/components/user-avatar"
@@ -8,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
@@ -16,6 +18,7 @@ import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditE
 import { type PageProps, QueueBars } from "./overview"
 
 const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
+const tenantsPath = "/api/v1/admin/tenants"
 type TenantDialog = { type: "edit" | "delete"; tenant: AdminTenantInfo } | { type: "create" }
 
 function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {
@@ -48,7 +51,10 @@ function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => 
 }
 
 function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onClose: () => void; refresh: () => void }) {
+  const client = useQueryClient()
   const [role, setRole] = useState<Role>(tenant.role)
+  const [savedExemption, setSavedExemption] = useState(tenant.public_approval_exempt)
+  const [exempt, setExempt] = useState(savedExemption)
   const datasets = useQuery<DatasetInfo[] | null>("/api/v1/datasets")
   const assigned = tenant.allowed_datasets?.join(", ") ?? ""
   const [allowed, setAllowed] = useState(assigned)
@@ -64,8 +70,28 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
     } else if (restrict && (allowed !== assigned || !tenant.datasets_overridden)) {
       patch.allowed_datasets = [...new Set(allowed.split(",").map((item) => item.trim()).filter(Boolean))]
     }
+    const exemptionChanged = exempt !== savedExemption
+    if (exemptionChanged) {
+      try {
+        await mutate(resource("admin/storage/settings/tenants", tenant.id), "PATCH", { public_approval_exempt: exempt })
+      } catch (error) {
+        setExempt(savedExemption)
+        throw error
+      }
+      setSavedExemption(exempt)
+      await client.cancelQueries({ queryKey: ["api", tenantsPath], exact: true })
+      client.setQueryData<AdminTenants>(["api", tenantsPath], (data) => data && {
+        ...data,
+        tenants: data.tenants?.map((item) => item.id === tenant.id ? { ...item, public_approval_exempt: exempt } : item) ?? null,
+      })
+    }
     if (Object.keys(patch).length) {
-      await mutate(resource("admin/tenants", tenant.id), "PATCH", patch)
+      try {
+        await mutate(resource("admin/tenants", tenant.id), "PATCH", patch)
+      } catch (error) {
+        if (exemptionChanged) throw new Error(`Public approval exemption saved. ${messageOf(error)}`)
+        throw error
+      }
       refresh()
     }
   }}>
@@ -73,6 +99,7 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
     <TextField label="Cluster queue" name="queue" defaultValue={tenant.cluster_queue} />
     <TextField label="Cohort" name="cohort" defaultValue={tenant.cohort} />
     <TextField label="Isolation profile" name="isolation" defaultValue={tenant.isolation_profile} />
+    <label className="flex items-center gap-2 text-sm"><Switch checked={exempt} onCheckedChange={setExempt} />Exempt from public artifact approval</label>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restrict} onChange={(event) => setRestrict(event.target.checked)} />Override allowed datasets</label>
     {restrict && <div className="grid gap-2">
       <TextField label="Allowed datasets (comma-separated)" value={allowed} onChange={(event) => setAllowed(event.target.value)} />
@@ -83,7 +110,7 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
 }
 
 export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
-  const data = useQuery<AdminTenants>("/api/v1/admin/tenants")
+  const data = useQuery<AdminTenants>(tenantsPath)
   const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("all")

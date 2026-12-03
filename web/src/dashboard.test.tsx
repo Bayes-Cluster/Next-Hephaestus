@@ -13,9 +13,9 @@ Element.prototype.scrollIntoView ??= () => {}
 const member = { username: "riley", namespace: "riley", groups: [], role: "member" }
 const admin = { ...member, role: "admin" }
 const tenants = [
-  { id: "local", username: "riley", auth_source: "local", status: "active", role: "admin" },
-  { id: "external", username: "lee", auth_source: "external_sso", status: "pending_approval", role: "member" },
-  { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member" },
+  { id: "local", username: "riley", auth_source: "local", status: "active", role: "admin", public_approval_exempt: false },
+  { id: "external", username: "lee", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
+  { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
 ]
 
 function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
@@ -32,6 +32,11 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
   const storage = new Map<string, string>()
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -671,6 +676,93 @@ test("admin rate history reports an API failure", async () => {
   render(<App />)
   expect(await screen.findByText("Rates unavailable")).toBeVisible()
   expect(screen.queryByText("No rate history")).toBeNull()
+})
+
+test("members cannot access tenant governance", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  const fetch = mockAPI(member)
+  render(<App />)
+  await screen.findByRole("heading", { name: "Account" })
+  expect(screen.queryByRole("link", { name: "Users & Tenants" })).toBeNull()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/tenants")
+})
+
+test("tenant public approval exemption persists on reload and rolls back on failure", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  const list = "/api/v1/admin/tenants"
+  const settings = "/api/v1/admin/storage/settings/tenants/external"
+  const governance = `${list}/external`
+  let exempt = true
+  let rejectUpdate = false
+  let holdList = false
+  let listSignal: AbortSignal | null | undefined
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    if (path === settings && init?.method === "PATCH") {
+      if (rejectUpdate) return Response.json({ error: { message: "Could not update exemption" } }, { status: 500 })
+      exempt = JSON.parse(String(init.body)).public_approval_exempt
+      return new Response(null, { status: 204 })
+    }
+    if (path === governance && init?.method === "PATCH") {
+      return Response.json({ error: { message: "Invalid cluster queue" } }, { status: 400 })
+    }
+    if (path === list) {
+      if (holdList) {
+        listSignal = init?.signal
+        return new Promise<Response>((_, reject) => listSignal?.addEventListener("abort", () => reject(listSignal?.reason)))
+      }
+      return Response.json({ tenants: [{ ...tenants[1], public_approval_exempt: exempt }] })
+    }
+    return Response.json(path === "/api/v1/me" ? admin : [])
+  })
+  vi.stubGlobal("fetch", fetch)
+
+  async function openEditor() {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for lee" }), { key: "Enter" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }))
+    const dialog = await screen.findByRole("dialog", { name: "Edit Governance" })
+    return within(dialog).getByRole("switch", { name: "Exempt from public artifact approval" })
+  }
+
+  const app = render(<App />)
+  await screen.findByRole("button", { name: "Actions for lee" })
+  holdList = true
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(listSignal?.aborted).toBe(false))
+  const enabled = await openEditor()
+  expect(enabled).toBeChecked()
+  fireEvent.click(enabled)
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(settings, expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ public_approval_exempt: false }),
+  }))
+  expect(listSignal?.aborted).toBe(true)
+  app.unmount()
+
+  holdList = false
+  render(<App />)
+  const disabled = await openEditor()
+  expect(disabled).not.toBeChecked()
+  rejectUpdate = true
+  fireEvent.click(disabled)
+  expect(disabled).toBeChecked()
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not update exemption")
+  expect(disabled).not.toBeChecked()
+
+  rejectUpdate = false
+  fireEvent.click(disabled)
+  fireEvent.change(screen.getByLabelText("Cluster queue"), { target: { value: "invalid queue" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Public approval exemption saved. Invalid cluster queue")
+  expect(disabled).toBeChecked()
+  fireEvent.change(screen.getByLabelText("Cluster queue"), { target: { value: "" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(await openEditor()).toBeChecked()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([path]) => path))
+    .toEqual([settings, settings, settings, governance])
 })
 
 test("micro-credit formatting preserves fractional amounts", () => {
