@@ -16,6 +16,13 @@ var migrations = []string{
   balance_micros BIGINT NOT NULL DEFAULT 0, warning_since BIGINT,
   created_at BIGINT NOT NULL, last_seen_at BIGINT, UNIQUE (issuer,subject)
  )`,
+	`CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY)`,
+	`CREATE TABLE IF NOT EXISTS group_members (
+		group_id TEXT NOT NULL REFERENCES groups(id),
+		tenant_id TEXT NOT NULL REFERENCES tenants(id),
+		role TEXT NOT NULL CHECK (role IN ('admin','member')),
+		PRIMARY KEY (tenant_id,group_id)
+	)`,
 	`CREATE TABLE IF NOT EXISTS artifacts (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		owner TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('dataset','model')),
