@@ -28,7 +28,7 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 ### Compute Workloads
 - **Development / Compute Separation**: Keep code on your local machine; submit runs using a Git commit SHA plus an optional local `git diff` patch on top of reusable base images with persistent dependency caches (`uv`, `pip`, HuggingFace).
 - **Batch & Distributed Training**: Run single-node scripts (`job`) or multi-node distributed training (`jobset`) with coordinated networking, shared memory (`/dev/shm`), and node-local scratch storage (`/scratch`).
-- **Interactive DevPods**: Launch persistent development environments with web/port proxying, interactive TTY shells, non-TTY command execution for agents, live flavor resizing, `.gitignore`-aware incremental workspace sync (`heph sync`), and configurable idle auto-stop policies (`--on-idle stop|off`).
+- **Interactive DevPods**: Launch persistent development environments with web/port proxying, interactive TTY shells, non-TTY command execution for agents, live flavor resizing, `.gitignore`-aware incremental workspace sync (`heph sync`), and configurable idle policies (`--on-idle stop|delete|off`) and maximum runtime limits (`--max-runtime`).
 - **DAG Pipeline Orchestration**: Submit sequential step pipelines or multi-stage DAG workflows with per-node status tracking, live log streaming, and cancellation.
 - **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`.heph.yaml`).
 
@@ -138,6 +138,9 @@ heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py
 
 # Launch an interactive DevPod and sync local files
 heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
+
+# Launch a sandbox that is deleted once idle and never runs longer than 4 hours
+heph dev create sandbox --on-idle delete --idle-timeout-minutes 15 --max-runtime 240
 heph sync studio . --watch
 heph dev shell studio
 ```

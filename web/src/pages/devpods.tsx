@@ -1,14 +1,18 @@
-import { useRef, useState } from "react"
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
+import { ArrowUpRight, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
 import { Navigate } from "react-router"
-import { Field, FormDialog, QueryState, TextField, formText } from "@/components/dashboard"
+import { Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { mutate, useQuery } from "@/lib/api"
+import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
+import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
 import { number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { DetailField, WorkloadDetail } from "./workload-details"
+
+const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 export function CreateDevPod() {
   const [open, setOpen] = useState(false)
@@ -26,6 +30,7 @@ function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
   const flavors = useDevPodFlavors()
+  const [policy, setPolicy] = useState(defaultPolicy)
   return <FormDialog title="Create DevPod" submit="Create DevPod" onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}
     onSubmit={async (form) => {
       const name = formText(form, "name")
@@ -37,8 +42,12 @@ function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void
       if (ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65535) || new Set(ports).size !== ports.length) {
         throw new Error("Ports must be unique integers between 1024 and 65535.")
       }
+      const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
+      const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
       const response = await mutate(devPodsPath, "POST", {
         ...(name && { name }), image, flavor, ...(ports.length > 0 && { ports }),
+        ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
+        ...(maxRuntime && { max_runtime_minutes: maxRuntime }),
       })
       const pod: DevPodInfo = await response.json()
       await updateDevPodInventory(client, pod, false)
@@ -51,7 +60,24 @@ function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void
       <CatalogSelect name="flavor" label="Flavor" options={flavors.data ?? []} />
     </QueryState>
     <TextField label="Ports" name="ports" placeholder="Image defaults, or e.g. 8888, 8080" />
+    <PolicyFields policy={policy} onChange={setPolicy} />
   </FormDialog>
+}
+
+function PolicyFields({ policy, onChange }: { policy: DevPodPolicy; onChange: (policy: DevPodPolicy) => void }) {
+  const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    onChange({ ...policy, [field]: event.target.value })
+  return <>
+    <Field label="Idle policy">{(id) => <select id={id} value={policy.onIdle} onChange={set("onIdle")} className={selectClassName}>
+      <option value="stop">Stop</option>
+      <option value="delete">Delete</option>
+      <option value="off">Off</option>
+    </select>}</Field>
+    {policy.onIdle !== "off" && <TextField label="Idle timeout (minutes)" type="number" min={1} step={1}
+      placeholder="Platform default" value={policy.idleTimeout} onChange={set("idleTimeout")} />}
+    <TextField label="Max runtime (minutes)" type="number" min={1} step={1}
+      placeholder="Platform default" value={policy.maxRuntime} onChange={set("maxRuntime")} />
+  </>
 }
 
 function useDevPodFlavors() {
@@ -62,8 +88,7 @@ function useDevPodFlavors() {
 function CatalogSelect({ name, label, options }: {
   name: string; label: string; options: { name: string }[]
 }) {
-  return <Field label={label}>{(id) => <select id={id} name={name} defaultValue="" required
-    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+  return <Field label={label}>{(id) => <select id={id} name={name} defaultValue="" required className={selectClassName}>
     <option value="" disabled>{options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`}</option>
     {options.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
   </select>}</Field>
@@ -72,9 +97,11 @@ function CatalogSelect({ name, label, options }: {
 export function DevPodDetail({ path }: { path: string }) {
   const [deleted, setDeleted] = useState(false)
   const query = useQuery<DevPodInfo>(path)
+  const now = useMinuteClock()
   if (deleted) return <Navigate replace to="/workloads/devpods" />
 
-  return <WorkloadDetail<DevPodInfo> path={path} query={query}>{(pod) => <>
+  return <WorkloadDetail<DevPodInfo> path={path} query={query}
+    statusDetail={query.data?.stop_reason ? <Status value={query.data.stop_reason} /> : undefined}>{(pod) => <>
     <DevPodActions key={pod.uid} pod={pod} path={path} onDeleted={() => setDeleted(true)} />
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Image">{pod.image}</DetailField>
@@ -87,15 +114,15 @@ export function DevPodDetail({ path }: { path: string }) {
           {port}<ArrowUpRight className="size-3" aria-hidden="true" />
         </a> : port}</li>)}
       </ul> : "None"}</DetailField>
-      <DetailField label="Idle policy">{pod.on_idle === "stop" && pod.idle_timeout_minutes > 0
-        ? `Stop after ${pod.idle_timeout_minutes} min`
-        : pod.on_idle === "off" ? "Off" : pod.on_idle}</DetailField>
+      <DetailField label="Idle policy">{describePolicy(pod)}</DetailField>
+      <DetailField label="Idle in">{idleCountdown(pod, now)}</DetailField>
+      <DetailField label="Runtime left">{runtimeCountdown(pod, now)}</DetailField>
     </dl>
     <DevPodMetrics path={`${path}/metrics`} />
   </>}</WorkloadDetail>
 }
 
-type Action = "Start" | "Stop" | "Resize" | "Delete"
+type Action = "Start" | "Stop" | "Resize" | "Edit" | "Delete"
 
 function refreshDevPod(client: ReturnType<typeof useQueryClient>, path: string) {
   return Promise.all([
@@ -119,6 +146,10 @@ function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string
       trigger.current = event.currentTarget
       setAction("Resize")
     }}><Scaling />Resize</Button>
+    <Button size="sm" variant="outline" onClick={(event) => {
+      trigger.current = event.currentTarget
+      setAction("Edit")
+    }}><Pencil />Edit</Button>
     <Button size="sm" variant="outline" className="text-destructive" disabled={!pod.uid} onClick={(event) => {
       trigger.current = event.currentTarget
       setAction("Delete")
@@ -137,12 +168,24 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
   action: Action; pod: DevPodInfo; path: string; onClose: () => void; onCloseAutoFocus: (event: Event) => void; onDeleted: () => void
 }) {
   const client = useQueryClient()
+  const current = policyOf(pod)
+  const [policy, setPolicy] = useState(current)
+  const unchanged = policy.onIdle === current.onIdle && policy.idleTimeout === current.idleTimeout && policy.maxRuntime === current.maxRuntime
   return <FormDialog title={`${action} ${pod.name}${action === "Delete" ? "?" : ""}`} submit={action} destructive={action === "Delete"}
+    submitDisabled={action === "Edit" && unchanged}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus} onSubmit={async (form) => {
       if (action === "Resize") {
         const flavor = formText(form, "flavor")
         if (!flavor || flavor === pod.flavor) throw new Error("Select a different flavor.")
         await mutate(path, "PATCH", { flavor })
+      } else if (action === "Edit") {
+        // A cleared limit sends zero, which restores the platform default.
+        await mutate(path, "PATCH", {
+          ...(policy.onIdle !== current.onIdle && { on_idle: policy.onIdle }),
+          ...(policy.onIdle !== "off" && policy.idleTimeout !== current.idleTimeout &&
+            { idle_timeout_minutes: minutes(policy.idleTimeout, "Idle timeout") ?? 0 }),
+          ...(policy.maxRuntime !== current.maxRuntime && { max_runtime_minutes: minutes(policy.maxRuntime, "Max runtime") ?? 0 }),
+        })
       } else if (action === "Delete") {
         await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")
         await updateDevPodInventory(client, pod, true)
@@ -157,6 +200,7 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
       await refreshDevPod(client, path)
     }}>
     {action === "Resize" && <ResizeFlavor current={pod.flavor} />}
+    {action === "Edit" && <PolicyFields policy={policy} onChange={setPolicy} />}
   </FormDialog>
 }
 

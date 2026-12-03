@@ -117,3 +117,37 @@ func TestRuntimeIdleRangeAndAuditRollback(t *testing.T) {
 		t.Fatalf("maximum after audit rollback = %d", got)
 	}
 }
+
+func TestRuntimeMaxRuntimeRange(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := &config.Config{Server: config.Server{DevPodMaxRuntimeLimitMinutes: 1440}}
+	change := func(key string, value json.RawMessage) error {
+		_, err := db.ChangeRuntimeSetting(ctx, cfg, "admin", key, value)
+		return err
+	}
+	for _, tc := range []struct{ key, value string }{
+		{runtimeLimitKey, "0"}, {runtimeDefaultKey, "-1"}, {runtimeDefaultKey, "2000"},
+	} {
+		if err := change(tc.key, json.RawMessage(tc.value)); err == nil {
+			t.Errorf("accepted %s = %s", tc.key, tc.value)
+		}
+	}
+	if err := change(runtimeLimitKey, json.RawMessage("120")); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(runtimeDefaultKey, json.RawMessage("60")); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(runtimeLimitKey, json.RawMessage("30")); err == nil {
+		t.Fatal("accepted a limit below the default")
+	}
+	effective := db.EffectiveSettings(ctx, cfg).Server
+	if effective.DevPodMaxRuntimeMinutes != 60 || effective.DevPodMaxRuntimeLimitMinutes != 120 {
+		t.Fatalf("effective runtime settings = %d/%d", effective.DevPodMaxRuntimeMinutes, effective.DevPodMaxRuntimeLimitMinutes)
+	}
+}

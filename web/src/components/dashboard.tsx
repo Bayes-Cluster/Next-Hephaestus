@@ -35,6 +35,7 @@ const statusColors: Record<string, string> = {
   copying: "info",
   stopped: "neutral", private: "neutral",
   suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger",
+  billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
 
 export function Status({ value, title }: { value?: string; title?: string }) {

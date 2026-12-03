@@ -96,13 +96,15 @@ export interface DevPodInfo {
   image: string
   queue: string
   status: string
-  stop_reason?: "" | "idle" | "manual" | "billing_hold"
+  stop_reason?: "" | "idle" | "manual" | "billing_hold" | "max_runtime"
   pod_name: string
   ports: number[] | null
   created_at: string
   last_active_at: string
+  started_at: string
   idle_timeout_minutes: number
   on_idle?: string
+  max_runtime_minutes: number
   admission?: AdmissionInfo
 }
 export interface WorkflowNode {

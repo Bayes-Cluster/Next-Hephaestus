@@ -52,8 +52,11 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if !cmd.Flags().Changed("idle-timeout-minutes") {
 			input.IdleTimeoutMinutes = profile.IdleTimeoutMinutes
 		}
+		if !cmd.Flags().Changed("max-runtime-minutes") {
+			input.MaxRuntimeMinutes = profile.MaxRuntimeMinutes
+		}
 		if cmd.Flags().Changed("on-idle") && input.OnIdle == "" {
-			return fmt.Errorf("--on-idle must be stop or off")
+			return fmt.Errorf("--on-idle must be stop, delete, or off")
 		}
 		if err := applyStorage(&input.WorkloadStorage); err != nil {
 			return err
@@ -71,9 +74,10 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringArrayVar(&req.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")
-	flags.SetNormalizeFunc(normalizeIdleTimeout)
-	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop or off)")
+	flags.SetNormalizeFunc(normalizeDevPodFlags)
+	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop, delete, or off)")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout)")
+	flags.IntVar(&req.MaxRuntimeMinutes, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default)")
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
@@ -234,9 +238,12 @@ func runTerminal(ctx context.Context, input io.Reader, output, stderr io.Writer,
 	}
 }
 
-func normalizeIdleTimeout(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-	if name == "idle-timeout" {
+func normalizeDevPodFlags(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+	switch name {
+	case "idle-timeout":
 		return "idle-timeout-minutes"
+	case "max-runtime":
+		return "max-runtime-minutes"
 	}
 	return pflag.NormalizedName(name)
 }

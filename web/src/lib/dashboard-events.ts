@@ -4,7 +4,7 @@ import { resource } from "./api"
 
 const workloadEvents = {
   jobs: ["job.failed", "job.succeeded"],
-  devpods: ["devpod.idle_stopped", "devpod.billing_hold"],
+  devpods: ["devpod.idle_stopped", "devpod.idle_deleted", "devpod.max_runtime_stopped", "devpod.billing_hold"],
   workflows: ["workflow.failed", "workflow.succeeded"],
 }
 

@@ -52,8 +52,7 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 		if err := m.checkDevPodBilling(ctx, d, false); err != nil {
 			return false, err
 		}
-		setDevStopReason(d, "")
-		touchDevPod(d, time.Now())
+		startDevPodRun(d, time.Now())
 		return true, nil
 	})
 }
@@ -66,11 +65,11 @@ func (m *DevPods) ResizeDevPod(ctx context.Context, ns, name, flavor string) (ap
 }
 
 func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
-	if req.Flavor == "" && req.OnIdle == "" && req.IdleTimeoutMinutes == nil {
-		return api.DevPodInfo{}, invalid("provide flavor, on_idle, or idle_timeout_minutes")
+	if req.Flavor == "" && req.OnIdle == "" && req.IdleTimeoutMinutes == nil && req.MaxRuntimeMinutes == nil {
+		return api.DevPodInfo{}, invalid("provide flavor, on_idle, idle_timeout_minutes, or max_runtime_minutes")
 	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
-		if req.OnIdle != "" || req.IdleTimeoutMinutes != nil {
+		if req.OnIdle != "" || req.IdleTimeoutMinutes != nil || req.MaxRuntimeMinutes != nil {
 			info := devInfo(d)
 			action, minutes := info.OnIdle, info.IdleTimeoutMinutes
 			if req.OnIdle != "" {
@@ -79,15 +78,31 @@ func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 			if req.IdleTimeoutMinutes != nil {
 				minutes = *req.IdleTimeoutMinutes
 			}
-			minutes, err := idleMinutes(m.dataStore.EffectiveSettings(ctx, m.cfg).Server, action, minutes)
-			if err != nil {
-				return false, err
+			// Each limit is resolved only when the caller sets it, so a later platform
+			// default change never rewrites a limit the user did not touch.
+			settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Server
+			var err error
+			if req.OnIdle != "" || req.IdleTimeoutMinutes != nil {
+				if minutes, err = idleMinutes(settings, action, minutes); err != nil {
+					return false, err
+				}
+			}
+			runtime := info.MaxRuntimeMinutes
+			if req.MaxRuntimeMinutes != nil {
+				if runtime, err = runtimeMinutes(settings, *req.MaxRuntimeMinutes); err != nil {
+					return false, err
+				}
 			}
 			if d.Annotations == nil {
 				d.Annotations = map[string]string{}
 			}
-			d.Annotations[idleAction], d.Annotations[idleTimeout] = action, strconv.Itoa(minutes)
-			if action == api.DevPodIdleStop && info.OnIdle != action {
+			d.Annotations[idleAction], d.Annotations[idleTimeout], d.Annotations[maxRuntime] = action, strconv.Itoa(minutes), strconv.Itoa(runtime)
+			// A running DevPod that receives a limit needs a runtime clock.
+			if _, clocked := d.Annotations[startedAt]; !clocked && runtime > 0 && devStopReason(d) == "" {
+				d.Annotations[startedAt] = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+			// Enabling a reaping policy starts a fresh idle window.
+			if action != api.DevPodIdleOff && info.OnIdle != action {
 				touchDevPod(d, time.Now())
 			}
 		}

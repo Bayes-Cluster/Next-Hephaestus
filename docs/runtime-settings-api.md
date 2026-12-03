@@ -30,6 +30,8 @@ to the default is still an override. PATCH requires a non-null value.
 | `server.max_patch_bytes` | Integer in bytes |
 | `server.devpod_idle_timeout_minutes` | Integer in minutes |
 | `server.devpod_max_idle_timeout_minutes` | Integer in minutes |
+| `server.devpod_max_runtime_minutes` | Integer in minutes |
+| `server.devpod_max_runtime_limit_minutes` | Integer in minutes |
 | `workload.finished_ttl_seconds` | Integer in seconds |
 | `metrics.idle_cpu_threshold` | Number in millicores |
 | `metrics.idle_gpu_threshold` | Number in percent |
@@ -38,12 +40,14 @@ Validation failures and unknown keys return 400 with `INVALID_ARGUMENT`.
 Both changing and resetting an idle timeout bound require the resulting
 default timeout to be at least one minute and no greater than the maximum,
 which is capped at 525600 minutes. When editing both bounds, submit them
-in an order that keeps the intermediate range valid.
+in an order that keeps the intermediate range valid. The DevPod maximum
+runtime follows the same rule: the default must not exceed the limit, which is
+capped at 525600 minutes. A default of `0` leaves the limit to each DevPod.
 
 Successful mutations are audited with the administrator username, the
 setting key as the target, and the new effective value in the detail object.
 Actions are `runtime_setting.update` and `runtime_setting.reset`.
 Consumers read changes during their normal operations. In particular,
-workload rendering and DevPod idle policy writes capture values in the
-resources they create or update, and the reaper uses current metrics
+workload rendering and DevPod idle policy and runtime limit writes capture
+values in the resources they create or update, and the reaper uses current metrics
 thresholds each pass.

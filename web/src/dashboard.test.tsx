@@ -106,6 +106,28 @@ test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and re
   })
 })
 
+test("admins can set the DevPod maximum runtime", async () => {
+  history.replaceState({}, "", "/admin/settings")
+  const base = "/api/v1/admin/settings"
+  const key = "server.devpod_max_runtime_minutes"
+  const initial = { key, default: 0, effective: 0, override: null }
+  let setting = initial
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${base}/${key}` && init?.method === "PATCH") {
+      const { value } = JSON.parse(String(init.body))
+      setting = { ...initial, effective: value, override: value }
+      return Response.json(setting)
+    }
+    return Response.json(String(input) === base ? [setting] : admin)
+  }))
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
+  fireEvent.change(screen.getByLabelText("Maximum runtime (minutes)"), { target: { value: "480" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  expect(await screen.findByText("480")).toBeVisible()
+  expect(setting.effective).toBe(480)
+})
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -250,6 +272,10 @@ test.each([
     "/api/v1/jobs/training", "/api/v1/jobs/training/logs?tail_lines=100", "/api/v1/jobs/training/metrics",
   ]],
   ["devpod.idle_stopped", "devpod", [
+    "/api/v1/quota", "/api/v1/usage", "/api/v1/devpods", "/api/v1/devpods/training",
+    "/api/v1/devpods/training/logs?tail_lines=100", "/api/v1/devpods/training/metrics",
+  ]],
+  ["devpod.idle_deleted", "devpod", [
     "/api/v1/quota", "/api/v1/usage", "/api/v1/devpods", "/api/v1/devpods/training",
     "/api/v1/devpods/training/logs?tail_lines=100", "/api/v1/devpods/training/metrics",
   ]],
@@ -889,6 +915,82 @@ test("DevPod metrics preserve zero GPU utilization and port links follow the sel
   expect(await next.findByText("Metrics collection disabled")).toBeVisible()
   expect(next.getByRole("link", { name: "Open port 8888" })).toHaveAttribute("href", "/auth/app-redirect?devpod=lab&port=8888")
   expect(next.queryByRole("link", { name: "Open port 8080" })).toBeNull()
+})
+
+test("DevPod creation sends the idle policy and runtime limit", async () => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const fetch = mockAPI(member, { ...devPodCatalog, [devPods]: (init?: RequestInit) => init?.method === "POST"
+    ? Response.json({ ...studioPod, status: "Queued", on_idle: "delete", idle_timeout_minutes: 15, max_runtime_minutes: 240 }, { status: 201 })
+    : Response.json([]) })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
+  const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
+  fireEvent.change(await form.findByLabelText("Image"), { target: { value: "pytorch" } })
+  fireEvent.change(form.getByLabelText("Flavor"), { target: { value: "cpu-small" } })
+  fireEvent.change(form.getByLabelText("Idle policy"), { target: { value: "delete" } })
+  fireEvent.change(form.getByLabelText("Idle timeout (minutes)"), { target: { value: "15" } })
+  fireEvent.change(form.getByLabelText("Max runtime (minutes)"), { target: { value: "240" } })
+  fireEvent.click(form.getByRole("button", { name: "Create DevPod" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create DevPod" })).toBeNull())
+  expect(fetch.mock.calls.filter(([path, init]) => path === devPods && init?.method === "POST").map(([, init]) => init?.body))
+    .toEqual([JSON.stringify({ image: "pytorch", flavor: "cpu-small", on_idle: "delete", idle_timeout_minutes: 15, max_runtime_minutes: 240 })])
+})
+
+test("DevPod edit saves only the limits that changed", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  const pod = { ...studioPod, max_runtime_minutes: 480 }
+  const fetch = mockAPI(member, {
+    [devPods]: [pod], [studio]: pod, [`${studio}/metrics`]: { name: "studio", pods: [] },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Edit" }))
+  const form = within(screen.getByRole("dialog", { name: "Edit studio" }))
+  const save = form.getByRole("button", { name: "Edit" })
+  expect(save).toBeDisabled()
+  expect(form.getByLabelText("Idle timeout (minutes)")).toHaveValue(30)
+  expect(form.getByLabelText("Max runtime (minutes)")).toHaveValue(480)
+  fireEvent.change(form.getByLabelText("Max runtime (minutes)"), { target: { value: "120" } })
+  fireEvent.click(save)
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
+  // Turning idle reaping off must not resend the stored idle timeout.
+  fireEvent.click(drawer.getByRole("button", { name: "Edit" }))
+  const off = within(screen.getByRole("dialog", { name: "Edit studio" }))
+  fireEvent.change(off.getByLabelText("Idle policy"), { target: { value: "off" } })
+  expect(off.queryByLabelText("Idle timeout (minutes)")).toBeNull()
+  fireEvent.click(off.getByRole("button", { name: "Edit" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
+  expect(fetch.mock.calls.filter(([path, init]) => path === studio && init?.method === "PATCH").map(([, init]) => init?.body))
+    .toEqual([JSON.stringify({ max_runtime_minutes: 120 }), JSON.stringify({ on_idle: "off" })])
+})
+
+test("DevPod list and drawer show lifecycle countdowns and stop reasons", async () => {
+  const half = 30_000
+  // Boundaries are avoided so the displayed minute cannot flip while the test runs.
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000 - half).toISOString()
+  // Idle for 25 of 30 minutes; 474 of 600 runtime minutes used, leaving 2h 5m.
+  const running = { ...studioPod, last_active_at: ago(25), max_runtime_minutes: 600, started_at: ago(474) }
+  const expired = { ...studioPod, name: "lab", uid: "lab-old", status: "Stopped", stop_reason: "max_runtime" }
+  const held = { ...studioPod, name: "hold", uid: "hold-old", status: "Stopped", stop_reason: "billing_hold" }
+  mockAPI(member, {
+    [devPods]: [held, expired, running], [studio]: running, [`${studio}/metrics`]: { name: "studio", pods: [] },
+    [`${devPods}/lab`]: expired, [`${devPods}/lab/metrics`]: { name: "lab", pods: [] },
+  })
+  history.replaceState({}, "", "/workloads/devpods")
+  render(<App />)
+  const row = async (name: string) => (await screen.findByRole("link", { name })).closest("tr")!
+  const active = await row("studio")
+  expect(within(active).getByText("4m")).toBeVisible()
+  expect(within(active).getByText("2h 5m")).toBeVisible()
+  const lab = await row("lab")
+  expect(within(lab).getByText("Max runtime")).toBeVisible()
+  expect(within(lab).getAllByText("—")).toHaveLength(2)
+  expect(within(await row("hold")).getByText("Billing hold")).toBeVisible()
+  fireEvent.click(screen.getByRole("link", { name: "lab" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "lab" }))
+  expect(await drawer.findByText("Max runtime")).toBeVisible()
+  expect(drawer.getByText("Runtime left")).toBeVisible()
+  expect(drawer.getAllByText("—")).toHaveLength(2)
 })
 
 test("Job drawer shows Pod usage and keeps a zero GPU sample visible", async () => {

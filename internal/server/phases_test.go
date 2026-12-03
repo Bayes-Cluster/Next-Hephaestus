@@ -102,6 +102,10 @@ func TestPhaseEndpoints(t *testing.T) {
 		{"DELETE", "workflows/pipe", "alice", "", "", 204},
 		{"GET", "workflows/pipe", "alice", "", "NOT_FOUND", 404},
 		{"DELETE", "devpods/dev", "alice", "", "", 204},
+		{"POST", "devpods", "alice", `{"name":"sandbox","flavor":"cpu-small","image":"pytorch-cpu","on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":240}`, `"on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":240`, 201},
+		{"POST", "devpods", "alice", `{"name":"invalid","flavor":"cpu-small","image":"pytorch-cpu","max_runtime_minutes":-1}`, "INVALID_ARGUMENT", 400},
+		{"PATCH", "devpods/sandbox", "alice", `{"on_idle":"pause"}`, "INVALID_ARGUMENT", 400},
+		{"PATCH", "devpods/sandbox", "alice", `{"max_runtime_minutes":60}`, `"on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":60`, 200},
 	} {
 		req := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.request))
 		if tc.user != "" {

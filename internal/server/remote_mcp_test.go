@@ -117,6 +117,15 @@ func TestRemoteMCP(t *testing.T) {
 	if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "resize_devpod" }) {
 		t.Error("redundant resize_devpod tool is still registered remotely")
 	}
+	for _, tool := range list.Tools {
+		if tool.Name != "create_devpod" && tool.Name != "update_devpod" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		if !strings.Contains(string(raw), `"max_runtime_minutes"`) || !strings.Contains(string(raw), "stop, delete, or off") {
+			t.Errorf("%s schema does not expose idle deletion and the runtime limit: %s", tool.Name, raw)
+		}
+	}
 	result, err := aliceSession.CallTool(t.Context(), &sdk.CallToolParams{
 		Name: "wait_for_job", Arguments: map[string]any{"name": "example", "timeout_seconds": 301},
 	})

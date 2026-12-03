@@ -19,6 +19,8 @@ server:
   max_scratch_size: 100Gi
   devpod_idle_timeout_minutes: 60
   devpod_max_idle_timeout_minutes: 1440
+  devpod_max_runtime_minutes: 0 # 0 leaves the running-time limit to each DevPod.
+  devpod_max_runtime_limit_minutes: 1440
   devpod_reaper_interval: 1m
   listen_addr: ":8080"
   max_patch_bytes: 1048576 # 1 MiB

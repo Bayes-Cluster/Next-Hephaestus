@@ -10,6 +10,11 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
+const (
+	runtimeDefaultKey = "server.devpod_max_runtime_minutes"
+	runtimeLimitKey   = "server.devpod_max_runtime_limit_minutes"
+)
+
 var (
 	errPatchBytes    = errors.New("invalid server listen_addr, max_patch_bytes, or shutdown_timeout")
 	errIdleRange     = errors.New("invalid DevPod idle timeout or reaper interval")
@@ -43,6 +48,12 @@ func (c *Config) ValidateRuntimeSetting(key string) error {
 		if c.Server.DevPodIdleTimeoutMinutes < 1 || c.Server.DevPodMaxIdleTimeoutMinutes < c.Server.DevPodIdleTimeoutMinutes ||
 			c.Server.DevPodMaxIdleTimeoutMinutes > 525600 {
 			return errIdleRange
+		}
+	case runtimeDefaultKey, runtimeLimitKey:
+		// A default of zero leaves the limit to each DevPod.
+		if c.Server.DevPodMaxRuntimeMinutes < 0 || c.Server.DevPodMaxRuntimeLimitMinutes < 1 ||
+			c.Server.DevPodMaxRuntimeLimitMinutes < c.Server.DevPodMaxRuntimeMinutes || c.Server.DevPodMaxRuntimeLimitMinutes > 525600 {
+			return errors.New("invalid DevPod maximum runtime: the default must not exceed the limit, and the limit must be between 1 and 525600 minutes")
 		}
 	case "workload.finished_ttl_seconds":
 		if c.Workload.FinishedTTLSeconds <= 0 {

@@ -11,11 +11,13 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/metrics"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 )
 
 const idleObservationAnnotation = "next-hephaestus.io/idle-observation"
@@ -52,12 +54,25 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 			d = current
 		}
 		info := devInfo(d)
+		if !strings.HasPrefix(d.Namespace, "u-") || d.Labels[devPodLabel] != d.Name || d.DeletionTimestamp != nil {
+			continue
+		}
+		// The runtime limit is a hard stop: it applies while the DevPod is busy and
+		// whatever the idle policy or metric availability is.
+		if info.StopReason == "" && reachedRuntimeLimit(d, info, now) {
+			markDevPodStop(d, stopRuntime)
+			if current := m.updateReapedDevPod(ctx, d); current != nil {
+				if _, flushErr := m.observer.flushDevPodStop(ctx, m.dataStore, current); flushErr != nil && !apie.IsConflict(flushErr) && !apie.IsNotFound(flushErr) {
+					err = errors.Join(err, flushErr)
+				}
+			}
+			continue
+		}
 		encoded := d.Annotations[idleObservationAnnotation]
 		delete(d.Annotations, idleObservationAnnotation)
 		minutes := info.IdleTimeoutMinutes
-		if !strings.HasPrefix(d.Namespace, "u-") || d.Labels[devPodLabel] != d.Name || d.DeletionTimestamp != nil ||
-			info.OnIdle != api.DevPodIdleStop || info.StopReason != "" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() {
-			if encoded != "" && d.DeletionTimestamp == nil {
+		if info.OnIdle == api.DevPodIdleOff || info.StopReason != "" || minutes <= 0 || minutes > 525600 || info.LastActiveAt.IsZero() {
+			if encoded != "" {
 				m.updateReapedDevPod(ctx, d)
 			}
 			continue
@@ -101,6 +116,12 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 			}
 			continue
 		}
+		if info.OnIdle == api.DevPodIdleDelete {
+			if deleteErr := m.deleteIdleDevPod(ctx, d); deleteErr != nil && !apie.IsNotFound(deleteErr) {
+				err = errors.Join(err, deleteErr)
+			}
+			continue
+		}
 		markDevPodStop(d, stopIdle)
 		current := m.updateReapedDevPod(ctx, d)
 		if current != nil {
@@ -110,6 +131,30 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 		}
 	}
 	return err
+}
+
+func reachedRuntimeLimit(d *apps.Deployment, info api.DevPodInfo, now time.Time) bool {
+	if info.MaxRuntimeMinutes <= 0 || info.MaxRuntimeMinutes > 525600 {
+		return false
+	}
+	start, err := time.Parse(time.RFC3339Nano, d.Annotations[startedAt])
+	return err == nil && now.Sub(start) >= time.Duration(info.MaxRuntimeMinutes)*time.Minute
+}
+
+// deleteIdleDevPod records the platform event first so a failed write keeps the
+// DevPod for the next pass instead of deleting it silently.
+func (m *DevPods) deleteIdleDevPod(ctx context.Context, d *apps.Deployment) error {
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
+	}
+	d.Annotations[devPodEventAnnotation] = api.DevPodIdleDelete + ":" + uuid.NewString()
+	if err := m.observer.recordDevPodStop(ctx, m.dataStore, d); err != nil {
+		return err
+	}
+	// The list resource version rejects a deletion that races with user activity.
+	return m.client.AppsV1().Deployments(d.Namespace).Delete(ctx, d.Name, meta.DeleteOptions{
+		Preconditions:     &meta.Preconditions{UID: &d.UID, ResourceVersion: &d.ResourceVersion},
+		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
 }
 
 func (m *DevPods) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {

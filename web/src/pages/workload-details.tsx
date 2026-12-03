@@ -161,13 +161,15 @@ export function DetailField({ label, children }: { label: string; children: Reac
   </div>
 }
 
-export function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true }: DetailProps & {
+export function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true, statusDetail }: DetailProps & {
   query: ReturnType<typeof useQuery<T | null>>; children: (detail: T) => ReactNode; showLogs?: boolean
+  statusDetail?: ReactNode
 }) {
   return <QueryState query={{ ...query, data: query.data ?? undefined }}>
     {query.data && <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <Status value={query.data.status} />
+        {statusDetail}
         {query.data.created_at && <time dateTime={query.data.created_at}>{new Date(query.data.created_at).toLocaleString()}</time>}
       </div>
       {children(query.data)}

@@ -206,17 +206,26 @@ func (r terminalRenderer) write(value any) error {
 }
 
 func idlePolicy(d api.DevPodInfo) string {
-	if d.OnIdle == api.DevPodIdleOff {
-		return api.DevPodIdleOff
+	action := d.OnIdle
+	if action == "" {
+		action = api.DevPodIdleStop
 	}
-	if d.IdleTimeoutMinutes > 0 {
-		return fmt.Sprintf("stop %dm", d.IdleTimeoutMinutes)
+	if action == api.DevPodIdleOff || d.IdleTimeoutMinutes <= 0 {
+		return action
 	}
-	return api.DevPodIdleStop
+	return fmt.Sprintf("%s %dm", action, d.IdleTimeoutMinutes)
+}
+
+func runtimeLimit(minutes int) string {
+	if minutes <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%dm", minutes)
 }
 
 func (r terminalRenderer) devPod(v api.DevPodInfo) string {
 	fields := []string{"Name", v.Name, "Flavor", v.Flavor, "Image", v.Image, "Status", v.Status, "Idle", idlePolicy(v),
+		"Max Runtime", runtimeLimit(v.MaxRuntimeMinutes),
 		"Ports", ports(v.Ports), "Pod", v.PodName, "Last Active", r.age(v.LastActiveAt)}
 	if v.StopReason != "" || v.Status == "Stopped" {
 		fields = append(fields, "Stop Reason", v.StopReason)

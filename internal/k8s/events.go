@@ -37,6 +37,12 @@ func (m *Observer) recordDevPodStop(ctx context.Context, db *store.Store, d *app
 	case stopIdle:
 		event.Kind, event.Severity, event.Title = "devpod.idle_stopped", "info", "Idle DevPod stopped"
 		event.Message = "The DevPod was stopped after exceeding its idle timeout."
+	case api.DevPodIdleDelete:
+		event.Kind, event.Severity, event.Title = "devpod.idle_deleted", "warning", "Idle DevPod deleted"
+		event.Message = "The DevPod was deleted after exceeding its idle timeout. Its workspace is retained; recreate it to continue."
+	case stopRuntime:
+		event.Kind, event.Severity, event.Title = "devpod.max_runtime_stopped", "warning", "DevPod reached its maximum runtime"
+		event.Message = "The DevPod was stopped after reaching max_runtime_minutes."
 	case stopBilling:
 		event.Kind, event.Severity, event.Title = "devpod.billing_hold", "warning", "DevPod on billing hold"
 		event.Message = "The DevPod was stopped because the tenant's billing state is suspended."

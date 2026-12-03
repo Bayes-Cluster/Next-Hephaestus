@@ -30,9 +30,12 @@ const (
 	idleTimeout  = "next-hephaestus.io/idle-timeout-minutes"
 	idleAction   = "next-hephaestus.io/idle-action"
 	stopReason   = "next-hephaestus.io/stop-reason"
+	maxRuntime   = "next-hephaestus.io/max-runtime-minutes"
+	startedAt    = "next-hephaestus.io/started-at"
 	stopIdle     = "idle"
 	stopManual   = "manual"
 	stopBilling  = "billing_hold"
+	stopRuntime  = "max_runtime"
 )
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
@@ -75,6 +78,10 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
+	runtime, err := runtimeMinutes(settings.Server, req.MaxRuntimeMinutes)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
 	command := []string{"/bin/sh", "-c", "exec sleep infinity"}
 	if len(img.DevPodCommand) > 0 {
 		command = slices.Clone(img.DevPodCommand)
@@ -101,7 +108,10 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
 	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name})
 	t.Annotations = rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
-	annotations := map[string]string{lastActive: time.Now().UTC().Format(time.RFC3339Nano), idleAction: action, idleTimeout: strconv.Itoa(minutes), stopReason: ""}
+	// One timestamp anchors both the idle and runtime clocks.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	annotations := map[string]string{lastActive: now, startedAt: now, idleAction: action, idleTimeout: strconv.Itoa(minutes),
+		maxRuntime: strconv.Itoa(runtime), stopReason: ""}
 	for key, value := range t.Annotations {
 		annotations[key] = value
 	}
@@ -129,26 +139,39 @@ func idleMinutes(settings config.Server, action string, minutes int) (int, error
 	switch action {
 	case api.DevPodIdleOff:
 		return 0, nil
-	case api.DevPodIdleStop:
+	case api.DevPodIdleStop, api.DevPodIdleDelete:
 		if minutes == 0 {
 			minutes = settings.DevPodIdleTimeoutMinutes
 		}
 		return min(minutes, settings.DevPodMaxIdleTimeoutMinutes), nil
 	default:
-		return 0, invalid("on_idle must be stop or off")
+		return 0, invalid("on_idle must be stop, delete, or off")
 	}
+}
+
+// runtimeMinutes resolves the running-time limit in minutes; zero means unlimited.
+func runtimeMinutes(settings config.Server, minutes int) (int, error) {
+	if minutes < 0 {
+		return 0, invalid("max_runtime_minutes must be non-negative")
+	}
+	if minutes == 0 {
+		minutes = settings.DevPodMaxRuntimeMinutes
+	}
+	return min(minutes, settings.DevPodMaxRuntimeLimitMinutes), nil
 }
 
 func devInfo(d *apps.Deployment) api.DevPodInfo {
 	out := api.DevPodInfo{Name: d.Name, UID: string(d.UID), Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
+	out.StartedAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[startedAt])
 	out.StopReason = devStopReason(d)
 	out.OnIdle = d.Annotations[idleAction]
 	if out.OnIdle == "" {
 		out.OnIdle = api.DevPodIdleStop
 	}
 	out.IdleTimeoutMinutes, _ = strconv.Atoi(d.Annotations[idleTimeout])
+	out.MaxRuntimeMinutes, _ = strconv.Atoi(d.Annotations[maxRuntime])
 	if len(d.Spec.Template.Spec.Containers) > 0 {
 		c := &d.Spec.Template.Spec.Containers[0]
 		out.Image = c.Image
@@ -361,11 +384,13 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 			switch devStopReason(current) {
 			case stopManual:
 				return false, api.Error{Code: "DEV_POD_STOPPED", Message: "DevPod was stopped manually. Run heph dev start " + name + " to resume."}
+			case stopRuntime:
+				return false, api.Error{Code: "DEV_POD_STOPPED", Message: "DevPod reached its maximum runtime. Run heph dev start " + name + " to resume."}
 			case stopIdle:
 				if !resume {
 					return false, api.Error{Code: "NOT_READY", Message: "DevPod is idle-stopped"}
 				}
-				setDevStopReason(current, "")
+				startDevPodRun(current, time.Now())
 				waking = true
 			}
 			now := time.Now().UTC()
@@ -401,8 +426,9 @@ func devStopReason(d *apps.Deployment) string {
 	if ptr.Deref(d.Spec.Replicas, 1) != 0 {
 		return ""
 	}
-	if d.Annotations[stopReason] == stopIdle {
-		return stopIdle
+	switch d.Annotations[stopReason] {
+	case stopIdle, stopRuntime:
+		return d.Annotations[stopReason]
 	}
 	// Legacy zero-replica Deployments lack any reliable reason for the stop.
 	return stopManual
@@ -417,6 +443,16 @@ func setDevStopReason(d *apps.Deployment, reason string) {
 	if reason == "" {
 		d.Spec.Replicas = ptr.To(int32(1))
 	}
+}
+
+// startDevPodRun wakes a DevPod and restarts its running-time clock.
+func startDevPodRun(d *apps.Deployment, now time.Time) {
+	setDevStopReason(d, "")
+	touchDevPod(d, now)
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
+	}
+	d.Annotations[startedAt] = now.UTC().Format(time.RFC3339Nano)
 }
 
 func touchDevPod(d *apps.Deployment, now time.Time) {

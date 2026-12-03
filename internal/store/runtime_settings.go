@@ -17,6 +17,11 @@ const (
 	idleMaximumKey = "server.devpod_max_idle_timeout_minutes"
 )
 
+const (
+	runtimeDefaultKey = "server.devpod_max_runtime_minutes"
+	runtimeLimitKey   = "server.devpod_max_runtime_limit_minutes"
+)
+
 type runtimeSetting struct {
 	key   string
 	field func(*config.Config) any
@@ -30,6 +35,8 @@ var runtimeSettings = []runtimeSetting{
 	{"server.max_patch_bytes", func(c *config.Config) any { return &c.Server.MaxPatchBytes }},
 	{idleDefaultKey, func(c *config.Config) any { return &c.Server.DevPodIdleTimeoutMinutes }},
 	{idleMaximumKey, func(c *config.Config) any { return &c.Server.DevPodMaxIdleTimeoutMinutes }},
+	{runtimeDefaultKey, func(c *config.Config) any { return &c.Server.DevPodMaxRuntimeMinutes }},
+	{runtimeLimitKey, func(c *config.Config) any { return &c.Server.DevPodMaxRuntimeLimitMinutes }},
 	{"workload.finished_ttl_seconds", func(c *config.Config) any { return &c.Workload.FinishedTTLSeconds }},
 	{"metrics.idle_cpu_threshold", func(c *config.Config) any { return &c.Metrics.IdleCPUThreshold }},
 	{"metrics.idle_gpu_threshold", func(c *config.Config) any { return &c.Metrics.IdleGPUThreshold }},
@@ -97,6 +104,12 @@ func resolveRuntimeSettings(defaults *config.Config, overrides map[string]json.R
 		delete(applied, idleDefaultKey)
 		delete(applied, idleMaximumKey)
 	}
+	if effective.ValidateRuntimeSetting(runtimeDefaultKey) != nil {
+		effective.Server.DevPodMaxRuntimeMinutes = defaults.Server.DevPodMaxRuntimeMinutes
+		effective.Server.DevPodMaxRuntimeLimitMinutes = defaults.Server.DevPodMaxRuntimeLimitMinutes
+		delete(applied, runtimeDefaultKey)
+		delete(applied, runtimeLimitKey)
+	}
 	return effective, applied
 }
 
@@ -119,6 +132,10 @@ func decodeRuntimeSettings(defaults *config.Config, overrides map[string]json.Ra
 			check.Server.DevPodMaxIdleTimeoutMinutes = check.Server.DevPodIdleTimeoutMinutes
 		case idleMaximumKey:
 			check.Server.DevPodIdleTimeoutMinutes = 1
+		case runtimeDefaultKey:
+			check.Server.DevPodMaxRuntimeLimitMinutes = max(check.Server.DevPodMaxRuntimeLimitMinutes, check.Server.DevPodMaxRuntimeMinutes)
+		case runtimeLimitKey:
+			check.Server.DevPodMaxRuntimeMinutes = 0
 		}
 		if check.ValidateRuntimeSetting(setting.key) == nil {
 			effective = candidate

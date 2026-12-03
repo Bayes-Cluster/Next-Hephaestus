@@ -26,6 +26,7 @@ type launchProfile struct {
 	Ports                 []int             `yaml:"ports"`
 	OnIdle                string            `yaml:"on_idle"`
 	IdleTimeoutMinutes    int               `yaml:"idle_timeout_minutes"`
+	MaxRuntimeMinutes     int               `yaml:"max_runtime_minutes"`
 }
 
 func applyUserDefaults(cmd *cobra.Command, flavor, image *string) error {

@@ -1,13 +1,15 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
-import { GridTable, QueryState, Status } from "@/components/dashboard"
+import { GridTable, QueryState, Status, numeric } from "@/components/dashboard"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
+import { useMinuteClock } from "@/lib/clock"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
-import type { JobInfo } from "@/lib/types"
+import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
+import type { DevPodInfo, JobInfo } from "@/lib/types"
 import { CreateDevPod, DevPodDetail } from "./devpods"
 import { JobDetail, WorkflowDetail } from "./workload-details"
 
@@ -89,12 +91,13 @@ function WorkloadList({ kind, label, selected, removed }: {
 }) {
   const client = useQueryClient()
   const devPods = kind === "devpods"
-  const query = useQuery<(Pick<JobInfo, "name" | "status"> & { uid?: string })[] | null>(devPods ? devPodsPath : `/api/v1/${kind}`,
+  const now = useMinuteClock()
+  const query = useQuery<(Pick<JobInfo, "name" | "status"> & Partial<DevPodInfo>)[] | null>(devPods ? devPodsPath : `/api/v1/${kind}`,
     devPods ? (_, signal) => readDevPodInventory(client, signal) : undefined,
     devPods ? { refetchInterval: () => devPodInventoryInterval(client) } : undefined)
   const items = query.data?.filter(({ uid }) => !uid || !removed?.has(uid))
   return <QueryState query={query}>
-    <GridTable columns={["Name", "Status"]} empty={`No ${label.toLowerCase()}`}>
+    <GridTable columns={devPods ? ["Name", "Status", "Idle in", "Runtime left"] : ["Name", "Status"]} empty={`No ${label.toLowerCase()}`}>
       {items?.length ? items.map((item) => <TableRow key={item.name} data-state={selected === item.name ? "selected" : undefined}>
         <TableCell className="whitespace-normal wrap-anywhere">
           <Link
@@ -104,7 +107,14 @@ function WorkloadList({ kind, label, selected, removed }: {
             state={{ fromWorkloadList: true }}
           >{item.name}</Link>
         </TableCell>
-        <TableCell><Status value={item.status} /></TableCell>
+        <TableCell><div className="flex flex-wrap gap-1">
+          <Status value={item.status} />
+          {item.stop_reason && <Status value={item.stop_reason} />}
+        </div></TableCell>
+        {devPods && <>
+          <TableCell className={numeric}>{idleCountdown(item, now)}</TableCell>
+          <TableCell className={numeric}>{runtimeCountdown(item, now)}</TableCell>
+        </>}
       </TableRow>) : undefined}
     </GridTable>
   </QueryState>

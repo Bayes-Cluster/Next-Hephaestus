@@ -42,3 +42,12 @@ export function quantity(value: string) {
   const parts = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-zA-Z]+)$/.exec(value)
   return parts ? Number(parts[1]) * (units[parts[2]] ?? NaN) : NaN
 }
+
+export function duration(ms: number) {
+  if (!Number.isFinite(ms)) return "—"
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  if (days) return `${days}d ${hours}h`
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+}

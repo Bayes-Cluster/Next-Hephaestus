@@ -43,21 +43,24 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 	})
 	get.Flags().BoolVar(&showMetrics, "show-metrics", false, "include CPU, memory, and GPU telemetry")
 	var req api.UpdateDevPodRequest
-	var minutes int
-	update := namedCommand(client, "update", "Update a DevPod's compute flavor or idle policy", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+	var minutes, maxRuntime int
+	update := namedCommand(client, "update", "Update a DevPod's compute flavor, idle policy, or runtime limit", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		flags := cmd.Flags()
 		if flags.Changed("flavor") && req.Flavor == "" {
 			return fmt.Errorf("--flavor requires a value")
 		}
 		if flags.Changed("on-idle") && req.OnIdle == "" {
-			return fmt.Errorf("--on-idle must be stop or off")
+			return fmt.Errorf("--on-idle must be stop, delete, or off")
 		}
 		input := req
 		if flags.Changed("idle-timeout-minutes") {
 			input.IdleTimeoutMinutes = &minutes
 		}
-		if input.Flavor == "" && input.OnIdle == "" && input.IdleTimeoutMinutes == nil {
-			return fmt.Errorf("specify --flavor, --on-idle, or --idle-timeout-minutes")
+		if flags.Changed("max-runtime-minutes") {
+			input.MaxRuntimeMinutes = &maxRuntime
+		}
+		if input.Flavor == "" && input.OnIdle == "" && input.IdleTimeoutMinutes == nil && input.MaxRuntimeMinutes == nil {
+			return fmt.Errorf("specify --flavor, --on-idle, --idle-timeout-minutes, or --max-runtime-minutes")
 		}
 		out, err := c.UpdateDevPod(ctx, name, input)
 		if err != nil {
@@ -66,9 +69,10 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 		return printOutput(cmd, out)
 	})
 	update.Flags().StringVar(&req.Flavor, "flavor", "", "new compute flavor")
-	update.Flags().StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop or off)")
-	update.Flags().SetNormalizeFunc(normalizeIdleTimeout)
+	update.Flags().StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop, delete, or off)")
+	update.Flags().SetNormalizeFunc(normalizeDevPodFlags)
 	update.Flags().IntVar(&minutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout, 0 uses the server default)")
+	update.Flags().IntVar(&maxRuntime, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default)")
 	dev.AddCommand(lifecycle("stop", "Stop a development pod", (*heph.Client).StopDevPod),
 		lifecycle("start", "Start a development pod", (*heph.Client).StartDevPod), resize, get, update, devPodExecCommand(client), devPodCopyCommand(client))
 }

@@ -73,6 +73,8 @@ func TestExampleAndInvalidConfig(t *testing.T) {
 		bytes.Replace(data, []byte("  audience:"), []byte("  typo:"), 1),
 		bytes.Replace(data, []byte(`audience: "next-hephaestus-cli"`), []byte(`audience: ""`), 1),
 		bytes.Replace(data, []byte(`cpu: "2"`), []byte(`cpu: "0"`), 1),
+		bytes.Replace(data, []byte("  devpod_reaper_interval: 1m"), []byte("  devpod_reaper_interval: 1m\n  devpod_max_runtime_minutes: 2000"), 1),
+		bytes.Replace(data, []byte("  devpod_reaper_interval: 1m"), []byte("  devpod_reaper_interval: 1m\n  devpod_max_runtime_limit_minutes: 0"), 1),
 		append(bytes.Clone(data), []byte("\n---\n{}\n")...),
 	} {
 		if _, err := Decode(bytes.NewReader(invalid)); err == nil {

@@ -13,6 +13,8 @@ const fields = {
   "server.max_patch_bytes": { kind: "integer", label: "Patch limit (bytes)" },
   "server.devpod_idle_timeout_minutes": { kind: "integer", label: "Idle timeout (minutes)" },
   "server.devpod_max_idle_timeout_minutes": { kind: "integer", label: "Maximum idle timeout (minutes)" },
+  "server.devpod_max_runtime_minutes": { kind: "integer", label: "Maximum runtime (minutes)" },
+  "server.devpod_max_runtime_limit_minutes": { kind: "integer", label: "Maximum runtime limit (minutes)" },
   "workload.finished_ttl_seconds": { kind: "integer", label: "Finished workload retention (seconds)" },
   "metrics.idle_cpu_threshold": { kind: "decimal", label: "Idle CPU threshold (millicores)" },
   "metrics.idle_gpu_threshold": { kind: "decimal", label: "Idle GPU threshold (percent)" },

@@ -417,8 +417,8 @@ Key contracts and guardrails:
 ### 10.3 Agentic-Native Compute Loop, Wake Policy & Dynamic Governance (Phase 6)
 
 1. **Three-State DevPod Stop/Wake Machine (Fixes Billing Wake Bypass)**:
-   - Stop reasons are explicitly partitioned into `idle`, `manual`, and `billing_hold`.
-   - Auto-wake on exec/proxy is permitted **only** when stopped for `idle`. `manual` requires explicit `start`; `billing_hold` blocks all wake, exec, proxy, start, and resize paths until credit recovery.
+   - Stop reasons are explicitly partitioned into `idle`, `manual`, `max_runtime`, and `billing_hold`.
+   - Auto-wake on exec/proxy is permitted **only** when stopped for `idle`. `manual` and `max_runtime` require explicit `start`; `billing_hold` blocks all wake, exec, proxy, start, and resize paths until credit recovery.
    - Adds `stop`, `start`, and `resize` (flavor swap preserving `/workspace` and mounted volumes) across API, CLI, and MCP.
 2. **Non-TTY `exec_in_devpod`**:
    - Separate from interactive TTY WebSocket (`internal/proxy/interactive.go`), provides non-TTY `argv` command execution returning structured `{stdout, stderr, exit_code, truncated, timed_out}` with strict timeout and byte caps for LLM safety.
@@ -429,7 +429,7 @@ Key contracts and guardrails:
    - Control plane exposes Streamable HTTP `/mcp` authenticated via resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`.
 4. **Versioned Dynamic Catalog & Deduplicated Event Stream**:
    - Images, Flavors, and Rate Cards can be managed dynamically in the persistent store (YAML config remains bootstrap seed/fallback). Pricing changes create immutable rate versions; workloads pin their rate version ID at admission and `resize` so live price edits never drift in-flight billing.
-   - `platform_events` records deduplicated state-transition events (job succeeded/failed, workflow failed, DevPod idle-stopped, billing warning/suspended) with monotonic cursor IDs, served via `GET /api/v1/events?after=<id>` and SSE `GET /api/v1/events/stream`.
+   - `platform_events` records deduplicated state-transition events (job succeeded/failed, workflow failed, DevPod idle-stopped, idle-deleted, and max-runtime, billing warning/suspended) with monotonic cursor IDs, served via `GET /api/v1/events?after=<id>` and SSE `GET /api/v1/events/stream`.
 
 ### 10.4 Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness (Phase 7)
 
@@ -502,9 +502,13 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
 
 ### 12.2 Explicit Per-DevPod Idle Policy & Live Inspection
 
-- **Explicit `on_idle` Policy (`stop` | `off`)**:
+- **Explicit `on_idle` Policy (`stop` | `delete` | `off`)**:
   - Extends `CreateDevPodRequest` and `PATCH /api/v1/devpods/{name}` (`UpdateDevPodRequest`) so users can explicitly enable (`--on-idle stop --idle-timeout-minutes N`) or disable (`--on-idle off`) idle auto-stop at creation time or on an existing DevPod without `0` silently falling back to the server default.
-  - The existing metrics-aware idle reaper (`internal/k8s/devpod_reaper.go`) skips DevPods marked `on_idle=off` and stops idle DevPods marked `on_idle=stop` after `idle_timeout_minutes` while preserving `/workspace` and emitting `devpod.idle_stopped` platform events.
+  - The existing metrics-aware idle reaper (`internal/k8s/devpod_reaper.go`) skips DevPods marked `on_idle=off`, stops idle DevPods marked `on_idle=stop` after `idle_timeout_minutes` while preserving `/workspace` and emitting `devpod.idle_stopped`, and deletes idle DevPods marked `on_idle=delete` after emitting `devpod.idle_deleted`. Deletion retains `/workspace`, records the event before removing the Deployment, and is skipped for that pass when a concurrent update or a failed event write is observed.
+- **Maximum Runtime (`max_runtime_minutes`)**:
+  - `CreateDevPodRequest` and `UpdateDevPodRequest` accept `max_runtime_minutes`; `0` resolves to the platform default `server.devpod_max_runtime_minutes`, and the result is capped by `server.devpod_max_runtime_limit_minutes`. Both are administrator runtime settings. A resolved value of `0` means unlimited.
+  - The limit is measured from `started_at`, which is set at creation and at every start (explicit `start` or idle auto-wake), so stopped time does not count. The reaper enforces it before the idle check regardless of activity, metrics, or idle policy, then stops the Deployment with `stop_reason: max_runtime` and emits `devpod.max_runtime_stopped`.
+  - `on_idle` and `max_runtime_minutes` are available on `heph dev create`/`heph dev update` (`--max-runtime` aliases `--max-runtime-minutes`), `.heph.yaml` profiles, MCP `create_devpod`/`update_devpod`, and the dashboard create/edit dialogs. The dashboard lists idle and runtime countdowns and stop-reason badges.
 - **DevPod Detail & Update Commands**:
   - Adds `heph dev get <name>` (with optional `--show-metrics` surfacing live CPU/memory/GPU telemetry from `/api/v1/devpods/{name}/metrics`) and `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`), while keeping `heph dev resize` as a convenience command backed by the same `PATCH` endpoint.
   - Exposes `update_devpod` (and `on_idle` on `create_devpod`) over MCP.
@@ -624,7 +628,7 @@ next-hephaestus/
   - Built-in **RustFS** object storage (`deploy/base/object-storage/`) + external S3 support, immutable `tenant.ID` isolation, narrow `NetworkPolicy`, external-endpoint SigV4 presigned `heph data` transfers, and two-tenant denial tests.
   - Tenant Secrets Vault (metadata-only MCP), unified `--mount` (`vol:`, `dataset:`, `s3://`, `ext-s3://`), and durable `heph data export`.
 - **Phase 6 (Agentic-Native Compute Loop, Lifecycle Hardening & Dynamic Governance)**:
-  - Three-state DevPod stop/wake fix (`idle` / `manual` / `billing_hold`), `stop`/`start`/`resize`, and non-TTY `exec_in_devpod` with timeout/truncation.
+  - DevPod stop/wake reasons (`idle` / `manual` / `max_runtime` / `billing_hold`), `stop`/`start`/`resize`, and non-TTY `exec_in_devpod` with timeout/truncation.
   - Metrics-aware safe idle reaper, `heph sync`, `.heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
   - Versioned dynamic DB catalog/pricing (pinned at admission/resize) and deduplicated persisted `platform_events` + SSE stream.
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
@@ -637,7 +641,7 @@ next-hephaestus/
   - Add global `--json` and Machine0-style `lipgloss` terminal rendering across all `heph` CLI commands.
 - **Phase 9 (Self-Hosted CLI UX, Per-DevPod Idle Policy & Zero-Friction Agent Onboarding)**:
   - Interactive self-hosted `heph login [url]` + `heph logout`, `heph config get/set/unset`, domain-grouped `heph --help`, box-framed tables with `~$/month` & actionable empty states, and TTY-only spinners.
-  - Explicit per-DevPod idle policy (`--on-idle stop|off`, `--idle-timeout-minutes`), `PATCH /api/v1/devpods/{name}` policy updates, `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
+  - Explicit per-DevPod idle policy (`--on-idle stop|delete|off`, `--idle-timeout-minutes`) and maximum runtime (`--max-runtime`), `PATCH /api/v1/devpods/{name}` policy updates, `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
   - Embedded `heph skills install/uninstall` for local Claude Code / Codex / Gemini CLI and RFC 9728 OAuth Protected Resource Metadata discovery for remote Streamable HTTP `/mcp`.
 - **Phase 10 (Minimal Account Portal & `studio-admin` Admin Console)**:
   - Refactor embedded Web UI into a role-separated Account Portal (standard users: `Account` + `Billing`, no sidebar, one-click CLI/MCP connect snippets) and `studio-admin`-styled collapsible inset Admin Console (defaulting to `Cluster & GPUs`).

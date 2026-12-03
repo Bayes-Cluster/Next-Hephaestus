@@ -28,7 +28,7 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 ### 算力工作负载
 - **开发与算力分离**：代码保留在本地，提交任务时仅传递 Git commit SHA 与可选的本地 `git diff` 补丁，直接运行在可复用的基础镜像之上，并共享持久化依赖缓存（`uv`、`pip`、HuggingFace）。
 - **批处理与分布式训练**：支持单机脚本（`job`）和多节点分布式训练（`jobset`），内置分布式通信环境变量、受控共享内存（`/dev/shm`）与节点本地临时存储（`/scratch`）。
-- **交互式 DevPod**：支持 Web/端口代理、交互式终端、面向 Agent 的非交互式命令执行、在线规格升降配、遵循 `.gitignore` 的本地增量同步（`heph sync`），以及可按实例配置的空闲自动休眠策略（`--on-idle stop|off`）。
+- **交互式 DevPod**：支持 Web/端口代理、交互式终端、面向 Agent 的非交互式命令执行、在线规格升降配、遵循 `.gitignore` 的本地增量同步（`heph sync`），以及可按实例配置的空闲策略（`--on-idle stop|delete|off`，空闲后休眠或销毁）与最长运行时限（`--max-runtime`）。
 - **DAG 流水线编排**：支持顺序步骤与多阶段 DAG 工作流，提供节点级状态查询、实时日志流式拉取与运行中终止。
 - **统一算力规格抽象**：将 CPU、显存/算力切分 vGPU、整卡独占 GPU 与 MIG 等资源统一封装为平台算力规格（Flavor）与可复用启动配置（`.heph.yaml`）。
 
@@ -130,6 +130,9 @@ heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py
 
 # 创建交互式 DevPod 并实时同步本地工作区
 heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
+
+# 创建空闲即销毁、且运行不超过 4 小时的沙盒
+heph dev create sandbox --on-idle delete --idle-timeout-minutes 15 --max-runtime 240
 heph sync studio . --watch
 heph dev shell studio
 ```

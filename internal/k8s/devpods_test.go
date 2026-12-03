@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -161,6 +162,218 @@ func TestDevPodImageDefaults(t *testing.T) {
 				t.Errorf("container command = %q, want %q", command, tc.wantCommand)
 			}
 		})
+	}
+}
+
+func TestDevPodReaperPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		action  string
+		runtime int
+		// Without metrics, idle detection falls back to the last activity age.
+		metrics bool
+	}{{action: "delete", runtime: 0, metrics: false}, {action: "off", runtime: 1, metrics: true}} {
+		t.Run(tc.action, func(t *testing.T) {
+			cfg, err := config.Load("../../configs/server.example.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Metrics.Enabled = ptr.To(tc.metrics)
+			client := fake.NewSimpleClientset()
+			m := New(client, nil, cfg)
+			ctx := context.Background()
+			created, err := m.DevPods.CreateDevPod(ctx, "u-alice", nil, api.CreateDevPodRequest{
+				Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: tc.action,
+				IdleTimeoutMinutes: 1, MaxRuntimeMinutes: tc.runtime,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.DevPods.ReapIdleDevPods(ctx, created.LastActiveAt.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			pods, err := client.AppsV1().Deployments("u-alice").List(ctx, meta.ListOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.action == "delete" {
+				if len(pods.Items) != 0 {
+					t.Fatal("idle DevPod was not deleted")
+				}
+			} else if len(pods.Items) != 1 || devStopReason(&pods.Items[0]) != stopRuntime {
+				t.Fatal("DevPod did not stop at its runtime limit")
+			}
+		})
+	}
+}
+
+func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns, name = "u-alice", "studio"
+	if _, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1}); err == nil {
+		t.Fatal("accepted a negative runtime limit")
+	}
+	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+		Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", MaxRuntimeMinutes: 1,
+	})
+	if err != nil || created.MaxRuntimeMinutes != 1 {
+		t.Fatalf("create DevPod = %+v, %v", created, err)
+	}
+	deployments := client.AppsV1().Deployments(ns)
+	d, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	d.Annotations[startedAt] = start.Format(time.RFC3339Nano)
+	touchDevPod(d, time.Now())
+	if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reason := func() string {
+		t.Helper()
+		current, err := deployments.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return devStopReason(current)
+	}
+	reap := func(now time.Time) {
+		t.Helper()
+		if err := m.DevPods.ReapIdleDevPods(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Activity extends the idle window but never the runtime limit.
+	reap(start.Add(59 * time.Second))
+	if got := reason(); got != "" {
+		t.Fatalf("DevPod stopped %q before its runtime limit", got)
+	}
+	reap(start.Add(time.Minute))
+	if got := reason(); got != stopRuntime {
+		t.Fatalf("DevPod at its runtime limit has stop reason %q", got)
+	}
+	var detail api.Error
+	if _, _, err := m.DevPods.OpenDevPod(ctx, ns, name, 0); !errors.As(err, &detail) || detail.Code != "DEV_POD_STOPPED" {
+		t.Fatalf("runtime stop auto-woke: %v", err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)}); err == nil || reason() != stopRuntime {
+		t.Fatalf("accepted a negative runtime limit: %v", err)
+	}
+	// Only an explicit start resumes it, and that restarts the runtime clock:
+	// half a minute later is past the old limit but inside the new one.
+	if _, err := m.DevPods.StartDevPod(ctx, ns, name); err != nil {
+		t.Fatal(err)
+	}
+	reap(time.Now().Add(30 * time.Second))
+	if got := reason(); got != "" {
+		t.Fatalf("resumed DevPod stopped again with %q", got)
+	}
+	// Zero clears the limit when the platform sets no default.
+	updated, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(0)})
+	if err != nil || updated.MaxRuntimeMinutes != 0 {
+		t.Fatalf("clear runtime limit = %+v, %v", updated, err)
+	}
+	// A Deployment without a runtime clock gets one when a limit is set.
+	if d, err = deployments.Get(ctx, name, meta.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Annotations, startedAt)
+	if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(5)}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err = deployments.Get(ctx, name, meta.GetOptions{}); err != nil || d.Annotations[startedAt] == "" {
+		t.Fatalf("runtime clock after setting a limit = %q, %v", d.Annotations[startedAt], err)
+	}
+}
+
+func TestDevPodRuntimeLimits(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.DevPodMaxRuntimeMinutes, cfg.Server.DevPodMaxRuntimeLimitMinutes = 30, 60
+	m := New(fake.NewSimpleClientset(), nil, cfg)
+	for _, tc := range []struct{ request, want int }{{0, 30}, {45, 45}, {600, 60}} {
+		created, err := m.DevPods.CreateDevPod(t.Context(), "u-alice", nil, api.CreateDevPodRequest{
+			Name: "studio-" + strconv.Itoa(tc.request), Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: tc.request,
+		})
+		if err != nil || created.MaxRuntimeMinutes != tc.want {
+			t.Fatalf("max_runtime_minutes %d = %+v, %v; want %d", tc.request, created, err, tc.want)
+		}
+	}
+}
+
+func TestDevPodReaperRecordsEvents(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	if err := m.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []api.CreateDevPodRequest{
+		{Name: "ephemeral", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1},
+		{Name: "longrun", Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: 1},
+	} {
+		if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake client leaves UIDs empty; events are keyed by the instance UID.
+	deployments := client.AppsV1().Deployments(u.Namespace)
+	for _, name := range []string{"ephemeral", "longrun"} {
+		d, err := deployments.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.UID = types.UID(name)
+		if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.DevPods.ReapIdleDevPods(ctx, time.Now().Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	left, err := client.AppsV1().Deployments(u.Namespace).List(ctx, meta.ListOptions{})
+	if err != nil || len(left.Items) != 1 || left.Items[0].Name != "longrun" || devStopReason(&left.Items[0]) != stopRuntime {
+		t.Fatalf("DevPods after reaping = %+v, %v", left, err)
+	}
+	events, err := db.Events(ctx, u.ID, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, event.Kind)
+	}
+	if !slices.Equal(kinds, []string{"devpod.idle_deleted", "devpod.max_runtime_stopped"}) {
+		t.Fatalf("recorded events = %v", kinds)
 	}
 }
 

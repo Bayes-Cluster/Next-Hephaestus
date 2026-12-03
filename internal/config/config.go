@@ -44,14 +44,16 @@ type Workload struct {
 }
 
 type Server struct {
-	MaxSHMSize                  string        `yaml:"max_shm_size"`
-	MaxScratchSize              string        `yaml:"max_scratch_size"`
-	ListenAddr                  string        `yaml:"listen_addr"`
-	MaxPatchBytes               int           `yaml:"max_patch_bytes"`
-	ShutdownTimeout             time.Duration `yaml:"shutdown_timeout"`
-	DevPodIdleTimeoutMinutes    int           `yaml:"devpod_idle_timeout_minutes"`
-	DevPodMaxIdleTimeoutMinutes int           `yaml:"devpod_max_idle_timeout_minutes"`
-	DevPodReaperInterval        time.Duration `yaml:"devpod_reaper_interval"`
+	MaxSHMSize                   string        `yaml:"max_shm_size"`
+	MaxScratchSize               string        `yaml:"max_scratch_size"`
+	ListenAddr                   string        `yaml:"listen_addr"`
+	MaxPatchBytes                int           `yaml:"max_patch_bytes"`
+	ShutdownTimeout              time.Duration `yaml:"shutdown_timeout"`
+	DevPodIdleTimeoutMinutes     int           `yaml:"devpod_idle_timeout_minutes"`
+	DevPodMaxIdleTimeoutMinutes  int           `yaml:"devpod_max_idle_timeout_minutes"`
+	DevPodReaperInterval         time.Duration `yaml:"devpod_reaper_interval"`
+	DevPodMaxRuntimeMinutes      int           `yaml:"devpod_max_runtime_minutes"`
+	DevPodMaxRuntimeLimitMinutes int           `yaml:"devpod_max_runtime_limit_minutes"`
 }
 
 type Auth struct {
@@ -191,7 +193,8 @@ func Decode(r io.Reader) (*Config, error) {
 		Storage:  Storage{Driver: "sqlite", DSN: "/var/lib/hephaestus/hephaestus.db"},
 		Billing:  Billing{Mode: "showback", Currency: "USD", GracePeriodMinutes: 60},
 		Server: Server{MaxPatchBytes: MaxConfigMapBytes, ShutdownTimeout: 15 * time.Second, MaxScratchSize: "100Gi",
-			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute},
+			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute,
+			DevPodMaxRuntimeMinutes: 0, DevPodMaxRuntimeLimitMinutes: 1440},
 		Auth: Auth{GroupsClaim: "groups"},
 		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
 			Workspace:     Workspace{Name: "workspace-pvc", StorageClass: "local-path", Size: "50Gi"},
@@ -246,6 +249,9 @@ func (c *Config) Validate() error {
 		return errIdleRange
 	}
 	if err := c.ValidateRuntimeSetting("server.devpod_idle_timeout_minutes"); err != nil {
+		return err
+	}
+	if err := c.ValidateRuntimeSetting(runtimeDefaultKey); err != nil {
 		return err
 	}
 	issuer, err := url.Parse(c.Auth.IssuerURL)
