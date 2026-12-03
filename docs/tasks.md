@@ -185,7 +185,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Packages**: `internal/metrics/`, `internal/k8s/`, `internal/mcp/`, `internal/auth/`, `internal/server/`, `cmd/heph/`, `skills/next-hephaestus/`
 - **Scope**:
   - Add workload telemetry collection (Prometheus / metrics-server CPU & RAM, plus DCGM/HAMi GPU utilization when available) and update the DevPod idle reaper to mark inactive pods `idle` only on confirmed below-threshold samples (missing/errored scrapes never reap).
-  - Add `.gitignore`-aware incremental workspace sync (`heph sync <devpod> [dir] [--watch]`) keeping local Git diff extraction strictly client-side, plus `.heph.yaml` / named launch profiles for reusable flavor/image/mount/secret presets.
+  - Add `.gitignore`-aware incremental workspace sync (`heph sync <devpod> [dir] [--watch]`) keeping local Git diff extraction strictly client-side, plus `heph.yaml` / named launch profiles for reusable flavor/image/mount/secret presets.
   - Expose remote Streamable HTTP `/mcp` on `hephaestus-server` protected by resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`, and update `skills/next-hephaestus/SKILL.md`.
 
 ### T22. Versioned Dynamic Catalog/Pricing & Deduplicated Platform Event Stream
@@ -261,7 +261,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Packages**: `cmd/heph/`, `internal/auth/`, `docs/`
 - **Scope**:
   - Upgrade `heph login [url]` to accept an optional positional URL, interactively prompt in TTY mode (showing any saved server URL as default and normalizing bare hostnames to `https://`), fail fast in non-TTY without a URL, print an identity summary card on success, and add `heph logout`.
-  - Add `heph config get / set / unset` persisting user defaults (`server`, `default_flavor`, `default_image`) under `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` with precedence `CLI flags > .heph.yaml profile > user config > server defaults`.
+  - Add `heph config get / set / unset` persisting user defaults (`server`, `default_flavor`, `default_image`) under `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` with precedence `CLI flags > heph.yaml profile > user config > server defaults`.
   - Group root `heph --help` subcommands by workflow domain (`cobra.Group`) with examples; polish `cmd/heph/render.go` with thin box-framed tables, `~$/month` pricing on `heph flavors`, `--` empty placeholders, actionable empty-state hints, and strictly TTY-only progress spinners.
 
 ### T30. Per-DevPod Idle Auto-Stop Policy, Live Update & `heph dev get`

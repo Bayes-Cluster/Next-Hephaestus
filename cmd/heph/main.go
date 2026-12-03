@@ -188,16 +188,20 @@ func newRoot() *cobra.Command {
 	var retries int32
 	var wait, followRun bool
 	var waitTimeout time.Duration
-	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	run := &cobra.Command{Use: "run [flags] [-- command [args...]]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", RunE: func(cmd *cobra.Command, args []string) error {
 		if waitTimeout < 0 || (cmd.Flags().Changed("wait-timeout") && !wait && !followRun) {
 			return fmt.Errorf("--wait-timeout must be non-negative and requires --wait or --follow")
 		}
-		c, err := client()
+		reqInput := input
+		profile, err := readProfile()
 		if err != nil {
 			return err
 		}
-		reqInput := input
-		profile, err := readProfile()
+		reqInput.Command, err = profile.runCommand(args)
+		if err != nil {
+			return err
+		}
+		c, err := client()
 		if err != nil {
 			return err
 		}
@@ -211,7 +215,6 @@ func newRoot() *cobra.Command {
 		if err := applyStorage(&reqInput.WorkloadStorage); err != nil {
 			return err
 		}
-		reqInput.Command = args
 		if reqInput.WorkingDir == "" {
 			reqInput.WorkingDir = "."
 		}

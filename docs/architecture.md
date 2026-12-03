@@ -425,7 +425,8 @@ Key contracts and guardrails:
 3. **Metrics-Aware Idle Reaper, `heph sync`, Profiles & Remote `/mcp`**:
    - Collects real CPU/RAM (and GPU/HAMi/DCGM when available) metrics for workload inspection and idle detection. Missing or failed metric scrapes **never** trigger idle reaping.
    - `heph sync <devpod> [dir] [--watch]` streams `.gitignore`-aware incremental changes from local workspace into `/workspace` (keeping local Git diff extraction strictly client-side).
-   - `.heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
+   - `heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
+   - A profile's `setup` runs once via non-interactive exec after `heph dev create` brings up a DevPod (a failed setup is reported and the DevPod is kept for inspection), and its `run` is the `/bin/sh -c` command submitted by `heph run` unless an explicit command follows `--`. Jobs do not run `setup`.
    - Control plane exposes Streamable HTTP `/mcp` authenticated via resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`.
 4. **Versioned Dynamic Catalog & Deduplicated Event Stream**:
    - Images, Flavors, and Rate Cards can be managed dynamically in the persistent store (YAML config remains bootstrap seed/fallback). Pricing changes create immutable rate versions; workloads pin their rate version ID at admission and `resize` so live price edits never drift in-flight billing.
@@ -495,7 +496,7 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
   - When invoked without a URL in an interactive TTY, `heph login` prompts for the server URL (showing any previously saved URL as default, and defaulting bare hostnames to `https://` while preserving explicit `http://`). Non-TTY invocations without a URL fail fast with actionable usage text.
   - On success, `heph login` persists the server URL, prints an identity summary card (or JSON with `--json`), and pairs with `heph logout` to remove local credentials cleanly.
 - **Persistent User Defaults (`heph config get / set / unset`)**:
-  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `.heph.yaml` launch profile > user config > server defaults).
+  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `heph.yaml` launch profile > user config > server defaults).
 - **Machine0-Inspired Information Hierarchy**:
   - Root `heph --help` groups subcommands by workflow domain (`Core Workloads`, `Interactive Dev`, `Storage & Data`, `Pipelines & Secrets`, `Agent & Account`, `Configuration`) with concise usage examples.
   - Lip Gloss rendering adds thin box-framed tables, estimated monthly pricing (`~$/month`) on `heph flavors`, `--` empty placeholders, actionable empty-state hints (suggesting the next command), and a strictly TTY-only progress indicator (never emitted in pipes or `--json`).
@@ -625,7 +626,7 @@ next-hephaestus/
   - Tenant Secrets Vault (metadata-only MCP), unified `--mount` (`vol:`, `dataset:`, `s3://`, `ext-s3://`), and durable `heph data export`.
 - **Phase 6 (Agentic-Native Compute Loop, Lifecycle Hardening & Dynamic Governance)**:
   - Three-state DevPod stop/wake fix (`idle` / `manual` / `billing_hold`), `stop`/`start`/`resize`, and non-TTY `exec_in_devpod` with timeout/truncation.
-  - Metrics-aware safe idle reaper, `heph sync`, `.heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
+  - Metrics-aware safe idle reaper, `heph sync`, `heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
   - Versioned dynamic DB catalog/pricing (pinned at admission/resize) and deduplicated persisted `platform_events` + SSE stream.
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
   - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).

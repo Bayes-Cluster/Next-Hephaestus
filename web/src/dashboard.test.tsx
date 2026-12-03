@@ -1783,8 +1783,10 @@ test("Overview links to active workloads and keeps connection commands behind Co
   expect(await within(active).findByText("3")).toBeVisible()
   expect(screen.getByText("heph skills install")).not.toBeVisible()
   fireEvent.click(screen.getByText("Connect"))
-  for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["Remote MCP", `${location.origin}/mcp`]]) {
-    expect(screen.getByText(value)).toBeVisible()
+  for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["heph.yaml", "profiles:\n  train:\n    setup: pip install numpy\n    run: python train.py"], ["Remote MCP", `${location.origin}/mcp`]]) {
+    const snippet = screen.getByText(value, { normalizer: (text) => text })
+    expect(snippet).toBeVisible()
+    expect(snippet).toHaveClass("whitespace-pre-wrap")
     fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
   }
