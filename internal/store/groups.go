@@ -3,51 +3,147 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"encoding/json"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-type GroupMembership struct {
-	ID   string
-	Role string
+// membershipColumns selects a membership and whether it is the tenant's default group.
+const membershipColumns = `m.group_id,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
+
+func scanMembership(row scanner) (m api.GroupMembership, err error) {
+	err = row.Scan(&m.ID, &m.Role, &m.Default)
+	return
 }
 
-func (s *Store) CreateGroup(ctx context.Context, id string) error {
-	if len(validation.IsDNS1123Label("lq-"+id)) != 0 || id == "" {
-		return errors.New("invalid group ID")
+func memberDetail(tenantID, role string) (string, error) {
+	detail, err := json.Marshal(struct {
+		TenantID string `json:"tenant_id"`
+		Role     string `json:"role,omitempty"`
+	}{tenantID, role})
+	return string(detail), err
+}
+
+func (s *Store) CreateGroup(ctx context.Context, id, actor string) error {
+	if id == "" || len(validation.IsDNS1123Label("lq-"+id)) != 0 {
+		return api.Error{Code: "INVALID_ARGUMENT", Message: "group ID must be an RFC 1123 label of at most 60 characters"}
 	}
-	_, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO groups (id) VALUES (?)`), id)
-	return err
-}
-
-func (s *Store) SetGroupMember(ctx context.Context, groupID, tenantID, role string) error {
-	_, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO group_members (group_id,tenant_id,role) VALUES (?,?,?)
-		ON CONFLICT (tenant_id,group_id) DO UPDATE SET role=excluded.role`), groupID, tenantID, role)
-	return err
-}
-
-func (s *Store) RemoveGroupMember(ctx context.Context, groupID, tenantID string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO groups (id) VALUES (?) ON CONFLICT (id) DO NOTHING`), id)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return api.Error{Code: "ALREADY_EXISTS", Message: "group already exists"}
+		}
+		return s.audit(ctx, tx, actor, "group.create", id, "{}")
+	})
+}
+
+// authorizeGroupAdmin locks a group against concurrent membership changes, then confirms
+// that the caller still administers it: platform admins manage every group and anyone else
+// needs the group's admin role. A revocation therefore lands either before the check or
+// after the whole operation. Callers outside the group look the same as a missing group.
+func (s *Store) authorizeGroupAdmin(ctx context.Context, tx *sql.Tx, u api.UserInfo, id, lock string) error {
+	query := `SELECT id FROM groups WHERE id=?`
+	if s.postgres {
+		// SQLite already serializes transactions on a single connection.
+		query += lock
+	}
+	var group string
+	if err := tx.QueryRowContext(ctx, s.bind(query), id).Scan(&group); err != nil {
+		return err
+	}
+	if u.Role == "admin" {
+		return nil
+	}
+	// Locking the row makes a transaction with an older snapshot fail instead of trusting the stale role.
+	var role string
+	query = `SELECT role FROM group_members WHERE tenant_id=? AND group_id=?`
+	if s.postgres {
+		query += lock
+	}
+	if err := tx.QueryRowContext(ctx, s.bind(query), u.TenantID, id).Scan(&role); err != nil {
+		return err
+	}
+	if role != "admin" {
+		return api.Error{Code: "FORBIDDEN", Message: "group administrator role required"}
+	}
+	return nil
+}
+
+// SetGroupMember adds a tenant to a group or changes its role. The caller must still be a
+// platform admin or one of the group's administrators when the change is made. An unknown
+// group or tenant and a caller outside the group return sql.ErrNoRows.
+func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
+			return err
+		}
+		var tenant string
+		if err := tx.QueryRowContext(ctx, s.bind(`SELECT id FROM tenants WHERE id=?`), tenantID).Scan(&tenant); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.bind(`INSERT INTO group_members (group_id,tenant_id,role) VALUES (?,?,?)
+			ON CONFLICT (tenant_id,group_id) DO UPDATE SET role=excluded.role`), groupID, tenantID, role); err != nil {
+			return err
+		}
+		detail, err := memberDetail(tenantID, role)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, u.Username, "group.member.set", groupID, detail)
+	})
+}
+
+// RemoveGroupMember revokes a membership and the default selection that used it. The caller
+// must still be a platform admin or one of the group's administrators when the membership is
+// removed. A missing group or membership and a caller outside the group return sql.ErrNoRows.
+func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
+			return err
+		}
+		// Serialize default selection with membership removal for the same tenant.
 		if _, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET default_group_id =
 			CASE WHEN default_group_id=? THEN NULL ELSE default_group_id END WHERE id=?`), groupID, tenantID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.bind(`DELETE FROM group_members WHERE tenant_id=? AND group_id=?`), tenantID, groupID)
-		return err
+		result, err := tx.ExecContext(ctx, s.bind(`DELETE FROM group_members WHERE tenant_id=? AND group_id=?`), tenantID, groupID)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return sql.ErrNoRows
+		}
+		detail, err := memberDetail(tenantID, "")
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, u.Username, "group.member.remove", groupID, detail)
 	})
 }
 
-func (s *Store) GroupsForTenant(ctx context.Context, tenantID string) ([]GroupMembership, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT group_id,role FROM group_members WHERE tenant_id=? ORDER BY group_id`), tenantID)
+func (s *Store) GroupsForTenant(ctx context.Context, tenantID string) ([]api.GroupMembership, error) {
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT `+membershipColumns+` FROM group_members m
+		JOIN tenants t ON t.id=m.tenant_id WHERE m.tenant_id=? ORDER BY m.group_id`), tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	groups := []GroupMembership{}
+	groups := []api.GroupMembership{}
 	for rows.Next() {
-		var group GroupMembership
-		if err := rows.Scan(&group.ID, &group.Role); err != nil {
+		group, err := scanMembership(rows)
+		if err != nil {
 			return nil, err
 		}
 		groups = append(groups, group)
@@ -75,10 +171,67 @@ func (s *Store) SetDefaultGroup(ctx context.Context, tenantID, groupID string) e
 	})
 }
 
-func (s *Store) ResolveGroup(ctx context.Context, tenantID, groupID string) (GroupMembership, error) {
-	var group GroupMembership
-	err := s.db.QueryRowContext(ctx, s.bind(`SELECT m.group_id,m.role FROM group_members m
+func (s *Store) ResolveGroup(ctx context.Context, tenantID, groupID string) (api.GroupMembership, error) {
+	// An empty groupID selects the tenant's default group.
+	return scanMembership(s.db.QueryRowContext(ctx, s.bind(`SELECT `+membershipColumns+` FROM group_members m
 		JOIN tenants t ON t.id=m.tenant_id WHERE t.id=? AND m.group_id=COALESCE(NULLIF(?,''),t.default_group_id)`),
-		tenantID, groupID).Scan(&group.ID, &group.Role)
+		tenantID, groupID))
+}
+
+// rosterQuery selects each group with the tenant, username and role of every member.
+const rosterQuery = `SELECT g.id,m.tenant_id,t.username,m.role FROM groups g
+	LEFT JOIN group_members m ON m.group_id=g.id LEFT JOIN tenants t ON t.id=m.tenant_id`
+
+// roster assembles ordered roster rows into groups. The first row of each group carries no member.
+func roster(rows *sql.Rows) ([]api.Group, error) {
+	groups := []api.Group{}
+	for rows.Next() {
+		var group api.Group
+		var member, username, role sql.NullString
+		if err := rows.Scan(&group.ID, &member, &username, &role); err != nil {
+			return nil, err
+		}
+		if len(groups) == 0 || groups[len(groups)-1].ID != group.ID {
+			group.Members = []api.GroupMember{}
+			groups = append(groups, group)
+		}
+		if member.Valid {
+			groups[len(groups)-1].Members = append(groups[len(groups)-1].Members, api.GroupMember{TenantID: member.String, Username: username.String, Role: role.String})
+		}
+	}
+	return groups, rows.Err()
+}
+
+// Groups lists every group with its members ordered by username.
+func (s *Store) Groups(ctx context.Context) ([]api.Group, error) {
+	rows, err := s.db.QueryContext(ctx, s.bind(rosterQuery+` ORDER BY g.id,t.username,m.tenant_id`))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return roster(rows)
+}
+
+// Group returns one group with its members ordered by username to a platform admin or one
+// of its administrators. The caller's role is read after the same lock that serializes
+// membership changes, so a role revoked before the roster is read denies the request. A
+// missing group and a caller outside the group return sql.ErrNoRows.
+func (s *Store) Group(ctx context.Context, u api.UserInfo, id string) (group api.Group, err error) {
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.authorizeGroupAdmin(ctx, tx, u, id, " FOR SHARE"); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, s.bind(rosterQuery+` WHERE g.id=? ORDER BY g.id,t.username,m.tenant_id`), id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		groups, err := roster(rows)
+		if err != nil {
+			return err
+		}
+		group = groups[0]
+		return nil
+	})
 	return group, err
 }

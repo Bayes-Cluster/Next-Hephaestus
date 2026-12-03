@@ -232,6 +232,24 @@ The first mapped OIDC group in lexical order selects the tenant's ClusterQueue a
 
 Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. An operator can specify `runtime_class`, `node_selector`, and `tolerations`. MIG flavors request the configured NVIDIA `mig_resource`. Usage is a point-in-time view of queued, pending, and running workloads and Kueue's default queue counters. It does not report historical compute time.
 
+### 7.4 Groups, Membership, and Default Selection
+
+Tenants belong to groups through `group_members` rows with the role `admin` or `member`, and each tenant can select one of its memberships as the default group. Removing a membership also clears a default selection that used it. Group IDs are DNS-1123 labels of at most 60 characters so that each group can name a `lq-<group>` queue.
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/groups` | User | List the caller's memberships (`id`, `role`, `default`) |
+| `PUT` | `/api/v1/groups/{id}/default` | Member | Select one of the caller's memberships as the default group |
+| `GET` | `/api/v1/groups/{id}` | Group admin | One group with its members (`tenant_id`, `username`, `role`) |
+| `PUT` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Add the tenant to the group or change its role. The body is `{"role":"admin"}` or `{"role":"member"}` |
+| `DELETE` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Remove the tenant from the group |
+| `GET` | `/api/v1/admin/groups` | Admin | Every group with its members |
+| `POST` | `/api/v1/admin/groups` | Admin | Create a group. The body is `{"id":"lab"}` |
+
+Members are addressed by tenant ID, the `id` returned by `/api/v1/me` and `/api/v1/admin/tenants`.
+
+Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation and membership changes are audited as `group.create`, `group.member.set`, and `group.member.remove` with the acting username.
+
 ---
 
 ## 8. `heph` CLI & stdio MCP Server Contract
