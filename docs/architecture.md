@@ -543,7 +543,7 @@ Because interactive coding, job submission, log streaming, and DevPod workflows 
 ### 13.2 `studio-admin` Design System & Admin Page Polish
 
 - **Design Tokens (`web/src/index.css`)**: OKLCH neutral monochrome palette (`--radius: 0.625rem`, `--sidebar*`, `--chart-1..5`, crisp light/dark surfaces) and `studio-admin` gradient KPI `MetricCards` (`bg-linear-to-t from-primary/5 to-card shadow-xs`, icon badge, `text-3xl tabular-nums`).
-- **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `GPU / vGPU Allocation`, `Pending Workloads`, `Active Tenants`) above Nodes, Kueue ClusterQueues, and HAMi vGPU tables.
+- **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `Free GPUs` with allocated/unknown/free-memory breakdown, `Queue Workloads`, `Active Tenants`) above a responsive grid of node cards (readiness, roles, taints, CPU/RAM, GPU model, `N of M free`, and one slot per GPU — hollow when free, filled by its reserved share when allocated, dashed when HAMi has no telemetry — with per-device allocation and utilization on hover/focus) and Kueue ClusterQueues.
 - **`Users & Tenants`**: search input and status filter toolbar, plus `Balance` and `Billing` columns joined from `/api/v1/admin/billing` alongside approval/suspension, governance editing, local-user CRUD, and Gitea Auth Sources link.
 - **`Catalog`**: aligned with `job, jobset, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
 - **`Billing Admin` & `Audit`**: `studio-admin` KPI cards, card-framed tables, and client-side keyword search on `Audit`.
