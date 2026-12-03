@@ -12,6 +12,7 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { messageOf, mutate, useQuery } from "@/lib/api"
 import { useAvatarInit } from "@/lib/avatar"
+import { useDashboardEvents } from "@/lib/dashboard-events"
 import type { MeResponse } from "@/lib/types"
 import { Overview } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
@@ -57,16 +58,20 @@ function Session() {
   const session = useQuery<MeResponse>("/api/v1/me")
   const [signedOut, setSignedOut] = useState(false)
   const [dark, setDark] = useState(() => window.localStorage.getItem("heph-theme") === "dark")
+  const me = session.data
+  useDashboardEvents(!signedOut && me && me.status !== "suspended"
+    ? JSON.stringify([me.namespace, me.id || me.username])
+    : undefined)
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
     window.localStorage.setItem("heph-theme", dark ? "dark" : "light")
   }, [dark])
 
   if (signedOut || session.status === 401) return <SignIn dark={dark} onTheme={() => setDark(!dark)} />
-  if (!session.data) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
+  if (!me) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
     {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
 
-  return <Dashboard me={session.data} dark={dark} onTheme={() => setDark(!dark)}
+  return <Dashboard me={me} dark={dark} onTheme={() => setDark(!dark)}
     onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear() }}
     onRefresh={() => void session.refetch()} />
 }

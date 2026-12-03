@@ -47,6 +47,12 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, tenantID, key strin
 	return nil
 }
 
+func (s *Store) LatestEventID(ctx context.Context, tenantID string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, s.bind("SELECT COALESCE(MAX(id), 0) FROM platform_events WHERE tenant_id=?"), tenantID).Scan(&id)
+	return id, err
+}
+
 func (s *Store) Events(ctx context.Context, tenantID string, after int64, limit int) ([]api.PlatformEvent, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT id,kind,resource_kind,resource_name,severity,title,message,metadata_json,created_at
 		FROM platform_events WHERE tenant_id=? AND id>? ORDER BY id LIMIT ?`), tenantID, after, limit)

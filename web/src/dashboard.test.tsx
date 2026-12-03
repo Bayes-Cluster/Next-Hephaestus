@@ -1,10 +1,12 @@
 import "@testing-library/jest-dom/vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
+import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
 import { useQuery } from "./lib/api"
+import { useDashboardEvents } from "./lib/dashboard-events"
 import { formatCredits } from "./lib/format"
 
 // Radix scrolls the focused option into view when a select opens.
@@ -17,6 +19,17 @@ const tenants = [
   { id: "external", username: "lee", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
   { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
 ]
+
+class SyntheticEventSource extends EventTarget {
+  close = vi.fn()
+
+  constructor(public url: string) {
+    super()
+    streams.push(this)
+  }
+}
+
+const streams: SyntheticEventSource[] = []
 
 function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -34,6 +47,8 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  streams.length = 0
+  vi.stubGlobal("EventSource", SyntheticEventSource)
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -101,12 +116,193 @@ test("signed-out users can start OAuth2 with their current page as the return pa
   mockAPI(null)
   const { container } = render(<App />)
   const link = await screen.findByRole("link", { name: "Sign in with OAuth2" })
+  expect(streams).toHaveLength(0)
   expect(link).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining%3Ffrom%3Dbookmark")
   expect(screen.getByRole("heading", { name: "Sign in to Hephaestus" }).closest("[data-slot=card]")).toContainElement(link)
   expect(container.querySelector("main > svg[aria-hidden=true]")).toBeInTheDocument()
   expect(container.querySelectorAll("input")).toHaveLength(0)
   fireEvent.click(screen.getByRole("button", { name: "Use dark theme" }))
   expect(document.documentElement).toHaveClass("dark")
+})
+
+test("dashboard reconciles a workload that transitioned before the checkpoint and handles later events", async () => {
+  history.replaceState({}, "", "/overview")
+  const routes = {
+    "/api/v1/jobs": [{ name: "training", status: "Running" }],
+    "/api/v1/jobs/training": { name: "training", status: "Running" },
+  }
+  const fetch = mockAPI(member, routes)
+  const { unmount } = render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "Active Workloads" }))
+  fireEvent.click(await screen.findByRole("link", { name: "training" }))
+  await waitFor(() => expect(screen.getAllByText("Running")).toHaveLength(2))
+  expect(streams.map((stream) => stream.url)).toEqual(["/api/v1/events/stream?tail=1"])
+  const [stream] = streams
+  const setStatus = (status: string) => {
+    routes["/api/v1/jobs"][0].status = status
+    routes["/api/v1/jobs/training"].status = status
+  }
+
+  fetch.mockClear()
+  // The checkpoint includes this event, so the browser only sees the stream open.
+  setStatus("Succeeded")
+  act(() => stream.dispatchEvent(new Event("open")))
+  await waitFor(() => expect(screen.getAllByText("Succeeded")).toHaveLength(2))
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/me"])
+
+  fetch.mockClear()
+  act(() => {
+    stream.dispatchEvent(new Event("error"))
+    stream.dispatchEvent(new Event("open"))
+  })
+  expect(fetch).not.toHaveBeenCalled()
+
+  setStatus("Completed")
+  act(() => stream.dispatchEvent(new MessageEvent("job.succeeded", {
+    data: JSON.stringify({ kind: "job.succeeded", resource_kind: "job", resource_name: "training" }),
+    lastEventId: "18",
+  })))
+  await waitFor(() => expect(screen.getAllByText("Completed")).toHaveLength(2))
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/jobs", "/api/v1/jobs/training"])
+  expect(streams).toHaveLength(1)
+  expect(stream.close).not.toHaveBeenCalled()
+  unmount()
+  expect(stream.close).toHaveBeenCalledOnce()
+})
+
+test.each([{ namespace: "other" }, { id: "new-id" }])("dashboard replaces the stream after a session change %o", async (change) => {
+  history.replaceState({}, "", "/overview")
+  const me = { ...member, id: "old-id" }
+  const fetch = mockAPI(me)
+  render(<App />)
+  const refresh = await screen.findByRole("button", { name: "Refresh" })
+  const [original] = streams
+  expect(original).toBeDefined()
+
+  Object.assign(me, change)
+  fireEvent.click(refresh)
+  await waitFor(() => expect(streams).toHaveLength(2))
+  const replacement = streams[1]
+  expect(original.close).toHaveBeenCalledOnce()
+  expect(replacement.url).toBe("/api/v1/events/stream?tail=1")
+
+  fetch.mockClear()
+  act(() => original.dispatchEvent(new MessageEvent("job.succeeded", { data: '{"resource_name":"training"}' })))
+  expect(fetch).not.toHaveBeenCalled()
+
+  const read = fetch.getMockImplementation()!
+  fetch.mockImplementation(async (path, init) => String(path) === "/api/v1/me"
+    ? new Response(null, { status: 401 })
+    : read(path, init))
+  fireEvent.click(refresh)
+  await screen.findByRole("heading", { name: "Sign in to Hephaestus" })
+  expect(replacement.close).toHaveBeenCalledOnce()
+  expect(streams).toHaveLength(2)
+})
+
+test("first stream open refreshes only active event-related queries", async () => {
+  const client = new QueryClient()
+  const read = vi.fn(async (_path: string) => [])
+  client.setQueryData(["api", "/api/v1/devpods"], [])
+  const { result } = renderHook(() => {
+    useDashboardEvents("test-session")
+    const logs = useQuery("/api/v1/workflows/pipe/logs?tail_lines=100&node=worker", read)
+    const billing = useQuery("/api/v1/billing/usage?aggregate=daily", read)
+    const volumes = useQuery("/api/v1/volumes", read)
+    const ports = useQuery("/api/v1/devpods/training/ports", read)
+    return [logs, billing, volumes, ports]
+  }, {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(result.current.every((query) => query.data !== undefined)).toBe(true))
+  read.mockClear()
+
+  act(() => streams[0].dispatchEvent(new Event("open")))
+  expect(read.mock.calls.map(([path]) => path).sort()).toEqual([
+    "/api/v1/billing/usage?aggregate=daily", "/api/v1/workflows/pipe/logs?tail_lines=100&node=worker",
+  ])
+  expect(client.getQueryState(["api", "/api/v1/devpods"])?.isInvalidated).toBe(false)
+})
+
+test("Overview refreshes quota and usage for a workload event", async () => {
+  history.replaceState({}, "", "/overview")
+  const quota = { local_queue: { name: "before-event" } }
+  const fetch = mockAPI(member, { "/api/v1/quota": quota })
+  render(<App />)
+  await screen.findByText("before-event")
+  fetch.mockClear()
+
+  quota.local_queue.name = "after-event"
+  act(() => streams[0].dispatchEvent(new MessageEvent("job.succeeded", { data: '{"resource_name":"training"}' })))
+  await screen.findByText("after-event")
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/quota", "/api/v1/usage"])
+})
+
+test.each([
+  ["job.failed", "jobset", [
+    "/api/v1/quota", "/api/v1/usage", "/api/v1/jobs", "/api/v1/jobs?status=failed",
+    "/api/v1/jobs/training", "/api/v1/jobs/training/logs?tail_lines=100", "/api/v1/jobs/training/metrics",
+  ]],
+  ["devpod.idle_stopped", "devpod", [
+    "/api/v1/quota", "/api/v1/usage", "/api/v1/devpods", "/api/v1/devpods/training",
+    "/api/v1/devpods/training/logs?tail_lines=100", "/api/v1/devpods/training/metrics",
+  ]],
+  ["workflow.succeeded", "workflow", [
+    "/api/v1/quota", "/api/v1/usage", "/api/v1/workflows", "/api/v1/workflows/training",
+    "/api/v1/workflows/training/logs?tail_lines=100&node=worker",
+  ]],
+  ["billing.warning", "billing", [
+    "/api/v1/me", "/api/v1/billing/summary", "/api/v1/billing/usage?aggregate=daily",
+    "/api/v1/billing/ledger?limit=10&offset=20", "/api/v1/admin/billing/summary",
+  ]],
+  ["artifact.approved", "artifact", []],
+] as const)("%s invalidates only the associated API cache keys", (kind, resourceKind, expected) => {
+  const paths = [
+    "/api/v1/usage", "/api/v1/jobs", "/api/v1/jobs?status=failed",
+    "/api/v1/jobs/training", "/api/v1/jobs/training/logs?tail_lines=100", "/api/v1/jobs/training/metrics",
+    "/api/v1/devpods", "/api/v1/devpods/training",
+    "/api/v1/devpods/training/logs?tail_lines=100", "/api/v1/devpods/training/metrics",
+    "/api/v1/workflows", "/api/v1/workflows/training", "/api/v1/workflows/training/logs?tail_lines=100&node=worker",
+    "/api/v1/me", "/api/v1/billing/summary", "/api/v1/billing/usage?aggregate=daily",
+    "/api/v1/billing/ledger?limit=10&offset=20", "/api/v1/admin/billing/summary",
+    "/api/v1/jobs/training-next", "/api/v1/jobs/training-next/logs?tail_lines=100",
+    "/api/v1/quota", "/api/v1/artifacts?type=model", "/api/v1/admin/billing/rates", "/api/v1/volumes",
+  ]
+  const client = new QueryClient()
+  for (const path of paths) client.setQueryData(["api", path], {})
+  client.setQueryData(["other", "/api/v1/usage"], {})
+  renderHook(() => useDashboardEvents("test-session"), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+
+  const [stream] = streams
+  stream.dispatchEvent(new MessageEvent(kind, {
+    data: JSON.stringify({ kind, resource_kind: resourceKind, resource_name: resourceKind === "billing" ? "" : "training" }),
+  }))
+  expect(paths.filter((path) => client.getQueryState(["api", path])?.isInvalidated).sort()).toEqual([...expected].sort())
+  expect(client.getQueryState(["other", "/api/v1/usage"])?.isInvalidated).toBe(false)
+  client.clear()
+})
+
+test.each(["open", "job.succeeded"])("dashboard %s restarts an affected initial fetch", async (type) => {
+  const client = new QueryClient()
+  const read = vi.fn<(_path: string, _signal: AbortSignal) => Promise<string>>()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue("Succeeded")
+  const { result } = renderHook(() => {
+    useDashboardEvents("test-session")
+    return useQuery("/api/v1/jobs/training", read)
+  }, {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(read).toHaveBeenCalledOnce())
+  const [, initialSignal] = read.mock.calls[0]
+
+  act(() => streams[0].dispatchEvent(new MessageEvent(type, {
+    data: JSON.stringify({ kind: "job.succeeded", resource_kind: "job", resource_name: "training" }),
+  })))
+  await waitFor(() => expect(result.current.data).toBe("Succeeded"))
+  expect(initialSignal.aborted).toBe(true)
 })
 
 test("the OAuth return path follows browser history after sign-out", async () => {
@@ -510,6 +706,8 @@ test.each([
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
   expect(await screen.findByRole("heading", { name: "Sign in to Hephaestus" })).toBeVisible()
   expect(fetch).toHaveBeenCalledWith("/auth/logout", expect.objectContaining({ method: "POST" }))
+  expect(streams).toHaveLength(1)
+  expect(streams[0].close).toHaveBeenCalledOnce()
 })
 
 test("Artifacts tabs switch from datasets to models", async () => {

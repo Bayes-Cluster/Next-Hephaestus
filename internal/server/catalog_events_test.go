@@ -116,7 +116,7 @@ func TestPlatformEventsAreTenantScopedAndResume(t *testing.T) {
 	}
 	checkRequest(t, h, req("/api/v1/events?after=3"), 200, "[]")
 	checkRequest(t, h, req("/api/v1/events?after=1&limit=1"), 200, "alice-last")
-	for _, tc := range []struct{ query, lastID string }{{"?after=1", ""}, {"?after=0", "1"}} {
+	for _, tc := range []struct{ query, lastID string }{{"?after=1", ""}, {"?after=0", "1"}, {"?tail=1&after=1", ""}, {"?tail=1&after=3", "1"}} {
 		r := req("/api/v1/events/stream" + tc.query)
 		r.Header.Set("Last-Event-ID", tc.lastID)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -129,6 +129,78 @@ func TestPlatformEventsAreTenantScopedAndResume(t *testing.T) {
 			strings.Count(raw, "\nid: ") != 0 || strings.Contains(raw, "bob-private") {
 			t.Fatalf("stream from %+v = %d %q", tc, w.Code, raw)
 		}
+	}
+}
+
+func TestPlatformStreamLiveTail(t *testing.T) {
+	db := phase4Store(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	identity := func(name string) string {
+		t.Helper()
+		user, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: name, Username: name}, true, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user.ID
+	}
+	alice, bob := identity("alice"), identity("bob")
+	record := func(tenant, name string) error {
+		return db.RecordEvent(ctx, tenant, name, api.PlatformEvent{
+			Kind: "job.succeeded", ResourceName: name, Severity: "info",
+		})
+	}
+	for _, item := range []struct{ tenant, name string }{{alice, "history"}, {bob, "other-tenant"}} {
+		if err := record(item.tenant, item.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token, err := db.NewSession(ctx, alice, nil, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(&config.Config{}, nil, nil, nil, nil, nil, Options{Store: db})
+	request := func(ctx context.Context) *http.Request {
+		r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/events/stream?tail=1", nil)
+		r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: token})
+		return r
+	}
+
+	live, stopLive := context.WithCancel(ctx)
+	defer stopLive()
+	recorder := httptest.NewRecorder()
+	var firstFrame string
+	var recordErr error
+	flushed := 0
+	w := &eventRecorder{recorder, func() {
+		flushed++
+		if flushed == 1 {
+			firstFrame = recorder.Body.String()
+			recordErr = record(alice, "arrived-during-startup")
+			return
+		}
+		stopLive()
+	}}
+	h.ServeHTTP(w, request(live))
+	if recordErr != nil {
+		t.Fatal(recordErr)
+	}
+	if got := recorder.Body.String(); recorder.Code != http.StatusOK || firstFrame != "id: 1\n\n" ||
+		!strings.Contains(got, "id: 3\nevent: job.succeeded\ndata: ") || !strings.Contains(got, "arrived-during-startup") ||
+		strings.Contains(got, "history") || strings.Contains(got, "other-tenant") || ctx.Err() != nil {
+		t.Fatalf("live-tail initial frame %q, full stream %d %q", firstFrame, recorder.Code, got)
+	}
+
+	// A connection lost after receiving only the checkpoint resumes from it.
+	resume, stopResume := context.WithCancel(ctx)
+	defer stopResume()
+	r := request(resume)
+	r.Header.Set("Last-Event-ID", "1")
+	resumed := &eventRecorder{httptest.NewRecorder(), stopResume}
+	h.ServeHTTP(resumed, r)
+	if got := resumed.Body.String(); resumed.Code != http.StatusOK || !strings.HasPrefix(got, "id: 3\nevent: job.succeeded\ndata: ") ||
+		!strings.Contains(got, "arrived-during-startup") || strings.Contains(got, "history") {
+		t.Fatalf("resumed stream %d %q", resumed.Code, got)
 	}
 }
 
@@ -172,7 +244,7 @@ func TestPlatformStreamStopsOnRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(&config.Config{}, nil, nil, nil, nil, nil, Options{Store: db})
-	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/events/stream", nil)
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/events/stream?tail=1", nil)
 	r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: token})
 	flushed, done := make(chan struct{}), make(chan struct{})
 	w := &eventRecorder{httptest.NewRecorder(), sync.OnceFunc(func() { close(flushed) })}

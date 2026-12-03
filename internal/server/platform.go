@@ -219,10 +219,12 @@ func (s server) doEvents(ctx context.Context, u api.UserInfo, after int64, limit
 }
 
 func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	query := r.URL.Query()
 	value := r.Header.Get("Last-Event-ID")
 	if value == "" {
-		value = r.URL.Query().Get("after")
+		value = query.Get("after")
 	}
+	liveTail := value == "" && query.Get("tail") == "1"
 	after, err := eventCursor(value)
 	if err != nil {
 		return err
@@ -263,6 +265,13 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	}
 	wake, unsubscribe := s.db.SubscribeEvents(u.TenantID)
 	defer unsubscribe()
+	if liveTail {
+		// Subscribe before taking the cursor snapshot so later commits wake the stream.
+		after, err = s.db.LatestEventID(ctx, u.TenantID)
+		if err != nil {
+			return err
+		}
+	}
 	events, err := s.db.Events(ctx, u.TenantID, after, batchSize)
 	if err != nil {
 		return err
@@ -272,6 +281,13 @@ func (s server) streamEvents(w http.ResponseWriter, r *http.Request, u api.UserI
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
+	if liveTail {
+		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		// An ID-only frame seeds browser reconnects without dispatching a platform event.
+		if _, err := fmt.Fprintf(w, "id: %d\n\n", after); err != nil {
+			return nil
+		}
+	}
 	poll := time.NewTicker(30 * time.Second)
 	defer poll.Stop()
 	access := time.NewTicker(time.Second)
