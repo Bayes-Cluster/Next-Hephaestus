@@ -211,7 +211,7 @@ test.each(["desktop", "narrow"])("admins have one working account menu on %s", a
   expect(fetch).toHaveBeenCalledWith("/auth/logout", expect.objectContaining({ method: "POST" }))
 })
 
-test("members can switch from datasets to models", async () => {
+test("Artifacts tabs switch from datasets to models", async () => {
   history.replaceState({}, "", "/artifacts")
   mockAPI(member, {
     "/api/v1/artifacts?type=dataset": [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }],
@@ -219,26 +219,131 @@ test("members can switch from datasets to models", async () => {
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "Model" }))
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Model" }), { button: 0, ctrlKey: false })
+  expect(screen.getByRole("tabpanel", { name: "Model" })).toBeVisible()
   expect(await screen.findByText("weights")).toBeVisible()
   expect(screen.queryByText("training")).toBeNull()
 })
 
-test("admins can decide a public request and change approval policy", async () => {
+test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const base = "/api/v1/artifacts"
+  const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
+  const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
+  const items = [training, copying]
+  const fetch = mockAPI(member, { [`${base}?type=dataset`]: items })
+  const read = fetch.getMockImplementation()!
+  let failImport = true
+  let failVersion = true
+  fetch.mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (path === base && init?.method === "POST") {
+      items.push({ ...training, id: "new-id", name: "new-data", versions: [{ id: "new-v1", version: 1, status: "private" }] })
+    } else if (path === `${base}/training-id/import` && init?.method === "POST" && failImport) {
+      failImport = false
+      return Response.json({ message: "Source unavailable" }, { status: 409 })
+    } else if (path === `${base}/training-id/publish` && init?.method === "POST") {
+      training.versions[0].status = "pending_approval"
+    } else if (path === `${base}/training-id/versions` && init?.method === "POST") {
+      if (failVersion) {
+        failVersion = false
+        return Response.json({ message: "Version unavailable" }, { status: 409 })
+      }
+      training.versions.push({ id: "v2", version: 2, status: "private" })
+    } else if (path === `${base}/training-id` && init?.method === "DELETE") {
+      items.splice(items.indexOf(training), 1)
+    }
+    return read(input, init)
+  })
+  render(<App />)
+
+  const row = () => within(screen.getByRole("row", { name: /^training riley v1/ }))
+  const dialog = () => within(screen.getByRole("dialog"))
+  expect(within(await screen.findByRole("row", { name: /^copying-data/ })).getByRole("button", { name: "Delete" })).toBeDisabled()
+  fireEvent.click(row().getByRole("button", { name: "New version" }))
+  expect(await screen.findByText("Version unavailable")).toBeVisible()
+
+  fireEvent.click(screen.getByRole("button", { name: "Create dataset" }))
+  fireEvent.change(dialog().getByLabelText("Artifact name"), { target: { value: "new-data" } })
+  fireEvent.click(dialog().getByRole("button", { name: "Create dataset" }))
+  expect(await screen.findByText("new-data")).toBeVisible()
+  expect(screen.queryByText("Version unavailable")).toBeNull()
+  expect(fetch).toHaveBeenCalledWith(base, expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "new-data", type: "dataset" }) }))
+
+  fireEvent.click(row().getByRole("button", { name: "Import" }))
+  const source = dialog().getByLabelText("Import source")
+  fireEvent.change(source, { target: { value: "workspace:training" } })
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }))
+  expect(screen.queryByRole("dialog")).toBeNull()
+  await waitFor(() => expect(row().getByRole("button", { name: "Import" })).toHaveFocus())
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`${base}/training-id/import`)
+
+  fireEvent.click(row().getByRole("button", { name: "Import" }))
+  const retrySource = dialog().getByLabelText("Import source")
+  expect(retrySource).toHaveValue("")
+  fireEvent.change(retrySource, { target: { value: "workspace:training" } })
+  fireEvent.click(dialog().getByRole("button", { name: "Start import" }))
+  expect(await dialog().findByText("Source unavailable")).toBeVisible()
+  expect(retrySource).toHaveValue("workspace:training")
+  fireEvent.click(dialog().getByRole("button", { name: "Start import" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(`${base}/training-id/import`, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: 1, source: "workspace:training" }) }))
+
+  fireEvent.click(row().getByRole("button", { name: "Publish" }))
+  expect(await row().findByText("Pending approval")).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(`${base}/training-id/publish`, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: 1 }) }))
+  fireEvent.click(row().getByRole("button", { name: "New version" }))
+  const latest = within(await screen.findByRole("row", { name: /^training riley v2/ }))
+  fireEvent.click(latest.getByRole("button", { name: "Delete" }))
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(latest.getByRole("button", { name: "Delete" })).toHaveFocus())
+  expect(fetch.mock.calls.some(([path, init]) => path === `${base}/training-id` && init?.method === "DELETE")).toBe(false)
+  fireEvent.click(latest.getByRole("button", { name: "Delete" }))
+  fireEvent.click(dialog().getByRole("button", { name: "Delete" }))
+  await waitFor(() => expect(screen.queryByText("training")).toBeNull())
+  await waitFor(() => expect(screen.getByRole("button", { name: "Create dataset" })).toHaveFocus())
+
+  items.splice(0)
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  expect(await screen.findByText("No datasets")).toBeVisible()
+})
+
+test("Artifacts approvals refresh decisions and report policy failures", async () => {
   history.replaceState({}, "", "/admin/artifacts")
-  const fetch = mockAPI(admin, {
-    "/api/v1/admin/artifacts/pending": [{ id: "v1", name: "training", owner: "riley", version: 1, type: "dataset" }],
-    "/api/v1/admin/storage/settings": { require_public_approval: true },
+  const pending = [
+    { id: "v1", name: "training", owner: "riley", version: 1, type: "dataset" },
+    { id: "v2", name: "weights", owner: "riley", version: 2, type: "model" },
+  ]
+  const settings = { require_public_approval: true }
+  const settingsPath = "/api/v1/admin/storage/settings"
+  const fetch = mockAPI(admin, { "/api/v1/admin/artifacts/pending": pending, [settingsPath]: settings })
+  const read = fetch.getMockImplementation()!
+  let failPolicy = true
+  fetch.mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (init?.method === "POST" && (path === "/api/v1/admin/artifacts/v1/approve" || path === "/api/v1/admin/artifacts/v2/reject")) pending.shift()
+    if (path === settingsPath && init?.method === "PATCH") {
+      if (failPolicy) {
+        failPolicy = false
+        return Response.json({ message: "Policy update failed" }, { status: 409 })
+      }
+      settings.require_public_approval = JSON.parse(String(init.body)).require_public_approval
+    }
+    return read(input, init)
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Approve training v1" }))
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/artifacts/v1/approve", expect.objectContaining({ method: "POST" })))
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve training v1" })).toBeNull())
+  fireEvent.click(screen.getByRole("button", { name: "Reject weights v2" }))
+  expect(await screen.findByText("No pending requests")).toBeVisible()
   const toggle = await screen.findByRole("switch", { name: "Require approval for public publishing" })
   await waitFor(() => expect(toggle).toBeEnabled())
   fireEvent.click(toggle)
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/storage/settings", expect.objectContaining({
-    method: "PATCH", body: JSON.stringify({ require_public_approval: false }),
-  })))
+  expect(await screen.findByText("Policy update failed")).toBeVisible()
+  expect(toggle).toBeChecked()
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  expect(screen.queryByText("Policy update failed")).toBeNull()
 })
 
 test("admins can edit a catalog image", async () => {

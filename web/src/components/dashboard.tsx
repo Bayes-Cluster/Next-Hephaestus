@@ -27,9 +27,11 @@ export function QueryState({ query, children }: { query: { error?: string; loadi
 }
 
 const statusColors: Record<string, string> = {
-  active: "positive", running: "positive", ready: "positive", admitted: "positive", succeeded: "positive", completed: "positive", normal: "positive",
+  active: "positive", running: "positive", ready: "positive", admitted: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive",
   warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning",
-  suspended: "danger", failed: "danger", error: "danger", not_ready: "danger",
+  copying: "info",
+  stopped: "neutral", private: "neutral",
+  suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger",
 }
 
 export function Status({ value, title }: { value?: string; title?: string }) {
@@ -38,6 +40,8 @@ export function Status({ value, title }: { value?: string; title?: string }) {
     "rounded-md",
     color === "positive" && "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
     color === "warning" && "border-amber-600/25 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+    color === "info" && "border-sky-600/25 bg-sky-500/10 text-sky-800 dark:text-sky-300",
+    color === "neutral" && "border-slate-600/25 bg-slate-500/10 text-slate-800 dark:text-slate-300",
     color === "danger" && "border-red-600/25 bg-red-500/10 text-red-800 dark:text-red-300",
   )}>{humanize(value)}</Badge> : <span className="text-muted-foreground">—</span>
 }
@@ -113,8 +117,9 @@ export function Choice({ label, options, value, onChange }: {
   </Select>}</Field>
 }
 
-export function FormDialog({ title, description, submit, destructive, onClose, onSubmit, children }: {
-  title: string; description: string; submit: string; destructive?: boolean
+export function FormDialog({ title, description, submit, destructive, onClose, onCloseAutoFocus, onSubmit, children }: {
+  title: string; description?: string; submit: string; destructive?: boolean
+  onCloseAutoFocus?: (event: Event) => void
   onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
@@ -136,8 +141,8 @@ export function FormDialog({ title, description, submit, destructive, onClose, o
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
-      <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus} {...(!description && { "aria-describedby": undefined })}>
+      <DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader>
       <form className="grid gap-4" onSubmit={submitForm}>
         <fieldset disabled={busy} className="grid min-w-0 gap-4">{children}</fieldset>
         {error && <ErrorAlert>{error}</ErrorAlert>}

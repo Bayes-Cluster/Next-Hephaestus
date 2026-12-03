@@ -1,9 +1,10 @@
-import { useState } from "react"
-import { Check, X } from "lucide-react"
-import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
+import { useRef, useState } from "react"
+import { Check, Plus, X } from "lucide-react"
+import { ErrorAlert, FormDialog, GridTable, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Switch } from "@/components/ui/switch"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { messageOf, mutate, resource, useQuery } from "@/lib/api"
 
 type ArtifactVersion = {
@@ -24,74 +25,100 @@ type Artifact = {
 }
 
 type Settings = { require_public_approval: boolean }
+type ArtifactDialog = { action: "create" }
+  | { action: "import"; artifact: Artifact; version: number }
+  | { action: "delete"; artifact: Artifact }
+
+const kinds = ["dataset", "model"] as const
 
 export function Artifacts({ refresh }: { refresh: () => void }) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
-  const [importing, setImporting] = useState<string>()
+  const [dialog, setDialog] = useState<ArtifactDialog>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const createButton = useRef<HTMLButtonElement>(null)
+  const dialogTrigger = useRef<HTMLButtonElement>(null)
   const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`)
 
-  async function update(path: string, method: "POST" | "DELETE", data?: object) {
-    setBusy(true)
+  async function save(path: string, method: "POST" | "DELETE", data?: object) {
     setError("")
+    await mutate(path, method, data)
+    refresh()
+  }
+
+  async function update(path: string, data?: object) {
+    setBusy(true)
     try {
-      await mutate(path, method, data)
-      setImporting(undefined)
-      refresh()
-      return true
+      await save(path, "POST", data)
     } catch (err) {
       setError(messageOf(err))
-      return false
     } finally {
       setBusy(false)
     }
   }
 
-  return <section className="grid gap-3" aria-label="Artifacts">
-    <div className="flex gap-1" role="group" aria-label="Artifact type">
-      {(["dataset", "model"] as const).map((value) => <Button key={value} size="sm" variant={kind === value ? "secondary" : "ghost"}
-        aria-pressed={kind === value} onClick={() => setKind(value)}>{value === "dataset" ? "Dataset" : "Model"}</Button>)}
-    </div>
-    <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+  function openDialog(next: ArtifactDialog, trigger: HTMLButtonElement) {
+    dialogTrigger.current = trigger
+    setDialog(next)
+  }
+
+  const dialogControls = {
+    onClose: () => setDialog(undefined),
+    onCloseAutoFocus: (event: Event) => {
       event.preventDefault()
-      const form = event.currentTarget
-      const name = new FormData(form).get("name")
-      void update("/api/v1/artifacts", "POST", { name, type: kind }).then((ok) => { if (ok) form.reset() })
-    }}>
-      <Input name="name" aria-label="Artifact name" placeholder="Name" className="w-48" required disabled={busy} />
-      <Button disabled={busy}>Create {kind}</Button>
-    </form>
-    {error && <ErrorAlert>{error}</ErrorAlert>}
-    <QueryState query={items}>
-      {items.data?.length === 0 ? <p className="text-sm text-muted-foreground">{kind === "dataset" ? "No datasets" : "No models"}</p> : <Table>
-        <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Owner</TableHead><TableHead>Version</TableHead><TableHead>Status</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
-        <TableBody>{items.data?.flatMap((a) => a.versions.map((v, index) => <TableRow key={v.id}>
-          <TableCell className="font-medium">{a.name}</TableCell><TableCell>{a.owner}</TableCell>
-          <TableCell>v{v.version}</TableCell><TableCell><Status value={v.status} /></TableCell>
-          <TableCell>{a.owned && <div className="flex flex-wrap gap-1">
-            {v.status === "private" && <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => setImporting(importing === v.id ? undefined : v.id)}>Import</Button>}
-            {(v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => void update(resource("artifacts", a.id) + "/publish", "POST", { version: v.version })}>Publish</Button>}
-            {index === a.versions.length - 1 && <>
-              <Button size="sm" variant="outline" disabled={busy}
-                onClick={() => void update(resource("artifacts", a.id) + "/versions", "POST")}>New version</Button>
-              <Button size="sm" variant="outline" disabled={busy || a.versions.some((version) => version.status === "copying")}
-                onClick={() => { if (window.confirm(`Delete ${a.name}?`)) void update(resource("artifacts", a.id), "DELETE") }}>Delete</Button>
-            </>}
-            {importing === v.id && <form className="flex flex-wrap gap-1" onSubmit={(event) => {
-              event.preventDefault()
-              const source = new FormData(event.currentTarget).get("source")
-              void update(resource("artifacts", a.id) + "/import", "POST", { version: v.version, source })
-            }}>
-              <Input name="source" aria-label="Import source" placeholder="workspace:path" required disabled={busy} />
-              <Button size="sm" disabled={busy}>Start import</Button>
-            </form>}
-          </div>}</TableCell>
-        </TableRow>))}</TableBody>
-      </Table>}
-    </QueryState>
+      const trigger = dialogTrigger.current
+      if (trigger?.isConnected) trigger.focus()
+      else createButton.current?.focus()
+    },
+  }
+
+  return <section className="grid gap-3" aria-label="Artifacts">
+    <Tabs value={kind} onValueChange={(value) => setKind(value === "model" ? "model" : "dataset")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <TabsList aria-label="Artifact type">
+          <TabsTrigger value="dataset">Dataset</TabsTrigger>
+          <TabsTrigger value="model">Model</TabsTrigger>
+        </TabsList>
+        <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create" }, event.currentTarget)}><Plus />Create {kind}</Button>
+      </div>
+      {error && <ErrorAlert>{error}</ErrorAlert>}
+      {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0">
+        {kind === value && <QueryState query={items}>
+          <GridTable columns={["Name", "Owner", "Version", "Status", "Actions"]} empty={kind === "dataset" ? "No datasets" : "No models"}>
+            {items.data?.length ? items.data.flatMap((a) => a.versions.map((v, index) => <TableRow key={v.id}>
+              <TableCell className="font-medium">{a.name}</TableCell><TableCell>{a.owner}</TableCell>
+              <TableCell>v{v.version}</TableCell><TableCell><Status value={v.status} /></TableCell>
+              <TableCell>{a.owned && <div className="flex flex-wrap justify-end gap-1">
+                {v.status === "private" && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version }, event.currentTarget)}>Import</Button>}
+                {(v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={() => void update(resource("artifacts", a.id) + "/publish", { version: v.version })}>Publish</Button>}
+                {index === a.versions.length - 1 && <>
+                  <Button size="sm" variant="outline" disabled={busy}
+                    onClick={() => void update(resource("artifacts", a.id) + "/versions")}>New version</Button>
+                  <Button size="sm" variant="outline" disabled={busy || a.versions.some((version) => version.status === "copying")}
+                    onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
+                </>}
+              </div>}</TableCell>
+            </TableRow>)) : null}
+          </GridTable>
+        </QueryState>}
+      </TabsContent>)}
+    </Tabs>
+    {dialog?.action === "create" && <FormDialog title={`Create ${kind}`} submit={`Create ${kind}`} {...dialogControls}
+      onSubmit={(form) => save("/api/v1/artifacts", "POST", { name: form.get("name"), type: kind })}>
+      <TextField label="Artifact name" name="name" required />
+    </FormDialog>}
+    {dialog?.action === "import" && <FormDialog title="Import artifact" description={`${dialog.artifact.name} v${dialog.version}`}
+      submit="Start import" {...dialogControls}
+      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source") })}>
+      <TextField label="Import source" name="source" placeholder="workspace:path" required />
+    </FormDialog>}
+    {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
+      submit="Delete" destructive {...dialogControls} onSubmit={async () => {
+        await save(resource("artifacts", dialog.artifact.id), "DELETE")
+        dialogTrigger.current = null
+      }} />}
   </section>
 }
 
@@ -118,25 +145,24 @@ export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
     {error && <ErrorAlert>{error}</ErrorAlert>}
     <QueryState query={settings}>
       {settings.data && <label className="flex items-center gap-2 border-b pb-4 text-sm font-medium">
-        <input type="checkbox" role="switch" checked={settings.data.require_public_approval} disabled={busy || settings.loading}
-          onChange={(event) => void update("/api/v1/admin/storage/settings", "PATCH", { require_public_approval: event.currentTarget.checked })} />
+        <Switch checked={settings.data.require_public_approval} disabled={busy || settings.loading}
+          onCheckedChange={(checked) => void update("/api/v1/admin/storage/settings", "PATCH", { require_public_approval: checked })} />
         Require approval for public publishing
       </label>}
     </QueryState>
     <h2 className="text-base font-semibold">Pending approval</h2>
     <QueryState query={pending}>
-      {pending.data?.length === 0 ? <p className="text-sm text-muted-foreground">No pending requests</p> : <Table>
-        <TableHeader><TableRow><TableHead>Artifact</TableHead><TableHead>Type</TableHead><TableHead>Version</TableHead><TableHead>Decision</TableHead></TableRow></TableHeader>
-        <TableBody>{pending.data?.map((v) => <TableRow key={v.id}>
+      <GridTable columns={["Artifact", "Type", "Version", "Actions"]} empty="No pending requests">
+        {pending.data?.length ? pending.data.map((v) => <TableRow key={v.id}>
           <TableCell className="font-medium">{v.owner}/{v.name}</TableCell><TableCell className="capitalize">{v.type}</TableCell><TableCell>v{v.version}</TableCell>
-          <TableCell><div className="flex gap-1">
+          <TableCell><div className="flex justify-end gap-1">
             <Button size="icon-sm" variant="outline" title="Approve" aria-label={`Approve ${v.name} v${v.version}`} disabled={busy || pending.loading}
               onClick={() => void update(resource("admin/artifacts", v.id) + "/approve", "POST")}><Check /></Button>
             <Button size="icon-sm" variant="outline" title="Reject" aria-label={`Reject ${v.name} v${v.version}`} disabled={busy || pending.loading}
               onClick={() => void update(resource("admin/artifacts", v.id) + "/reject", "POST")}><X /></Button>
           </div></TableCell>
-        </TableRow>)}</TableBody>
-      </Table>}
+        </TableRow>) : null}
+      </GridTable>
     </QueryState>
   </section>
 }
