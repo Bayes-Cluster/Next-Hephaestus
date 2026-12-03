@@ -479,6 +479,125 @@ test("volumes close the create form while the list refreshes", async () => {
   expect(await screen.findByRole("row", { name: /cache.*shared.*ReadWriteMany/ })).toBeVisible()
 })
 
+const secretsPath = "/api/v1/secrets"
+const demoSecret = { name: "demo", keys: ["OLD_KEY"] }
+const demoValue = " synthetic-value=42 "
+const multilineValue = "  synthetic-first\r\n\r\nsynthetic-second\nsynthetic-third\r  "
+
+async function openSecrets() {
+  history.replaceState({}, "", "/storage")
+  render(<App />)
+  const tab = await screen.findByRole("tab", { name: "Secrets" })
+  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false })
+  return screen.getByRole("tabpanel", { name: "Secrets" })
+}
+
+test("secrets show key names and refresh metadata after setting and deleting", async () => {
+  let secrets = [{ ...demoSecret, values: { OLD_KEY: demoValue } }]
+  const fetch = mockAPI(member, {
+    [secretsPath]: () => Response.json(secrets),
+    [`${secretsPath}/demo`]: (init: RequestInit) => {
+      if (init.method === "PUT") {
+        secrets = [{ name: "demo", keys: ["FIRST", "SECOND"], values: { OLD_KEY: multilineValue } }]
+        return Response.json(secrets[0])
+      }
+      secrets = []
+      return new Response(null, { status: 204 })
+    },
+  })
+  const panel = within(await openSecrets())
+  expect(await panel.findByText("OLD_KEY")).toBeVisible()
+  expect(panel.getByRole("table")).not.toHaveTextContent(demoValue.trim())
+
+  fireEvent.click(panel.getByRole("button", { name: "Set secret" }))
+  const form = within(screen.getByRole("dialog", { name: "Set secret" }))
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
+  fireEvent.change(form.getByLabelText("Key 1"), { target: { value: "FIRST" } })
+  const masked = form.getByLabelText("Value 1")
+  expect(masked).toHaveAttribute("type", "password")
+  fireEvent.change(masked, { target: { value: demoValue } })
+  fireEvent.click(form.getByRole("button", { name: "Add key" }))
+  fireEvent.change(form.getByLabelText("Key 2"), { target: { value: "SECOND" } })
+  const multiline = form.getByLabelText<HTMLInputElement>("Value 2")
+  expect(fireEvent.paste(multiline, { clipboardData: { getData: () => multilineValue } })).toBe(false)
+  expect(multiline).toHaveAttribute("type", "password")
+  expect(multiline).toBeValid()
+  expect(multiline.value).toBeTruthy()
+  expect(multiline.value).not.toContain("synthetic-first")
+  fireEvent.click(form.getByRole("button", { name: "Set secret" }))
+  expect(await panel.findByText("SECOND")).toBeVisible()
+  expect(panel.queryByText("OLD_KEY")).toBeNull()
+  expect(panel.getByRole("table")).not.toHaveTextContent(demoValue.trim())
+  expect(panel.getByRole("table")).not.toHaveTextContent("synthetic-first")
+  expect(screen.queryByRole("dialog")).toBeNull()
+  expect(fetch).toHaveBeenCalledWith(`${secretsPath}/demo`, expect.objectContaining({
+    method: "PUT", body: JSON.stringify({ FIRST: demoValue, SECOND: multilineValue }),
+  }))
+
+  fireEvent.click(panel.getByRole("button", { name: "Delete demo" }))
+  const confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
+  expect(await panel.findByText("No secrets")).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(`${secretsPath}/demo`, expect.objectContaining({ method: "DELETE" }))
+  expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(3)
+  expect(panel.getByRole("button", { name: "Set secret" })).toHaveFocus()
+})
+
+test("secrets keep failures free of values and cancel without changing the list", async () => {
+  const failure = () => Response.json({ error: { message: multilineValue } }, { status: 500 })
+  let unavailable = true
+  const fetch = mockAPI(member, {
+    [secretsPath]: () => unavailable ? failure() : Response.json([demoSecret]),
+    [`${secretsPath}/demo`]: failure,
+  })
+  const panel = within(await openSecrets())
+  expect(await panel.findByRole("alert")).toHaveTextContent("Could not load secrets.")
+  unavailable = false
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  expect(await panel.findByText("OLD_KEY")).toBeVisible()
+
+  const setButton = panel.getByRole("button", { name: "Set secret" })
+  fireEvent.click(setButton)
+  const form = within(screen.getByRole("dialog", { name: "Set secret" }))
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
+  fireEvent.change(form.getByLabelText("Key 1"), { target: { value: "FIRST" } })
+  const masked = form.getByLabelText<HTMLInputElement>("Value 1")
+  fireEvent.paste(masked, { clipboardData: { getData: () => multilineValue } })
+  fireEvent.click(form.getByRole("button", { name: "Add key" }))
+  fireEvent.change(form.getByLabelText("Key 2"), { target: { value: "FIRST" } })
+  fireEvent.click(form.getByRole("button", { name: "Set secret" }))
+  expect(await form.findByRole("alert")).toHaveTextContent("Secret keys must be unique.")
+  expect(fetch.mock.calls.filter(([path]) => path === `${secretsPath}/demo`)).toHaveLength(0)
+  fireEvent.click(form.getByRole("button", { name: "Remove key 2" }))
+  fireEvent.click(form.getByRole("button", { name: "Set secret" }))
+  expect(await form.findByText("Could not set secret.")).toBeVisible()
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("synthetic-first")
+  fireEvent.click(form.getByRole("button", { name: "Cancel" }))
+
+  fireEvent.click(setButton)
+  const reopened = screen.getByLabelText("Value 1")
+  expect(reopened).toHaveValue("")
+  fireEvent.paste(reopened, { clipboardData: { getData: () => multilineValue } })
+  fireEvent.click(screen.getByRole("button", { name: "Clear value 1" }))
+  expect(reopened).toHaveValue("")
+  expect(reopened).toHaveFocus()
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }))
+
+  const deleteButton = panel.getByRole("button", { name: "Delete demo" })
+  fireEvent.click(deleteButton)
+  let confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Cancel" }))
+  fireEvent.click(deleteButton)
+  confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
+  expect(await confirm.findByRole("alert")).toHaveTextContent("Could not delete secret.")
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("synthetic-first")
+  fireEvent.click(confirm.getByRole("button", { name: "Cancel" }))
+  expect(panel.getByText("OLD_KEY")).toBeVisible()
+  expect(fetch.mock.calls.filter(([path]) => path === `${secretsPath}/demo`).map(([, init]) => init?.method)).toEqual(["PUT", "DELETE"])
+  expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(2)
+})
+
 test("billing trends request daily usage and display GPU-hours from the API", async () => {
   history.replaceState({}, "", "/billing")
   const dailyPath = "/api/v1/billing/usage?aggregate=daily"

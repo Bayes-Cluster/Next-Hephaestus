@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { mutate, resource, useQuery } from "@/lib/api"
+import { Secrets } from "./secrets"
 
 type Volume = {
   name: string
@@ -23,6 +24,17 @@ const volumesPath = "/api/v1/volumes"
 const accessModes = ["ReadWriteOnce", "ReadWriteOncePod", "ReadWriteMany", "ReadOnlyMany"]
 
 export function Storage() {
+  return <Tabs defaultValue="volumes">
+    <TabsList aria-label="Storage & Secrets">
+      <TabsTrigger value="volumes">Volumes</TabsTrigger>
+      <TabsTrigger value="secrets">Secrets</TabsTrigger>
+    </TabsList>
+    <TabsContent value="volumes" className="min-w-0"><Volumes /></TabsContent>
+    <TabsContent value="secrets" className="min-w-0"><Secrets /></TabsContent>
+  </Tabs>
+}
+
+function Volumes() {
   const query = useQuery<Volume[]>(volumesPath)
   const [dialog, setDialog] = useState<VolumeDialog>()
   const createButton = useRef<HTMLButtonElement>(null)
@@ -43,19 +55,13 @@ export function Storage() {
     },
   }
 
-  return <Tabs defaultValue="volumes">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <TabsList aria-label="Storage & Secrets">
-        <TabsTrigger value="volumes">Volumes</TabsTrigger>
-      </TabsList>
-      <div className="flex items-center gap-3">
-        <span role="status" className="text-sm text-muted-foreground">{query.data && query.loading && "Refreshing…"}</span>
-        <Button ref={createButton} size="sm" disabled={query.loading && !query.data}
-          onClick={(event) => openDialog({ action: "create" }, event.currentTarget)}><Plus />Create volume</Button>
-      </div>
+  return <div className="space-y-2">
+    <div className="flex items-center justify-end gap-3">
+      <span role="status" className="text-sm text-muted-foreground">{query.data && query.loading && "Refreshing…"}</span>
+      <Button ref={createButton} size="sm" disabled={query.loading && !query.data}
+        onClick={(event) => openDialog({ action: "create" }, event.currentTarget)}><Plus />Create volume</Button>
     </div>
-    <TabsContent value="volumes" className="min-w-0">
-      <QueryState query={query}>
+    <QueryState query={query}>
       <GridTable columns={["Name", "Requested size", "Storage class", "Access mode", "Status", "Mounted by", "Actions"]} empty="No volumes">
         {query.data?.length ? query.data.map((volume) => {
           const terminating = volume.phase === "Terminating"
@@ -80,8 +86,7 @@ export function Storage() {
           </TableRow>
         }) : null}
       </GridTable>
-      </QueryState>
-    </TabsContent>
+    </QueryState>
     {dialog?.action === "create" && <FormDialog title="Create volume" submit="Create volume" {...dialogControls}
       onSubmit={async (form) => {
         const name = formText(form, "name")
@@ -121,5 +126,5 @@ export function Storage() {
         trigger.current = null
         void query.refetch()
       }} />}
-  </Tabs>
+  </div>
 }
