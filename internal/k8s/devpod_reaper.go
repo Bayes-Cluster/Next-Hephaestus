@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,10 +18,13 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 )
 
 const idleObservationAnnotation = "next-hephaestus.io/idle-observation"
+
+const idleDeleteFinalizer = "next-hephaestus.io/idle-delete"
 
 type idleObservation struct {
 	PodUID       types.UID `json:"podUID"`
@@ -38,7 +42,7 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	// Idle deletions an earlier pass or leader staged without settling them.
 	staged, err := m.dataStore.DevPodDeletions(ctx)
 	for _, a := range staged {
-		err = errors.Join(err, m.resumeDevPodDeletion(ctx, a))
+		err = errors.Join(err, m.settleDevPodDeletion(ctx, a))
 	}
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Metrics
 	client := m.client.AppsV1()
@@ -144,10 +148,9 @@ func reachedRuntimeLimit(d *apps.Deployment, info api.DevPodInfo, now time.Time)
 	return err == nil && now.Sub(start) >= time.Duration(info.MaxRuntimeMinutes)*time.Minute
 }
 
-// deleteIdleDevPod stages the deletion before removing anything, then deletes
-// before recording, so devpod.idle_deleted never describes a DevPod that
-// survived. The Deployment is gone once deleted, so the staged row is what
-// carries the event to a later pass or another leader.
+// deleteIdleDevPod stages the deletion before touching anything, then claims
+// and confirms it in the cluster, so devpod.idle_deleted never describes a
+// DevPod that survived and is never lost once the DevPod is gone.
 func (m *DevPods) deleteIdleDevPod(ctx context.Context, d *apps.Deployment) error {
 	a := store.DevPodDeletion{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID), ResourceVersion: d.ResourceVersion}
 	if err := m.dataStore.StageDevPodDeletion(ctx, a); err != nil {
@@ -156,42 +159,60 @@ func (m *DevPods) deleteIdleDevPod(ctx context.Context, d *apps.Deployment) erro
 	return m.settleDevPodDeletion(ctx, a)
 }
 
-// settleDevPodDeletion runs the guarded deletion of a staged instance. The
-// staged resource version rejects a deletion that races with user activity.
+// settleDevPodDeletion carries a staged deletion through to its event. The
+// finalizer is the reaper's claim on the instance: it goes on under the staged
+// guard and keeps a deleted instance in the cluster until its event is written.
+// A staged instance that is gone, or whose name another instance holds, was
+// therefore removed by someone else and is never reported.
 func (m *DevPods) settleDevPodDeletion(ctx context.Context, a store.DevPodDeletion) error {
-	deleted := true
-	switch err := m.client.AppsV1().Deployments(a.Namespace).Delete(ctx, a.Name, meta.DeleteOptions{
-		Preconditions:     &meta.Preconditions{UID: ptr.To(types.UID(a.UID)), ResourceVersion: &a.ResourceVersion},
-		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}); {
-	case err == nil:
-	case apie.IsConflict(err), apie.IsNotFound(err):
-		// Refused by the guard or already removed: nothing here deleted the DevPod.
-		deleted = false
-	default:
-		// The outcome is unknown; the row stays for a later pass to resolve.
+	d, err := m.client.AppsV1().Deployments(a.Namespace).Get(ctx, a.Name, meta.GetOptions{})
+	if apie.IsNotFound(err) || err == nil && (string(d.UID) != a.UID ||
+		d.DeletionTimestamp != nil && !slices.Contains(d.Finalizers, idleDeleteFinalizer)) {
+		return m.finishDevPodDeletion(ctx, a, false)
+	}
+	if err != nil {
 		return err
 	}
-	return m.finishDevPodDeletion(ctx, a, deleted)
-}
-
-// resumeDevPodDeletion settles a deletion staged by a pass or leader that
-// stopped before settling it. An instance that is already gone was removed by
-// that attempt; one still present is deleted under the staged guard, which
-// refuses it once the DevPod has moved on.
-func (m *DevPods) resumeDevPodDeletion(ctx context.Context, a store.DevPodDeletion) error {
-	switch _, err := m.client.AppsV1().Deployments(a.Namespace).Get(ctx, a.Name, meta.GetOptions{}); {
-	case apie.IsNotFound(err):
-		return m.finishDevPodDeletion(ctx, a, true)
-	case err == nil:
-		return m.settleDevPodDeletion(ctx, a)
-	default:
-		return err
+	if !slices.Contains(d.Finalizers, idleDeleteFinalizer) {
+		// The staged version and instance guard the claim against activity since the reaper decided.
+		d.Finalizers = append(d.Finalizers, idleDeleteFinalizer)
+		d.ResourceVersion = a.ResourceVersion
+		if d, err = m.client.AppsV1().Deployments(a.Namespace).Update(ctx, d, meta.UpdateOptions{}); err != nil {
+			if !apie.IsConflict(err) && !apie.IsNotFound(err) {
+				return err
+			}
+			return m.finishDevPodDeletion(ctx, a, false)
+		}
+		// A replay deletes only under the version the claim took hold at.
+		a.ResourceVersion = d.ResourceVersion
+		if err := m.dataStore.CommitDevPodDeletion(ctx, a); err != nil {
+			return err
+		}
 	}
+	if d.DeletionTimestamp == nil {
+		// A held Deployment keeps its replicas running, so the garbage collector
+		// removes them in the foreground while the finalizer holds the object.
+		switch err := m.client.AppsV1().Deployments(a.Namespace).Delete(ctx, a.Name, meta.DeleteOptions{
+			Preconditions:     &meta.Preconditions{UID: ptr.To(types.UID(a.UID)), ResourceVersion: &a.ResourceVersion},
+			PropagationPolicy: ptr.To(meta.DeletePropagationForeground)}); {
+		case err == nil:
+		case apie.IsConflict(err), apie.IsNotFound(err):
+			// Refused by the guard or already removed: nothing here deleted the DevPod.
+			return m.finishDevPodDeletion(ctx, a, false)
+		default:
+			// The outcome is unknown; the finalizer and the row hold it for a later pass.
+			return err
+		}
+	}
+	// A terminating instance under the finalizer is the reaper's own deletion, confirmed.
+	return m.finishDevPodDeletion(ctx, a, true)
 }
 
-// finishDevPodDeletion records the event of a removed instance before dropping
-// its staged row, so a write the store refuses stays pending for the next pass.
-// The event is keyed by the instance, so a repeated finish writes it once.
+// finishDevPodDeletion writes the event of a confirmed deletion before lifting
+// the finalizer, so an instance is released only once its event is stored, and
+// then drops the staged row; a write either side refuses leaves the row for the
+// next pass. The event is keyed by the instance, so a repeated finish writes it
+// once.
 func (m *DevPods) finishDevPodDeletion(ctx context.Context, a store.DevPodDeletion, deleted bool) error {
 	if deleted {
 		// An instance is deleted once, so unlike a stop the event keeps no per-attempt identity.
@@ -200,7 +221,27 @@ func (m *DevPods) finishDevPodDeletion(ctx context.Context, a store.DevPodDeleti
 			return err
 		}
 	}
+	if err := m.releaseDevPodDeletion(ctx, a); err != nil {
+		return err
+	}
 	return m.dataStore.ForgetDevPodDeletion(ctx, a.UID)
+}
+
+// releaseDevPodDeletion lifts the finalizer from the staged instance. One that
+// never took it, or no longer holds the name, is already released.
+func (m *DevPods) releaseDevPodDeletion(ctx context.Context, a store.DevPodDeletion) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		d, err := m.client.AppsV1().Deployments(a.Namespace).Get(ctx, a.Name, meta.GetOptions{})
+		if apie.IsNotFound(err) || err == nil && (string(d.UID) != a.UID || !slices.Contains(d.Finalizers, idleDeleteFinalizer)) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		d.Finalizers = slices.DeleteFunc(d.Finalizers, func(f string) bool { return f == idleDeleteFinalizer })
+		_, err = m.client.AppsV1().Deployments(a.Namespace).Update(ctx, d, meta.UpdateOptions{})
+		return err
+	})
 }
 
 func (m *DevPods) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {

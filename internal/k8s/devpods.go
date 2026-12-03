@@ -361,6 +361,13 @@ func (m *DevPods) DeleteDevPod(ctx context.Context, ns, name, expectedUID string
 	if expectedUID != "" && expectedUID != string(d.UID) {
 		return api.Error{Code: "CONFLICT", Message: "DevPod instance changed. Reopen the DevPod to continue."}
 	}
+	if slices.Contains(d.Finalizers, idleDeleteFinalizer) {
+		// An explicit removal supersedes the idle deletion that claimed the DevPod,
+		// so it neither waits for the reaper nor is reported as its doing.
+		if err := m.finishDevPodDeletion(ctx, store.DevPodDeletion{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID)}, false); err != nil {
+			return err
+		}
+	}
 	return m.client.AppsV1().Deployments(ns).Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID},
 		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
 }

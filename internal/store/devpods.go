@@ -2,12 +2,14 @@ package store
 
 import "context"
 
-// DevPodDeletion is an idle deletion the reaper staged before removing the
-// Deployment. Once removed, the instance is gone from the cluster, so this row
-// is the only record of the event it still owes, and it outlives the leader
-// that staged it.
+// DevPodDeletion is an idle deletion the reaper staged before claiming the
+// Deployment with its finalizer. The row outlives the leader that staged it,
+// and the finalizer keeps the instance in the cluster until the row is settled.
 type DevPodDeletion struct {
-	Namespace, Name, UID, ResourceVersion string
+	Namespace, Name, UID string
+	// ResourceVersion is the version a replayed deletion is guarded by: the one
+	// staged, then the one the claim took hold at.
+	ResourceVersion string
 }
 
 const devPodDeletionFields = "namespace,name,uid,resource_version"
@@ -16,6 +18,11 @@ func (s *Store) StageDevPodDeletion(ctx context.Context, d DevPodDeletion) error
 	// An instance is staged once; a later pass settles the row that already exists.
 	_, err := s.db.ExecContext(ctx, s.bind("INSERT INTO devpod_deletions ("+devPodDeletionFields+") VALUES (?,?,?,?) ON CONFLICT (uid) DO NOTHING"),
 		d.Namespace, d.Name, d.UID, d.ResourceVersion)
+	return err
+}
+
+func (s *Store) CommitDevPodDeletion(ctx context.Context, d DevPodDeletion) error {
+	_, err := s.db.ExecContext(ctx, s.bind("UPDATE devpod_deletions SET resource_version=? WHERE uid=?"), d.ResourceVersion, d.UID)
 	return err
 }
 
