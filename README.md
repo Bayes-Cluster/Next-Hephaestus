@@ -79,8 +79,10 @@ Download a prebuilt binary for macOS or Linux from [GitHub Releases](https://git
 
 ```bash
 make build-heph
-./bin/heph --help
+./bin/heph --version
 ```
+
+`heph version` and `heph --version` print the build version. The CLI and its stdio MCP server use the same version, and the remote MCP server reports the control plane's build version. Builds default to `dev`. To set a local build version, use `make build VERSION=v1.2.3` or pass `--build-arg VERSION=v1.2.3` to `docker build`. GitHub Releases use the release tag for the CLI and server image.
 
 ### 3. Sign In & Configure Defaults
 

@@ -45,7 +45,8 @@ jobs:
             os=${target%/*}
             arch=${target#*/}
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath \
-              -ldflags='-s -w' -o "dist/heph-$os-$arch" ./cmd/heph
+              -ldflags="-s -w -X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=$RELEASE_TAG" \
+              -o "dist/heph-$os-$arch" ./cmd/heph
           done
           cd dist
           sha256sum heph-* > SHA256SUMS
@@ -60,6 +61,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ env.RELEASE_TAG }}
           push: true
           tags: ${{ steps.release.outputs.image }}:${{ env.RELEASE_TAG }}
       - name: Publish GitHub Release assets

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo"
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -43,7 +44,17 @@ func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context 
 }
 
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", Version: buildinfo.Version, SilenceUsage: true, SilenceErrors: true}
+	root.SetVersionTemplate("{{.Version}}\n")
+	root.AddCommand(&cobra.Command{
+		Use:   "version",
+		Short: "Print the heph version",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), cmd.Root().Version)
+			return err
+		},
+	})
 	root.PersistentFlags().Bool("json", false, "output JSON instead of formatted tables/cards")
 	server := root.PersistentFlags().String("server", "", "Next-Hephaestus server URL (or HEPH_SERVER)")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {

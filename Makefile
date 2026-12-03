@@ -1,6 +1,8 @@
 .PHONY: build build-server build-web build-heph test vet verify-cpu fmt clean
 
 BIN_DIR := bin
+VERSION ?=
+VERSION_LDFLAGS = $(if $(VERSION),-X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=$(VERSION))
 
 build: build-server build-heph
 
@@ -10,11 +12,11 @@ build-web:
 
 build-server: build-web
 	mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/hephaestus-server ./cmd/server
+	go build -ldflags "$(VERSION_LDFLAGS)" -o $(BIN_DIR)/hephaestus-server ./cmd/server
 
 build-heph:
 	mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/heph ./cmd/heph
+	go build -ldflags "$(VERSION_LDFLAGS)" -o $(BIN_DIR)/heph ./cmd/heph
 
 test:
 	go test -race ./...

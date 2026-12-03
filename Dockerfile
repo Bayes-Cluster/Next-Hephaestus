@@ -14,7 +14,10 @@ COPY internal ./internal
 COPY pkg ./pkg
 COPY web/embed.go ./web/embed.go
 COPY --from=frontend /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/hephaestus-server ./cmd/server
+ARG VERSION
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath \
+    -ldflags="-s -w ${VERSION:+-X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=$VERSION}" \
+    -o /out/hephaestus-server ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/hephaestus-server /usr/local/bin/hephaestus-server

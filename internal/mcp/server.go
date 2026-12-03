@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -30,7 +31,7 @@ type logsInput struct {
 }
 
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: "0.1.0"}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, nil)
 	AddTool(server, "get_quota", "Read the tenant's Kueue quota and usage", func(ctx context.Context, _ empty) (api.QuotaResponse, error) { return c.Quota(ctx) })
 	AddTool(server, "get_billing_summary", "Read the tenant's billing balance and usage costs", func(ctx context.Context, _ empty) (api.BillingSummary, error) { return c.BillingSummary(ctx) })
 	AddTool(server, "list_events", "List tenant platform events in cursor order", func(ctx context.Context, in eventsInput) ([]api.PlatformEvent, error) {

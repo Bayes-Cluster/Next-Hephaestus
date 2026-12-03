@@ -102,6 +102,9 @@ func TestRemoteMCP(t *testing.T) {
 		return session
 	}
 	aliceSession := session("alice-token")
+	if got, want := aliceSession.InitializeResult().ServerInfo.Version, "dev"; got != want {
+		t.Errorf("MCP server version = %q, want %q", got, want)
+	}
 	list, err := aliceSession.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
