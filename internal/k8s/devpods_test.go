@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -21,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
 
@@ -374,6 +377,157 @@ func TestDevPodReaperRecordsEvents(t *testing.T) {
 	}
 	if !slices.Equal(kinds, []string{"devpod.idle_deleted", "devpod.max_runtime_stopped"}) {
 		t.Fatalf("recorded events = %v", kinds)
+	}
+}
+
+// newIdleDeleteDevPod serves a DevPod that is due for idle deletion from the store at dsn.
+// It returns the client, the manager, the tenant, and a time past the idle timeout.
+func newIdleDeleteDevPod(t *testing.T, dsn string) (*fake.Clientset, *Services, api.AdminTenantInfo, time.Time) {
+	t.Helper()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	if err := m.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	created, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake client leaves identities empty; events are keyed by the instance UID.
+	deployments := client.AppsV1().Deployments(u.Namespace)
+	d, err := deployments.Get(ctx, created.Name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.UID, d.ResourceVersion = types.UID(created.Name), "7"
+	if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return client, m, u, created.LastActiveAt.Add(2 * time.Minute)
+}
+
+func tenantEventKinds(t *testing.T, db *store.Store, tenantID string) []string {
+	t.Helper()
+	events, err := db.Events(t.Context(), tenantID, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, event.Kind)
+	}
+	return kinds
+}
+
+func TestDevPodIdleDeleteConflict(t *testing.T) {
+	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
+	ctx := t.Context()
+	// User activity moved the Deployment past the version the reaper listed, so the
+	// API server rejects the guarded deletion.
+	conflict := true
+	client.PrependReactor("delete", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if !conflict {
+			return false, nil, nil
+		}
+		preconditions := action.(ktesting.DeleteAction).GetDeleteOptions().Preconditions
+		if preconditions == nil || preconditions.ResourceVersion == nil || *preconditions.ResourceVersion != "7" ||
+			preconditions.UID == nil || *preconditions.UID != "studio" {
+			t.Fatalf("idle delete preconditions = %+v, want the listed version 7 of instance studio", preconditions)
+		}
+		return true, nil, apie.NewConflict(apps.Resource("deployments"), "studio", errors.New("resource version changed"))
+	})
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatalf("a refused idle deletion is a reaper failure: %v", err)
+	}
+	if _, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{}); err != nil {
+		t.Fatalf("a refused idle deletion removed the DevPod: %v", err)
+	}
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
+		t.Fatalf("a refused idle deletion recorded %v", kinds)
+	}
+	conflict = false
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("the retried idle deletion left the DevPod: %v", err)
+	}
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("events around the retried idle deletion = %v", kinds)
+	}
+}
+
+func TestDevPodIdleDeleteEventIdentity(t *testing.T) {
+	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
+	ctx := t.Context()
+	// A delivery that committed before it reported a failure must not leave a second event.
+	d, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Annotations[devPodEventAnnotation] = api.DevPodIdleDelete
+	if err := m.Observer.recordDevPodStop(ctx, m.DevPods.dataStore, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("one idle deletion recorded %v", kinds)
+	}
+}
+
+func TestDevPodIdleDeleteRetriesEvent(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "events.db")
+	client, m, u, idleAt := newIdleDeleteDevPod(t, dsn)
+	ctx := t.Context()
+	// The store goes away before the DevPod turns idle.
+	if err := m.DevPods.dataStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
+		t.Fatal("the refused event write was not surfaced")
+	}
+	if _, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("an unavailable store kept the idle DevPod: %v", err)
+	}
+	// Nothing in the cluster remembers the deletion, so the reaper holds the event until the store takes it.
+	db, err := store.Open(ctx, "sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m.DevPods.dataStore = db
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("events once the store recovered = %v", kinds)
+	}
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if kinds := tenantEventKinds(t, db, u.ID); len(kinds) != 1 {
+		t.Fatalf("a later pass changed the recorded events: %v", kinds)
 	}
 }
 

@@ -11,7 +11,6 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/metrics"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
-	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
@@ -35,11 +34,18 @@ type idleObservation struct {
 func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 	m.reaperMu.Lock()
 	defer m.reaperMu.Unlock()
+	var err error
+	// Events for idle deletions an earlier pass could not write.
+	retried := m.unrecorded
+	m.unrecorded = nil
+	for _, d := range retried {
+		err = errors.Join(err, m.recordIdleDeleted(ctx, d))
+	}
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg).Metrics
 	client := m.client.AppsV1()
-	list, err := client.Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
-	if err != nil {
-		return err
+	list, listErr := client.Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
+	if listErr != nil {
+		return errors.Join(err, listErr)
 	}
 	for i := range list.Items {
 		d := &list.Items[i]
@@ -117,7 +123,8 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 			continue
 		}
 		if info.OnIdle == api.DevPodIdleDelete {
-			if deleteErr := m.deleteIdleDevPod(ctx, d); deleteErr != nil && !apie.IsNotFound(deleteErr) {
+			// A conflict is the guard rejecting a deletion that raced with user activity.
+			if deleteErr := m.deleteIdleDevPod(ctx, d); deleteErr != nil && !apie.IsConflict(deleteErr) && !apie.IsNotFound(deleteErr) {
 				err = errors.Join(err, deleteErr)
 			}
 			continue
@@ -141,20 +148,28 @@ func reachedRuntimeLimit(d *apps.Deployment, info api.DevPodInfo, now time.Time)
 	return err == nil && now.Sub(start) >= time.Duration(info.MaxRuntimeMinutes)*time.Minute
 }
 
-// deleteIdleDevPod records the platform event first so a failed write keeps the
-// DevPod for the next pass instead of deleting it silently.
+// deleteIdleDevPod deletes before recording, so devpod.idle_deleted never
+// describes a DevPod that survived.
 func (m *DevPods) deleteIdleDevPod(ctx context.Context, d *apps.Deployment) error {
-	if d.Annotations == nil {
-		d.Annotations = map[string]string{}
-	}
-	d.Annotations[devPodEventAnnotation] = api.DevPodIdleDelete + ":" + uuid.NewString()
-	if err := m.observer.recordDevPodStop(ctx, m.dataStore, d); err != nil {
+	// The list resource version rejects a deletion that races with user activity.
+	if err := m.client.AppsV1().Deployments(d.Namespace).Delete(ctx, d.Name, meta.DeleteOptions{
+		Preconditions:     &meta.Preconditions{UID: &d.UID, ResourceVersion: &d.ResourceVersion},
+		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}); err != nil {
 		return err
 	}
-	// The list resource version rejects a deletion that races with user activity.
-	return m.client.AppsV1().Deployments(d.Namespace).Delete(ctx, d.Name, meta.DeleteOptions{
-		Preconditions:     &meta.Preconditions{UID: &d.UID, ResourceVersion: &d.ResourceVersion},
-		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
+	// An instance is deleted once, so unlike a stop the event keeps no per-attempt identity.
+	return m.recordIdleDeleted(ctx, &apps.Deployment{ObjectMeta: meta.ObjectMeta{
+		Namespace: d.Namespace, Name: d.Name, UID: d.UID, Annotations: map[string]string{devPodEventAnnotation: api.DevPodIdleDelete}}})
+}
+
+// recordIdleDeleted holds a refused event write for a later pass: the Deployment
+// is already gone, so nothing else is left to remember the deletion.
+func (m *DevPods) recordIdleDeleted(ctx context.Context, d *apps.Deployment) error {
+	if err := m.observer.recordDevPodStop(ctx, m.dataStore, d); err != nil {
+		m.unrecorded = append(m.unrecorded, d)
+		return err
+	}
+	return nil
 }
 
 func (m *DevPods) observeDevPod(ctx context.Context, d *apps.Deployment, info api.DevPodInfo, previous idleObservation, now time.Time, settings config.Metrics) (idleObservation, bool) {
