@@ -183,7 +183,7 @@ func TestDevPodReaperPolicies(t *testing.T) {
 			cfg.Metrics.Enabled = ptr.To(tc.metrics)
 			client := fake.NewSimpleClientset()
 			m := New(client, nil, cfg)
-			// An idle deletion is staged in the store before the DevPod is removed.
+			// An idle deletion records its event in the store.
 			db, err := store.Open(t.Context(), "sqlite", ":memory:")
 			if err != nil {
 				t.Fatal(err)
@@ -438,44 +438,39 @@ func newIdleDeleteDevPod(t *testing.T, dsn string) (*fake.Clientset, *Services, 
 	return client, m, u, created.LastActiveAt.Add(2 * time.Minute)
 }
 
+var deploymentResource = apps.SchemeGroupVersion.WithResource("deployments")
+
 // modelDeployments lends the fake clientset the API server behavior an idle
 // deletion depends on: every write moves the resource version and refuses a
 // stale one, a DELETE refuses preconditions that no longer describe the
-// instance, and a finalizer keeps a deleted object terminating until it is
-// lifted. A foreground DELETE adds the garbage collector's finalizer.
+// instance, and a finalizer keeps a deleted object terminating.
 func modelDeployments(client *fake.Clientset) {
-	resource := apps.SchemeGroupVersion.WithResource("deployments")
-	// stale reports whether the DELETE preconditions no longer describe the instance.
+	// stale reports whether the preconditions no longer describe the instance.
 	stale := func(p *meta.Preconditions, d *apps.Deployment) bool {
 		return p != nil && (p.UID != nil && *p.UID != d.UID || p.ResourceVersion != nil && *p.ResourceVersion != d.ResourceVersion)
 	}
 	conflict := func(name string) error {
 		return apie.NewConflict(apps.Resource("deployments"), name, errors.New("resource version changed"))
 	}
+	next := func(d *apps.Deployment) {
+		version, _ := strconv.Atoi(d.ResourceVersion)
+		d.ResourceVersion = strconv.Itoa(version + 1)
+	}
 	client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
 		d := action.(ktesting.UpdateAction).GetObject().(*apps.Deployment)
-		current, err := client.Tracker().Get(resource, d.Namespace, d.Name)
+		current, err := client.Tracker().Get(deploymentResource, d.Namespace, d.Name)
 		if err != nil {
 			return true, nil, err
 		}
-		stored := current.(*apps.Deployment)
-		if d.ResourceVersion != "" && d.ResourceVersion != stored.ResourceVersion {
+		if d.ResourceVersion != "" && d.ResourceVersion != current.(*apps.Deployment).ResourceVersion {
 			return true, nil, conflict(d.Name)
 		}
-		version, _ := strconv.Atoi(stored.ResourceVersion)
-		d.ResourceVersion = strconv.Itoa(version + 1)
-		// The garbage collector lifts its own finalizer once the dependents are
-		// gone (none exist here), and lifting the last one of a terminating
-		// object removes it.
-		held := slices.DeleteFunc(slices.Clone(d.Finalizers), func(f string) bool { return f == meta.FinalizerDeleteDependents })
-		if d.DeletionTimestamp == nil || len(held) > 0 {
-			return false, nil, nil
-		}
-		return true, d, client.Tracker().Delete(resource, d.Namespace, d.Name)
+		next(d)
+		return false, nil, nil
 	})
 	client.PrependReactor("delete", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
 		removal := action.(ktesting.DeleteAction)
-		d, err := client.Tracker().Get(resource, removal.GetNamespace(), removal.GetName())
+		d, err := client.Tracker().Get(deploymentResource, removal.GetNamespace(), removal.GetName())
 		if err != nil {
 			return true, nil, err
 		}
@@ -483,33 +478,47 @@ func modelDeployments(client *fake.Clientset) {
 		if stale(removal.GetDeleteOptions().Preconditions, deployment) {
 			return true, nil, conflict(deployment.Name)
 		}
-		if ptr.Deref(removal.GetDeleteOptions().PropagationPolicy, meta.DeletePropagationBackground) == meta.DeletePropagationForeground {
-			deployment.Finalizers = append(deployment.Finalizers, meta.FinalizerDeleteDependents)
-		}
 		if len(deployment.Finalizers) == 0 {
 			return false, nil, nil
 		}
 		deployment.DeletionTimestamp = ptr.To(meta.Now())
-		version, _ := strconv.Atoi(deployment.ResourceVersion)
-		deployment.ResourceVersion = strconv.Itoa(version + 1)
-		return true, deployment, client.Tracker().Update(resource, deployment, deployment.Namespace)
+		next(deployment)
+		return true, deployment, client.Tracker().Update(deploymentResource, deployment, deployment.Namespace)
 	})
 }
 
-// studioDeployment returns the DevPod studio as the API serves it, whether or
-// not it is terminating.
+// studioDeployment returns the DevPod studio as the API server stores it, whether
+// or not it is terminating or deleted for idleness. It reads the tracker, so it
+// is also safe inside a reactor, which must not re-enter the client.
 func studioDeployment(t *testing.T, client *fake.Clientset, namespace string) *apps.Deployment {
 	t.Helper()
-	d, err := client.AppsV1().Deployments(namespace).Get(t.Context(), "studio", meta.GetOptions{})
+	d, err := client.Tracker().Get(deploymentResource, namespace, "studio")
 	if err != nil {
-		t.Fatalf("studio is not served: %v", err)
+		t.Fatalf("studio is not stored: %v", err)
 	}
-	return d
+	return d.(*apps.Deployment)
+}
+
+// replaceStudio puts a second, running DevPod under the name studio in place of
+// the instance there, as a user does after the first one is gone. Unlike
+// recreateStudio it writes the tracker directly, so it is safe inside a reactor.
+func replaceStudio(t *testing.T, client *fake.Clientset, namespace, uid string) {
+	t.Helper()
+	stopped := studioDeployment(t, client, namespace)
+	fresh := stopped.DeepCopy()
+	fresh.UID, fresh.DeletionTimestamp, fresh.Finalizers = types.UID(uid), nil, nil
+	version, _ := strconv.Atoi(stopped.ResourceVersion)
+	fresh.ResourceVersion = strconv.Itoa(version + 1)
+	fresh.Annotations = map[string]string{idleAction: api.DevPodIdleOff}
+	fresh.Spec.Replicas = ptr.To(int32(1))
+	if err := client.Tracker().Update(deploymentResource, fresh, namespace); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // recreateStudio creates a second DevPod under the name studio, as a user does
 // after the first one is gone, and gives it the instance UID uid. It is exempt
-// from idle deletion, so only a replayed deletion could ever remove it.
+// from idle deletion, so only a deletion that went by the name could ever remove it.
 func recreateStudio(t *testing.T, devPods *DevPods, namespace, uid string) {
 	t.Helper()
 	ctx := t.Context()
@@ -535,6 +544,47 @@ func assertStudioGone(t *testing.T, client *fake.Clientset, namespace string) {
 	}
 }
 
+// assertStudioOwesEvent checks that the reaper has committed its idle deletion
+// of studio and not collected the Deployment yet: it is stopped and still
+// carries the marker of the devpod.idle_deleted event it owes.
+func assertStudioOwesEvent(t *testing.T, client *fake.Clientset, namespace string) {
+	t.Helper()
+	d := studioDeployment(t, client, namespace)
+	if devStopReason(d) != stopDeleted || ptr.Deref(d.Spec.Replicas, 1) != 0 || d.DeletionTimestamp != nil {
+		t.Fatalf("studio is not stopped for its idle deletion: %+v", d.ObjectMeta)
+	}
+	if d.Annotations[devPodEventAnnotation] == "" {
+		t.Fatalf("the stopped DevPod dropped the event it owes: %+v", d.Annotations)
+	}
+}
+
+// assertStudioNotServed checks that a DevPod the reaper deleted for idleness is
+// gone as far as its user is concerned: nothing finds, lists, wakes or changes it.
+func assertStudioNotServed(t *testing.T, m *Services, namespace string) {
+	t.Helper()
+	ctx := t.Context()
+	for _, attempt := range []struct {
+		name    string
+		attempt func() error
+	}{
+		{"get", func() error { _, err := m.DevPods.GetDevPod(ctx, namespace, "studio"); return err }},
+		{"start", func() error { _, err := m.DevPods.StartDevPod(ctx, namespace, "studio"); return err }},
+		{"stop", func() error { _, err := m.DevPods.StopDevPod(ctx, namespace, "studio"); return err }},
+		{"update", func() error {
+			_, err := m.DevPods.UpdateDevPod(ctx, namespace, "studio", api.UpdateDevPodRequest{OnIdle: api.DevPodIdleOff})
+			return err
+		}},
+		{"open", func() error { _, _, err := m.DevPods.OpenDevPod(ctx, namespace, "studio", 0); return err }},
+	} {
+		if err := attempt.attempt(); !apie.IsNotFound(err) {
+			t.Errorf("%s of a DevPod deleted for idleness = %v, want not found", attempt.name, err)
+		}
+	}
+	if got, err := m.DevPods.ListDevPods(ctx, namespace); err != nil || len(got) != 0 {
+		t.Errorf("DevPods deleted for idleness are listed: %+v, %v", got, err)
+	}
+}
+
 func tenantEventKinds(t *testing.T, db *store.Store, tenantID string) []string {
 	t.Helper()
 	events, err := db.Events(t.Context(), tenantID, 0, 10)
@@ -548,15 +598,74 @@ func tenantEventKinds(t *testing.T, db *store.Store, tenantID string) []string {
 	return kinds
 }
 
+func reopenStore(t *testing.T, dsn string) *store.Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), "sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// loseIdleStop fails the first stop that commits an idle deletion as a lost
+// connection would: the API server never applies it, and its outcome stays
+// unknown to the leader.
+func loseIdleStop(client *fake.Clientset) {
+	lost := true
+	client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if d := action.(ktesting.UpdateAction).GetObject().(*apps.Deployment); devStopReason(d) != stopDeleted || !lost {
+			return false, nil, nil
+		}
+		lost = false
+		return true, nil, errors.New("connection lost")
+	})
+}
+
+// loseStoreAtIdleStop lets the stop that commits an idle deletion land, then
+// loses the store with the leader before the event is written.
+func loseStoreAtIdleStop(client *fake.Clientset, db *store.Store) {
+	client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if devStopReason(action.(ktesting.UpdateAction).GetObject().(*apps.Deployment)) != stopDeleted {
+			return false, nil, nil
+		}
+		return false, nil, db.Close()
+	})
+}
+
+// loseIdleCollection fails the first removal of a Deployment as a lost
+// connection would, without the API server applying it.
+func loseIdleCollection(client *fake.Clientset) {
+	lost := true
+	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
+		if !lost {
+			return false, nil, nil
+		}
+		lost = false
+		return true, nil, errors.New("connection lost")
+	})
+}
+
+// electLeader hands the cluster and the store to a fresh replica, as a lease
+// failover does: nothing the previous leader held in memory survives.
+func electLeader(t *testing.T, client *fake.Clientset, cfg *config.Config, db *store.Store) *DevPods {
+	t.Helper()
+	m := New(client, nil, cfg)
+	if err := m.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	return m.DevPods
+}
+
 func TestDevPodIdleDeleteConflict(t *testing.T) {
 	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 	ctx := t.Context()
 	// User activity moved the Deployment past the version the reaper listed, so
-	// the API server refuses the write that commits the deletion.
+	// the API server refuses the stop that commits the deletion.
 	refuse, listed := true, studioDeployment(t, client, u.Namespace).ResourceVersion
 	client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
 		d := action.(ktesting.UpdateAction).GetObject().(*apps.Deployment)
-		if !refuse || !slices.Contains(d.Finalizers, idleDeleteFinalizer) {
+		if !refuse || devStopReason(d) != stopDeleted {
 			return false, nil, nil
 		}
 		// The commit is guarded by the version the reaper decided on and the
@@ -569,8 +678,8 @@ func TestDevPodIdleDeleteConflict(t *testing.T) {
 	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatalf("a refused idle deletion is a reaper failure: %v", err)
 	}
-	if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp != nil || len(d.Finalizers) != 0 {
-		t.Fatalf("a refused idle deletion left the DevPod held: %+v", d.ObjectMeta)
+	if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp != nil || devStopReason(d) != "" {
+		t.Fatalf("a refused idle deletion touched the DevPod: %+v", d.ObjectMeta)
 	}
 	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
 		t.Fatalf("a refused idle deletion recorded %v", kinds)
@@ -585,106 +694,131 @@ func TestDevPodIdleDeleteConflict(t *testing.T) {
 	}
 }
 
-func TestDevPodIdleDeleteEventIdentity(t *testing.T) {
-	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
-	ctx := t.Context()
-	// A delivery that committed before it reported a failure must not leave a second event.
-	d, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.Annotations[devPodEventAnnotation] = api.DevPodIdleDelete
-	if err := m.Observer.recordDevPodStop(ctx, m.DevPods.dataStore, d); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
-		t.Fatal(err)
-	}
-	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
-		t.Fatalf("one idle deletion recorded %v", kinds)
-	}
-}
-
-func TestDevPodIdleDeleteWaitsForStore(t *testing.T) {
+func TestDevPodIdleDeleteKeepsEventThroughStoreOutage(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "events.db")
 	client, m, u, idleAt := newIdleDeleteDevPod(t, dsn)
 	ctx := t.Context()
-	// The store goes away before the DevPod turns idle: nothing is removed while
-	// its event cannot be staged.
+	// The store goes away before the DevPod turns idle. The stop still takes the
+	// DevPod from its user, and the stopped Deployment keeps the event it owes
+	// until the store can take it: nothing is collected before that.
 	if err := m.DevPods.dataStore.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
-		t.Fatal("the unavailable store was not surfaced")
+		t.Fatal("the refused event write was not surfaced")
 	}
-	if _, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{}); err != nil {
-		t.Fatalf("an unavailable store let the idle DevPod be removed: %v", err)
-	}
-	db, err := store.Open(ctx, "sqlite", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	assertStudioOwesEvent(t, client, u.Namespace)
+	assertStudioNotServed(t, m, u.Namespace)
+	db := reopenStore(t, dsn)
 	m.DevPods.dataStore = db
 	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{}); !apie.IsNotFound(err) {
-		t.Fatalf("the idle DevPod survived the recovered store: %v", err)
-	}
+	assertStudioGone(t, client, u.Namespace)
 	if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
 		t.Fatalf("events once the store recovered = %v", kinds)
 	}
 }
 
-// electLeader hands the cluster and the store to a fresh replica, as a lease
-// failover does: nothing the previous leader held in memory survives.
-func electLeader(t *testing.T, client *fake.Clientset, cfg *config.Config, db *store.Store) *DevPods {
-	t.Helper()
-	m := New(client, nil, cfg)
-	if err := m.Transfers.ConfigureData(db); err != nil {
-		t.Fatal(err)
+func TestDevPodIdleDeleteFailsOver(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// lose fails the leader at one point of the deletion it started.
+		lose func(client *fake.Clientset, db *store.Store)
+		// stopped and recorded tell how far the lost leader got.
+		stopped, recorded bool
+		// stops is how many stops commit the deletion in all: only the leader
+		// that lost one repeats it.
+		stops int
+	}{
+		{name: "before its stop lands", lose: func(client *fake.Clientset, _ *store.Store) { loseIdleStop(client) }, stops: 2},
+		{name: "after its stop", lose: loseStoreAtIdleStop, stopped: true, stops: 1},
+		{name: "after its event", lose: func(client *fake.Clientset, _ *store.Store) { loseIdleCollection(client) }, stopped: true, recorded: true, stops: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := filepath.Join(t.TempDir(), "events.db")
+			client, m, u, idleAt := newIdleDeleteDevPod(t, dsn)
+			ctx := t.Context()
+			tc.lose(client, m.DevPods.dataStore)
+			stops := 0
+			client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+				// The stop is the write that puts the idle deletion's marker on the DevPod.
+				if d := action.(ktesting.UpdateAction).GetObject().(*apps.Deployment); devStopReason(d) == stopDeleted && d.Annotations[devPodEventAnnotation] != "" {
+					stops++
+				}
+				return false, nil, nil
+			})
+			if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
+				t.Fatal("what the leader lost was not surfaced")
+			}
+			if tc.stopped {
+				assertStudioOwesEvent(t, client, u.Namespace)
+			} else if d := studioDeployment(t, client, u.Namespace); devStopReason(d) != "" {
+				t.Fatalf("a stop that never landed left the DevPod stopped: %+v", d.ObjectMeta)
+			}
+			db := reopenStore(t, dsn)
+			var want []string
+			if tc.recorded {
+				want = []string{"devpod.idle_deleted"}
+			}
+			if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, want) {
+				t.Fatalf("events when the leader was lost = %v, want %v", kinds, want)
+			}
+			// Whichever replica leads finishes the deletion from what the cluster holds.
+			if err := electLeader(t, client, m.DevPods.cfg, db).ReapIdleDevPods(ctx, idleAt); err != nil {
+				t.Fatal(err)
+			}
+			assertStudioGone(t, client, u.Namespace)
+			if stops != tc.stops {
+				t.Fatalf("stops committing the idle deletion = %d, want %d", stops, tc.stops)
+			}
+			if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+				t.Fatalf("events after the failover = %v", kinds)
+			}
+		})
 	}
-	return m.DevPods
 }
 
-func TestDevPodIdleDeleteEventSurvivesNameReuse(t *testing.T) {
+func TestDevPodIdleDeletedDevPodIsNotServed(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "events.db")
 	client, m, u, idleAt := newIdleDeleteDevPod(t, dsn)
 	ctx := t.Context()
-	// The store is lost once the deletion is confirmed and before its event is written.
-	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-		return false, nil, m.DevPods.dataStore.Close()
-	})
+	// The leader is lost after the reaper stopped the DevPod and before its event
+	// was written: the stopped Deployment is all that remembers the event.
+	loseStoreAtIdleStop(client, m.DevPods.dataStore)
 	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
 		t.Fatal("the refused event write was not surfaced")
 	}
-	// Nothing releases the instance before the event it is owed, so a leader
-	// that takes over still finds the deletion the row was staged for, and its
-	// ReplicaSets and pod are the garbage collector's to remove meanwhile.
-	if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp == nil ||
-		!slices.Contains(d.Finalizers, idleDeleteFinalizer) || !slices.Contains(d.Finalizers, meta.FinalizerDeleteDependents) {
-		t.Fatalf("an instance whose event is still owed = %+v", d.ObjectMeta)
-	}
-	db, err := store.Open(ctx, "sqlite", dsn)
-	if err != nil {
+	assertStudioOwesEvent(t, client, u.Namespace)
+	// The DevPod is deleted as far as its user is concerned.
+	assertStudioNotServed(t, m, u.Namespace)
+	// Nor is it anyone's to rewrite, a billing hold included.
+	if err := m.Observer.ReconcileDevPodBilling(ctx, m.DevPods.dataStore, []string{u.Namespace}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	assertStudioOwesEvent(t, client, u.Namespace)
+	// Its name stays taken until the deletion is complete.
+	db := reopenStore(t, dsn)
+	m.DevPods.dataStore = db
+	if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); !apie.IsAlreadyExists(err) {
+		t.Fatalf("the name of a DevPod whose deletion is incomplete was reused: %v", err)
+	}
+	// A new leader writes the event from the Deployment, then collects it.
 	leader := electLeader(t, client, m.DevPods.cfg, db)
 	if err := leader.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
 	assertStudioGone(t, client, u.Namespace)
 	if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
-		t.Fatalf("events after the restart = %v", kinds)
+		t.Fatalf("events after the failover = %v", kinds)
 	}
-	// The user reuses the name: the settled deletion leaves nothing to replay.
+	// The user reuses the name: the finished deletion leaves nothing to replay.
 	recreateStudio(t, leader, u.Namespace, "studio-2")
 	if err := leader.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
-	if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || len(d.Finalizers) != 0 {
+	if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || devStopReason(d) != "" {
 		t.Fatalf("the recreated DevPod after a later pass = %+v", d.ObjectMeta)
 	}
 	if kinds := tenantEventKinds(t, db, u.ID); len(kinds) != 1 {
@@ -692,34 +826,40 @@ func TestDevPodIdleDeleteEventSurvivesNameReuse(t *testing.T) {
 	}
 }
 
-func TestDevPodIdleDeleteReplaySparesRecreatedDevPod(t *testing.T) {
+func TestDevPodIdleDeleteFailoverSparesActiveDevPod(t *testing.T) {
 	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 	ctx := t.Context()
-	// A row outlives the instance it was staged for, and the user has reused the name.
+	// The leader is lost with its stop in flight; the API server never applies it.
+	loseIdleStop(client)
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
+		t.Fatal("the lost stop was not surfaced")
+	}
+	// The user resumes the DevPod while no leader holds its deletion.
+	d := studioDeployment(t, client, u.Namespace)
+	touchDevPod(d, idleAt)
+	if _, err := client.AppsV1().Deployments(u.Namespace).Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// A new leader decides for itself, and a DevPod in use is not idle.
+	if err := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore).ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp != nil || devStopReason(d) != "" {
+		t.Fatalf("the new leader did not spare the resumed DevPod: %+v", d.ObjectMeta)
+	}
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
+		t.Fatalf("an idle deletion that never landed recorded %v", kinds)
+	}
+	// The user later removes the DevPod: nothing is owed, so no leader reports
+	// the removal as an idle deletion.
 	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err != nil {
 		t.Fatal(err)
 	}
-	recreateStudio(t, m.DevPods, u.Namespace, "studio-2")
-	if err := m.DevPods.dataStore.StageDevPodDeletion(ctx, store.DevPodDeletion{
-		Namespace: u.Namespace, Name: "studio", UID: "studio", ResourceVersion: "1"}); err != nil {
+	if err := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore).ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
-	}
-	// The replay settles a row by the instance it names, never by whoever holds its name.
-	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-		t.Error("the replay sent a deletion for a name whose staged instance is gone")
-		return true, nil, errors.New("unexpected deletion")
-	})
-	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
-		t.Fatal(err)
-	}
-	if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || len(d.Finalizers) != 0 {
-		t.Fatalf("the recreated DevPod after the replay = %+v", d.ObjectMeta)
 	}
 	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
-		t.Fatalf("a row for a removed instance recorded %v", kinds)
-	}
-	if rows, err := m.DevPods.dataStore.DevPodDeletions(ctx); err != nil || len(rows) != 0 {
-		t.Fatalf("staged deletions after the replay = %+v, %v", rows, err)
+		t.Fatalf("a user removal of a spared DevPod recorded %v", kinds)
 	}
 }
 
@@ -728,20 +868,15 @@ func TestDevPodIdleDeleteNotAttributedToOtherRemoval(t *testing.T) {
 		name string
 		// The user's removal is still held up by a finalizer of its own.
 		terminating bool
-		// The user reuses the name before a new leader settles the row.
+		// The user reuses the name before a new leader runs.
 		reused bool
 	}{{name: "removed DevPod"}, {name: "terminating DevPod", terminating: true}, {name: "removed and recreated DevPod", reused: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 			ctx := t.Context()
-			// The leader is lost with its deletion staged, before the API server
-			// applies the finalizer that claims it.
-			client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
-				if slices.Contains(action.(ktesting.UpdateAction).GetObject().(*apps.Deployment).Finalizers, idleDeleteFinalizer) {
-					return true, nil, errors.New("connection lost")
-				}
-				return false, nil, nil
-			})
+			// The leader is lost with its idle deletion in flight, before the API
+			// server applies the stop that would commit it.
+			loseIdleStop(client)
 			if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
 				t.Fatal("the lost leader was not surfaced")
 			}
@@ -759,22 +894,18 @@ func TestDevPodIdleDeleteNotAttributedToOtherRemoval(t *testing.T) {
 			if tc.reused {
 				recreateStudio(t, m.DevPods, u.Namespace, "studio-2")
 			}
-			client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-				t.Error("the new leader sent a deletion for a row it never committed")
-				return true, nil, errors.New("unexpected deletion")
-			})
-			leader := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore)
-			if err := leader.ReapIdleDevPods(ctx, idleAt); err != nil {
+			if err := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore).ReapIdleDevPods(ctx, idleAt); err != nil {
 				t.Fatal(err)
 			}
 			switch {
 			case tc.reused:
-				if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || len(d.Finalizers) != 0 {
+				if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || devStopReason(d) != "" {
 					t.Fatalf("the recreated DevPod after the new leader = %+v", d.ObjectMeta)
 				}
 			case tc.terminating:
-				// Still the user's removal alone: neither claimed nor released by the reaper.
-				if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp == nil || !slices.Equal(d.Finalizers, []string{"example.com/hold"}) {
+				// Still the user's removal alone.
+				if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp == nil ||
+					!slices.Equal(d.Finalizers, []string{"example.com/hold"}) || devStopReason(d) == stopDeleted {
 					t.Fatalf("the user's terminating DevPod after the new leader = %+v", d.ObjectMeta)
 				}
 			default:
@@ -783,135 +914,184 @@ func TestDevPodIdleDeleteNotAttributedToOtherRemoval(t *testing.T) {
 			if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
 				t.Fatalf("the user's removal was recorded as %v", kinds)
 			}
-			if rows, err := m.DevPods.dataStore.DevPodDeletions(ctx); err != nil || len(rows) != 0 {
-				t.Fatalf("staged deletions after the new leader = %+v, %v", rows, err)
-			}
 		})
 	}
 }
 
-func TestDevPodIdleDeleteFailsOver(t *testing.T) {
+func TestDevPodIdleDeleteRecordedOnlyAfterItsStop(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		// Something else rewrote the DevPod while the deletion was in flight, so
-		// the staged guard is stale although the DevPod is still idle.
-		rewritten bool
-	}{{name: "unchanged DevPod"}, {name: "rewritten DevPod", rewritten: true}} {
+		// stopped: the removal from outside the API lands after the reaper's stop
+		// has taken the DevPod from its user, so the idle deletion stands.
+		stopped bool
+	}{
+		{name: "removed before the stop"},
+		{name: "removed after the stop", stopped: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 			ctx := t.Context()
-			// The leader is lost with its deletion in flight, before the API server applies it.
-			attempts, want := 0, 2
-			if tc.rewritten {
-				// The API server refuses the replay under the stale guard, and only a
-				// decision the new leader commits itself removes the DevPod.
-				want = 3
-			}
-			client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-				attempts++
-				if attempts == 1 {
-					return true, nil, errors.New("connection lost")
+			// An administrator removes the Deployment with kubectl while the
+			// reaper is deleting the DevPod for idleness.
+			client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+				d := action.(ktesting.UpdateAction).GetObject().(*apps.Deployment)
+				if devStopReason(d) != stopDeleted {
+					return false, nil, nil
 				}
-				return false, nil, nil
+				if err := client.Tracker().Delete(deploymentResource, u.Namespace, "studio"); err != nil {
+					return true, nil, err
+				}
+				if !tc.stopped {
+					// The removal came first: there is no DevPod left to stop.
+					return true, nil, apie.NewNotFound(apps.Resource("deployments"), "studio")
+				}
+				// The API server applied the stop; the removal took the stopped Deployment.
+				version, _ := strconv.Atoi(d.ResourceVersion)
+				d.ResourceVersion = strconv.Itoa(version + 1)
+				return true, d, nil
 			})
-			if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
-				t.Fatal("the lost deletion was not surfaced")
-			}
-			if tc.rewritten {
-				d := studioDeployment(t, client, u.Namespace)
-				d.Annotations["test/rewrite"] = "1"
-				if _, err := client.AppsV1().Deployments(u.Namespace).Update(ctx, d, meta.UpdateOptions{}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			leader := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore)
-			if err := leader.ReapIdleDevPods(ctx, idleAt); err != nil {
-				t.Fatal(err)
+			if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
+				t.Fatalf("a DevPod removed from outside the API is a reaper failure: %v", err)
 			}
 			assertStudioGone(t, client, u.Namespace)
-			if attempts != want {
-				t.Fatalf("idle deletion attempts = %d, want %d", attempts, want)
+			var want []string
+			if tc.stopped {
+				// The stop established the deletion, so the removal only collected it.
+				want = []string{"devpod.idle_deleted"}
 			}
-			if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
-				t.Fatalf("events after the failover = %v", kinds)
+			if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, want) {
+				t.Fatalf("events around a removal from outside the API = %v, want %v", kinds, want)
 			}
 		})
 	}
 }
 
-func TestDevPodIdleDeleteFailoverSparesActiveDevPod(t *testing.T) {
+func TestDevPodIdleDeleteCollectsOnlyItsInstance(t *testing.T) {
 	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 	ctx := t.Context()
-	// The leader is lost with its deletion in flight; the API server never applies it.
-	lost := true
+	// The instance the reaper stopped is removed and its name reused before the
+	// stopped Deployment is collected.
+	replaced := false
 	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-		if !lost {
+		if replaced {
 			return false, nil, nil
 		}
-		lost = false
-		return true, nil, errors.New("connection lost")
+		replaced = true
+		replaceStudio(t, client, u.Namespace, "studio-2")
+		return false, nil, nil
 	})
-	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
-		t.Fatal("the lost deletion was not surfaced")
-	}
-	// The user resumes the DevPod while no leader holds its deletion.
-	d := studioDeployment(t, client, u.Namespace)
-	touchDevPod(d, idleAt)
-	if _, err := client.AppsV1().Deployments(u.Namespace).Update(ctx, d, meta.UpdateOptions{}); err != nil {
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
-	leader := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore)
-	if err := leader.ReapIdleDevPods(ctx, idleAt); err != nil {
+	// The collection goes by the instance, never by whoever holds its name.
+	if d := studioDeployment(t, client, u.Namespace); d.UID != "studio-2" || d.DeletionTimestamp != nil || devStopReason(d) != "" {
+		t.Fatalf("the recreated DevPod after the collection = %+v", d.ObjectMeta)
+	}
+	// The stopped instance still gets the event its stop established.
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("events around a reused name = %v", kinds)
+	}
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
-	if d := studioDeployment(t, client, u.Namespace); d.DeletionTimestamp != nil || len(d.Finalizers) != 0 {
-		t.Fatalf("the new leader did not release the resumed DevPod: %+v", d.ObjectMeta)
-	}
-	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
-		t.Fatalf("a refused idle deletion recorded %v", kinds)
-	}
-	// The user later removes the DevPod: a refused guard leaves nothing to replay,
-	// so no leader reports the removal as an idle deletion.
-	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore).ReapIdleDevPods(ctx, idleAt); err != nil {
-		t.Fatal(err)
-	}
-	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
-		t.Fatalf("a user removal of a spared DevPod recorded %v", kinds)
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 1 {
+		t.Fatalf("a later pass changed the recorded events: %v", kinds)
 	}
 }
 
 func TestDevPodDeleteSupersedesIdleDeletion(t *testing.T) {
 	client, m, u, idleAt := newIdleDeleteDevPod(t, ":memory:")
 	ctx := t.Context()
-	// The leader is lost with its claimed deletion in flight; the API server never applies it.
-	lost := true
-	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-		if !lost {
-			return false, nil, nil
-		}
-		lost = false
-		return true, nil, errors.New("connection lost")
-	})
+	// The leader is lost with its idle deletion in flight; the stop that would
+	// commit it never lands.
+	loseIdleStop(client)
 	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
-		t.Fatal("the lost deletion was not surfaced")
+		t.Fatal("the lost leader was not surfaced")
 	}
-	// The user removes the DevPod for good: the claim must neither hold the
-	// removal back nor let a later leader report it as an idle deletion.
+	// The user removes the DevPod for good: an idle deletion that never committed
+	// neither holds the removal back nor is reported by a later leader.
 	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err != nil {
 		t.Fatal(err)
 	}
 	assertStudioGone(t, client, u.Namespace)
-	if rows, err := m.DevPods.dataStore.DevPodDeletions(ctx); err != nil || len(rows) != 0 {
-		t.Fatalf("staged deletions after the explicit removal = %+v, %v", rows, err)
-	}
 	if err := electLeader(t, client, m.DevPods.cfg, m.DevPods.dataStore).ReapIdleDevPods(ctx, idleAt); err != nil {
 		t.Fatal(err)
 	}
 	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); len(kinds) != 0 {
 		t.Fatalf("the explicit removal was recorded as %v", kinds)
+	}
+}
+
+func TestDevPodDeleteCollectsIdleDeletedDevPod(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "events.db")
+	client, m, u, idleAt := newIdleDeleteDevPod(t, dsn)
+	ctx := t.Context()
+	// The leader is lost after the reaper stopped the DevPod and before its event
+	// was written.
+	loseStoreAtIdleStop(client, m.DevPods.dataStore)
+	if err := m.DevPods.ReapIdleDevPods(ctx, idleAt); err == nil {
+		t.Fatal("the refused event write was not surfaced")
+	}
+	assertStudioOwesEvent(t, client, u.Namespace)
+	// A removal that cannot write the event is refused: the stopped Deployment
+	// keeps it for the store.
+	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err == nil {
+		t.Fatal("the explicit removal dropped the event it owed")
+	}
+	assertStudioOwesEvent(t, client, u.Namespace)
+	// The user's removal is the garbage collection of the idle deletion the stop
+	// established: it writes the event first and removes the DevPod at once.
+	db := reopenStore(t, dsn)
+	m.DevPods.dataStore = db
+	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err != nil {
+		t.Fatal(err)
+	}
+	assertStudioGone(t, client, u.Namespace)
+	if kinds := tenantEventKinds(t, db, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("events after the explicit removal = %v", kinds)
+	}
+	// Nothing is left for a later leader to report or collect.
+	if err := electLeader(t, client, m.DevPods.cfg, db).ReapIdleDevPods(ctx, idleAt); err != nil {
+		t.Fatal(err)
+	}
+	if kinds := tenantEventKinds(t, db, u.ID); len(kinds) != 1 {
+		t.Fatalf("a later leader changed the recorded events: %v", kinds)
+	}
+}
+
+func TestDevPodDeleteOvertakenByIdleDeletion(t *testing.T) {
+	client, m, u, _ := newIdleDeleteDevPod(t, ":memory:")
+	ctx := t.Context()
+	// The reaper commits its idle deletion between the removal's read and the
+	// removal itself, as when both race for the same idle DevPod.
+	overtaken := true
+	client.PrependReactor("delete", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
+		if !overtaken {
+			return false, nil, nil
+		}
+		overtaken = false
+		// The removal read the DevPod before the reaper stopped it; the API server
+		// applies the stop before the removal.
+		d := studioDeployment(t, client, u.Namespace)
+		if devStopReason(d) != "" {
+			t.Fatalf("the DevPod was already stopped when the removal arrived: %+v", d.ObjectMeta)
+		}
+		markDevPodStop(d, stopDeleted)
+		version, _ := strconv.Atoi(d.ResourceVersion)
+		d.ResourceVersion = strconv.Itoa(version + 1)
+		if err := client.Tracker().Update(deploymentResource, d, u.Namespace); err != nil {
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
+	if err := m.DevPods.DeleteDevPod(ctx, u.Namespace, "studio", ""); err != nil {
+		t.Fatal(err)
+	}
+	assertStudioGone(t, client, u.Namespace)
+	// The removal found the DevPod already deleted for idleness and finished that
+	// deletion instead of removing an instance whose event was still owed.
+	if kinds := tenantEventKinds(t, m.DevPods.dataStore, u.ID); !slices.Equal(kinds, []string{"devpod.idle_deleted"}) {
+		t.Fatalf("events after the removal that lost the race = %v", kinds)
 	}
 }
 

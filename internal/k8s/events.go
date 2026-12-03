@@ -37,7 +37,7 @@ func (m *Observer) recordDevPodStop(ctx context.Context, db *store.Store, d *app
 	case stopIdle:
 		event.Kind, event.Severity, event.Title = "devpod.idle_stopped", "info", "Idle DevPod stopped"
 		event.Message = "The DevPod was stopped after exceeding its idle timeout."
-	case api.DevPodIdleDelete:
+	case stopDeleted:
 		event.Kind, event.Severity, event.Title = "devpod.idle_deleted", "warning", "Idle DevPod deleted"
 		event.Message = "The DevPod was deleted after exceeding its idle timeout. Its workspace is retained; recreate it to continue."
 	case stopRuntime:

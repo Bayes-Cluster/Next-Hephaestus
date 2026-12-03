@@ -36,6 +36,9 @@ const (
 	stopManual   = "manual"
 	stopBilling  = "billing_hold"
 	stopRuntime  = "max_runtime"
+	// stopDeleted is the reaper's commit of an idle deletion. It is never served:
+	// such a Deployment is stopped, invisible to its user, and only garbage-collected.
+	stopDeleted = "idle_deleted"
 )
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
@@ -185,12 +188,24 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 	return out
 }
 
-func (m *DevPods) devDeployment(ctx context.Context, ns, name string) (*apps.Deployment, error) {
+// deployment returns the Deployment that serves the DevPod unless it is on its
+// way out of the cluster.
+func (m *DevPods) deployment(ctx context.Context, ns, name string) (*apps.Deployment, error) {
 	if !config.IsLabel(name) {
 		return nil, invalid("invalid DevPod name")
 	}
 	d, err := m.client.AppsV1().Deployments(ns).Get(ctx, name, meta.GetOptions{})
 	if err == nil && (!devSelector.AsSelector().Matches(labels.Set(d.Labels)) || d.Labels[devPodLabel] != name || d.DeletionTimestamp != nil) {
+		return nil, apie.NewNotFound(apps.Resource("deployments"), name)
+	}
+	return d, err
+}
+
+// devDeployment returns the DevPod as its user finds it. One whose idle deletion
+// the reaper committed is as good as gone, so nothing can wake or change it.
+func (m *DevPods) devDeployment(ctx context.Context, ns, name string) (*apps.Deployment, error) {
+	d, err := m.deployment(ctx, ns, name)
+	if err == nil && devStopReason(d) == stopDeleted {
 		return nil, apie.NewNotFound(apps.Resource("deployments"), name)
 	}
 	return d, err
@@ -205,7 +220,7 @@ func (m *DevPods) ListDevPods(ctx context.Context, ns string) ([]api.DevPodInfo,
 	admissions := m.devPodAdmissions(ctx, ns)
 	for i := range items.Items {
 		d := &items.Items[i]
-		if d.DeletionTimestamp != nil {
+		if d.DeletionTimestamp != nil || devStopReason(d) == stopDeleted {
 			continue
 		}
 		info, err := m.describeDevPod(ctx, d, admissions)
@@ -353,23 +368,32 @@ func (m *DevPods) findDevPod(ctx context.Context, d *apps.Deployment, cached boo
 	return pod, nil
 }
 
+// DeleteDevPod removes a DevPod for good, retaining its workspace. The removal is
+// pinned to the instance and the version it read, so it cannot overtake an idle
+// deletion the reaper commits in between: the API server refuses it, and the retry
+// finds the DevPod already deleted. That removal is then the garbage collection of
+// the idle deletion, whose event was established by the reaper's stop and is
+// written here first.
 func (m *DevPods) DeleteDevPod(ctx context.Context, ns, name, expectedUID string) error {
-	d, err := m.devDeployment(ctx, ns, name)
-	if err != nil {
-		return err
-	}
-	if expectedUID != "" && expectedUID != string(d.UID) {
-		return api.Error{Code: "CONFLICT", Message: "DevPod instance changed. Reopen the DevPod to continue."}
-	}
-	if slices.Contains(d.Finalizers, idleDeleteFinalizer) {
-		// An explicit removal supersedes the idle deletion that claimed the DevPod,
-		// so it neither waits for the reaper nor is reported as its doing.
-		if err := m.finishDevPodDeletion(ctx, store.DevPodDeletion{Namespace: d.Namespace, Name: d.Name, UID: string(d.UID)}, false); err != nil {
+	var uid types.UID
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		d, err := m.deployment(ctx, ns, name)
+		if err != nil {
 			return err
 		}
-	}
-	return m.client.AppsV1().Deployments(ns).Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID},
-		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
+		if expectedUID != "" && expectedUID != string(d.UID) || uid != "" && uid != d.UID {
+			return api.Error{Code: "CONFLICT", Message: "DevPod instance changed. Reopen the DevPod to continue."}
+		}
+		uid = d.UID
+		if devStopReason(d) == stopDeleted {
+			if err := m.observer.recordDevPodStop(ctx, m.dataStore, d); err != nil {
+				return err
+			}
+		}
+		return m.client.AppsV1().Deployments(ns).Delete(ctx, name, meta.DeleteOptions{
+			Preconditions:     &meta.Preconditions{UID: &d.UID, ResourceVersion: &d.ResourceVersion},
+			PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
+	})
 }
 
 // OpenDevPod checks port authorization before resuming or touching a Deployment.
@@ -427,8 +451,9 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 }
 
 func devStopReason(d *apps.Deployment) string {
-	if d.Annotations[stopReason] == stopBilling {
-		return stopBilling
+	if d.Annotations[stopReason] == stopBilling || d.Annotations[stopReason] == stopDeleted {
+		// A hold and a committed idle deletion stand whatever the replicas say.
+		return d.Annotations[stopReason]
 	}
 	if ptr.Deref(d.Spec.Replicas, 1) != 0 {
 		return ""
