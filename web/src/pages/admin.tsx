@@ -1,11 +1,13 @@
 import { useRef, useState } from "react"
-import { Cpu, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
+import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
 import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
@@ -84,7 +86,7 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
   const data = useQuery<AdminTenants>("/api/v1/admin/tenants")
   const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const [search, setSearch] = useState("")
-  const [status, setStatus] = useState("")
+  const [status, setStatus] = useState("all")
   const [dialog, setDialog] = useState<TenantDialog>()
   const [error, setError] = useState("")
   const pending = useRef(new Set<string>())
@@ -92,7 +94,7 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
   const url = data.data?.gitea_auth_sources_url || me.gitea_auth_sources_url
   const term = search.trim().toLowerCase()
   const tenants = (data.data?.tenants ?? []).filter((tenant) =>
-    (!status || tenant.status === status) && [tenant.username, tenant.email, tenant.namespace].some((value) => value?.toLowerCase().includes(term)),
+    (status === "all" || tenant.status === status) && [tenant.username, tenant.email, tenant.namespace].some((value) => value?.toLowerCase().includes(term)),
   )
   const tenantBilling = new Map((billing.data?.tenants ?? []).map((tenant) => [tenant.tenant_id, tenant]))
 
@@ -115,20 +117,22 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
   return <>
     <div className="flex flex-wrap items-center gap-2">
       <Input type="search" aria-label="Search users" placeholder="Search users…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 w-full sm:w-56" />
-      <select aria-label="Account status" value={status} onChange={(event) => setStatus(event.target.value)}
-        className="h-8 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring">
-        <option value="">All</option>
-        <option value="active">Active</option>
-        <option value="pending_approval">Pending</option>
-        <option value="suspended">Suspended</option>
-      </select>
+      <Select value={status} onValueChange={setStatus}>
+        <SelectTrigger aria-label="Account status" size="sm" className="min-w-28"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All</SelectItem>
+          <SelectItem value="active">Active</SelectItem>
+          <SelectItem value="pending_approval">Pending</SelectItem>
+          <SelectItem value="suspended">Suspended</SelectItem>
+        </SelectContent>
+      </Select>
       <div className="flex-1" />
       {url && /^https?:\/\//i.test(url) && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink />Gitea Auth Sources</a></Button>}
       {data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>}
     </div>
     {error && <ErrorAlert>{error}</ErrorAlert>}
     <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Balance", "Billing", "Actions"]}
-      empty={term || status ? "No matching tenants" : "No tenants"}>
+      empty={term || status !== "all" ? "No matching tenants" : "No tenants"}>
       {tenants.length ? tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
         <TableCell><div className="flex items-center gap-2"><UserAvatar account={tenant} /><div>
           <div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div>
@@ -138,13 +142,20 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
         <TableCell className={numeric}>{tenant.cluster_queue || "—"}</TableCell><TableCell>{tenant.cohort || "—"}</TableCell>
         <TableCell className={numeric}>{formatCredits(tenantBilling.get(tenant.id)?.balance_micros, billing.data?.currency)}</TableCell>
         <TableCell><Status value={tenantBilling.get(tenant.id)?.billing_state} /></TableCell>
-        <TableCell><div className="flex justify-end gap-1.5">
-          {tenant.status === "active"
-            ? <Button size="sm" variant="outline" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => void updateStatus(tenant, "suspended")}>Suspend</Button>
-            : <Button size="sm" variant="outline" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => void updateStatus(tenant, "active")}>Approve</Button>}
-          <Button size="sm" variant="ghost" disabled={!tenant.id || busy.includes(tenant.id)} onClick={() => setDialog({ type: "edit", tenant })}>Edit</Button>
-          {tenant.auth_source === "local" && <Button size="sm" variant="ghost" onClick={() => setDialog({ type: "delete", tenant })}>Delete user</Button>}
-        </div></TableCell>
+        <TableCell className="text-right"><DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${tenant.username}`} title={`Actions for ${tenant.username}`}
+              disabled={tenant.auth_source !== "local" && (!tenant.id || busy.includes(tenant.id))}><Ellipsis /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)}
+              onSelect={() => void updateStatus(tenant, tenant.status === "active" ? "suspended" : "active")}>
+              {tenant.status === "active" ? "Suspend" : "Approve"}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)} onSelect={() => setDialog({ type: "edit", tenant })}>Edit</DropdownMenuItem>
+            {tenant.auth_source === "local" && <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", tenant })}>Delete user</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu></TableCell>
       </TableRow>) : null}
     </GridTable></QueryState>
     {dialog?.type === "create" && <CreateUser onClose={() => setDialog(undefined)} refresh={refresh} />}

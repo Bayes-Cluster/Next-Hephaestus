@@ -460,8 +460,13 @@ test("tenant search and account status filter keep billing aligned by tenant ID"
   fireEvent.change(search, { target: { value: "LEE" } })
   expect(screen.queryByRole("row", { name: /riley.*Local/ })).toBeNull()
   expect(screen.getByRole("row", { name: /lee.*External/ })).toBeVisible()
-  fireEvent.change(screen.getByRole("combobox", { name: "Account status" }), { target: { value: "active" } })
+  const status = screen.getByRole("combobox", { name: "Account status" })
+  fireEvent.keyDown(status, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "Active" }))
   expect(screen.getByText("No matching tenants")).toBeVisible()
+  fireEvent.keyDown(status, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "All" }))
+  expect(screen.getByRole("row", { name: /lee.*External/ })).toBeVisible()
 })
 
 test("catalog shows hourly and monthly prices and defaults to supported workload kinds", async () => {
@@ -495,8 +500,12 @@ test("audit search resets pagination and displays matches from the server", asyn
       entries: [{ actor: "sam", action: "logout", target: "account" }],
     },
     "/api/v1/admin/audit?limit=50&offset=0&q=research": {
-      total: 1,
+      total: 51,
       entries: [{ actor: "riley", action: "grant", target: "lee", detail_json: { note: "Research" } }],
+    },
+    "/api/v1/admin/audit?limit=50&offset=50&q=research": {
+      total: 51,
+      entries: [{ actor: "riley", action: "refund", target: "sam", detail_json: { note: "Research" } }],
     },
   })
   render(<App />)
@@ -507,6 +516,8 @@ test("audit search resets pagination and displays matches from the server", asyn
   expect(await screen.findByRole("row", { name: /riley grant/ })).toBeVisible()
   expect(screen.queryByRole("row", { name: /sam logout/ })).toBeNull()
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByRole("row", { name: /riley refund sam/ })).toBeVisible()
   expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled()
 })
 
@@ -517,21 +528,97 @@ test("pending accounts get a status message without loading workspace tables", a
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
-test("local users can be deleted and external tenants can be approved", async () => {
+test("tenant action menus preserve account status changes, governance editing, and local deletion", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(admin, { "/api/v1/admin/tenants": { tenants, directory_enabled: true } })
   render(<App />)
-  const local = within(await screen.findByRole("row", { name: /riley.*Local/ }))
-  const external = within(screen.getByRole("row", { name: /lee.*External SSO/ }))
-  expect(local.getByRole("button", { name: "Delete user" })).toBeEnabled()
-  expect(external.queryByRole("button", { name: "Delete user" })).toBeNull()
+  const local = await screen.findByRole("button", { name: "Actions for riley" })
+  const external = screen.getByRole("button", { name: "Actions for lee" })
   const directoryOnly = within(screen.getByRole("row", { name: /avery.*External SSO/ }))
   expect(directoryOnly.getByText("First sign-in required")).toBeVisible()
-  expect(directoryOnly.getByRole("button", { name: "Approve" })).toBeDisabled()
-  fireEvent.click(external.getByRole("button", { name: "Approve" }))
+  expect(directoryOnly.getByRole("button", { name: "Actions for avery" })).toBeDisabled()
+  fireEvent.keyDown(external, { key: "Enter" })
+  expect(screen.queryByRole("menuitem", { name: "Delete user" })).toBeNull()
+  fireEvent.click(screen.getByRole("menuitem", { name: "Approve" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/tenants/external", expect.objectContaining({
     method: "PATCH", credentials: "include", body: JSON.stringify({ status: "active" }),
   })))
+  fireEvent.keyDown(local, { key: "Enter" })
+  fireEvent.click(screen.getByRole("menuitem", { name: "Suspend" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/tenants/local", expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ status: "suspended" }),
+  })))
+  fireEvent.keyDown(local, { key: "Enter" })
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+  const governance = within(await screen.findByRole("dialog", { name: "Edit Governance" }))
+  fireEvent.change(governance.getByLabelText("Cohort"), { target: { value: "research" } })
+  fireEvent.click(governance.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith("/api/v1/admin/tenants/local", expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ cohort: "research" }),
+  }))
+  fireEvent.keyDown(local, { key: "Enter" })
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete user" }))
+  const deletion = within(await screen.findByRole("dialog", { name: "Delete user" }))
+  fireEvent.click(deletion.getByRole("button", { name: "Delete user" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith("/api/v1/admin/users/riley", expect.objectContaining({ method: "DELETE" }))
+})
+
+test("a local directory user can be deleted before first sign-in", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  const fetch = mockAPI(admin, { "/api/v1/admin/tenants": {
+    tenants: [{ id: "", username: "casey", auth_source: "local", status: "pending_approval", role: "member" }],
+    directory_enabled: true,
+  } })
+  render(<App />)
+  const actions = await screen.findByRole("button", { name: "Actions for casey" })
+  expect(actions).toBeEnabled()
+  fireEvent.keyDown(actions, { key: "Enter" })
+  expect(screen.getByRole("menuitem", { name: "Approve" })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveAttribute("aria-disabled", "true")
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete user" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Delete user" }))
+  fireEvent.click(dialog.getByRole("button", { name: "Delete user" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/users/casey", expect.objectContaining({ method: "DELETE" })))
+})
+
+const currentRates = {
+  version: 2, currency: "USD", created_at: "2026-07-18T12:00:00Z",
+  cpu_core_hour_micros: 25_000, memory_gib_hour_micros: 12_500, gpu_hour_micros: 2_000_000, storage_gib_day_micros: 0,
+  created_by: "riley", flavor_rates: {},
+}
+
+test("admin rate history shows each version's date and rates in its own currency", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  const previous = {
+    ...currentRates, version: 1, created_at: "2026-06-15T12:00:00Z", currency: "EUR", gpu_hour_micros: 1_750_000,
+    flavor_rates: { a100: 3_250_000, free: 0, standard: null },
+  }
+  mockAPI(admin, { "/api/v1/admin/billing/rates": { current: currentRates, history: [currentRates, previous] } })
+  render(<App />)
+  const latest = within(await screen.findByRole("row", { name: /^2 Jul 1[89], 2026/ }))
+  expect(latest.getAllByRole("cell").slice(2, 6).map((cell) => cell.textContent)).toEqual(["$0.025", "$0.0125", "$2.00", "$0.00"])
+  const older = within(screen.getByRole("row", { name: /^1 Jun 1[56], 2026/ }))
+  expect(older.getByRole("cell", { name: "€1.75" })).toBeVisible()
+  expect(older.getByRole("cell", { name: "a100 €3.25 free €0.00" })).toBeVisible()
+  expect(screen.getByRole("button", { name: "Edit rates" })).toBeEnabled()
+})
+
+test("admin rate history shows an empty state alongside default rates", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  mockAPI(admin, { "/api/v1/admin/billing/rates": { current: { ...currentRates, version: 0 }, history: null } })
+  render(<App />)
+  expect(await screen.findByText("No rate history")).toBeVisible()
+  expect(screen.getByRole("row", { name: "GPU-hour $2.00" })).toBeVisible()
+})
+
+test("admin rate history reports an API failure", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  mockAPI(admin, { "/api/v1/admin/billing/rates": Response.json({ error: { message: "Rates unavailable" } }, { status: 500 }) })
+  render(<App />)
+  expect(await screen.findByText("Rates unavailable")).toBeVisible()
+  expect(screen.queryByText("No rate history")).toBeNull()
 })
 
 test("micro-credit formatting preserves fractional amounts", () => {

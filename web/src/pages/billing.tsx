@@ -60,7 +60,12 @@ const rateLabels = {
   storage_gib_day_micros: "Storage GiB-day",
 } as const
 type RateField = keyof typeof rateLabels
-type RateVersion = Record<RateField, number> & { version: number; currency: string }
+type RateVersion = Record<RateField, number> & {
+  version: number
+  currency: string
+  created_at: string
+  flavor_rates: Record<string, number | null> | null
+}
 const rateFields = Object.keys(rateLabels) as RateField[]
 
 function EditRates({ current, onClose, refresh }: { current: RateVersion; onClose: () => void; refresh: () => void }) {
@@ -98,7 +103,7 @@ function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
 export function BillingAdmin({ refresh }: PageProps) {
   const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const directory = useQuery<AdminTenants>("/api/v1/admin/tenants")
-  const rates = useQuery<{ current: RateVersion }>("/api/v1/admin/billing/rates")
+  const rates = useQuery<{ current: RateVersion; history: RateVersion[] | null }>("/api/v1/admin/billing/rates")
   const [selected, setSelected] = useState<string>()
   const [editingRates, setEditingRates] = useState(false)
   const data = summary.data
@@ -110,6 +115,7 @@ export function BillingAdmin({ refresh }: PageProps) {
   const options = new Map(names)
   for (const tenant of data?.tenants ?? []) options.set(tenant.tenant_id, tenantName(tenant))
   const rateCard = rates.data?.current
+  const rateHistory = rates.data?.history ?? []
   return <>
     <div className="flex flex-wrap justify-end gap-2">
         <ExportCSV href="/api/v1/admin/billing/summary?format=csv" />
@@ -124,9 +130,26 @@ export function BillingAdmin({ refresh }: PageProps) {
       ]} />
       <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}
         actions={rateCard && <Button size="sm" variant="outline" onClick={() => setEditingRates(true)}><Pencil />Edit rates</Button>}>
-        <QueryState query={rates}><GridTable columns={["Unit", "Rate"]} empty="No rates configured">
-          {rateCard && rateFields.map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{formatCredits(rateCard[key], rateCard.currency)}</TableCell></TableRow>)}
-        </GridTable></QueryState>
+        <QueryState query={rates}>
+          <GridTable columns={["Unit", "Rate"]} empty="No rates configured">
+            {rateCard && rateFields.map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{formatCredits(rateCard[key], rateCard.currency)}</TableCell></TableRow>)}
+          </GridTable>
+          <Section title="Rate history">
+            <GridTable columns={["Version", "Date", ...rateFields.map((key) => rateLabels[key]), "Flavor rates / hour"]} empty="No rate history">
+              {rateHistory.length ? rateHistory.map((version) => {
+                const flavorRates = Object.entries(version.flavor_rates ?? {}).flatMap(([name, micros]) =>
+                  micros === null ? [] : <div key={name}>{name} <span className={numeric}>{formatCredits(micros, version.currency)}</span></div>,
+                )
+                return <TableRow key={version.version}>
+                  <TableCell className={numeric}>{version.version}</TableCell>
+                  <TableCell>{date(version.created_at)}</TableCell>
+                  {rateFields.map((key) => <TableCell key={key} className={numeric}>{formatCredits(version[key], version.currency)}</TableCell>)}
+                  <TableCell>{flavorRates.length ? flavorRates : "—"}</TableCell>
+                </TableRow>
+              }) : null}
+            </GridTable>
+          </Section>
+        </QueryState>
       </Section>
       <Section title="Tenant balances"><GridTable columns={["Tenant", "Billing state", "Balance", "Monthly spend", "Total spend", "Actions"]} empty="No tenant balances">
         {data?.tenants?.length ? data.tenants.map((tenant) => <TableRow key={tenant.tenant_id}>
