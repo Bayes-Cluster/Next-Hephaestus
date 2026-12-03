@@ -21,6 +21,8 @@ const tenants = [
 function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
+    const route = routes[path]
+    if (typeof route === "function") return route(init)
     if (init?.method && init.method !== "GET") return new Response(null, { status: 204 })
     if (path === "/api/v1/me" && !me) return new Response(null, { status: 401 })
     const fallback = path === "/api/v1/usage" ? { active_jobs: 0, active_devpods: 0, active_workflows: 0 } : []
@@ -130,12 +132,152 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   await screen.findByRole("heading", { name: "Overview" })
   const navigation = screen.getByRole("navigation", { name: "Workspace" })
   expect(location.pathname).toBe("/overview")
-  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Workloads", "Artifacts", "Billing"])
+  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Workloads", "Storage & Secrets", "Artifacts", "Billing"])
   expect(screen.queryByRole("navigation", { name: "Admin" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
   expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
+})
+
+const volumePath = "/api/v1/volumes"
+const cacheVolume = {
+  name: "cache", size: "1Gi", storage_class: "local-path", access_mode: "ReadWriteOnce",
+  phase: "Bound", created_at: "2026-04-01T00:00:00Z", mounted_by: [] as { kind: string; name: string }[],
+}
+
+test.each([
+  { me: member, path: "/storage" },
+  { me: admin, path: "/storage/volumes" },
+])("$me.role can manage namespace volumes", async ({ me, path }) => {
+  history.replaceState({}, "", path)
+  let volumes: typeof cacheVolume[] = []
+  const fetch = mockAPI(me, {
+    [volumePath]: (init: RequestInit) => {
+      if (init.method === "POST") {
+        const body = JSON.parse(String(init.body))
+        if (body.size === "invalid") return Response.json({ error: { message: "Invalid volume size" } }, { status: 400 })
+        volumes = [{
+          ...cacheVolume, ...body, mounted_by: [{ kind: "job", name: "training" }],
+        }]
+        return Response.json(volumes[0], { status: 201 })
+      }
+      return Response.json(volumes)
+    },
+    [`${volumePath}/cache`]: (init: RequestInit) => {
+      if (init.method === "PATCH") {
+        const { size } = JSON.parse(String(init.body))
+        if (size === "512Mi") return Response.json({ error: { message: "Volume size cannot decrease" } }, { status: 400 })
+        volumes = [{ ...volumes[0], size }]
+        return Response.json(volumes[0])
+      }
+      if (init.method === "DELETE") {
+        volumes = []
+        return new Response(null, { status: 204 })
+      }
+      return new Response(null, { status: 405 })
+    },
+  })
+  render(<App />)
+  expect(await screen.findByRole("tab", { name: "Volumes", selected: true })).toBeVisible()
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  const storage = within(navigation).getByRole("link", { name: "Storage & Secrets" })
+  expect(storage).toHaveAttribute("href", "/storage")
+  expect(storage).toHaveAttribute("aria-current", "page")
+  expect(await screen.findByText("No volumes")).toBeVisible()
+
+  fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
+  const create = within(screen.getByRole("dialog", { name: "Create volume" }))
+  fireEvent.change(create.getByLabelText("Name"), { target: { value: "cache" } })
+  fireEvent.change(create.getByLabelText("Size"), { target: { value: "invalid" } })
+  fireEvent.click(create.getByRole("button", { name: "Create volume" }))
+  expect(await create.findByRole("alert")).toHaveTextContent("Invalid volume size")
+  expect(create.getByLabelText("Name")).toHaveValue("cache")
+  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1Gi" } })
+  fireEvent.click(create.getByRole("button", { name: "Create volume" }))
+
+  const row = within(await screen.findByRole("row", { name: /cache.*1Gi/ }))
+  expect(row.getByText("job/training")).toBeVisible()
+  expect(row.getByRole("button", { name: "Delete cache" })).toBeDisabled()
+  expect(fetch).toHaveBeenCalledWith(volumePath, expect.objectContaining({
+    method: "POST", body: JSON.stringify({ name: "cache", size: "1Gi" }),
+  }))
+  fireEvent.click(row.getByRole("button", { name: "Expand cache" }))
+  const expand = within(screen.getByRole("dialog", { name: "Expand cache" }))
+  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "512Mi" } })
+  fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
+  expect(await expand.findByRole("alert")).toHaveTextContent("Volume size cannot decrease")
+  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "2Gi" } })
+  fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
+  expect(await row.findByText("2Gi")).toBeVisible()
+
+  volumes = [{ ...volumes[0], mounted_by: [] }]
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  const remove = row.getByRole("button", { name: "Delete cache" })
+  await waitFor(() => expect(remove).toBeEnabled())
+  fireEvent.click(remove)
+  const confirm = within(screen.getByRole("dialog", { name: "Delete cache?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete volume" }))
+  expect(await screen.findByText("No volumes")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Create volume" })).toHaveFocus()
+})
+
+test("volumes show list errors and a delete conflict after a workload mounts the volume", async () => {
+  history.replaceState({}, "", "/overview")
+  let unavailable = true
+  mockAPI(member, {
+    [volumePath]: () => unavailable
+      ? Response.json({ error: { message: "Storage is unavailable" } }, { status: 500 })
+      : Response.json([cacheVolume]),
+    [`${volumePath}/cache`]: (init: RequestInit) => init.method === "DELETE"
+      ? Response.json({ error: { message: 'volume "cache" is still referenced by pod "training"' } }, { status: 409 })
+      : new Response(null, { status: 405 }),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "Storage & Secrets" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Storage is unavailable")
+  expect(screen.queryByText("No volumes")).toBeNull()
+  unavailable = false
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Delete cache" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Delete cache?" }))
+  fireEvent.click(dialog.getByRole("button", { name: "Delete volume" }))
+  expect(await dialog.findByRole("alert")).toHaveTextContent('volume "cache" is still referenced by pod "training"')
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
+  expect(screen.getByRole("row", { name: /cache.*1Gi/ })).toBeVisible()
+})
+
+test("volumes close the create form while the list refreshes", async () => {
+  history.replaceState({}, "", "/storage")
+  let created = false
+  let finishRefresh!: (response: Response) => void
+  const refresh = new Promise<Response>((resolve) => { finishRefresh = resolve })
+  const fetch = mockAPI(member, {
+    [volumePath]: (init: RequestInit) => {
+      if (init.method === "POST") {
+        created = true
+        return Response.json(cacheVolume, { status: 201 })
+      }
+      return created ? refresh : Response.json([])
+    },
+  })
+  render(<App />)
+  expect(await screen.findByText("No volumes")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
+  const create = within(screen.getByRole("dialog", { name: "Create volume" }))
+  fireEvent.change(create.getByLabelText("Name"), { target: { value: "cache" } })
+  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1Gi" } })
+  fireEvent.change(create.getByLabelText("Storage class"), { target: { value: "shared" } })
+  fireEvent.keyDown(create.getByRole("combobox", { name: "Access mode" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "ReadWriteMany" }))
+  fireEvent.click(create.getByRole("button", { name: "Create volume" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(screen.getByRole("status")).toHaveTextContent("Refreshing")
+  expect(fetch).toHaveBeenCalledWith(volumePath, expect.objectContaining({
+    method: "POST", body: JSON.stringify({ name: "cache", size: "1Gi", storage_class: "shared", access_mode: "ReadWriteMany" }),
+  }))
+  finishRefresh(Response.json([{ ...cacheVolume, storage_class: "shared", access_mode: "ReadWriteMany" }]))
+  expect(await screen.findByRole("row", { name: /cache.*shared.*ReadWriteMany/ })).toBeVisible()
 })
 
 test("billing trends request daily usage and display GPU-hours from the API", async () => {

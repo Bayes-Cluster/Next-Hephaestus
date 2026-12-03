@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type ComponentType } from "react"
 import { BrowserRouter, Navigate, useRoutes } from "react-router"
-import { CircleAlert, ClipboardList, Coins, Layers, LayoutDashboard, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
+import { CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
 import { SignIn } from "@/components/sign-in"
@@ -19,6 +19,7 @@ import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
 import { PlatformSettings } from "@/pages/platform-settings"
 import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
+import { Storage } from "@/pages/storage"
 import { Workloads } from "@/pages/workloads"
 
 type Page = {
@@ -41,7 +42,7 @@ const administration: Page[] = [
 const workspace: Page[] = [
   { path: "/overview", title: "Overview", icon: LayoutDashboard, Page: Overview },
   { path: "/workloads", pattern: "/workloads/:kind?/:name?", title: "Workloads", icon: Layers, Page: Workloads },
-  // Add Storage & Secrets here when the page from #45 ships.
+  { path: "/storage", pattern: "/storage/volumes?", title: "Storage & Secrets", icon: HardDrive, Page: Storage },
   { path: "/artifacts", title: "Artifacts", icon: Package, Page: Artifacts },
   { path: "/billing", title: "Billing", icon: Wallet, Page: Billing },
 ]
