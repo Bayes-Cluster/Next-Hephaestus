@@ -1,9 +1,8 @@
 import { useState } from "react"
-import { Activity, Check, Coins, Copy, Layers3, Wallet } from "lucide-react"
+import { Activity, Check, ChevronDown, Coins, Copy, Layers3, Terminal, Wallet } from "lucide-react"
 import { ErrorAlert, MetricCards, numeric, QueryState, Section } from "@/components/dashboard"
-import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { useQuery } from "@/lib/api"
 import { formatCredits, quantity } from "@/lib/format"
@@ -72,9 +71,11 @@ function Connect() {
     }
   }
 
-  return <Card className="gap-3 py-4 shadow-xs">
-    <CardHeader className="px-4"><h2 className="text-base font-semibold">Connect</h2></CardHeader>
-    <CardContent className="space-y-2 px-4">
+  return <details className="group rounded-lg border bg-card">
+    <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+      <Terminal className="size-4 text-muted-foreground" />Connect<ChevronDown className="ml-auto size-4 text-muted-foreground group-open:rotate-180" />
+    </summary>
+    <div className="space-y-2 p-3 pt-1">
       {snippets.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto]">
         <span className="col-span-2 text-xs font-medium text-muted-foreground sm:col-span-1">{label}</span>
         <code className="select-all text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
@@ -84,38 +85,31 @@ function Connect() {
       </div>)}
       <span role="status" className="sr-only">{copied && `${copied} copied`}</span>
       {error && <ErrorAlert>{error}</ErrorAlert>}
-    </CardContent>
-  </Card>
+    </div>
+  </details>
 }
 
-export function Account({ me }: PageProps & { me: MeResponse }) {
+export function Overview({ me }: PageProps & { me: MeResponse }) {
   const quota = useQuery<Quota>("/api/v1/quota")
   const billing = useQuery<BillingSummary>("/api/v1/billing/summary")
   const usage = useQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage")
   const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
 
   return <>
-    <div className="flex min-w-0 items-center gap-3">
-      <UserAvatar account={me} className="size-12" />
-      <div className="min-w-0">
-        <h2 className="truncate font-semibold">{me.username}</h2>
-        {me.email && <p className="truncate text-sm text-muted-foreground">{me.email}</p>}
-      </div>
-    </div>
     <MetricCards metrics={[
       { label: "Namespace", value: me.namespace || "—", icon: <Layers3 /> },
       { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros ?? me.balance_micros, billing.data?.currency), icon: <Wallet /> },
       { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
-      { label: "Active Workloads", value: active, icon: <Activity /> },
+      { label: "Active Workloads", value: active, icon: <Activity />, to: "/workloads" },
     ]} />
     {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}
-    <Connect />
     <Section title="Kueue Quota">
       <QueryState query={quota}>{quota.data && <div className="grid gap-3">
         {quota.data.local_queue && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="text-muted-foreground">Local queue</span><span className={numeric}>{quota.data.local_queue.name}</span></div>}
         {quota.data.cluster_queue && <QueueBars queue={quota.data.cluster_queue} />}
       </div>}</QueryState>
     </Section>
+    <Connect />
   </>
 }

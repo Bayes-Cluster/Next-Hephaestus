@@ -1,11 +1,17 @@
 import { ArrowRight } from "lucide-react"
+import { useEffect } from "react"
+import { useLocation } from "react-router"
 import { Brand } from "@/components/brand"
 import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 
 export function SignIn({ dark, onTheme }: { dark: boolean; onTheme: () => void }) {
-  const next = location.pathname + location.search + location.hash
+  const { pathname, search, hash } = useLocation()
+  const next = pathname + search + hash
+  useEffect(() => {
+    document.title = "Sign in | Hephaestus"
+  }, [])
   return <main className="relative flex min-h-dvh items-center justify-center overflow-x-hidden px-4 py-10 sm:px-6 lg:px-8">
     <svg aria-hidden="true" viewBox="0 0 560 300" fill="none"
       className="pointer-events-none absolute left-1/2 top-1/2 w-[min(35rem,120vw)] -translate-x-1/2 -translate-y-1/2 select-none stroke-border">

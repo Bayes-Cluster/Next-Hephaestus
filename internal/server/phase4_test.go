@@ -292,7 +292,8 @@ func TestBrowserOAuthAndCSRF(t *testing.T) {
 	}
 	h := New(cfg, v, nil, nil, nil, nil, Options{Store: phase4Store(t)})
 	checkRequest(t, h, httptest.NewRequest("GET", "/auth/login?next=%2F%2Foutside.example.com", nil), 400, "relative path")
-	w := checkRequest(t, h, httptest.NewRequest("GET", "/auth/login?next=%2Fjobs", nil), 302, "")
+	next := "/workloads/jobs/training?from=bookmark"
+	w := checkRequest(t, h, httptest.NewRequest("GET", "/auth/login?next="+url.QueryEscape(next), nil), 302, "")
 	authURL, err := url.Parse(w.Header().Get("Location"))
 	if err != nil || authURL.Path != "/authorize" {
 		t.Fatal(authURL, err)
@@ -318,7 +319,7 @@ func TestBrowserOAuthAndCSRF(t *testing.T) {
 			session = c
 		}
 	}
-	if session == nil || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteLaxMode || w.Header().Get("Location") != "/jobs" {
+	if session == nil || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteLaxMode || w.Header().Get("Location") != next {
 		t.Fatal("missing session attributes or redirect")
 	}
 	browser := func(method, path, from string) *http.Request {

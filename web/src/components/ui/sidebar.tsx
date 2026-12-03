@@ -50,7 +50,7 @@ export function Sidebar({ children, variant = "sidebar", collapsible = "icon" }:
   const { mobile, open } = useSidebar()
   if (mobile) return <SheetContent side="left" className="w-64 gap-0 bg-sidebar text-sidebar-foreground">
     <SheetTitle className="sr-only">Navigation</SheetTitle>
-    <SheetDescription className="sr-only">Admin Console navigation</SheetDescription>
+    <SheetDescription className="sr-only">Hephaestus navigation</SheetDescription>
     {children}
   </SheetContent>
 
@@ -78,12 +78,16 @@ export function SidebarHeader({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="sidebar-header" className={cn("shrink-0 p-2", className)} {...props} />
 }
 
-export function SidebarContent(props: ComponentProps<"nav">) {
-  return <nav data-slot="sidebar-content" className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto" {...props} />
+export function SidebarContent({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="sidebar-content" className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-auto py-1", className)} {...props} />
 }
 
-export function SidebarGroup(props: ComponentProps<"div">) {
-  return <div data-slot="sidebar-group" className="min-w-0 px-2" {...props} />
+export function SidebarFooter({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="sidebar-footer" className={cn("shrink-0 p-2", className)} {...props} />
+}
+
+export function SidebarGroup({ as: Component = "div", ...props }: ComponentProps<"div"> & { as?: "div" | "nav" }) {
+  return <Component data-slot="sidebar-group" className="min-w-0 px-2" {...props} />
 }
 
 export function SidebarGroupLabel(props: ComponentProps<"div">) {

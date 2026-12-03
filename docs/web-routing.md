@@ -1,0 +1,28 @@
+# Dashboard routing
+
+GitHub #42 adopts React Router 7 in declarative mode. `BrowserRouter` handles
+browser history, `NavLink` marks the current workspace or admin entry, and
+`useParams` reads workload details. The Vite app and embedded Go server
+already serve the dashboard for direct requests to application routes.
+React Query continues to own API fetches and caching.
+
+Keeping the hand-written history and hash listeners would avoid a dependency
+but require the shell to coordinate matching, active links, history and
+detail selection. React Router's data and framework modes would add a second
+data lifecycle or build integration. Declarative mode covers the required
+URL and navigation behavior with the existing build and API setup.
+
+- Workspace pages share one route list and navigation group. Add Storage &
+  Secrets between Workloads and Artifacts in `web/src/app.tsx` when #45 ships.
+- Members enter at `/overview` and administrators enter at `/admin/cluster`
+  from the root URL. The shell only registers Admin pages for administrators.
+- Share detail URLs as `/workloads/jobs/<name>`,
+  `/workloads/devpods/<name>` or `/workloads/workflows/<name>`.
+  Previous hash URLs open the workloads list. The former `/account` page
+  has been replaced by `/overview`.
+- The sign-in link passes the current URL to the server as `next`.
+  The server validates that it is a local path before redirecting after OAuth.
+
+[React Router routing](https://reactrouter.com/start/declarative/routing) ·
+[shadcn sidebar-07](https://ui.shadcn.com/blocks/sidebar#sidebar-07) ·
+[shadcn dashboard-01](https://ui.shadcn.com/blocks/dashboard#dashboard-01)

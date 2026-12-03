@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { Link, Navigate, useParams } from "react-router"
 import { FileText } from "lucide-react"
 import { GridTable, QueryState, Section, Status } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
@@ -22,19 +23,12 @@ const logLimitKiB = 256
 const logLimitBytes = logLimitKiB * 1024
 
 export function Workloads() {
-  const [selection, setSelection] = useState(() => location.hash)
-  useEffect(() => {
-    const update = () => setSelection(location.hash)
-    window.addEventListener("hashchange", update)
-    return () => window.removeEventListener("hashchange", update)
-  }, [])
-
-  const [kind, name, extra] = selection.slice(1).split("/")
+  const { kind, name } = useParams()
   const collection = collections.find((item) => item.kind === kind)
   // Workload names are Kubernetes resource names.
-  const selected = collection && extra === undefined && /^[a-z0-9][a-z0-9.-]*$/.test(name ?? "")
+  if (kind && (!collection || !name || !/^[a-z0-9][a-z0-9.-]*$/.test(name))) return <Navigate replace to="/workloads" />
   return <>
-    {selected && <WorkloadDetail key={selection} path={resource(collection.kind, name)} name={name} />}
+    {collection && name && <WorkloadDetail key={`${kind}/${name}`} path={resource(collection.kind, name)} name={name} />}
     {collections.map((item) => <WorkloadList key={item.kind} {...item} />)}
   </>
 }
@@ -45,7 +39,7 @@ function WorkloadList({ kind, label }: (typeof collections)[number]) {
     <QueryState query={query}>
       <GridTable columns={["Name", "Status"]} empty={`No ${label.toLowerCase()}`}>
         {query.data?.length ? query.data.map((item) => <TableRow key={item.name}>
-          <TableCell><a className="font-medium underline underline-offset-4" href={`#${kind}/${item.name}`}>{item.name}</a></TableCell>
+          <TableCell><Link className="font-medium underline underline-offset-4" to={`/workloads/${kind}/${encodeURIComponent(item.name)}`}>{item.name}</Link></TableCell>
           <TableCell><Status value={item.status} /></TableCell>
         </TableRow>) : undefined}
       </GridTable>
@@ -56,7 +50,7 @@ function WorkloadList({ kind, label }: (typeof collections)[number]) {
 function WorkloadDetail({ path, name }: { path: string; name: string }) {
   const query = useQuery<Workload>(path)
   const [showLogs, setShowLogs] = useState(false)
-  return <Section title={name} actions={<a className="text-sm underline underline-offset-4" href="#">Close details</a>}>
+  return <Section title={name} actions={<Link className="text-sm underline underline-offset-4" to="/workloads">Close details</Link>}>
     <QueryState query={query}>
       {query.data && <>
         <div className="flex flex-wrap items-center gap-3 text-sm">

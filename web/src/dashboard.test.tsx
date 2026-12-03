@@ -48,7 +48,7 @@ test("members cannot open platform settings", async () => {
   history.replaceState({}, "", "/admin/settings")
   const fetch = mockAPI(member)
   render(<App />)
-  await screen.findByRole("heading", { name: "Account" })
+  await screen.findByRole("heading", { name: "Overview" })
   expect(screen.queryByRole("link", { name: "Platform settings" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/settings")
 })
@@ -95,11 +95,11 @@ afterEach(() => {
 })
 
 test("signed-out users can start OAuth2 with their current page as the return path", async () => {
-  history.replaceState({}, "", "/jobs")
+  history.replaceState({}, "", "/workloads/jobs/training?from=bookmark")
   mockAPI(null)
   const { container } = render(<App />)
   const link = await screen.findByRole("link", { name: "Sign in with OAuth2" })
-  expect(link).toHaveAttribute("href", "/auth/login?next=%2Fjobs")
+  expect(link).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining%3Ffrom%3Dbookmark")
   expect(screen.getByRole("heading", { name: "Sign in to Hephaestus" }).closest("[data-slot=card]")).toContainElement(link)
   expect(container.querySelector("main > svg[aria-hidden=true]")).toBeInTheDocument()
   expect(container.querySelectorAll("input")).toHaveLength(0)
@@ -107,14 +107,31 @@ test("signed-out users can start OAuth2 with their current page as the return pa
   expect(document.documentElement).toHaveClass("dark")
 })
 
-test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("members opening %s land on their Account Portal", async (path) => {
+test("the OAuth return path follows browser history after sign-out", async () => {
+  history.replaceState({}, "", "/overview")
+  mockAPI(member, { "/api/v1/jobs": [{ name: "training", status: "Running" }] })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "Active Workloads" }))
+  fireEvent.click(await screen.findByRole("link", { name: "training" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Account menu for riley" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
+  const signIn = await screen.findByRole("link", { name: "Sign in with OAuth2" })
+  expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining")
+  history.back()
+  await waitFor(() => expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads"))
+  history.forward()
+  await waitFor(() => expect(signIn).toHaveAttribute("href", "/auth/login?next=%2Fworkloads%2Fjobs%2Ftraining"))
+})
+
+test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("members opening %s land on Overview", async (path) => {
   history.replaceState({}, "", path)
   const fetch = mockAPI(member)
   render(<App />)
-  const navigation = await screen.findByRole("navigation", { name: "Account Portal" })
-  expect(location.pathname).toBe("/")
-  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Billing", "Artifacts", "Workloads"])
-  expect(screen.queryByRole("complementary")).toBeNull()
+  await screen.findByRole("heading", { name: "Overview" })
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  expect(location.pathname).toBe("/overview")
+  expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Workloads", "Artifacts", "Billing"])
+  expect(screen.queryByRole("navigation", { name: "Admin" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
@@ -184,7 +201,7 @@ test.each(["jobs", "devpods", "workflows"])("members can inspect %s and request 
   })
   render(<App />)
   const link = await screen.findByRole("link", { name: "training" })
-  expect(link).toHaveAttribute("href", `#${kind}/training`)
+  expect(link).toHaveAttribute("href", `/workloads/${kind}/training`)
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(detail)
   fireEvent.click(link)
   expect(await screen.findByText("Failed")).toBeVisible()
@@ -195,7 +212,7 @@ test.each(["jobs", "devpods", "workflows"])("members can inspect %s and request 
 })
 
 test("oversized workload logs are truncated and the remaining stream is cancelled", async () => {
-  history.replaceState({}, "", "/workloads#jobs/training")
+  history.replaceState({}, "", "/workloads/jobs/training")
   const limit = 256 * 1024
   const cancel = vi.fn()
   const stream = new ReadableStream<Uint8Array>({
@@ -219,17 +236,17 @@ test("oversized workload logs are truncated and the remaining stream is cancelle
 })
 
 test.each([
-  { me: member, path: "/workloads" },
-  { me: admin, path: "/workloads" },
-  { me: admin, path: "/workloads/" },
+  { me: member, path: "/workloads/jobs/missing" },
+  { me: admin, path: "/workloads/jobs/missing" },
+  { me: admin, path: "/workloads/jobs/missing/" },
 ])("$me.role workload links open details directly from $path without fetching logs", async ({ me, path }) => {
-  history.replaceState({}, "", path + "?from=bookmark#jobs/missing")
+  history.replaceState({}, "", path + "?from=bookmark")
   const fetch = mockAPI(me, {
     "/api/v1/jobs/missing": Response.json({ message: "Job not found" }, { status: 404 }),
   })
   render(<App />)
   expect(await screen.findByText("Job not found")).toBeVisible()
-  expect(location.pathname + location.search + location.hash).toBe("/workloads?from=bookmark#jobs/missing")
+  expect(location.pathname + location.search).toBe(path + "?from=bookmark")
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/missing/logs?tail_lines=100")
 })
 
@@ -237,7 +254,7 @@ test.each([member, admin])("$role can navigate to personal workloads from the de
   mockAPI(me, { "/api/v1/jobs": [{ name: "my-training", status: "Running" }] })
   render(<App />)
   const link = await screen.findByRole("link", { name: "Workloads" })
-  expect(location.pathname).toBe(me.role === "admin" ? "/admin/cluster" : "/")
+  expect(location.pathname).toBe(me.role === "admin" ? "/admin/cluster" : "/overview")
   expect(link).toHaveAttribute("href", "/workloads")
   fireEvent.click(link)
   expect(await screen.findByRole("link", { name: "my-training" })).toBeVisible()
@@ -245,23 +262,26 @@ test.each([member, admin])("$role can navigate to personal workloads from the de
   expect(link).toHaveAttribute("aria-current", "page")
 })
 
-test.each(["desktop", "narrow"])("admins have one working account menu on %s", async (viewport) => {
-  const narrow = viewport === "narrow"
+test.each([
+  { me: member, narrow: false }, { me: member, narrow: true },
+  { me: admin, narrow: false }, { me: admin, narrow: true },
+])("$me.role has one sidebar account menu (narrow: $narrow)", async ({ me, narrow }) => {
   vi.stubGlobal("matchMedia", () => ({
     matches: narrow,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }))
-  const fetch = mockAPI(admin)
+  const fetch = mockAPI(me)
   render(<App />)
   const label = "Account menu for riley"
-  const trigger = await screen.findByRole("button", { name: label })
   if (narrow) {
-    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }))
-    const navigation = await screen.findByRole("dialog", { name: "Navigation" })
-    expect(within(navigation).queryByRole("button", { name: label })).toBeNull()
-    fireEvent.click(within(navigation).getByRole("button", { name: "Close" }))
+    const toggle = await screen.findByRole("button", { name: "Toggle Sidebar" })
+    expect(screen.queryByRole("button", { name: label })).toBeNull()
+    fireEvent.click(toggle)
+    expect(within(await screen.findByRole("dialog", { name: "Navigation" })).getByRole("button", { name: label })).toBeVisible()
   }
+  const [trigger] = await screen.findAllByRole("button", { name: label })
+  expect(screen.getAllByRole("button", { name: label })).toHaveLength(1)
   fireEvent.keyDown(trigger, { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
   expect(await screen.findByRole("heading", { name: "Sign in to Hephaestus" })).toBeVisible()
@@ -456,23 +476,28 @@ test("refresh keeps data on server errors and hides it on client errors", async 
   expect(screen.queryByText("Request failed (403).")).toBeNull()
 })
 
-test("Connect copies commands for this origin and Account totals active workloads", async () => {
+test("Overview links to active workloads and keeps connection commands behind Connect", async () => {
   const writeText = vi.fn(async (_text: string) => {})
   vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
   const fetch = mockAPI(member, {
     "/api/v1/usage": { active_jobs: 1, active_devpods: 1, active_workflows: 1 },
   })
   render(<App />)
-  expect(await screen.findByRole("heading", { name: "Connect" })).toBeVisible()
+  const active = await screen.findByRole("link", { name: "Active Workloads" })
+  expect(active).toHaveAttribute("href", "/workloads")
+  expect(await within(active).findByText("3")).toBeVisible()
+  expect(screen.getByText("heph skills install")).not.toBeVisible()
+  fireEvent.click(screen.getByText("Connect"))
   for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["Remote MCP", `${location.origin}/mcp`]]) {
     expect(screen.getByText(value)).toBeVisible()
     fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
   }
-  expect(await within(screen.getByRole("group", { name: "Active Workloads" })).findByText("3")).toBeVisible()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs")
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/devpods")
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/workflows")
+  fireEvent.click(active)
+  expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeVisible()
 })
 
 test("admins land on Cluster & GPUs and can collapse and navigate the inset sidebar", async () => {
@@ -493,10 +518,11 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "false")
-  const navigation = screen.getByRole("navigation", { name: "Admin Console" })
-  fireEvent.click(within(navigation).getByRole("link", { name: "Account" }))
-  expect(location.pathname).toBe("/account")
-  expect(await screen.findByRole("heading", { name: "Connect" })).toBeVisible()
+  expect(screen.getByRole("navigation", { name: "Admin" })).toBeVisible()
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  fireEvent.click(within(navigation).getByRole("link", { name: "Overview" }))
+  expect(location.pathname).toBe("/overview")
+  expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeVisible()
   cleanup()
   render(<App />)
   expect(await screen.findByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "false")
@@ -682,7 +708,7 @@ test("members cannot access tenant governance", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(member)
   render(<App />)
-  await screen.findByRole("heading", { name: "Account" })
+  await screen.findByRole("heading", { level: 1, name: "Overview" })
   expect(screen.queryByRole("link", { name: "Users & Tenants" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/tenants")
 })

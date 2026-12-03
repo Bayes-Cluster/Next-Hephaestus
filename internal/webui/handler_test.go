@@ -13,7 +13,7 @@ func TestSPA(t *testing.T) {
 		code int
 		body string
 	}{
-		{"/jobs/example", 200, "<html>console</html>"},
+		{"/workloads/jobs/training?from=bookmark", 200, "<html>console</html>"},
 		{"/assets/main.js", 200, "console.log(1)"},
 		{"/assets/missing.js", 404, ""},
 		{"/api/v1/missing", 404, ""},

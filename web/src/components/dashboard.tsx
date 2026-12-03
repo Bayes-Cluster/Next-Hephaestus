@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react"
-import { AlertCircle, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react"
+import { AlertCircle, ArrowUpRight, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react"
+import { Link } from "react-router"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -55,20 +56,23 @@ interface Metric {
   value: ReactNode
   icon: ReactNode
   subtitle?: string
+  to?: string
 }
 
-function MetricCard({ label, value, icon, subtitle }: Metric) {
+function MetricCard({ label, value, icon, subtitle, to }: Metric) {
   const labelId = useId()
-  return <Card role="group" aria-labelledby={labelId} className="min-w-0 gap-3 bg-linear-to-t from-primary/5 to-card py-4 shadow-xs dark:bg-card dark:bg-none">
+  const card = <Card role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId} className="h-full min-w-0 gap-3 bg-linear-to-t from-primary/5 to-card py-4 shadow-xs dark:bg-card dark:bg-none">
     <CardHeader className="flex items-center gap-2 px-4">
       <span className="grid size-7 shrink-0 place-items-center rounded-lg border bg-background text-muted-foreground [&>svg]:size-4">{icon}</span>
       <CardTitle id={labelId} className="text-sm leading-tight font-medium text-muted-foreground">{label}</CardTitle>
+      {to && <ArrowUpRight className="ml-auto size-4 shrink-0 text-muted-foreground" />}
     </CardHeader>
     <CardContent className="min-w-0 space-y-2 px-4">
       <div className="text-3xl leading-none font-medium tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</div>
       {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
     </CardContent>
   </Card>
+  return to ? <Link to={to} aria-labelledby={labelId} className="min-w-0 rounded-xl outline-none hover:ring-1 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring">{card}</Link> : card
 }
 
 export function MetricCards({ metrics }: { metrics: Metric[] }) {
