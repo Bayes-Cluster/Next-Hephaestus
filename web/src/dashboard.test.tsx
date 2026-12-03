@@ -5,6 +5,7 @@ import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
+import { WorkloadLogs } from "./components/workload-logs"
 import { useQuery } from "./lib/api"
 import { useDashboardEvents } from "./lib/dashboard-events"
 import { formatCredits } from "./lib/format"
@@ -631,13 +632,108 @@ test.each(["/workloads/invalid", "/workloads/jobs/invalid%2Fname"])("invalid wor
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me", "/api/v1/jobs"])
 })
 
-test("oversized workload logs are truncated and the remaining stream is cancelled", async () => {
+test("workload logs refresh the selected tail and copy cleaned text", async () => {
+  history.replaceState({}, "", "/workloads/jobs/training")
+  const path = "/api/v1/jobs/training"
+  const writeText = vi.fn(async (_text: string) => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  const read500 = vi.fn()
+    .mockImplementationOnce(() => new Response("first \u009d0;terminal title\u009c500-line tail\n"))
+    .mockImplementationOnce(() => new Response("\x1b[32mready\x1b[0m\n\x1b]8;;https://example.com/(run)\x1b\\report\x1b]8;;\x1b\\\n"))
+  const fetch = mockAPI(member, {
+    [path]: { name: "training", status: "Running" },
+    [`${path}/logs?tail_lines=100`]: new Response("first 100-line tail\n"),
+    [`${path}/logs?tail_lines=500`]: read500,
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("first 100-line tail")).toBeVisible()
+  const lines = screen.getByRole("combobox", { name: "Tail lines" })
+  fireEvent.keyDown(lines, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "500 lines" }))
+  expect(await screen.findByText("first 500-line tail")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Refresh logs" }))
+  await waitFor(() => expect(screen.getByLabelText("Log tail").textContent).toBe("ready\nreport\n"))
+  expect(fetch.mock.calls.map(([url]) => url).filter((url) => String(url).includes("/logs?"))).toEqual([
+    `${path}/logs?tail_lines=100`, `${path}/logs?tail_lines=500`, `${path}/logs?tail_lines=500`,
+  ])
+  fireEvent.click(screen.getByRole("button", { name: "Copy logs" }))
+  expect(await screen.findByText("Logs copied")).toBeInTheDocument()
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("ready\nreport\n")
+})
+
+test("workload logs abort requests when the tail selection or detail changes", async () => {
+  history.replaceState({}, "", "/workloads/jobs/training")
+  const oldPath = "/api/v1/jobs/training"
+  const newPath = "/api/v1/jobs/evaluation"
+  const requests: { signal: AbortSignal; finish: (response: Response) => void }[] = []
+  const pending = (init: RequestInit) => new Promise<Response>((finish) => {
+    requests.push({ signal: init.signal!, finish })
+  })
+  mockAPI(member, {
+    [oldPath]: { name: "training", status: "Running" },
+    [newPath]: { name: "evaluation", status: "Running" },
+    [`${oldPath}/logs?tail_lines=100`]: pending,
+    [`${oldPath}/logs?tail_lines=500`]: pending,
+    [`${newPath}/logs?tail_lines=100`]: new Response("evaluation output"),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  expect(screen.getByText("Loading…")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Copy logs" })).toBeDisabled()
+  await waitFor(() => expect(requests).toHaveLength(1))
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Tail lines" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "500 lines" }))
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[0].signal.aborted).toBe(true)
+
+  history.pushState({}, "", "/workloads/jobs/evaluation")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  const drawer = await screen.findByRole("dialog", { name: "evaluation" })
+  fireEvent.click(await within(drawer).findByRole("button", { name: "Load logs" }))
+  expect(requests[1].signal.aborted).toBe(true)
+  requests[0].finish(new Response("stale 100-line tail"))
+  requests[1].finish(new Response("stale 500-line tail"))
+  expect(await within(drawer).findByText("evaluation output")).toBeVisible()
+  expect(within(drawer).queryByText(/stale .* tail/)).toBeNull()
+})
+
+test("workload logs retain the workflow node when the tail changes", async () => {
+  const endpoint = "/api/v1/workflows/pipeline/logs?node=compile%2Btest%26report"
+  const fetch = mockAPI(member, {
+    [`${endpoint}&tail_lines=100`]: new Response("default node tail"),
+    [`${endpoint}&tail_lines=1000`]: new Response("longer node tail"),
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><WorkloadLogs endpoint={endpoint} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("default node tail")).toBeVisible()
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Tail lines" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "1000 lines" }))
+  expect(await screen.findByText("longer node tail")).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${endpoint}&tail_lines=100`, `${endpoint}&tail_lines=1000`])
+})
+
+test.each([
+  { boundary: "UTF-8 character", sequence: "\u{1f30d}", keptBytes: 2 },
+  { boundary: "CSI parameters", sequence: "\x1b[38;5;196m", keptBytes: 7 },
+  { boundary: "C1 CSI parameters", sequence: "\u009b38;5;196m", keptBytes: 7 },
+  { boundary: "OSC terminator", sequence: "\x1b]0;title\x1b\\", keptBytes: 10 },
+  { boundary: "C1 OSC payload", sequence: "\u009d0;title\u009c", keptBytes: 8 },
+])("oversized workload logs drop a partial $boundary before display and copy", async ({ sequence, keptBytes }) => {
   history.replaceState({}, "", "/workloads/jobs/training")
   const limit = 256 * 1024
+  const prefix = "a".repeat(limit - keptBytes - 6)
+  const expected = prefix + "\u00e9"
+  const bytes = new TextEncoder().encode("\x1b[0m" + expected + sequence + "discarded")
+  const chunkBoundary = limit - keptBytes - 1
+  const writeText = vi.fn(async (_text: string) => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
   const cancel = vi.fn()
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode("é".repeat(limit / 2) + "discarded"))
+      controller.enqueue(bytes.subarray(0, chunkBoundary))
+      controller.enqueue(bytes.subarray(chunkBoundary))
     },
     cancel,
   })
@@ -651,8 +747,13 @@ test("oversized workload logs are truncated and the remaining stream is cancelle
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(logs)
   fireEvent.click(load)
   expect(await screen.findByText("Log output truncated at 256 KiB.")).toBeVisible()
-  expect(screen.getByLabelText("Log tail").textContent).toBe("é".repeat(limit / 2))
+  const displayed = screen.getByLabelText("Log tail").textContent!
+  expect(displayed.slice(prefix.length)).toBe("\u00e9")
+  expect(displayed).toBe(expected)
   expect(cancel).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole("button", { name: "Copy logs" }))
+  expect(await screen.findByText("Logs copied")).toBeInTheDocument()
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(expected)
 })
 
 test.each([

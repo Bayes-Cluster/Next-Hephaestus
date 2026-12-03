@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { useQuery } from "@/lib/api"
+import { copyText } from "@/lib/clipboard"
 import { formatCredits, quantity } from "@/lib/format"
 import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
 
@@ -33,22 +34,6 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
   </Card>
 }
 
-function copyOnHTTP(value: string) {
-  const active = document.activeElement
-  const input = document.createElement("textarea")
-  input.value = value
-  input.readOnly = true
-  input.className = "fixed opacity-0"
-  document.body.append(input)
-  try {
-    input.select()
-    return document.execCommand("copy")
-  } finally {
-    input.remove()
-    if (active instanceof HTMLElement) active.focus()
-  }
-}
-
 function Connect() {
   const [copied, setCopied] = useState("")
   const [error, setError] = useState("")
@@ -63,8 +48,7 @@ function Connect() {
     setCopied("")
     setError("")
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value)
-      else if (!copyOnHTTP(value)) throw new Error("Copy unavailable")
+      await copyText(value)
       setCopied(label)
     } catch {
       setError("Clipboard access failed. Select the text to copy it manually.")

@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from "react"
-import { FileText } from "lucide-react"
+import type { ReactNode } from "react"
 import { QueryState, Status } from "@/components/dashboard"
-import { Button } from "@/components/ui/button"
-import { request, useQuery } from "@/lib/api"
+import { WorkloadLogs } from "@/components/workload-logs"
+import { useQuery } from "@/lib/api"
 import type { DevPodInfo, JobInfo, WorkflowInfo } from "@/lib/types"
 
 type DetailProps = { path: string }
@@ -79,55 +78,7 @@ function WorkloadDetail<T extends Workload>({ path, children }: DetailProps & { 
         {query.data.created_at && <time dateTime={query.data.created_at}>{new Date(query.data.created_at).toLocaleString()}</time>}
       </div>
       {children(query.data)}
-      <WorkloadLogs path={path} />
+      <WorkloadLogs endpoint={`${path}/logs`} />
     </div>}
   </QueryState>
-}
-
-const tailLines = 100
-const logLimitKiB = 256
-const logLimitBytes = logLimitKiB * 1024
-
-function WorkloadLogs({ path }: DetailProps) {
-  const [showLogs, setShowLogs] = useState(false)
-  return <section className="space-y-2">
-    <Button size="sm" variant="outline" aria-expanded={showLogs} onClick={() => setShowLogs((show) => !show)}>
-      <FileText />{showLogs ? "Hide logs" : "Load logs"}
-    </Button>
-    {showLogs && <LogTail path={path} />}
-  </section>
-}
-
-function LogTail({ path }: DetailProps) {
-  const query = useQuery(`${path}/logs?tail_lines=${tailLines}`, readLogTail)
-  return <QueryState query={query}>
-    {query.data?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
-    <pre aria-label="Log tail" tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
-      {query.data?.text || "No log output"}
-    </pre>
-  </QueryState>
-}
-
-async function readLogTail(url: string, signal: AbortSignal) {
-  const reader = (await request(url, { signal })).body?.getReader()
-  if (!reader) return { text: "", truncated: false }
-
-  const decoder = new TextDecoder()
-  let text = ""
-  let remaining = logLimitBytes
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) return { text: text + decoder.decode(), truncated: false }
-      if (value.byteLength > remaining) {
-        text += decoder.decode(value.subarray(0, remaining), { stream: true })
-        void reader.cancel().catch(() => {})
-        return { text, truncated: true }
-      }
-      text += decoder.decode(value, { stream: true })
-      remaining -= value.byteLength
-    }
-  } finally {
-    reader.releaseLock()
-  }
 }
