@@ -248,7 +248,7 @@ Tenants belong to groups through `group_members` rows with the role `admin` or `
 
 Members are addressed by tenant ID, the `id` returned by `/api/v1/me` and `/api/v1/admin/tenants`.
 
-Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation and membership changes are audited as `group.create`, `group.member.set`, and `group.member.remove` with the acting username.
+Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation and membership changes are audited as `group.create`, `group.member.set`, and `group.member.remove` with the acting username.
 
 ---
 

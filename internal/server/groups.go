@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -40,41 +39,31 @@ func (s server) selectDefaultGroup(w http.ResponseWriter, r *http.Request, u api
 	return storageResult(w, http.StatusNoContent, nil, s.db.SetDefaultGroup(r.Context(), u.TenantID, r.PathValue("id")))
 }
 
-// requireGroupAdmin admits platform admins and the administrators of one group. Callers
-// outside the group look the same as a missing group.
-func (s server) requireGroupAdmin(ctx context.Context, u api.UserInfo, id string) error {
+// requireGroupAdmin admits platform admins and active tenants. The store revalidates the
+// caller's group administrator role under the lock of each operation, so a role revoked
+// while a request is in flight never authorizes it. Callers outside the group look the same
+// as a missing group.
+func requireGroupAdmin(u api.UserInfo) error {
 	if u.Role == "admin" {
 		return nil
 	}
-	if err := tenantActive(u.Status); err != nil {
-		return err
-	}
-	membership, err := s.db.ResolveGroup(ctx, u.TenantID, id)
-	if err != nil {
-		return err
-	}
-	if membership.Role != "admin" {
-		return denied("FORBIDDEN", "group administrator role required")
-	}
-	return nil
+	return tenantActive(u.Status)
 }
 
 func (s server) getGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	id := r.PathValue("id")
-	if err := s.requireGroupAdmin(r.Context(), u, id); err != nil {
+	if err := requireGroupAdmin(u); err != nil {
 		return err
 	}
-	groups, err := s.db.Groups(r.Context(), id)
+	group, err := s.db.Group(r.Context(), u, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, groups[0])
+	write(w, http.StatusOK, group)
 	return nil
 }
 
 func (s server) setGroupMember(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	id := r.PathValue("id")
-	if err := s.requireGroupAdmin(r.Context(), u, id); err != nil {
+	if err := requireGroupAdmin(u); err != nil {
 		return err
 	}
 	var req api.SetGroupMemberRequest
@@ -84,19 +73,18 @@ func (s server) setGroupMember(w http.ResponseWriter, r *http.Request, u api.Use
 	if req.Role != "admin" && req.Role != "member" {
 		return invalid("role must be admin or member")
 	}
-	return storageResult(w, http.StatusNoContent, nil, s.db.SetGroupMember(r.Context(), id, r.PathValue("tenant"), req.Role, u.Username))
+	return storageResult(w, http.StatusNoContent, nil, s.db.SetGroupMember(r.Context(), u, r.PathValue("id"), r.PathValue("tenant"), req.Role))
 }
 
 func (s server) removeGroupMember(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	id := r.PathValue("id")
-	if err := s.requireGroupAdmin(r.Context(), u, id); err != nil {
+	if err := requireGroupAdmin(u); err != nil {
 		return err
 	}
-	return storageResult(w, http.StatusNoContent, nil, s.db.RemoveGroupMember(r.Context(), id, r.PathValue("tenant"), u.Username))
+	return storageResult(w, http.StatusNoContent, nil, s.db.RemoveGroupMember(r.Context(), u, r.PathValue("id"), r.PathValue("tenant")))
 }
 
 func (s server) adminGroups(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
-	groups, err := s.db.Groups(r.Context(), "")
+	groups, err := s.db.Groups(r.Context())
 	return storageResult(w, http.StatusOK, groups, err)
 }
 
