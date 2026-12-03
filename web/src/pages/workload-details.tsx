@@ -7,25 +7,11 @@ import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { mutate, useQuery } from "@/lib/api"
 import { date, number } from "@/lib/format"
-import type { DevPodInfo, JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
+import type { JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
 
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
-
-export function DevPodDetail({ path }: DetailProps) {
-  const query = useQuery<DevPodInfo>(path)
-  return <WorkloadDetail<DevPodInfo> path={path} query={query}>{(pod) => {
-    const idlePolicy = pod.on_idle === "stop" && pod.idle_timeout_minutes > 0
-      ? `Stop after ${pod.idle_timeout_minutes} min`
-      : pod.on_idle
-    return <dl className="grid gap-3 sm:grid-cols-2">
-      <DetailField label="Image">{pod.image}</DetailField>
-      <DetailField label="Ports">{pod.ports?.join(", ") || "None"}</DetailField>
-      <DetailField label="Idle policy">{idlePolicy}</DetailField>
-    </dl>
-  }}</WorkloadDetail>
-}
 
 type JobDetailProps = DetailProps & { onJobRemoved: JobRemoval }
 
@@ -168,14 +154,14 @@ function JobMetrics({ path }: DetailProps) {
   </section>
 }
 
-function DetailField({ label, children }: { label: string; children: ReactNode }) {
+export function DetailField({ label, children }: { label: string; children: ReactNode }) {
   return <div className="min-w-0 space-y-1 text-sm">
     <dt className="text-muted-foreground">{label}</dt>
     <dd className="wrap-anywhere">{children || "—"}</dd>
   </div>
 }
 
-function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true }: DetailProps & {
+export function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true }: DetailProps & {
   query: ReturnType<typeof useQuery<T | null>>; children: (detail: T) => ReactNode; showLogs?: boolean
 }) {
   return <QueryState query={{ ...query, data: query.data ?? undefined }}>

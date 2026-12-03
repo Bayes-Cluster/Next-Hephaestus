@@ -241,7 +241,7 @@ func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
 		return fmt.Errorf("invalid resource name")
 	}
 
-	err = s.doDeleteDevPod(ctx, u, name)
+	err = s.doDeleteDevPod(ctx, u, name, "")
 	if err == nil && s.db != nil {
 		s.auditWorkload(ctx, u, "DELETE", "devpods/"+name)
 	}

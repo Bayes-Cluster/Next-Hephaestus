@@ -1,12 +1,15 @@
 import { useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
 import { GridTable, QueryState, Status } from "@/components/dashboard"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
+import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import type { JobInfo } from "@/lib/types"
-import { DevPodDetail, JobDetail, WorkflowDetail } from "./workload-details"
+import { CreateDevPod, DevPodDetail } from "./devpods"
+import { JobDetail, WorkflowDetail } from "./workload-details"
 
 const collections = [
   { kind: "devpods", label: "DevPods", Detail: DevPodDetail },
@@ -44,9 +47,12 @@ export function Workloads() {
 
   return <>
     <Tabs ref={tabs} value={collection.kind} activationMode="manual" onValueChange={(value) => navigate(`/workloads/${value}`)}>
-      <TabsList aria-label="Workload types">
-        {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
-      </TabsList>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <TabsList aria-label="Workload types">
+          {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
+        </TabsList>
+        {collection.kind === "devpods" && <CreateDevPod />}
+      </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && <>
           {kind === "jobs" && jobNotice && !name && <p role="status" className="mb-2 text-sm">{jobNotice}</p>}
@@ -81,7 +87,11 @@ export function Workloads() {
 function WorkloadList({ kind, label, selected, removed }: {
   kind: string; label: string; selected?: string; removed?: ReadonlySet<string>
 }) {
-  const query = useQuery<(Pick<JobInfo, "name" | "status"> & { uid?: string })[] | null>(`/api/v1/${kind}`)
+  const client = useQueryClient()
+  const devPods = kind === "devpods"
+  const query = useQuery<(Pick<JobInfo, "name" | "status"> & { uid?: string })[] | null>(devPods ? devPodsPath : `/api/v1/${kind}`,
+    devPods ? (_, signal) => readDevPodInventory(client, signal) : undefined,
+    devPods ? { refetchInterval: () => devPodInventoryInterval(client) } : undefined)
   const items = query.data?.filter(({ uid }) => !uid || !removed?.has(uid))
   return <QueryState query={query}>
     <GridTable columns={["Name", "Status"]} empty={`No ${label.toLowerCase()}`}>

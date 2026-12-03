@@ -140,7 +140,7 @@ func idleMinutes(settings config.Server, action string, minutes int) (int, error
 }
 
 func devInfo(d *apps.Deployment) api.DevPodInfo {
-	out := api.DevPodInfo{Name: d.Name, Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
+	out := api.DevPodInfo{Name: d.Name, UID: string(d.UID), Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StopReason = devStopReason(d)
@@ -330,10 +330,13 @@ func (m *DevPods) findDevPod(ctx context.Context, d *apps.Deployment, cached boo
 	return pod, nil
 }
 
-func (m *DevPods) DeleteDevPod(ctx context.Context, ns, name string) error {
+func (m *DevPods) DeleteDevPod(ctx context.Context, ns, name, expectedUID string) error {
 	d, err := m.devDeployment(ctx, ns, name)
 	if err != nil {
 		return err
+	}
+	if expectedUID != "" && expectedUID != string(d.UID) {
+		return api.Error{Code: "CONFLICT", Message: "DevPod instance changed. Reopen the DevPod to continue."}
 	}
 	return m.client.AppsV1().Deployments(ns).Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID},
 		PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})

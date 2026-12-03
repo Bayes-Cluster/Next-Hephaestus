@@ -69,12 +69,12 @@ func (s server) doGetDevPod(ctx context.Context, u api.UserInfo, name string) (a
 
 func (s server) deleteDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	name := r.PathValue("name")
-	err := s.doDeleteDevPod(r.Context(), u, name)
+	err := s.doDeleteDevPod(r.Context(), u, name, r.URL.Query().Get("uid"))
 	return storageResult(w, http.StatusNoContent, nil, err)
 }
 
-func (s server) doDeleteDevPod(ctx context.Context, u api.UserInfo, name string) error {
-	err := s.jobs.DevPods.DeleteDevPod(ctx, u.Namespace, name)
+func (s server) doDeleteDevPod(ctx context.Context, u api.UserInfo, name, expectedUID string) error {
+	err := s.jobs.DevPods.DeleteDevPod(ctx, u.Namespace, name, expectedUID)
 	return err
 }
 

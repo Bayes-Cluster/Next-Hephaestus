@@ -91,6 +91,7 @@ export interface WorkloadMetrics {
 }
 export interface DevPodInfo {
   name: string
+  uid: string
   flavor: string
   image: string
   queue: string

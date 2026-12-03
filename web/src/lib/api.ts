@@ -1,4 +1,4 @@
-import { useQuery as useCachedQuery } from "@tanstack/react-query"
+import { useQuery as useCachedQuery, type UseQueryOptions } from "@tanstack/react-query"
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -19,7 +19,7 @@ export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export async function mutate(path: string, method: "POST" | "PUT" | "PATCH" | "DELETE", data?: object) {
-  await request(path, {
+  return request(path, {
     method,
     ...(data && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
   })
@@ -33,8 +33,9 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Request failed."
 }
 
-export function useQuery<T>(path: string, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>) {
-  const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => read(path, signal) })
+export function useQuery<T>(path: string, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>,
+  options?: Pick<UseQueryOptions<T>, "refetchInterval">) {
+  const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => read(path, signal), ...options })
   const status = query.error instanceof ApiError ? query.error.status : undefined
   return {
     data: status === undefined || status >= 500 ? query.data : undefined,

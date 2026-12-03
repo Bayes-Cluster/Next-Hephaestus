@@ -662,7 +662,7 @@ test.each([
   }, details: ["gpu-queue", "training-worker", "OOMKilled", "gpu-cluster"] },
   { kind: "devpods", label: "DevPods", fields: {
     image: "heph/pytorch:latest", ports: [8888, 8080], on_idle: "stop", idle_timeout_minutes: 30,
-  }, details: ["heph/pytorch:latest", "8888, 8080", "Stop after 30 min"] },
+  }, details: ["heph/pytorch:latest", "8888", "8080", "Stop after 30 min"] },
   { kind: "workflows", label: "Workflows", fields: {
     nodes: [{ id: "training-1", name: "training.compile", display_name: "compile", type: "Pod", phase: "Succeeded" }],
   }, details: ["compile", "Succeeded"] },
@@ -690,6 +690,205 @@ test.each([
   fireEvent.click(within(drawer).getByRole("button", { name: "Load logs" }))
   expect(await within(drawer).findByText("training failed")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(logs, expect.objectContaining({ credentials: "include" }))
+})
+
+const devPods = "/api/v1/devpods"
+const studio = `${devPods}/studio`
+const studioPod = {
+  name: "studio", uid: "studio-old", status: "Running", flavor: "cpu-small", image: "heph/pytorch:latest", ports: [8888, 8080],
+  queue: "default", pod_name: "studio-abc", created_at: "2026-12-03T10:00:00Z", last_active_at: "2026-12-03T10:05:00Z",
+  stop_reason: "", on_idle: "stop", idle_timeout_minutes: 30,
+}
+const devPodCatalog = {
+  "/api/v1/flavors": [
+    { name: "cpu-small", supported_kinds: ["devpod"] },
+    { name: "gpu-large", supported_kinds: ["devpod", "job"] },
+    { name: "job-only", supported_kinds: ["job"] },
+  ],
+  "/api/v1/images": [{ name: "pytorch", image: "heph/pytorch:latest", default_ports: [8888] }],
+}
+
+test.each([false, true])("DevPod creation reconciles a stale inventory (externally deleted: %s)", async (externallyDeleted) => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const pods: typeof studioPod[] = []
+  let existing = true
+  let informerReady = false
+  let laggingReads = 0
+  const fetch = mockAPI(member, { ...devPodCatalog,
+    [studio]: () => pods.length ? Response.json(pods[0]) : new Response(null, { status: 404 }),
+    [devPods]: (init?: RequestInit) => {
+    if (init?.method !== "POST") {
+      if (pods.length && !informerReady) laggingReads++
+      return Response.json(informerReady ? pods : [])
+    }
+    if (existing) return Response.json({ error: { message: "DevPod already exists" } }, { status: 409 })
+    pods.push({ ...studioPod, status: "Queued" })
+    return Response.json(pods[0], { status: 201 })
+  } })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
+  const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "studio" } })
+  fireEvent.change(await form.findByLabelText("Image"), { target: { value: "pytorch" } })
+  fireEvent.change(form.getByLabelText("Flavor"), { target: { value: "cpu-small" } })
+  expect(form.queryByRole("option", { name: "job-only" })).toBeNull()
+  fireEvent.change(form.getByLabelText("Ports"), { target: { value: "8888, 8080" } })
+  const submit = form.getByRole("button", { name: "Create DevPod" })
+  fireEvent.click(submit)
+  expect(await form.findByRole("alert")).toHaveTextContent("DevPod already exists")
+  existing = false
+  fireEvent.click(submit)
+  await waitFor(() => expect(laggingReads).toBeGreaterThan(0))
+  const row = (await screen.findByRole("link", { name: "studio" })).closest("tr")!
+  expect(within(row).getByText("Queued")).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(devPods, expect.objectContaining({ method: "POST",
+    body: JSON.stringify({ name: "studio", image: "pytorch", flavor: "cpu-small", ports: [8888, 8080] }) }))
+  if (externallyDeleted) {
+    pods.length = 0
+    expect(await screen.findByText("No devpods", {}, { timeout: 3000 })).toBeVisible()
+    return
+  }
+  informerReady = true
+  pods[0] = { ...pods[0], status: "Running" }
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  expect(await within(row).findByText("Running")).toBeVisible()
+})
+
+test.each([
+  { action: "Start", initial: "Stopped", method: "POST", endpoint: `${studio}/start`, status: "Queued" },
+  { action: "Stop", initial: "Running", method: "POST", endpoint: `${studio}/stop`, status: "Stopped" },
+  { action: "Resize", initial: "Running", method: "PATCH", endpoint: studio, status: "Queued" },
+  { action: "Delete", initial: "Running", method: "DELETE", endpoint: `${studio}?uid=${studioPod.uid}`, status: "Deleted" },
+])("DevPod $action shows API errors and refreshes after a successful retry", async ({ action, initial, method, endpoint, status }) => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  let pod = { ...studioPod, status: initial }
+  let rejected = true
+  let removed = false
+  let replacement: typeof studioPod | undefined
+  let laggingReads = 0
+  const update = (init?: RequestInit) => {
+    if (init?.method !== method) {
+      if (!removed) return Response.json(pod)
+      return replacement ? Response.json(replacement) : new Response(null, { status: 404 })
+    }
+    if (rejected) return Response.json({ error: { message: "Operation temporarily unavailable" } }, { status: 409 })
+    removed = action === "Delete"
+    pod = { ...pod, status, flavor: action === "Resize" ? "gpu-large" : pod.flavor }
+    return removed ? new Response(null, { status: 204 }) : Response.json(pod)
+  }
+  const fetch = mockAPI(member, {
+    ...devPodCatalog, [devPods]: () => {
+      if (removed && !replacement) laggingReads++
+      return Response.json(removed ? [replacement ?? studioPod] : [pod])
+    },
+    [studio]: update, [endpoint]: update,
+    [`${studio}/metrics`]: () => Response.json({ name: "studio", pods: action === "Stop" && pod.status === "Running" ? [{
+      pod: "studio-abc", status: "available", sample: {
+        source: "metrics-server", sampled_at: "2026-12-03T10:05:00Z", cpu_millicores: 250, memory_bytes: 536870912,
+      },
+    }] : [] }),
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  expect(await drawer.findByText(action === "Stop" ? "250 mCPU" : "No metrics sample yet")).toBeVisible()
+  fireEvent.click(await drawer.findByRole("button", { name: action }))
+  const form = within(screen.getByRole("dialog", { name: `${action} studio${action === "Delete" ? "?" : ""}` }))
+  if (action === "Resize") fireEvent.change(await form.findByLabelText("Flavor"), { target: { value: "gpu-large" } })
+  const submit = form.getByRole("button", { name: action })
+  fireEvent.click(submit)
+  expect(await form.findByRole("alert")).toHaveTextContent("Operation temporarily unavailable")
+  expect(location.pathname).toBe("/workloads/devpods/studio")
+  rejected = false
+  fireEvent.click(submit)
+  if (action === "Delete") {
+    await waitFor(() => expect(laggingReads).toBeGreaterThan(0))
+    expect(await screen.findByText("No devpods")).toBeVisible()
+    expect(location.pathname).toBe("/workloads/devpods")
+    replacement = { ...studioPod, uid: "studio-new", status: "Queued" }
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    const row = (await screen.findByRole("link", { name: "studio" })).closest("tr")!
+    expect(within(row).getByText("Queued")).toBeVisible()
+  } else {
+    expect(await drawer.findByText(status)).toBeVisible()
+    if (action === "Stop") expect(await drawer.findByText("No metrics sample yet")).toBeVisible()
+    if (action === "Resize") expect(drawer.getByText("gpu-large")).toBeVisible()
+    if (action === "Start") {
+      pod = { ...pod, status: "Running" }
+      fireEvent.click(drawer.getByRole("button", { name: "Refresh DevPod" }))
+      expect(await drawer.findByText("Running")).toBeVisible()
+      expect(drawer.getByRole("link", { name: "Open port 8888" })).toBeVisible()
+    }
+    fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+    const row = (await screen.findByRole("link", { name: "studio" })).closest("tr")!
+    expect(within(row).getByText(pod.status)).toBeVisible()
+  }
+  const writes = fetch.mock.calls.filter(([path, init]) => path === endpoint && init?.method === method)
+  expect(writes).toHaveLength(2)
+  expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
+})
+
+test("a stale DevPod delete confirmation cannot delete a replacement until it is confirmed separately", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  const replacement = { ...studioPod, uid: "studio-new", image: "heph/replacement:latest" }
+  let pod: typeof studioPod | null = studioPod
+  const changed = "DevPod instance changed. Reopen the DevPod to continue."
+  const fetch = mockAPI(member, {
+    [devPods]: () => Response.json(pod ? [pod] : []),
+    [studio]: () => Response.json(pod),
+    [`${studio}?uid=${studioPod.uid}`]: () => Response.json({ error: { message: changed } }, { status: 409 }),
+    [`${studio}?uid=${replacement.uid}`]: () => {
+      pod = null
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Delete" }))
+  const stale = within(screen.getByRole("dialog", { name: "Delete studio?" }))
+  pod = replacement
+  fireEvent.click(stale.getByRole("button", { name: "Delete" }))
+  expect(await stale.findByRole("alert")).toHaveTextContent(changed)
+  expect(location.pathname).toBe("/workloads/devpods/studio")
+  fireEvent.click(stale.getByRole("button", { name: "Cancel" }))
+  fireEvent.click(drawer.getByRole("button", { name: "Refresh DevPod" }))
+  expect(await drawer.findByText(replacement.image)).toBeVisible()
+  fireEvent.click(drawer.getByRole("button", { name: "Delete" }))
+  const current = within(screen.getByRole("dialog", { name: "Delete studio?" }))
+  fireEvent.click(current.getByRole("button", { name: "Delete" }))
+  expect(await screen.findByText("No devpods")).toBeVisible()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([path]) => path)).toEqual([
+    `${studio}?uid=${studioPod.uid}`, `${studio}?uid=${replacement.uid}`,
+  ])
+})
+
+test("DevPod metrics preserve zero GPU utilization and port links follow the selected DevPod, including idle pods", async () => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const lab = { ...studioPod, name: "lab", status: "Stopped", stop_reason: "idle", ports: [8888] }
+  let cpu = 250
+  let gpu: number | undefined = 0
+  mockAPI(member, {
+    [devPods]: [studioPod, lab], [studio]: studioPod, [`${devPods}/lab`]: lab,
+    [`${studio}/metrics`]: () => Response.json({ name: "studio", pods: [{ pod: "studio-abc", status: "available", sample: {
+      source: "metrics-server", sampled_at: "2026-12-03T10:05:00Z", cpu_millicores: cpu, memory_bytes: 536870912, gpu_utilization_percent: gpu,
+    } }] }),
+    [`${devPods}/lab/metrics`]: { name: "lab", pods: [{ pod: "lab-abc", status: "disabled" }] },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const detail = within(await screen.findByRole("dialog", { name: "studio" }))
+  for (const metric of ["250 mCPU", "512 MiB", "0%"]) expect(await detail.findByText(metric)).toBeVisible()
+  expect(detail.getByRole("link", { name: "Open port 8888" })).toHaveAttribute("href", "/auth/app-redirect?devpod=studio&port=8888")
+  cpu = 500
+  gpu = undefined
+  fireEvent.click(detail.getByRole("button", { name: "Refresh DevPod" }))
+  expect(await detail.findByText("500 mCPU")).toBeVisible()
+  expect(detail.getByText("Not sampled")).toBeVisible()
+  fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  fireEvent.click(await screen.findByRole("link", { name: "lab" }))
+  const next = within(await screen.findByRole("dialog", { name: "lab" }))
+  expect(await next.findByText("Metrics collection disabled")).toBeVisible()
+  expect(next.getByRole("link", { name: "Open port 8888" })).toHaveAttribute("href", "/auth/app-redirect?devpod=lab&port=8888")
+  expect(next.queryByRole("link", { name: "Open port 8080" })).toBeNull()
 })
 
 test("Job drawer shows Pod usage and keeps a zero GPU sample visible", async () => {

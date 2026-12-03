@@ -1,0 +1,187 @@
+import { useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { ArrowUpRight, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
+import { Navigate } from "react-router"
+import { Field, FormDialog, QueryState, TextField, formText } from "@/components/dashboard"
+import { Button } from "@/components/ui/button"
+import { mutate, useQuery } from "@/lib/api"
+import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
+import { number } from "@/lib/format"
+import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
+import { DetailField, WorkloadDetail } from "./workload-details"
+
+export function CreateDevPod() {
+  const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  return <>
+    <Button ref={button} size="sm" onClick={() => setOpen(true)}><Plus />Create DevPod</Button>
+    {open && <CreateDevPodDialog onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
+      event.preventDefault()
+      button.current?.focus()
+    }} />}
+  </>
+}
+
+function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
+  const client = useQueryClient()
+  const images = useQuery<ImageInfo[] | null>("/api/v1/images")
+  const flavors = useDevPodFlavors()
+  return <FormDialog title="Create DevPod" submit="Create DevPod" onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}
+    onSubmit={async (form) => {
+      const name = formText(form, "name")
+      const image = formText(form, "image")
+      const flavor = formText(form, "flavor")
+      if (!image || !flavor) throw new Error("Select an image and flavor.")
+      const input = formText(form, "ports")
+      const ports = input ? input.split(",").map((part) => Number(part.trim())) : []
+      if (ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65535) || new Set(ports).size !== ports.length) {
+        throw new Error("Ports must be unique integers between 1024 and 65535.")
+      }
+      const response = await mutate(devPodsPath, "POST", {
+        ...(name && { name }), image, flavor, ...(ports.length > 0 && { ports }),
+      })
+      const pod: DevPodInfo = await response.json()
+      await updateDevPodInventory(client, pod, false)
+    }}>
+    <TextField label="Name" name="name" placeholder="Auto-generated" />
+    <QueryState query={images}>
+      <CatalogSelect name="image" label="Image" options={images.data ?? []} />
+    </QueryState>
+    <QueryState query={flavors}>
+      <CatalogSelect name="flavor" label="Flavor" options={flavors.data ?? []} />
+    </QueryState>
+    <TextField label="Ports" name="ports" placeholder="Image defaults, or e.g. 8888, 8080" />
+  </FormDialog>
+}
+
+function useDevPodFlavors() {
+  const query = useQuery<FlavorInfo[] | null>("/api/v1/flavors")
+  return { ...query, data: query.data?.filter((flavor) => flavor.supported_kinds?.includes("devpod")) }
+}
+
+function CatalogSelect({ name, label, options }: {
+  name: string; label: string; options: { name: string }[]
+}) {
+  return <Field label={label}>{(id) => <select id={id} name={name} defaultValue="" required
+    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <option value="" disabled>{options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`}</option>
+    {options.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
+  </select>}</Field>
+}
+
+export function DevPodDetail({ path }: { path: string }) {
+  const [deleted, setDeleted] = useState(false)
+  const query = useQuery<DevPodInfo>(path)
+  if (deleted) return <Navigate replace to="/workloads/devpods" />
+
+  return <WorkloadDetail<DevPodInfo> path={path} query={query}>{(pod) => <>
+    <DevPodActions key={pod.uid} pod={pod} path={path} onDeleted={() => setDeleted(true)} />
+    <dl className="grid gap-3 sm:grid-cols-2">
+      <DetailField label="Image">{pod.image}</DetailField>
+      <DetailField label="Flavor">{pod.flavor}</DetailField>
+      <DetailField label="Ports">{pod.ports?.length ? <ul className="flex flex-wrap gap-x-3 gap-y-1">
+        {pod.ports.map((port) => <li key={port}>{(pod.status === "Running" || pod.stop_reason === "idle") ? <a
+          href={`/auth/app-redirect?${new URLSearchParams({ devpod: pod.name, port: String(port) })}`}
+          target="_blank" rel="noopener noreferrer" aria-label={`Open port ${port}`}
+          className="inline-flex items-center gap-1 underline underline-offset-4">
+          {port}<ArrowUpRight className="size-3" aria-hidden="true" />
+        </a> : port}</li>)}
+      </ul> : "None"}</DetailField>
+      <DetailField label="Idle policy">{pod.on_idle === "stop" && pod.idle_timeout_minutes > 0
+        ? `Stop after ${pod.idle_timeout_minutes} min`
+        : pod.on_idle === "off" ? "Off" : pod.on_idle}</DetailField>
+    </dl>
+    <DevPodMetrics path={`${path}/metrics`} />
+  </>}</WorkloadDetail>
+}
+
+type Action = "Start" | "Stop" | "Resize" | "Delete"
+
+function refreshDevPod(client: ReturnType<typeof useQueryClient>, path: string) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["api", devPodsPath] }),
+    client.invalidateQueries({ queryKey: ["api", path] }),
+    client.invalidateQueries({ queryKey: ["api", `${path}/metrics`] }),
+  ])
+}
+
+function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string; onDeleted: () => void }) {
+  const client = useQueryClient()
+  const [action, setAction] = useState<Action>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const stopped = pod.status === "Stopped"
+  return <div className="flex flex-wrap gap-2" role="group" aria-label="DevPod actions">
+    <Button size="sm" variant="outline" onClick={(event) => {
+      trigger.current = event.currentTarget
+      setAction(stopped ? "Start" : "Stop")
+    }}>{stopped ? <><Play />Start</> : <><Square />Stop</>}</Button>
+    <Button size="sm" variant="outline" onClick={(event) => {
+      trigger.current = event.currentTarget
+      setAction("Resize")
+    }}><Scaling />Resize</Button>
+    <Button size="sm" variant="outline" className="text-destructive" disabled={!pod.uid} onClick={(event) => {
+      trigger.current = event.currentTarget
+      setAction("Delete")
+    }}><Trash2 />Delete</Button>
+    <Button size="icon-sm" variant="ghost" aria-label="Refresh DevPod" title="Refresh DevPod"
+      onClick={() => void refreshDevPod(client, path)}><RefreshCw /></Button>
+    {action && <DevPodActionDialog action={action} pod={pod} path={path} onDeleted={onDeleted}
+      onClose={() => setAction(undefined)} onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        if (trigger.current?.isConnected) trigger.current.focus()
+      }} />}
+  </div>
+}
+
+function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDeleted }: {
+  action: Action; pod: DevPodInfo; path: string; onClose: () => void; onCloseAutoFocus: (event: Event) => void; onDeleted: () => void
+}) {
+  const client = useQueryClient()
+  return <FormDialog title={`${action} ${pod.name}${action === "Delete" ? "?" : ""}`} submit={action} destructive={action === "Delete"}
+    onClose={onClose} onCloseAutoFocus={onCloseAutoFocus} onSubmit={async (form) => {
+      if (action === "Resize") {
+        const flavor = formText(form, "flavor")
+        if (!flavor || flavor === pod.flavor) throw new Error("Select a different flavor.")
+        await mutate(path, "PATCH", { flavor })
+      } else if (action === "Delete") {
+        await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")
+        await updateDevPodInventory(client, pod, true)
+        await Promise.all([path, `${path}/metrics`].map((endpoint) =>
+          client.invalidateQueries({ queryKey: ["api", endpoint], refetchType: "none" }),
+        ))
+        onDeleted()
+        return
+      } else {
+        await mutate(`${path}/${action.toLowerCase()}`, "POST")
+      }
+      await refreshDevPod(client, path)
+    }}>
+    {action === "Resize" && <ResizeFlavor current={pod.flavor} />}
+  </FormDialog>
+}
+
+function ResizeFlavor({ current }: { current: string }) {
+  const flavors = useDevPodFlavors()
+  return <QueryState query={flavors}>
+    <CatalogSelect name="flavor" label="Flavor" options={flavors.data?.filter((flavor) => flavor.name !== current) ?? []} />
+  </QueryState>
+}
+
+function DevPodMetrics({ path }: { path: string }) {
+  const query = useQuery<WorkloadMetrics>(path)
+  const pod = query.data?.pods?.[0]
+  const sample = pod?.sample
+  return <section className="space-y-2 border-t pt-3">
+    <h3 className="text-sm font-semibold">Metrics</h3>
+    <QueryState query={query}>
+      {sample ? <>
+        <dl className="grid grid-cols-3 gap-3">
+          <DetailField label="CPU">{`${number(sample.cpu_millicores)} mCPU`}</DetailField>
+          <DetailField label="Memory">{`${number(sample.memory_bytes / 2 ** 20)} MiB`}</DetailField>
+          <DetailField label="GPU utilization">{sample.gpu_utilization_percent == null ? "Not sampled" : `${number(sample.gpu_utilization_percent)}%`}</DetailField>
+        </dl>
+        <time className="block text-xs text-muted-foreground" dateTime={sample.sampled_at}>{new Date(sample.sampled_at).toLocaleString()}</time>
+      </> : <p role="status" className="text-sm text-muted-foreground">{pod?.status === "disabled" ? "Metrics collection disabled" : "No metrics sample yet"}</p>}
+    </QueryState>
+  </section>
+}

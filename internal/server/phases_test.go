@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
 	"k8s.io/utils/ptr"
@@ -122,6 +123,50 @@ func TestPhaseEndpoints(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("DevPod delete checks instance UID", func(t *testing.T) {
+		const name = "protected"
+		const path = "/api/v1/devpods/" + name
+		request := func(method, path, body string, status int, content string) {
+			t.Helper()
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer alice-token")
+			checkRequest(t, h, r, status, content)
+		}
+		request("POST", "/api/v1/devpods", `{"name":"protected","flavor":"cpu-small","image":"pytorch-cpu"}`, 201, "")
+		deployments := client.AppsV1().Deployments("u-alice")
+		pod, err := deployments.Get(t.Context(), name, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := deployments.Delete(t.Context(), name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		pod.UID = "new-instance"
+		pod.ResourceVersion = ""
+		if _, err := deployments.Create(t.Context(), pod, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		client.ClearActions()
+		request("DELETE", path+"?uid=old-instance", "", 409, `"code":"CONFLICT"`)
+		for _, action := range client.Actions() {
+			if action.Matches("delete", "deployments") {
+				t.Fatal("stale confirmation attempted to delete a Deployment")
+			}
+		}
+		request("GET", path, "", 200, `"uid":"new-instance"`)
+		request("DELETE", path+"?uid=new-instance", "", 204, "")
+		for _, action := range client.Actions() {
+			if action.Matches("delete", "deployments") {
+				preconditions := action.(ktesting.DeleteAction).GetDeleteOptions().Preconditions
+				if preconditions == nil || preconditions.UID == nil || *preconditions.UID != pod.UID {
+					t.Fatalf("delete preconditions = %+v, want UID %s", preconditions, pod.UID)
+				}
+				return
+			}
+		}
+		t.Fatal("confirmed replacement did not trigger a Deployment delete")
+	})
 }
 
 func TestDevPodWakePolicy(t *testing.T) {

@@ -190,6 +190,7 @@ type CreateDevPodRequest struct {
 
 type DevPodInfo struct {
 	Name               string         `json:"name"`
+	UID                string         `json:"uid"`
 	Flavor             string         `json:"flavor"`
 	Image              string         `json:"image"`
 	Queue              string         `json:"queue"`
