@@ -119,6 +119,8 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	return dev
 }
 
+// setupDevPod runs the setup once the new DevPod is ready. OpenExec waits for readiness, and the
+// script is never started again once it has run or failed.
 func setupDevPod(cmd *cobra.Command, c *heph.Client, name, script string) error {
 	conn, err := c.OpenExec(cmd.Context(), name, api.DevPodExecRequest{Command: []string{"/bin/sh", "-c", script}}, false, false)
 	if err != nil {
