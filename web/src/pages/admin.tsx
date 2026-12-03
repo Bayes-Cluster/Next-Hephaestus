@@ -7,14 +7,14 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
-import { date, formatCredits, number, parseCredits, quantity } from "@/lib/format"
-import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, ClusterNode, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
+import { date, formatCredits, number, parseCredits } from "@/lib/format"
+import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
+import { GpuFleet, gpuFleet, gpuMetric } from "./gpu-fleet"
 import { type PageProps, QueueBars } from "./overview"
 
 const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
@@ -192,66 +192,31 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
   </>
 }
 
-function taintsOf(node: ClusterNode) {
-  return node.taints?.map((taint) => typeof taint === "string" ? taint : `${taint.key}${taint.value ? `=${taint.value}` : ""}${taint.effect ? `:${taint.effect}` : ""}`).join(", ") || "—"
-}
-
-function GPUBar({ label, value, detail }: { label: string; value?: number; detail?: string }) {
-  return <div className="grid gap-1.5">
-    <div className="flex flex-wrap justify-between gap-1.5 text-xs"><span>{label}</span><span className={numeric}>{detail ?? (value == null ? "—" : `${number(value)}%`)}</span></div>
-    {value != null && <Progress aria-label={label} value={Math.min(100, Math.max(0, value))} className="h-1.5" />}
-  </div>
-}
-
 export function Cluster() {
   const query = useQuery<ClusterInfo>("/api/v1/admin/cluster")
   const tenants = useQuery<AdminTenants>("/api/v1/admin/tenants")
-  const data = query.data
-  const nodes = data?.nodes ?? []
-  const queues = data?.queues ?? []
+  const fleet = query.data && gpuFleet(query.data)
+  const nodes = query.data?.nodes ?? []
+  const queues = query.data?.queues ?? []
   const pending = queues.reduce((total, queue) => total + queue.pending_workloads, 0)
   const queued = queues.reduce((total, queue) => total + Math.max(queue.reserving_workloads ?? 0, queue.admitted_workloads), pending)
-  const gpuSlots = nodes.reduce((total, node) => total + (node.gpu_allocatable ? quantity(node.gpu_allocatable) : 0), 0)
-  return <QueryState query={query}>
+  return <QueryState query={query}>{fleet && <>
     <MetricCards metrics={[
       { label: "Ready Nodes", value: `${nodes.filter((node) => node.ready).length} / ${nodes.length}`, icon: <Server /> },
-      { label: "GPU / vGPU", value: number(gpuSlots), icon: <Cpu />, subtitle: data?.hami?.enabled ? `Allocatable · ${data.hami.gpus?.length ?? 0} HAMi devices` : "Allocatable" },
+      { ...gpuMetric(fleet), icon: <Cpu /> },
       { label: "Queue Workloads", value: number(queued), icon: <ListTodo />, subtitle: `${pending} pending` },
       { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—", icon: <UsersRound /> },
     ]} />
-    <Section title="Nodes"><GridTable columns={["Node", "Status", "Roles", "Taints", "CPU", "RAM", "GPU"]} empty="No nodes">
-      {data?.nodes?.length ? data.nodes.map((node) => <TableRow key={node.name}>
-        <TableCell className="font-medium">{node.name}</TableCell><TableCell><Status value={node.ready ? "Ready" : "Not ready"} /></TableCell>
-        <TableCell>{node.roles?.join(", ") || "—"}</TableCell><TableCell className="max-w-64 whitespace-normal">{taintsOf(node)}</TableCell>
-        <TableCell className={numeric}>{node.cpu_allocatable ?? "—"}</TableCell>
-        <TableCell className={numeric}>{node.memory_allocatable ?? "—"}</TableCell>
-        <TableCell className={numeric}>{node.gpu_allocatable ?? "—"}</TableCell>
-      </TableRow>) : null}
-    </GridTable></Section>
+    <Section title="Nodes"><GpuFleet fleet={fleet} /></Section>
     <Section title="Kueue ClusterQueues"><GridTable columns={["Queue", "Cohort", "Pending", "Reserving", "Admitted"]} empty="No cluster queues">
-      {data?.queues?.length ? data.queues.map((queue) => <TableRow key={queue.name}>
+      {queues.length ? queues.map((queue) => <TableRow key={queue.name}>
         <TableCell className="font-medium">{queue.name}</TableCell><TableCell>{queue.cohort || "—"}</TableCell>
         <TableCell className={numeric}>{queue.pending_workloads}</TableCell><TableCell className={numeric}>{queue.reserving_workloads ?? "—"}</TableCell><TableCell className={numeric}>{queue.admitted_workloads}</TableCell>
       </TableRow>) : null}
     </GridTable>
-    {data?.queues?.filter((queue) => queue.nominal_quota && Object.keys(queue.nominal_quota).length > 0).map((queue) => <QueueBars key={queue.name} queue={queue} />)}
+      {queues.filter((queue) => queue.nominal_quota && Object.keys(queue.nominal_quota).length > 0).map((queue) => <QueueBars key={queue.name} queue={queue} />)}
     </Section>
-    <Section title="HAMi vGPUs"><GridTable columns={["GPU", "Node", "Allocation", "Real utilization"]} empty={data?.hami?.enabled ? "No GPU metrics" : "HAMi is disabled"}>
-      {data?.hami?.enabled && data.hami.gpus?.length ? data.hami.gpus.map((gpu) => {
-        const { memory_allocated_bytes: allocated, memory_total_bytes: total, memory_used_bytes: used } = gpu
-        const memory = (value?: number) => value != null && total ? 100 * value / total : undefined
-        const mib = (bytes: number) => number(bytes / (1024 * 1024))
-        return <TableRow key={gpu.device_uuid}>
-          <TableCell><div className={numeric}>{gpu.device_uuid}</div>{gpu.model && <div className="text-xs text-muted-foreground">{gpu.model}</div>}</TableCell>
-          <TableCell>{gpu.node || "—"}</TableCell>
-          <TableCell className="min-w-48"><GPUBar label="Memory reserved" value={memory(allocated)} detail={allocated == null ? undefined : total ? `${mib(allocated)} / ${mib(total)} MiB` : `${mib(allocated)} MiB`} />
-            {gpu.core_allocated_ratio != null && <div className="mt-2"><GPUBar label="GPU cores reserved" value={100 * gpu.core_allocated_ratio} /></div>}</TableCell>
-          <TableCell className="min-w-48"><GPUBar label="GPU utilization" value={gpu.core_utilization_ratio == null ? undefined : 100 * gpu.core_utilization_ratio} />
-            {used != null && <div className="mt-2"><GPUBar label="Memory used" value={memory(used)} detail={total ? `${mib(used)} / ${mib(total)} MiB` : `${mib(used)} MiB`} /></div>}</TableCell>
-        </TableRow>
-      }) : null}
-    </GridTable></Section>
-  </QueryState>
+  </>}</QueryState>
 }
 
 function auditDetail(entry: AuditEntry) {

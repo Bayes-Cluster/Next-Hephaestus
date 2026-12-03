@@ -54,15 +54,19 @@ Use `create_devpod` with an image and a flavor supporting `devpod`. Declare port
 
 An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `update_devpod` with `name` and `flavor` to change flavor and `delete_devpod` when the environment is no longer needed.
 
-Use `heph dev get <name> [--show-metrics]` to inspect policy, stop reason, and optional CPU, memory, and GPU samples. Call `get_devpod_metrics` with the DevPod `name` to fetch the samples via MCP. Create a DevPod with `--on-idle off` to disable auto-stop. Use `heph dev update <name> --on-idle stop --idle-timeout-minutes 15` to enable it on an existing DevPod. In MCP, set `on_idle` on `create_devpod` or `update_devpod`. A `.heph.yaml` launch profile can set `on_idle`, `idle_timeout_minutes`, and `max_runtime_minutes`.
+Use `heph dev get <name> [--show-metrics]` to inspect policy, stop reason, and optional CPU, memory, and GPU samples. Call `get_devpod_metrics` with the DevPod `name` to fetch the samples via MCP. Create a DevPod with `--on-idle off` to disable auto-stop. Use `heph dev update <name> --on-idle stop --idle-timeout-minutes 15` to enable it on an existing DevPod. In MCP, set `on_idle` on `create_devpod` or `update_devpod`. A `heph.yaml` launch profile can set `on_idle`, `idle_timeout_minutes`, and `max_runtime_minutes`.
 
 Use `--on-idle delete`, or `on_idle: "delete"` in MCP, for disposable sandboxes: the DevPod is deleted once it stays idle, while `/workspace` is retained. Set `--max-runtime` (`max_runtime_minutes` in MCP) to stop a DevPod after that many running minutes even while it is busy. A DevPod stopped for `max_runtime` resumes only through `start_devpod` or `heph dev start`, which restarts its runtime clock. Leave the limit unset to use the platform default.
 
-Use `--profile <name>` with `heph run` or `heph dev create` to apply a named entry under `profiles:` in `.heph.yaml`. Use `--profile-file <path>` to select a different file. Explicit flags override profile values, and `--env` overrides matching keys.
+Use `--profile <name>` with `heph run` or `heph dev create` to apply a named entry under `profiles:` in `heph.yaml`. Use `--profile-file <path>` to select a different file. Explicit flags override profile values, and `--env` overrides matching keys.
+
+Set `setup` to a shell script to run once when `heph dev create --profile <name>` creates a DevPod. It runs after the DevPod is ready and before any `heph sync`, so keep it independent of project files. Set `run` to the shell command submitted by `heph run --profile <name>`. Pass an explicit command after `--` to override `run`. Jobs run only `run`, so put dependency installation in `run` or the job image. Both fields run under `/bin/sh -c`.
+
+To iterate without queueing a Job, run `heph dev exec --sync <name> -- <command>` to upload the current directory to the working directory (`-w`, default `/workspace`) before the command. Run `heph run --dev <name> --profile <name>` to upload it and stream `run` in the DevPod until it ends. With `--dev`, only the profile flags and an explicit command after `--` apply; flags that describe a Job are rejected.
 
 ## Argo Pipelines
 
-Use `heph workflow submit --spec pipeline.json --profile <name>` to load defaults from `.heph.yaml`. The same profile flags work with `--manifest`. Explicit flags override profile defaults. When the spec supplies a flavor or image, that value also takes precedence over the profile default.
+Use `heph workflow submit --spec pipeline.json --profile <name>` to load defaults from `heph.yaml`. The same profile flags work with `--manifest`. Explicit flags override profile defaults. When the spec supplies a flavor or image, that value also takes precedence over the profile default.
 
 Call `submit_workflow` with sequential `steps`, a `dag` of named tasks and dependencies, or `manifest_yaml` containing an Argo Workflow with local container, steps, and DAG templates. Choose a flavor supporting `workflow` and an allowed image. Pass this DAG to the tool or save it as JSON for `heph workflow submit --spec pipeline.json`.
 

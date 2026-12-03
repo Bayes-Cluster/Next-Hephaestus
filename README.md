@@ -30,7 +30,7 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 - **Batch & Distributed Training**: Run single-node scripts (`job`) or multi-node distributed training (`jobset`) with coordinated networking, shared memory (`/dev/shm`), and node-local scratch storage (`/scratch`).
 - **Interactive DevPods**: Launch persistent development environments with web/port proxying, interactive TTY shells, non-TTY command execution for agents, live flavor resizing, `.gitignore`-aware incremental workspace sync (`heph sync`), and configurable idle policies (`--on-idle stop|delete|off`) and maximum runtime limits (`--max-runtime`).
 - **DAG Pipeline Orchestration**: Submit sequential step pipelines or multi-stage DAG workflows with per-node status tracking, live log streaming, and cancellation.
-- **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`.heph.yaml`).
+- **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`heph.yaml`).
 
 With the [Argo Pod cleanup settings](deploy/base/argo-workflows/README.md) enabled,
 `heph workflow logs NAME` can read Pod logs until the scheduled cleanup one hour
@@ -96,7 +96,7 @@ heph flavors
 heph images
 heph quota
 
-# Save local defaults (precedence: CLI flags > .heph.yaml > user config > server defaults)
+# Save local defaults (precedence: CLI flags > heph.yaml > user config > server defaults)
 heph config set default_flavor=cpu-small default_image=pytorch-cpu
 ```
 
@@ -143,6 +143,9 @@ heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
 heph dev create sandbox --on-idle delete --idle-timeout-minutes 15 --max-runtime 240
 heph sync studio . --watch
 heph dev shell studio
+
+# Sync local files, then rerun in the warm DevPod instead of queueing a job
+heph dev exec --sync studio -- python train.py
 ```
 
 For an ordinary Job, use `heph run --timeout 3600 --retries 2 -- python train.py`.
@@ -155,7 +158,20 @@ write checkpoints and artifacts to `$HEPH_RUN_DIR` to retain them across attempt
 The maximum deadline is 9,223,372,036 seconds.
 The `--wait-timeout` flag from #78 governs client-side waiting after submission.
 
-Use `active_deadline_seconds` and `backoff_limit` in a named `.heph.yaml` launch
+In the project root, use `heph.yaml` to define a launch profile:
+
+```yaml
+profiles:
+  train:
+    setup: pip install numpy
+    run: python train.py
+```
+
+`heph dev exec --sync studio -- <cmd>` uploads the current directory to the working directory (`-w`, default `/workspace`) before the command, so an edit can be rerun without queueing or a cold start.
+
+`heph dev create studio --profile train` runs `setup` once after the new DevPod becomes ready, before any `heph sync`. If setup fails, the CLI reports the error and leaves the DevPod available for inspection. `heph run --profile train` submits `run` as a job, and `heph run --dev studio --profile train` uploads the current directory to that DevPod and streams `run` there instead. An explicit command after `--` overrides `run`. Both fields use `/bin/sh -c`. Jobs run only `run`, so put dependency installation in `run` or the job image.
+
+Use `active_deadline_seconds` and `backoff_limit` in a named `heph.yaml` launch
 profile, the submission API, or MCP `submit_job`. Explicit CLI flags override
 profile values. JobSets reject both fields.
 

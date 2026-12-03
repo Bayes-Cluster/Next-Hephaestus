@@ -189,6 +189,7 @@ export interface HamiGPU {
   memory_used_bytes?: number
   core_allocated_ratio?: number
   core_utilization_ratio?: number
+  shared_containers?: number
 }
 export interface ClusterInfo {
   nodes: ClusterNode[] | null

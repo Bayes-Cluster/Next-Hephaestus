@@ -887,6 +887,42 @@ test("a stale DevPod delete confirmation cannot delete a replacement until it is
   ])
 })
 
+test("DevPod detail copies the sync and exec command for the selected DevPod", async () => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const lab = { ...studioPod, name: "lab" }
+  const writeText = vi.fn(async (_text: string) => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  mockAPI(member, { [devPods]: [studioPod, lab], [studio]: studioPod, [`${devPods}/lab`]: lab })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const detail = within(await screen.findByRole("dialog", { name: "studio" }))
+  const commands = within(await detail.findByRole("group", { name: "DevPod commands" }))
+  expect(commands.getByText("heph dev exec --sync studio --", { normalizer: (text) => text })).toBeVisible()
+  fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync studio --"))
+  fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  fireEvent.click(await screen.findByRole("link", { name: "lab" }))
+  const next = within(await screen.findByRole("dialog", { name: "lab" }))
+  const nextCommands = within(await next.findByRole("group", { name: "DevPod commands" }))
+  expect(nextCommands.getByText("heph dev exec --sync lab --", { normalizer: (text) => text })).toBeVisible()
+  expect(nextCommands.queryByText("heph dev exec --sync studio --")).toBeNull()
+  fireEvent.click(nextCommands.getByRole("button", { name: "Copy sync command" }))
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync lab --"))
+})
+
+test("DevPod detail reports when its command cannot be copied", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), {
+    clipboard: { writeText: vi.fn(async (_text: string) => { throw new Error("denied") }) },
+  }))
+  mockAPI(member, { [devPods]: [studioPod], [studio]: studioPod })
+  render(<App />)
+  const detail = within(await screen.findByRole("dialog", { name: "studio" }))
+  const commands = within(await detail.findByRole("group", { name: "DevPod commands" }))
+  fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
+  expect(await commands.findByRole("alert")).toHaveTextContent("Clipboard access failed. Select the text to copy it manually.")
+})
+
 test("DevPod metrics preserve zero GPU utilization and port links follow the selected DevPod, including idle pods", async () => {
   history.replaceState({}, "", "/workloads/devpods")
   const lab = { ...studioPod, name: "lab", status: "Stopped", stop_reason: "idle", ports: [8888] }
@@ -1885,8 +1921,10 @@ test("Overview links to active workloads and keeps connection commands behind Co
   expect(await within(active).findByText("3")).toBeVisible()
   expect(screen.getByText("heph skills install")).not.toBeVisible()
   fireEvent.click(screen.getByText("Connect"))
-  for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["Remote MCP", `${location.origin}/mcp`]]) {
-    expect(screen.getByText(value)).toBeVisible()
+  for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["heph.yaml", "profiles:\n  train:\n    setup: pip install numpy\n    run: python train.py"], ["Remote MCP", `${location.origin}/mcp`]]) {
+    const snippet = screen.getByText(value, { normalizer: (text) => text })
+    expect(snippet).toBeVisible()
+    expect(snippet).toHaveClass("whitespace-pre-wrap")
     fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
   }
@@ -1902,7 +1940,7 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
     "/api/v1/admin/cluster": {
       nodes: [{ name: "worker", ready: true, gpu_allocatable: "4" }],
       queues: [{ name: "default", pending_workloads: 2, reserving_workloads: 8, admitted_workloads: 5 }],
-      hami: { enabled: true, gpus: [{ device_uuid: "GPU-1" }] },
+      hami: { enabled: true, gpus: [{ node: "worker", device_uuid: "GPU-1", memory_allocated_bytes: 2 ** 30, memory_total_bytes: 8 * 2 ** 30 }] },
     },
     "/api/v1/admin/tenants": { tenants },
   })
@@ -1911,7 +1949,9 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   expect(location.pathname).toBe("/admin/cluster")
   expect(within(await screen.findByRole("group", { name: "Active Tenants" })).getByText("1")).toBeVisible()
   expect(within(screen.getByRole("group", { name: "Queue Workloads" })).getByText("10")).toBeVisible()
-  expect(await screen.findByRole("row", { name: /GPU-1/ })).toBeVisible()
+  const nodes = await screen.findByRole("list", { name: "Nodes" })
+  expect(within(nodes).getByRole("img", { name: /^GPU 0 GPU-1: 13% reserved/ })).toBeVisible()
+  expect(within(await screen.findByRole("group", { name: "Free GPUs" })).getByText("0 / 4")).toBeVisible()
   const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "false")

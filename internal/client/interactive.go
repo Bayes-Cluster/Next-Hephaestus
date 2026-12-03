@@ -40,6 +40,8 @@ func (c *Client) OpenExec(ctx context.Context, name string, req api.DevPodExecRe
 	return conn, nil
 }
 
+// openTerminal opens a terminal or exec stream once the DevPod is ready. A starting DevPod
+// answers NOT_READY, which is polled until ctx ends or five minutes have passed.
 func (c *Client) openTerminal(ctx context.Context, name string, query url.Values) (*websocket.Conn, error) {
 	path, err := resourcePath(devPodsPath, name)
 	if err != nil {
@@ -67,7 +69,13 @@ func (c *Client) openTerminal(ctx context.Context, name string, query url.Values
 			}
 			h.Set("Authorization", "Bearer "+bearer)
 		}
-		conn, response, err := websocket.DefaultDialer.DialContext(ctx, u.String(), h)
+		conn, response, err := dialTerminal(ctx, u.String(), h)
+		if ended := ctxEnded(ctx); ended != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return nil, fmt.Errorf("waiting for DevPod: %w", ended)
+		}
 		if err == nil {
 			return conn, nil
 		}
@@ -85,6 +93,39 @@ func (c *Client) openTerminal(ctx context.Context, name string, query url.Values
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// dialTerminal performs one handshake. It gives up as soon as ctx ends, even while the control
+// plane is still deciding whether the DevPod is ready.
+func dialTerminal(ctx context.Context, u string, h http.Header) (*websocket.Conn, *http.Response, error) {
+	var stop func() bool
+	dialer := *websocket.DefaultDialer
+	dialer.NetDialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(dialCtx, network, addr)
+		if err == nil {
+			// gorilla applies the deadline of ctx to the socket, but never its cancellation.
+			stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}
+	conn, response, err := dialer.DialContext(ctx, u, h)
+	if stop != nil {
+		stop() // The handshake is over, so the connection now belongs to the caller.
+	}
+	return conn, response, err
+}
+
+// ctxEnded reports why ctx has ended, or nil while it can still be used. gorilla copies the
+// deadline onto the socket, where it can expire before the context reports it, so a reached
+// deadline counts as ended.
+func ctxEnded(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (c *Client) PortForward(ctx context.Context, name string, local, remote int, out io.Writer) error {

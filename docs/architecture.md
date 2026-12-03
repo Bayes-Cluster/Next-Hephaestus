@@ -232,6 +232,24 @@ The first mapped OIDC group in lexical order selects the tenant's ClusterQueue a
 
 Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. An operator can specify `runtime_class`, `node_selector`, and `tolerations`. MIG flavors request the configured NVIDIA `mig_resource`. Usage is a point-in-time view of queued, pending, and running workloads and Kueue's default queue counters. It does not report historical compute time.
 
+### 7.4 Groups, Membership, and Default Selection
+
+Tenants belong to groups through `group_members` rows with the role `admin` or `member`, and each tenant can select one of its memberships as the default group. Removing a membership also clears a default selection that used it. Group IDs are DNS-1123 labels of at most 60 characters so that each group can name a `lq-<group>` queue.
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/groups` | User | List the caller's memberships (`id`, `role`, `default`) |
+| `PUT` | `/api/v1/groups/{id}/default` | Member | Select one of the caller's memberships as the default group |
+| `GET` | `/api/v1/groups/{id}` | Group admin | One group with its members (`tenant_id`, `username`, `role`) |
+| `PUT` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Add the tenant to the group or change its role. The body is `{"role":"admin"}` or `{"role":"member"}` |
+| `DELETE` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Remove the tenant from the group |
+| `GET` | `/api/v1/admin/groups` | Admin | Every group with its members |
+| `POST` | `/api/v1/admin/groups` | Admin | Create a group. The body is `{"id":"lab"}` |
+
+Members are addressed by tenant ID, the `id` returned by `/api/v1/me` and `/api/v1/admin/tenants`.
+
+Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation and membership changes are audited as `group.create`, `group.member.set`, and `group.member.remove` with the acting username.
+
 ---
 
 ## 8. `heph` CLI & stdio MCP Server Contract
@@ -241,8 +259,9 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 - `heph whoami` — Verify identity and trigger tenant onboarding
 - `heph flavors` / `heph datasets` / `heph quota` — Inspect cluster catalog and queue status
 - `heph run --flavor <f> --image <img> [--kind job|jobset] [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
+- `heph run --dev studio [--profile train] -- <cmd...>` — Upload the current directory to a DevPod and stream the command there instead of submitting
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
-- `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
+- `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev exec --sync studio -- <cmd...>` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
 - `heph workflow submit --manifest pipeline.yaml --flavor cpu-small` (or `--spec request.json`) / `heph workflow ps` / `heph workflow get <name>` / `heph workflow logs <name> --node train -f` / `heph workflow cancel <name>` / `heph workflow delete <name>`
 - `heph usage` — Show active workload counts, quota, cohort, and configured isolation profiles
 - `heph mcp` — Start the stdio MCP server
@@ -425,7 +444,9 @@ Key contracts and guardrails:
 3. **Metrics-Aware Idle Reaper, `heph sync`, Profiles & Remote `/mcp`**:
    - Collects real CPU/RAM (and GPU/HAMi/DCGM when available) metrics for workload inspection and idle detection. Missing or failed metric scrapes **never** trigger idle reaping.
    - `heph sync <devpod> [dir] [--watch]` streams `.gitignore`-aware incremental changes from local workspace into `/workspace` (keeping local Git diff extraction strictly client-side).
-   - `.heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
+   - `heph.yaml` / named Profiles package common flavor/image/mount/secret presets.
+   - A profile's `setup` runs once via non-interactive exec after `heph dev create` brings up a DevPod (a failed setup is reported and the DevPod is kept for inspection), and its `run` is the `/bin/sh -c` command submitted by `heph run` unless an explicit command follows `--`. Jobs do not run `setup`.
+   - `heph dev exec --sync <name> -- <cmd>` uploads the current directory to the working directory (`-w`, default `/workspace`) before the command, and `heph run --dev <name>` does the same for a profile's `run`, streaming its output instead of submitting a Job. Flags that describe a Job are rejected with `--dev`. The DevPod dashboard detail offers the sync command for copying.
    - Control plane exposes Streamable HTTP `/mcp` authenticated via resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`.
 4. **Versioned Dynamic Catalog & Deduplicated Event Stream**:
    - Images, Flavors, and Rate Cards can be managed dynamically in the persistent store (YAML config remains bootstrap seed/fallback). Pricing changes create immutable rate versions; workloads pin their rate version ID at admission and `resize` so live price edits never drift in-flight billing.
@@ -495,7 +516,7 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
   - When invoked without a URL in an interactive TTY, `heph login` prompts for the server URL (showing any previously saved URL as default, and defaulting bare hostnames to `https://` while preserving explicit `http://`). Non-TTY invocations without a URL fail fast with actionable usage text.
   - On success, `heph login` persists the server URL, prints an identity summary card (or JSON with `--json`), and pairs with `heph logout` to remove local credentials cleanly.
 - **Persistent User Defaults (`heph config get / set / unset`)**:
-  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `.heph.yaml` launch profile > user config > server defaults).
+  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `heph.yaml` launch profile > user config > server defaults).
 - **Machine0-Inspired Information Hierarchy**:
   - Root `heph --help` groups subcommands by workflow domain (`Core Workloads`, `Interactive Dev`, `Storage & Data`, `Pipelines & Secrets`, `Agent & Account`, `Configuration`) with concise usage examples.
   - Lip Gloss rendering adds thin box-framed tables, estimated monthly pricing (`~$/month`) on `heph flavors`, `--` empty placeholders, actionable empty-state hints (suggesting the next command), and a strictly TTY-only progress indicator (never emitted in pipes or `--json`).
@@ -508,7 +529,7 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
 - **Maximum Runtime (`max_runtime_minutes`)**:
   - `CreateDevPodRequest` and `UpdateDevPodRequest` accept `max_runtime_minutes`; `0` resolves to the platform default `server.devpod_max_runtime_minutes`, and the result is capped by `server.devpod_max_runtime_limit_minutes`. Both are administrator runtime settings. A resolved value of `0` means unlimited.
   - The limit is measured from `started_at`, which is set at creation and at every start (explicit `start` or idle auto-wake), so stopped time does not count. The reaper enforces it before the idle check regardless of activity, metrics, or idle policy, then stops the Deployment with `stop_reason: max_runtime` and emits `devpod.max_runtime_stopped`.
-  - `on_idle` and `max_runtime_minutes` are available on `heph dev create`/`heph dev update` (`--max-runtime` aliases `--max-runtime-minutes`), `.heph.yaml` profiles, MCP `create_devpod`/`update_devpod`, and the dashboard create/edit dialogs. The dashboard lists idle and runtime countdowns and stop-reason badges.
+  - `on_idle` and `max_runtime_minutes` are available on `heph dev create`/`heph dev update` (`--max-runtime` aliases `--max-runtime-minutes`), `heph.yaml` profiles, MCP `create_devpod`/`update_devpod`, and the dashboard create/edit dialogs. The dashboard lists idle and runtime countdowns and stop-reason badges.
 - **DevPod Detail & Update Commands**:
   - Adds `heph dev get <name>` (with optional `--show-metrics` surfacing live CPU/memory/GPU telemetry from `/api/v1/devpods/{name}/metrics`) and `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`), while keeping `heph dev resize` as a convenience command backed by the same `PATCH` endpoint.
   - Exposes `update_devpod` (and `on_idle` on `create_devpod`) over MCP.
@@ -546,7 +567,7 @@ Because interactive coding, job submission, log streaming, and DevPod workflows 
 ### 13.2 `studio-admin` Design System & Admin Page Polish
 
 - **Design Tokens (`web/src/index.css`)**: OKLCH neutral monochrome palette (`--radius: 0.625rem`, `--sidebar*`, `--chart-1..5`, crisp light/dark surfaces) and `studio-admin` gradient KPI `MetricCards` (`bg-linear-to-t from-primary/5 to-card shadow-xs`, icon badge, `text-3xl tabular-nums`).
-- **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `GPU / vGPU Allocation`, `Pending Workloads`, `Active Tenants`) above Nodes, Kueue ClusterQueues, and HAMi vGPU tables.
+- **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `Free GPUs` with allocated/unknown/free-memory breakdown, `Queue Workloads`, `Active Tenants`) above a responsive grid of node cards (readiness, roles, taints, CPU/RAM, GPU model, `N of M free`, and one slot per GPU — hollow when free, filled by its reserved share when allocated, dashed when HAMi has no telemetry — with per-device allocation and utilization on hover/focus) and Kueue ClusterQueues.
 - **`Users & Tenants`**: search input and status filter toolbar, plus `Balance` and `Billing` columns joined from `/api/v1/admin/billing` alongside approval/suspension, governance editing, local-user CRUD, and Gitea Auth Sources link.
 - **`Catalog`**: aligned with `job, jobset, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
 - **`Billing Admin` & `Audit`**: `studio-admin` KPI cards, card-framed tables, and client-side keyword search on `Audit`.
@@ -629,7 +650,7 @@ next-hephaestus/
   - Tenant Secrets Vault (metadata-only MCP), unified `--mount` (`vol:`, `dataset:`, `s3://`, `ext-s3://`), and durable `heph data export`.
 - **Phase 6 (Agentic-Native Compute Loop, Lifecycle Hardening & Dynamic Governance)**:
   - DevPod stop/wake reasons (`idle` / `manual` / `max_runtime` / `billing_hold`), `stop`/`start`/`resize`, and non-TTY `exec_in_devpod` with timeout/truncation.
-  - Metrics-aware safe idle reaper, `heph sync`, `.heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
+  - Metrics-aware safe idle reaper, `heph sync`, `heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
   - Versioned dynamic DB catalog/pricing (pinned at admission/resize) and deduplicated persisted `platform_events` + SSE stream.
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
   - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).

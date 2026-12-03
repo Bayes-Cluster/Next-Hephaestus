@@ -1,0 +1,167 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+)
+
+func TestGroupAuthorizationAndMembership(t *testing.T) {
+	db := phase4Store(t)
+	cfg := &config.Config{Auth: config.Auth{AdminUsernames: []string{"admin"}, DevStaticTokens: map[string]string{
+		"fixture-admin": "admin", "fixture-lead": "lead", "fixture-alice": "alice", "fixture-bob": "bob", "fixture-carol": "carol",
+	}}}
+	cfg.Tenant.AutoApprove = true
+	v, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Group routes never reconcile cluster resources, so no cluster client is wired.
+	h := New(cfg, v, nil, nil, nil, nil, Options{Store: db})
+	call := func(who, method, path, body string, status int, contains string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if who != "" {
+			r.Header.Set("Authorization", "Bearer fixture-"+who)
+		}
+		return checkRequest(t, h, r, status, contains)
+	}
+	tenant := func(who string) string {
+		t.Helper()
+		var me api.UserInfo
+		if err := json.Unmarshal(call(who, http.MethodGet, "/api/v1/me", "", http.StatusOK, "").Body.Bytes(), &me); err != nil || me.ID == "" {
+			t.Fatalf("tenant ID of %s: %v", who, err)
+		}
+		return me.ID
+	}
+	_, lead, alice, bob, carol := tenant("admin"), tenant("lead"), tenant("alice"), tenant("bob"), tenant("carol")
+	const groups, all, forbidden, missing, noContent = "/api/v1/groups", "/api/v1/admin/groups",
+		http.StatusForbidden, http.StatusNotFound, http.StatusNoContent
+	member := func(group string) string { return groups + "/" + group + "/members/" }
+	set := func(role string) string { return `{"role":"` + role + `"}` }
+
+	withoutStore := httptest.NewRequest(http.MethodGet, groups, nil)
+	withoutStore.Header.Set("Authorization", "Bearer fixture-bob")
+	checkRequest(t, New(cfg, v, nil, nil, nil, nil), withoutStore, http.StatusServiceUnavailable, "UNAVAILABLE")
+	call("", http.MethodGet, groups, "", http.StatusUnauthorized, "UNAUTHENTICATED")
+	call("bob", http.MethodGet, groups, "", http.StatusOK, "[]")
+
+	// Only platform admins create groups and list every group.
+	call("lead", http.MethodPost, all, `{"id":"lab"}`, forbidden, "administrator role required")
+	call("lead", http.MethodGet, all, "", forbidden, "administrator role required")
+	call("admin", http.MethodPost, all, `{"id":"Lab"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusCreated, `{"id":"lab","members":[]}`)
+	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusConflict, "ALREADY_EXISTS")
+	call("admin", http.MethodPost, all, `{"id":"research"}`, http.StatusCreated, "")
+	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
+		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")
+	}
+	call("admin", http.MethodPut, member("lab")+bob, set("owner"), http.StatusBadRequest, "role must be admin or member")
+	call("admin", http.MethodPut, member("lab")+"ghost", set("member"), missing, "NOT_FOUND")
+	call("admin", http.MethodPut, member("ghost")+bob, set("member"), missing, "NOT_FOUND")
+	const memberships = `[{"id":"lab","role":"admin","default":false},{"id":"research","role":"member","default":false}]`
+	call("lead", http.MethodGet, groups, "", http.StatusOK, memberships)
+	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","role":"member","default":false}]`)
+
+	// Platform admins and the group's own admins inspect membership. Other callers
+	// learn nothing about groups they do not belong to.
+	lab := `"members":[{"tenant_id":"` + alice + `","username":"alice","role":"member"},` +
+		`{"tenant_id":"` + lead + `","username":"lead","role":"admin"}]`
+	research := `{"id":"research","members":[{"tenant_id":"` + lead + `","username":"lead","role":"member"}]}`
+	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
+	call("admin", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
+	call("alice", http.MethodGet, groups+"/lab", "", forbidden, "group administrator role required")
+	call("lead", http.MethodGet, groups+"/research", "", forbidden, "group administrator role required")
+	call("bob", http.MethodGet, groups+"/lab", "", missing, "NOT_FOUND")
+	call("lead", http.MethodGet, groups+"/ghost", "", missing, "NOT_FOUND")
+	call("admin", http.MethodGet, all, "", http.StatusOK, `[{"id":"lab",`+lab+`},`+research+`]`)
+
+	// Group admins exercise their role only inside their own group.
+	call("lead", http.MethodPut, member("lab")+bob, set("member"), noContent, "")
+	call("alice", http.MethodPut, member("lab")+carol, set("member"), forbidden, "group administrator role required")
+	call("bob", http.MethodDelete, member("lab")+alice, "", forbidden, "group administrator role required")
+	call("lead", http.MethodPut, member("lab")+bob, set("admin"), noContent, "")
+	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `"username":"bob","role":"admin"`)
+	call("bob", http.MethodPut, member("lab")+carol, set("member"), noContent, "")
+	// Membership without the admin role is 403. No membership at all is 404.
+	call("lead", http.MethodPut, member("research")+carol, set("member"), forbidden, "group administrator role required")
+	call("bob", http.MethodPut, member("research")+carol, set("member"), missing, "NOT_FOUND")
+	call("bob", http.MethodPut, member("ghost")+carol, set("member"), missing, "NOT_FOUND")
+
+	// Browser sessions get the same access. Mutations stay behind the same-origin check.
+	session, err := db.NewSession(t.Context(), lead, nil, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := func(method, path, origin string, status int, contains string) {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(set("member")))
+		r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: session})
+		r.Header.Set("Origin", origin)
+		checkRequest(t, h, r, status, contains)
+	}
+	browser(http.MethodGet, groups, "", http.StatusOK, memberships)
+	browser(http.MethodPut, member("lab")+alice, "https://outside.example.com", forbidden, "cross-origin")
+	browser(http.MethodPut, member("lab")+alice, "http://example.com", noContent, "")
+
+	// Any member selects a default group. Removing the membership clears it.
+	call("bob", http.MethodPut, groups+"/lab/default", "", noContent, "")
+	call("bob", http.MethodGet, groups, "", http.StatusOK, `"default":true`)
+	call("bob", http.MethodPut, groups+"/research/default", "", missing, "NOT_FOUND")
+	call("admin", http.MethodPut, groups+"/lab/default", "", missing, "NOT_FOUND")
+	call("lead", http.MethodDelete, member("lab")+bob, "", noContent, "")
+	call("bob", http.MethodGet, groups, "", http.StatusOK, "[]")
+	call("lead", http.MethodDelete, member("lab")+bob, "", missing, "NOT_FOUND")
+
+	// Pending tenants keep reading their groups, but cannot exercise a group admin role.
+	call("admin", http.MethodPut, member("lab")+carol, set("admin"), noContent, "")
+	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `"username":"carol","role":"admin"`)
+	call("admin", http.MethodPatch, "/api/v1/admin/tenants/"+carol, `{"status":"pending_approval"}`, http.StatusOK, `"status":"pending_approval"`)
+	call("carol", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","role":"admin","default":false}]`)
+	call("carol", http.MethodPut, groups+"/lab/default", "", noContent, "")
+	call("carol", http.MethodGet, groups, "", http.StatusOK, `"default":true`)
+	call("carol", http.MethodGet, groups+"/lab", "", forbidden, "TENANT_PENDING_APPROVAL")
+	call("carol", http.MethodPut, member("lab")+bob, set("member"), forbidden, "TENANT_PENDING_APPROVAL")
+	call("carol", http.MethodDelete, member("lab")+lead, "", forbidden, "TENANT_PENDING_APPROVAL")
+	call("admin", http.MethodPatch, "/api/v1/admin/tenants/"+carol, `{"status":"active"}`, http.StatusOK, `"status":"active"`)
+	call("carol", http.MethodPut, member("lab")+bob, set("member"), noContent, "")
+
+	// Every mutation is attributed to the actor who performed it.
+	type entry struct{ Actor, Action, Target, Detail string }
+	var page struct {
+		Entries []api.AuditEntry
+		Total   int
+	}
+	if err := json.Unmarshal(call("admin", http.MethodGet, "/api/v1/admin/audit?q=group.", "", http.StatusOK, "").Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	audit := map[entry]bool{}
+	for _, e := range page.Entries {
+		audit[entry{e.Actor, e.Action, e.Target, e.Detail}] = true
+	}
+	expected := map[entry]bool{
+		{"admin", "group.create", "lab", "{}"}:                                                    true,
+		{"admin", "group.create", "research", "{}"}:                                               true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:       true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:     true,
+		{"admin", "group.member.set", "research", `{"tenant_id":"` + lead + `","role":"member"}`}: true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"admin"}`}:      true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:        true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"admin"}`}:         true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:      true,
+		{"bob", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"member"}`}:       true,
+		{"lead", "group.member.remove", "lab", `{"tenant_id":"` + bob + `"}`}:                     true,
+		{"carol", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:       true,
+	}
+	if page.Total != len(expected) || !reflect.DeepEqual(audit, expected) {
+		t.Fatalf("audit = %v, total = %d", audit, page.Total)
+	}
+}

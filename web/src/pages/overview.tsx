@@ -41,6 +41,10 @@ function Connect() {
   const snippets = [
     { label: "CLI login", value: `heph login ${origin}` },
     { label: "Agent skills", value: "heph skills install" },
+    { label: "heph.yaml", value: `profiles:
+  train:
+    setup: pip install numpy
+    run: python train.py` },
     { label: "Remote MCP", value: `${origin}/mcp` },
   ]
 
@@ -62,7 +66,7 @@ function Connect() {
     <div className="space-y-2 p-3 pt-1">
       {snippets.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto]">
         <span className="col-span-2 text-xs font-medium text-muted-foreground sm:col-span-1">{label}</span>
-        <code className="select-all text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
+        <code className="select-all whitespace-pre-wrap text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
         <Button size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} title={copied === label ? "Copied" : "Copy"} onClick={() => void copy(label, value)}>
           {copied === label ? <Check /> : <Copy />}
         </Button>

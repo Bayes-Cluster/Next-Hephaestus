@@ -30,7 +30,7 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 - **批处理与分布式训练**：支持单机脚本（`job`）和多节点分布式训练（`jobset`），内置分布式通信环境变量、受控共享内存（`/dev/shm`）与节点本地临时存储（`/scratch`）。
 - **交互式 DevPod**：支持 Web/端口代理、交互式终端、面向 Agent 的非交互式命令执行、在线规格升降配、遵循 `.gitignore` 的本地增量同步（`heph sync`），以及可按实例配置的空闲策略（`--on-idle stop|delete|off`，空闲后休眠或销毁）与最长运行时限（`--max-runtime`）。
 - **DAG 流水线编排**：支持顺序步骤与多阶段 DAG 工作流，提供节点级状态查询、实时日志流式拉取与运行中终止。
-- **统一算力规格抽象**：将 CPU、显存/算力切分 vGPU、整卡独占 GPU 与 MIG 等资源统一封装为平台算力规格（Flavor）与可复用启动配置（`.heph.yaml`）。
+- **统一算力规格抽象**：将 CPU、显存/算力切分 vGPU、整卡独占 GPU 与 MIG 等资源统一封装为平台算力规格（Flavor）与可复用启动配置（`heph.yaml`）。
 
 ### Agent 原生 CLI 与 MCP
 - **单一 `heph` 二进制**：同时提供面向终端用户的渲染式 CLI（支持全局 `--json` 输出）和标准 stdio MCP 服务（`heph mcp`）。
@@ -89,7 +89,7 @@ heph flavors
 heph images
 heph quota
 
-# 设置本地默认项（优先级：命令行参数 > .heph.yaml > 用户配置 > 服务端默认）
+# 设置本地默认项（优先级：命令行参数 > heph.yaml > 用户配置 > 服务端默认）
 heph config set default_flavor=cpu-small default_image=pytorch-cpu
 ```
 
@@ -135,7 +135,23 @@ heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
 heph dev create sandbox --on-idle delete --idle-timeout-minutes 15 --max-runtime 240
 heph sync studio . --watch
 heph dev shell studio
+
+# 同步本地文件，并在热 DevPod 中重跑，无需排队新任务
+heph dev exec --sync studio -- python train.py
 ```
+
+在项目根目录使用 `heph.yaml` 定义启动配置：
+
+```yaml
+profiles:
+  train:
+    setup: pip install numpy
+    run: python train.py
+```
+
+`heph dev exec --sync studio -- <cmd>` 会先把当前目录上传到工作目录（`-w`，默认 `/workspace`）再执行命令，修改后无需排队或冷启动即可重跑。
+
+`heph dev create studio --profile train` 会在新 DevPod 就绪后、任何 `heph sync` 之前执行一次 `setup`。若 setup 失败，CLI 报告错误并保留 DevPod 供排查。`heph run --profile train` 将 `run` 作为任务提交，`heph run --dev studio --profile train` 则把当前目录上传到该 DevPod 并在其中流式执行 `run`。`--` 之后的显式命令会覆盖 `run`。两个字段均通过 `/bin/sh -c` 执行。任务只执行 `run`，依赖安装请写入 `run` 或任务镜像。
 
 ### 5. 接入 AI Agent（MCP 与 Skills）
 

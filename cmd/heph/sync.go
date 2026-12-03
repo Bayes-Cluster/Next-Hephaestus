@@ -145,6 +145,19 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 	return cmd
 }
 
+// syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The
+// summary goes to stderr because stdout carries the output of the command that follows.
+func syncDevPodWorkspace(cmd *cobra.Command, c *heph.Client, name, dest string) error {
+	count, err := c.SyncWorkspace(cmd.Context(), name, dest, ".")
+	if err != nil {
+		return err
+	}
+	if count > 0 && !jsonEnabled(cmd) {
+		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Synced %d files\n", count)
+	}
+	return err
+}
+
 func syncWatchEvents(ctx context.Context, watcher *fsnotify.Watcher) (<-chan struct{}, <-chan error) {
 	events := make(chan struct{}, 1)
 	failures := make(chan error, 1)

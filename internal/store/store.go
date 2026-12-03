@@ -57,6 +57,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 				return err
 			}
 		}
+		if err := migrateTenantColumns(ctx, tx, "tenant-default-group", "default_group_id TEXT REFERENCES groups(id)"); err != nil {
+			return err
+		}
 		if err := migrateTenantColumns(ctx, tx, "tenant-storage", "max_storage TEXT NOT NULL DEFAULT ''", "max_volumes BIGINT"); err != nil {
 			return err
 		}

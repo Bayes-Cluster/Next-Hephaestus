@@ -188,18 +188,34 @@ func newRoot() *cobra.Command {
 	var retries int32
 	var wait, followRun bool
 	var waitTimeout time.Duration
-	run := &cobra.Command{Use: "run [flags] -- command [args...]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var devPod string
+	run := &cobra.Command{Use: "run [flags] [-- command [args...]]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", RunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("dev") && devPod == "" {
+			return fmt.Errorf("specify a non-empty --dev DevPod name")
+		}
+		if devPod != "" {
+			if err := checkDevRunFlags(cmd); err != nil {
+				return err
+			}
+		}
 		if waitTimeout < 0 || (cmd.Flags().Changed("wait-timeout") && !wait && !followRun) {
 			return fmt.Errorf("--wait-timeout must be non-negative and requires --wait or --follow")
-		}
-		c, err := client()
-		if err != nil {
-			return err
 		}
 		reqInput := input
 		profile, err := readProfile()
 		if err != nil {
 			return err
+		}
+		reqInput.Command, err = profile.runCommand(args)
+		if err != nil {
+			return err
+		}
+		c, err := client()
+		if err != nil {
+			return err
+		}
+		if devPod != "" {
+			return runInDevPod(cmd, c, devPod, reqInput.Command)
 		}
 		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Env, &reqInput.WorkloadStorage)
 		if err := applyUserDefaults(cmd, &reqInput.Flavor, &reqInput.Image); err != nil {
@@ -211,7 +227,6 @@ func newRoot() *cobra.Command {
 		if err := applyStorage(&reqInput.WorkloadStorage); err != nil {
 			return err
 		}
-		reqInput.Command = args
 		if reqInput.WorkingDir == "" {
 			reqInput.WorkingDir = "."
 		}
@@ -276,6 +291,7 @@ func newRoot() *cobra.Command {
 	flags.StringArrayVar(&input.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&input.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.BoolVar(&input.IncludeDirtyDiff, "dirty", false, "include tracked staged and unstaged changes")
+	flags.StringVar(&devPod, "dev", "", "sync the current directory to this DevPod and run the command there instead of submitting a job")
 	flags.StringVar(&input.WorkingDir, "working-dir", "", "local Git working directory")
 	applyStorage = workloadStorageFlags(run)
 	readProfile = profileFlags(run)

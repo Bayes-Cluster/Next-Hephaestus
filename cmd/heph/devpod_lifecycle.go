@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client, error)) {
@@ -84,7 +87,7 @@ type devPodDetails struct {
 
 func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var input api.DevPodExecRequest
-	var interactive, tty bool
+	var interactive, tty, sync bool
 	cmd := &cobra.Command{
 		Use:   "exec name [flags] -- command [args...]",
 		Short: "Run a command in a DevPod",
@@ -102,12 +105,26 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 					}
 				}
 			}
+			dest := ""
+			if sync {
+				var err error
+				// The command runs where the files landed, so --workdir is also the upload destination.
+				if dest, err = workspacesync.Destination(input.Workdir); err != nil {
+					return err
+				}
+			}
 			c, err := client()
 			if err != nil {
 				return err
 			}
 			req := input
 			req.Command = args[1:]
+			if sync {
+				if err := syncDevPodWorkspace(cmd, c, args[0], dest); err != nil {
+					return err
+				}
+				req.Workdir = dest
+			}
 			if interactive || tty {
 				return streamDevPodCommand(cmd, c, args[0], req, interactive, tty)
 			}
@@ -142,7 +159,35 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "attach stdin")
 	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "allocate a terminal")
 	cmd.Flags().StringVarP(&input.Workdir, "workdir", "w", "", "absolute container working directory")
+	cmd.Flags().BoolVar(&sync, "sync", false, "upload the current directory to the working directory before the command")
 	cmd.Flags().IntVar(&input.TimeoutSeconds, "timeout", api.DefaultDevPodExecTimeoutSeconds, "command timeout in seconds")
 	cmd.Flags().IntVar(&input.MaxOutputBytes, "max-output-bytes", api.DefaultDevPodExecOutputBytes, "maximum captured bytes per stream")
 	return cmd
+}
+
+// checkDevRunFlags rejects the `heph run` flags that describe a Job. A DevPod already fixes its
+// flavor, image, storage, and environment, and --dev always streams the command.
+func checkDevRunFlags(cmd *cobra.Command) error {
+	var rejected []string
+	cmd.Flags().Visit(func(flag *pflag.Flag) {
+		switch flag.Name {
+		case "dev", "profile", "profile-file", "server":
+		default:
+			rejected = append(rejected, "--"+flag.Name)
+		}
+	})
+	if len(rejected) > 0 {
+		return fmt.Errorf("%s cannot be combined with --dev", strings.Join(rejected, ", "))
+	}
+	return nil
+}
+
+// runInDevPod uploads the current directory to a DevPod's workspace and streams a command there
+// until it ends, which `heph run --dev` does instead of submitting a Job.
+func runInDevPod(cmd *cobra.Command, c *heph.Client, name string, command []string) error {
+	const dest = "/workspace"
+	if err := syncDevPodWorkspace(cmd, c, name, dest); err != nil {
+		return err
+	}
+	return streamDevPodCommand(cmd, c, name, api.DevPodExecRequest{Command: command, Workdir: dest}, false, false)
 }
