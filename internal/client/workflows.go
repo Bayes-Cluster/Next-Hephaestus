@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -26,6 +27,22 @@ func (c *Client) GetWorkflow(ctx context.Context, name string) (out api.Workflow
 		err = c.json(ctx, http.MethodGet, path, nil, &out)
 	}
 	return
+}
+
+func (c *Client) WaitWorkflow(ctx context.Context, name string) (api.WorkflowInfo, error) {
+	path, err := resourcePath(workflowsPath, name)
+	if err != nil {
+		return api.WorkflowInfo{}, err
+	}
+	for {
+		var workflow api.WorkflowInfo
+		if err := c.json(ctx, http.MethodGet, path+"/wait?timeout_seconds=25", nil, &workflow); err != nil {
+			return api.WorkflowInfo{}, fmt.Errorf("waiting for workflow %q: %w", name, err)
+		}
+		if workflow.Terminal() {
+			return workflow, nil
+		}
+	}
 }
 
 func (c *Client) CancelWorkflow(ctx context.Context, name string) error {

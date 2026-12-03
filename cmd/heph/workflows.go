@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -19,8 +20,13 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var applyStorage func(*api.WorkloadStorage) error
 	var manifest, specFile, workdir string
 	var dirty bool
+	var submitWait bool
+	var submitWaitTimeout time.Duration
 	var readProfile func() (launchProfile, error)
 	submit := &cobra.Command{Use: "submit", Short: "Submit a workflow from a manifest or spec", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if submitWaitTimeout < 0 || (cmd.Flags().Changed("wait-timeout") && !submitWait) {
+			return fmt.Errorf("--wait-timeout must be non-negative and requires --wait")
+		}
 		if (manifest == "") == (specFile == "") {
 			return fmt.Errorf("specify exactly one of --manifest or --spec")
 		}
@@ -121,9 +127,14 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if submitWait {
+			return waitForWorkflow(cmd.Context(), cmd, c, result.Name, submitWaitTimeout)
+		}
 		return printOutput(cmd, result)
 	}}
 	flags := submit.Flags()
+	flags.BoolVar(&submitWait, "wait", false, "wait for the workflow to finish")
+	flags.DurationVar(&submitWaitTimeout, "wait-timeout", 0, "maximum time to wait after submission (0 means unlimited)")
 	flags.StringVarP(&manifest, "manifest", "f", "", "Argo Workflow YAML or JSON file")
 	flags.StringVar(&specFile, "spec", "", "JSON request file containing steps or dag")
 	flags.StringVar(&req.Name, "name", "", "workflow name")
@@ -150,7 +161,15 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	logs.Flags().IntVar(&tail, "tail", api.DefaultTailLines, "number of lines to read per node")
 	list := jsonCommand(client, "ps", "List workflows", (*heph.Client).ListWorkflows)
 	list.Aliases = []string{"ls"}
-	command.AddCommand(submit, logs, list,
+	var waitTimeout time.Duration
+	wait := namedCommand(client, "wait", "Wait for a workflow to finish", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		if waitTimeout < 0 {
+			return fmt.Errorf("--wait-timeout must be non-negative")
+		}
+		return waitForWorkflow(ctx, cmd, c, name, waitTimeout)
+	})
+	wait.Flags().DurationVar(&waitTimeout, "wait-timeout", 0, "maximum time to wait (0 means unlimited)")
+	command.AddCommand(submit, logs, list, wait,
 		namedCommand(client, "get", "Show workflow and node status", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 			result, err := c.GetWorkflow(ctx, name)
 			if err != nil {
@@ -169,6 +188,25 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}),
 	)
 	return command
+}
+
+func waitForWorkflow(ctx context.Context, cmd *cobra.Command, c *heph.Client, name string, timeout time.Duration) error {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	result, err := c.WaitWorkflow(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := printOutput(cmd, result); err != nil {
+		return err
+	}
+	if result.Status != "Succeeded" {
+		return fmt.Errorf("workflow %q ended with status %s", result.Name, result.Status)
+	}
+	return nil
 }
 
 func namedCommand(client func() (*heph.Client, error), use, short string, run func(context.Context, *heph.Client, *cobra.Command, string) error) *cobra.Command {
