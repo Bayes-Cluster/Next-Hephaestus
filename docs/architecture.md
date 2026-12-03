@@ -372,7 +372,7 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 | `GET` | `/auth/app-redirect` | User | Issue scoped `heph_app_token` cookie for wildcard DevPod proxy |
 | `GET` | `/api/v1/billing/summary` | User | Balance, billing mode/state, current period spend, breakdown |
 | `GET` | `/api/v1/billing/ledger` | User | Paginated ledger entries |
-| `GET` | `/api/v1/billing/usage` | User | Detailed usage buckets (`from`, `to`, `format=json\|csv`) |
+| `GET` | `/api/v1/billing/usage` | User | Detailed usage buckets (`from`, `to`, `format=json\|csv`) or daily totals (`aggregate=daily` with JSON) |
 | `POST` | `/api/v1/billing/webhooks/{provider}` | Signed | Idempotent external payment settlement callback |
 | `GET` | `/api/v1/admin/tenants` | Admin | Merged list of platform tenants + Gitea directory (`Local` / `External SSO`) |
 | `POST` | `/api/v1/admin/users` | Admin | Create local Gitea user + pre-provision tenant |
@@ -382,6 +382,8 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 | `GET` | `/api/v1/admin/billing/summary` | Admin | Cluster-wide billing totals, per-tenant breakdown, CSV export |
 | `POST` | `/api/v1/admin/billing/credits` | Admin | Grant, top up, or adjust a tenant's credit balance |
 | `GET` | `/api/v1/admin/audit` | Admin | Paginated audit log |
+
+Billing usage defaults to the current UTC month through the time of the request. Optional RFC3339 bounds include `from` and exclude `to`. With `aggregate=daily`, JSON contains a `daily` array sorted by UTC midnight. Each point has `day`, `cost_micros`, and `gpu_hours` and totals only the usage within the requested bounds. CSV always exports detailed buckets.
 
 ---
 

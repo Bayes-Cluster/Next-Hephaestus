@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,7 +136,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"suspended"}`), 200, `"status":"suspended"`)
 	checkRequest(t, h, bear("GET", "/api/v1/jobs", "member", ""), 403, "TENANT_SUSPENDED")
 	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"active"}`), 200, `"status":"active"`)
-	start := time.Now().UTC().Truncate(time.Minute)
+	start := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +171,48 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	a, b := rows[1][len(rows[0])-1], rows[2][len(rows[0])-1]
 	if !(a == "0" && b == "1.25" || a == "1.25" && b == "0") {
 		t.Fatalf("CSV storage quantities = %q, %q", a, b)
+	}
+	checkRequest(t, h, bear("GET", usage+"&aggregate=hourly", "member", ""), 400, "aggregate must be daily")
+	day := time.Date(2026, time.April, 2, 0, 0, 0, 0, time.UTC)
+	for i, bucket := range []api.UsageBucket{
+		{WorkloadUID: "window", BucketStart: day.Add(-2 * time.Minute), CostMicros: 99},
+		{WorkloadUID: "window", BucketStart: day.Add(-time.Minute), CostMicros: 1_234_567, VGPUFraction: 1.5},
+		{WorkloadUID: "window", BucketStart: day, CostMicros: 1_000_001, VGPUFraction: 0.75},
+		{WorkloadUID: "window", BucketStart: day.Add(time.Minute), CostMicros: 99},
+	} {
+		if err := db.Meter(ctx, id, bucket, false); err != nil {
+			t.Fatalf("meter bucket %d: %v", i, err)
+		}
+	}
+	window := "/api/v1/billing/usage?from=2026-04-01T18:59:00-05:00&to=2026-04-01T19:01:00-05:00"
+	w = checkRequest(t, h, bear("GET", window+"&aggregate=daily&format=json", "member", ""), 200, `"daily"`)
+	type usageDay struct {
+		Day      string  `json:"day"`
+		Cost     int64   `json:"cost_micros"`
+		GPUHours float64 `json:"gpu_hours"`
+	}
+	var result struct{ Daily []usageDay }
+	want := []usageDay{{"2026-04-01T00:00:00Z", 1_234_567, 0.025}, {"2026-04-02T00:00:00Z", 1_000_001, 0.0125}}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !slices.Equal(result.Daily, want) {
+		t.Fatalf("daily usage = %s, want %v, decode error = %v", w.Body, want, err)
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/billing/usage?from=2026-04-03T00:00:00Z&to=2026-04-04T00:00:00Z&aggregate=daily", "member", ""), 200, `"daily":[]`)
+	w = checkRequest(t, h, bear("GET", window, "member", ""), 200, `"buckets"`)
+	var raw api.BillingUsage
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil || len(raw.Buckets) != 2 {
+		t.Fatalf("raw usage = %s, %v", w.Body, err)
+	}
+	w = checkRequest(t, h, bear("GET", window+"&format=csv", "member", ""), 200, "storage_gib")
+	withAggregate := checkRequest(t, h, bear("GET", window+"&format=csv&aggregate=daily", "member", ""), 200, "storage_gib")
+	if w.Body.String() != withAggregate.Body.String() || w.Header().Get("Content-Disposition") != `attachment; filename="usage.csv"` {
+		t.Fatal("usage CSV contract changed")
+	}
+	rows, err = csv.NewReader(w.Body).ReadAll()
+	if err != nil || len(rows) != 3 ||
+		!slices.Equal(rows[0], []string{"id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"}) ||
+		!slices.Equal(rows[1], []string{raw.Buckets[0].ID, "window", "", "", "", "2026-04-02T00:00:00Z", "0", "0", "0.75", "1000001", "0"}) ||
+		!slices.Equal(rows[2], []string{raw.Buckets[1].ID, "window", "", "", "", "2026-04-01T23:59:00Z", "0", "0", "1.5", "1234567", "0"}) {
+		t.Fatalf("usage CSV = %v, %v", rows, err)
 	}
 	if _, err := db.AdvanceArrears(ctx, time.Now(), 0); err != nil {
 		t.Fatal(err)

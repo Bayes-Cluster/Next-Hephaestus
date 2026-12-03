@@ -116,6 +116,58 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
 })
 
+test("billing trends request daily usage and display GPU-hours from the API", async () => {
+  history.replaceState({}, "", "/billing")
+  const dailyPath = "/api/v1/billing/usage?aggregate=daily"
+  const fetch = mockAPI(member, {
+    "/api/v1/billing/summary": { currency: "USD" },
+    [dailyPath]: { daily: [
+      { day: "2026-04-01T00:00:00Z", cost_micros: 3_750_001, gpu_hours: 0.0375 },
+      { day: "2026-04-03T00:00:00Z", cost_micros: 8_000_000, gpu_hours: 1 },
+    ] },
+  })
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500)
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(224)
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  })
+  try {
+    render(<App />)
+    const spend = await screen.findByRole("figure", { name: "Daily spend" })
+    const gpu = screen.getByRole("figure", { name: "Daily GPU-hours" })
+    for (const figure of [spend, gpu]) {
+      const chart = await within(figure).findByRole("application")
+      fireEvent.focus(chart)
+    }
+    expect(await within(spend).findByText("$3.750001")).toBeVisible()
+    expect(await within(gpu).findByText("0.038")).toBeVisible()
+    fireEvent.keyDown(within(gpu).getByRole("application"), { key: "ArrowRight" })
+    expect(await within(gpu).findByText("Apr 2, 2026 (UTC)")).toBeVisible()
+    fireEvent.keyDown(within(gpu).getByRole("application"), { key: "ArrowRight" })
+    expect(await within(gpu).findByText("Apr 3, 2026 (UTC)")).toBeVisible()
+    const usageRequests = () => fetch.mock.calls.map(([path]) => path).filter((path) => String(path).startsWith("/api/v1/billing/usage"))
+    expect(usageRequests()).toEqual([dailyPath])
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    await waitFor(() => expect(usageRequests()).toEqual([dailyPath, dailyPath]))
+  } finally {
+    width.mockRestore()
+    height.mockRestore()
+  }
+})
+
+test.each([
+  ["empty", () => Response.json({ daily: [] }), "No daily usage this month."],
+  ["failed", () => Response.json({ error: { message: "Usage is unavailable" } }, { status: 500 }), "Usage is unavailable"],
+])("billing keeps CSV available when the usage request is %s", async (_, response, message) => {
+  history.replaceState({}, "", "/billing")
+  mockAPI(member, { "/api/v1/billing/usage?aggregate=daily": response() })
+  render(<App />)
+  expect(await screen.findByText(message)).toBeVisible()
+  expect(screen.queryByRole("figure", { name: "Daily spend" })).toBeNull()
+  expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/v1/billing/usage?format=csv")
+})
+
 test.each(["jobs", "devpods", "workflows"])("members can inspect %s and request a bounded log tail", async (kind) => {
   history.replaceState({}, "", "/workloads")
   const detail = `/api/v1/${kind}/training`

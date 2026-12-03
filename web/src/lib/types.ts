@@ -118,6 +118,13 @@ export interface BillingSummary {
     gpu_hours: number; cost_micros: number
   }[] | null
 }
+export interface DailyBillingUsage {
+  daily: {
+    day: string
+    cost_micros: number
+    gpu_hours: number
+  }[]
+}
 export interface LedgerEntry {
   id?: string | number
   entry_type: string

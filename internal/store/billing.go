@@ -220,6 +220,29 @@ func (s *Store) Usage(ctx context.Context, id string, from, to time.Time) ([]api
 	return out, rows.Err()
 }
 
+func (s *Store) DailyUsage(ctx context.Context, id string, from, to time.Time) ([]api.DailyUsage, error) {
+	// Round Unix seconds down to UTC midnight, including timestamps before the epoch.
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT bucket_start - (bucket_start % 86400 + 86400) % 86400 AS day_start,
+		CAST(SUM(cost_micros) AS BIGINT), SUM(vgpu_fraction) / 60.0
+		FROM usage_buckets WHERE tenant_id=? AND bucket_start>=? AND bucket_start<?
+		GROUP BY day_start ORDER BY day_start`), id, from.Unix(), to.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	days := []api.DailyUsage{}
+	for rows.Next() {
+		var day api.DailyUsage
+		var start int64
+		if err := rows.Scan(&start, &day.CostMicros, &day.GPUHours); err != nil {
+			return nil, err
+		}
+		day.Day = time.Unix(start, 0).UTC()
+		days = append(days, day)
+	}
+	return days, rows.Err()
+}
+
 type TenantSpend struct {
 	Month, Total int64
 	GPUHours     float64

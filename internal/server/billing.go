@@ -95,12 +95,19 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 	if format != "" && format != "json" && format != "csv" {
 		return invalid("format must be json or csv")
 	}
+	if aggregate := q.Get("aggregate"); format != "csv" && aggregate != "" {
+		if aggregate != "daily" {
+			return invalid("aggregate must be daily")
+		}
+		days, err := s.db.DailyUsage(r.Context(), u.TenantID, from, to)
+		return storageResult(w, http.StatusOK, api.DailyBillingUsage{Daily: days}, err)
+	}
 	buckets, err := s.db.Usage(r.Context(), u.TenantID, from, to)
 	if err != nil {
 		return err
 	}
 	if format != "csv" {
-		write(w, http.StatusOK, map[string]any{"buckets": buckets})
+		write(w, http.StatusOK, api.BillingUsage{Buckets: buckets})
 		return nil
 	}
 	csv := csvWriter(w, "usage.csv")

@@ -8,6 +8,16 @@ type BillingUsage struct {
 	Buckets []UsageBucket `json:"buckets"`
 }
 
+type DailyBillingUsage struct {
+	Daily []DailyUsage `json:"daily"`
+}
+
+type DailyUsage struct {
+	Day        time.Time `json:"day"`
+	CostMicros int64     `json:"cost_micros"`
+	GPUHours   float64   `json:"gpu_hours"`
+}
+
 type UsageBucket struct {
 	ID           string    `json:"id"`
 	WorkloadUID  string    `json:"workload_uid"`

@@ -1,21 +1,41 @@
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import { CircleDollarSign, Coins, Download, Gauge, Pencil, Wallet } from "lucide-react"
 import { Choice, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { mutate, useQuery } from "@/lib/api"
+import { get, mutate, useQuery } from "@/lib/api"
 import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
-import type { AdminBilling, AdminTenants, BillingSummary, LedgerEntry, Page, TenantBilling } from "@/lib/types"
+import type { AdminBilling, AdminTenants, BillingSummary, DailyBillingUsage, LedgerEntry, Page, TenantBilling } from "@/lib/types"
 import type { PageProps } from "./overview"
 import { optionalInteger } from "./catalog"
+import type { DailyUsage } from "./billing-usage-chart"
 
 function ExportCSV({ href }: { href: string }) {
   return <Button asChild size="sm" variant="outline"><a href={href} download><Download />Export CSV</a></Button>
 }
 
+const usagePath = "/api/v1/billing/usage"
+const dayMilliseconds = 24 * 60 * 60 * 1000
+const DailyUsageChart = lazy(() => import("./billing-usage-chart"))
+
+async function getDailyUsage(path: string, signal: AbortSignal) {
+  const { daily = [] } = await get<DailyBillingUsage>(path, signal)
+  if (!daily.length) return []
+
+  const totals = new Map(daily.map((point) => [Date.parse(point.day), point]))
+  const dailyUsage: DailyUsage[] = []
+  const lastDay = Date.parse(daily[daily.length - 1].day)
+  for (let day = Date.parse(daily[0].day); day <= lastDay; day += dayMilliseconds) {
+    const total = totals.get(day)
+    dailyUsage.push({ day, costMicros: total?.cost_micros ?? 0, gpuHours: total?.gpu_hours ?? 0 })
+  }
+  return dailyUsage
+}
+
 export function Billing() {
   const summary = useQuery<BillingSummary>("/api/v1/billing/summary")
+  const usage = useQuery(`${usagePath}?aggregate=daily`, getDailyUsage)
   const [offset, setOffset] = useState(0)
   const ledger = useQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`)
   const data = summary.data
@@ -31,7 +51,19 @@ export function Billing() {
         <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} /></AlertTitle>
       </Alert>
     </QueryState>
-    <Section title="Usage breakdown" actions={<ExportCSV href="/api/v1/billing/usage?format=csv" />}>
+    <Section title="Usage this month (UTC)">
+      <QueryState query={usage}>
+        {usage.data?.length ? <Suspense fallback={<p role="status" className="py-5 text-sm text-muted-foreground">Loading…</p>}>
+          <div className="@container">
+            <div className="grid gap-3 @3xl:grid-cols-2">
+              <DailyUsageChart title="Daily spend" data={usage.data} metric="costMicros" color="var(--chart-1)" formatValue={credits} />
+              <DailyUsageChart title="Daily GPU-hours" data={usage.data} metric="gpuHours" color="var(--chart-2)" formatValue={number} />
+            </div>
+          </div>
+        </Suspense> : <p className="rounded-lg border px-4 py-5 text-sm text-muted-foreground">No daily usage this month.</p>}
+      </QueryState>
+    </Section>
+    <Section title="Usage breakdown" actions={<ExportCSV href={`${usagePath}?format=csv`} />}>
       {data && <GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
           {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
             <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
