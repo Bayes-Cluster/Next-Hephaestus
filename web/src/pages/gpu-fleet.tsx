@@ -1,0 +1,209 @@
+import { Status, numeric } from "@/components/dashboard"
+import { Card } from "@/components/ui/card"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { number, quantity } from "@/lib/format"
+import type { ClusterInfo, ClusterNode, HamiGPU } from "@/lib/types"
+import { cn } from "@/lib/utils"
+
+const GiB = 2 ** 30
+
+export type DeviceState = "free" | "allocated" | "unknown"
+
+export interface FleetDevice {
+  gpu: HamiGPU
+  /** Share of card memory reserved by vGPU slices (0..1). Undefined when no metric measures it. */
+  reserved?: number
+  state: DeviceState
+}
+
+export interface FleetNode {
+  /** Absent when HAMi reports a device on a node the cluster list does not know. */
+  node?: ClusterNode
+  name: string
+  /** Set when every device reports the same model. */
+  model?: string
+  devices: FleetDevice[]
+  /** GPUs the node advertises without a HAMi device. */
+  unreported: number
+  free: number
+  unknown: number
+  total: number
+  /** Card memory sums in bytes; defined only when every device reports its card memory. */
+  memory?: { reserved: number; total: number }
+  /** Mean core utilization over the devices that report it (0..1). */
+  utilization?: number
+}
+
+export interface Fleet {
+  nodes: FleetNode[]
+  telemetry: "off" | "down" | "live"
+  total: number
+  free: number
+  allocated: number
+  unknown: number
+  /** Card memory left on devices whose allocation is known. */
+  freeBytes?: number
+}
+
+const memoryOf = (gpu: HamiGPU) => gpu.memory_total_bytes ?? 0
+
+function deviceOf(gpu: HamiGPU): FleetDevice {
+  const total = gpu.memory_total_bytes ?? 0
+  const allocated = gpu.memory_allocated_bytes ?? 0
+  const cores = gpu.core_allocated_ratio ?? 0
+  // Zeroes are also what an unscraped metric looks like, so a free device needs its card memory on record.
+  if (total > 0) {
+    const reserved = Math.min(1, Math.max(0, allocated / total))
+    return { gpu, reserved, state: reserved > 0 ? "allocated" : "free" }
+  }
+  if (allocated > 0 || cores > 0 || (gpu.shared_containers ?? 0) > 0) {
+    return { gpu, reserved: cores > 0 ? Math.min(1, cores) : undefined, state: "allocated" }
+  }
+  return { gpu, state: "unknown" }
+}
+
+function fleetNode(node: ClusterNode | undefined, name: string, gpus: HamiGPU[]): FleetNode {
+  const devices = gpus.map(deviceOf)
+  const advertised = node ? quantity(node.gpu_allocatable ?? "") : 0
+  const unreported = Math.max(0, (Number.isFinite(advertised) ? advertised : 0) - devices.length)
+  const sized = devices.length > 0 && devices.every(({ gpu }) => memoryOf(gpu) > 0)
+  const utilization = devices.flatMap(({ gpu }) => gpu.core_utilization_ratio == null ? [] : [gpu.core_utilization_ratio])
+  return {
+    node, name, devices, unreported,
+    model: devices.every(({ gpu }) => gpu.model) ? devices[0]?.gpu.model : undefined,
+    free: devices.filter((device) => device.state === "free").length,
+    unknown: devices.filter((device) => device.state === "unknown").length + unreported,
+    total: devices.length + unreported,
+    memory: sized ? {
+      reserved: devices.reduce((sum, device) => sum + (device.gpu.memory_allocated_bytes ?? 0), 0),
+      total: devices.reduce((sum, { gpu }) => sum + memoryOf(gpu), 0),
+    } : undefined,
+    utilization: utilization.length ? utilization.reduce((sum, value) => sum + value, 0) / utilization.length : undefined,
+  }
+}
+
+export function gpuFleet(info: ClusterInfo): Fleet {
+  const gpus = info.hami?.gpus ?? []
+  const reported = new Map<string, HamiGPU[]>()
+  for (const gpu of gpus) {
+    const name = gpu.node || "Unknown node"
+    reported.set(name, [...(reported.get(name) ?? []), gpu])
+  }
+  const listed = info.nodes ?? []
+  const nodes = listed.map((node) => fleetNode(node, node.name, reported.get(node.name) ?? []))
+  for (const [name, devices] of reported) {
+    if (!listed.some((node) => node.name === name)) nodes.push(fleetNode(undefined, name, devices))
+  }
+  const sized = gpus.filter((gpu) => memoryOf(gpu) > 0)
+  const sum = (read: (entry: FleetNode) => number) => nodes.reduce((total, entry) => total + read(entry), 0)
+  return {
+    nodes,
+    telemetry: !info.hami?.enabled ? "off" : gpus.length ? "live" : "down",
+    total: sum((entry) => entry.total),
+    free: sum((entry) => entry.free),
+    unknown: sum((entry) => entry.unknown),
+    allocated: sum((entry) => entry.devices.filter((device) => device.state === "allocated").length),
+    freeBytes: sized.length ? sized.reduce((bytes, gpu) => bytes + memoryOf(gpu) - Math.min(memoryOf(gpu), Math.max(0, gpu.memory_allocated_bytes ?? 0)), 0) : undefined,
+  }
+}
+
+export function gpuMetric(fleet: Fleet) {
+  const breakdown = [
+    fleet.allocated > 0 && `${fleet.allocated} allocated`,
+    fleet.unknown > 0 && `${fleet.unknown} unknown`,
+    fleet.freeBytes != null && `${inGib(fleet.freeBytes)} GiB free`,
+  ].filter(Boolean).join(" · ")
+  return {
+    label: "Free GPUs",
+    value: `${fleet.total > 0 && fleet.unknown === fleet.total ? "—" : fleet.free} / ${number(fleet.total)}`,
+    subtitle: fleet.telemetry === "off" ? "HAMi metrics not configured" : fleet.telemetry === "down" ? "HAMi telemetry unavailable" : breakdown,
+  }
+}
+
+const inGib = (bytes: number) => number(bytes / GiB)
+
+function describe(device: FleetDevice) {
+  const { gpu, state, reserved } = device
+  if (state === "unknown") return ["Allocation unavailable"]
+  const total = memoryOf(gpu)
+  const { memory_allocated_bytes: allocated = 0, shared_containers: containers = 0, core_allocated_ratio: cores = 0, memory_used_bytes: used = 0 } = gpu
+  // Without card memory the share is unknown: report the reserved amount, or just that the device is reserved.
+  const share = reserved != null ? `${Math.round(reserved * 100)}%` : allocated > 0 ? `${inGib(allocated)} GiB` : undefined
+  return [
+    [share ? `${share} reserved` : "Reserved", total > 0 && `${inGib(allocated)} / ${inGib(total)} GiB`].filter(Boolean).join(" · "),
+    containers > 0 || cores > 0
+      ? [containers > 0 && `${containers} containers`, cores > 0 && `${Math.round(cores * 100)}% cores`].filter(Boolean).join(" · ") : "",
+    gpu.core_utilization_ratio == null ? "" : `${Math.round(gpu.core_utilization_ratio * 100)}% utilization${
+      total > 0 ? ` · ${inGib(used)} / ${inGib(total)} GiB used` : used > 0 ? ` · ${inGib(used)} GiB used` : ""}`,
+  ].filter(Boolean)
+}
+
+/** One GPU slot: hollow = free, filled by its reserved share = allocated, dashed = no telemetry. */
+function Slot({ state, reserved }: { state: DeviceState | "unreported"; reserved?: number }) {
+  return state === "allocated"
+    ? <span aria-hidden="true" className="block h-6 w-9 overflow-hidden rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20">
+      <span className="block h-full bg-primary" style={{ width: `${Math.max(12, (reserved ?? 0) * 100)}%` }} />
+    </span>
+    : <span aria-hidden="true" className={cn("grid h-6 w-9 place-items-center rounded-md border border-muted-foreground/70 text-[10px] leading-none text-muted-foreground",
+      state !== "free" && "border-dashed")}>{state === "free" ? "" : "?"}</span>
+}
+
+function GpuCell({ device, index }: { device: FleetDevice; index: number }) {
+  const lines = describe(device)
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <span role="img" tabIndex={0} aria-label={`GPU ${index} ${device.gpu.device_uuid}: ${lines.join(", ")}`}
+        className="group grid cursor-default justify-items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Slot state={device.state} reserved={device.reserved} />
+        <span aria-hidden="true" className="text-[10px] leading-none text-muted-foreground">{index}</span>
+      </span>
+    </TooltipTrigger>
+    <TooltipContent className="space-y-1">
+      <div className="font-medium">{device.gpu.device_uuid}</div>
+      {lines.map((line) => <div key={line}>{line}</div>)}
+    </TooltipContent>
+  </Tooltip>
+}
+
+function taintsOf(node: ClusterNode) {
+  return node.taints?.map((taint) => typeof taint === "string" ? taint : `${taint.key}${taint.value ? `=${taint.value}` : ""}${taint.effect ? `:${taint.effect}` : ""}`).join(", ")
+}
+
+function NodeCard({ entry }: { entry: FleetNode }) {
+  const { node, devices, total } = entry
+  const taints = node && taintsOf(node)
+  const capacity = [
+    entry.memory && `${inGib(entry.memory.reserved)} / ${inGib(entry.memory.total)} GiB reserved`,
+    entry.utilization != null && `Util ${Math.round(entry.utilization * 100)}%`,
+  ].filter(Boolean).join(" · ")
+  return <Card className="h-full gap-3 rounded-lg p-4 shadow-xs">
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="truncate font-medium" title={entry.name}>{entry.name}</span>
+      {node && <Status value={node.ready ? "Ready" : "Not ready"} />}
+    </div>
+    {total === 0 ? <p className="text-sm text-muted-foreground">CPU only</p> : <>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+        <span>{entry.model ? `${total} × ${entry.model}` : `${total} GPU${total === 1 ? "" : "s"}`}</span>
+        <span className={numeric}>{devices.length
+          ? `${entry.free} of ${total} free${entry.unknown > 0 ? ` · ${entry.unknown} unknown` : ""}` : "Telemetry unavailable"}</span>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {devices.map((device, index) => <GpuCell key={device.gpu.device_uuid} device={device} index={index} />)}
+        {Array.from({ length: entry.unreported }, (_, index) =>
+          <span key={index} aria-hidden="true" className="grid justify-items-center gap-1"><Slot state="unreported" /><span className="text-[10px] leading-none">&nbsp;</span></span>)}
+      </div>
+      {capacity && <p className="text-xs text-muted-foreground">{capacity}</p>}
+    </>}
+    {node && <p className="text-xs text-muted-foreground">{[node.roles?.join(", "), node.cpu_allocatable && `CPU ${node.cpu_allocatable}`, node.memory_allocatable && `RAM ${node.memory_allocatable}`].filter(Boolean).join(" · ")}</p>}
+    {taints && <p className="flex gap-2 text-xs"><span className="text-muted-foreground">Taints</span><span className="min-w-0 [overflow-wrap:anywhere]">{taints}</span></p>}
+  </Card>
+}
+
+export function GpuFleet({ fleet }: { fleet: Fleet }) {
+  if (!fleet.nodes.length) return <Card className="items-center rounded-lg text-sm text-muted-foreground shadow-xs">No nodes</Card>
+  return <TooltipProvider delayDuration={150}>
+    <ul aria-label="Nodes" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3">
+      {fleet.nodes.map((entry) => <li key={entry.name} className="min-w-0"><NodeCard entry={entry} /></li>)}
+    </ul>
+  </TooltipProvider>
+}

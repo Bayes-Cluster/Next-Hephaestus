@@ -1800,7 +1800,7 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
     "/api/v1/admin/cluster": {
       nodes: [{ name: "worker", ready: true, gpu_allocatable: "4" }],
       queues: [{ name: "default", pending_workloads: 2, reserving_workloads: 8, admitted_workloads: 5 }],
-      hami: { enabled: true, gpus: [{ device_uuid: "GPU-1" }] },
+      hami: { enabled: true, gpus: [{ node: "worker", device_uuid: "GPU-1", memory_allocated_bytes: 2 ** 30, memory_total_bytes: 8 * 2 ** 30 }] },
     },
     "/api/v1/admin/tenants": { tenants },
   })
@@ -1809,7 +1809,9 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   expect(location.pathname).toBe("/admin/cluster")
   expect(within(await screen.findByRole("group", { name: "Active Tenants" })).getByText("1")).toBeVisible()
   expect(within(screen.getByRole("group", { name: "Queue Workloads" })).getByText("10")).toBeVisible()
-  expect(await screen.findByRole("row", { name: /GPU-1/ })).toBeVisible()
+  const nodes = await screen.findByRole("list", { name: "Nodes" })
+  expect(within(nodes).getByRole("img", { name: /^GPU 0 GPU-1: 13% reserved/ })).toBeVisible()
+  expect(within(await screen.findByRole("group", { name: "Free GPUs" })).getByText("0 / 4")).toBeVisible()
   const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "false")
