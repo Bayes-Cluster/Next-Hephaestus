@@ -73,6 +73,9 @@ var migrations = []string{
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
  )`,
 	`CREATE INDEX IF NOT EXISTS exports_status_updated ON data_exports (status,updated_at)`,
+	`CREATE TABLE IF NOT EXISTS devpod_deletions (
+	  uid TEXT PRIMARY KEY, namespace TEXT NOT NULL, name TEXT NOT NULL, resource_version TEXT NOT NULL
+	 )`,
 	`CREATE TABLE IF NOT EXISTS catalog_images (
   name TEXT PRIMARY KEY, image TEXT NOT NULL, description TEXT NOT NULL,
   default_ports_json TEXT NOT NULL, devpod_command_json TEXT NOT NULL, updated_at BIGINT NOT NULL

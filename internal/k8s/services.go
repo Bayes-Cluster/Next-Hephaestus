@@ -6,7 +6,6 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	apps "k8s.io/api/apps/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -43,8 +42,6 @@ type DevPods struct {
 	transfers *Transfers
 	observer  *Observer
 	reaperMu  sync.Mutex
-	// Idle deletions whose event the store refused.
-	unrecorded []*apps.Deployment
 }
 
 type WorkflowService struct {
