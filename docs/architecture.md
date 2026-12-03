@@ -207,6 +207,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | HTTP / WS | `/api/v1/devpods/{name}/proxy/{port}[/{rest...}]` | Forward traffic to a declared port |
 | `POST`, `GET` | `/api/v1/workflows` | Submit or list Argo Workflows |
 | `GET`, `DELETE` | `/api/v1/workflows/{name}` | Inspect nodes or delete a workflow |
+| `GET` | `/api/v1/workflows/{name}/wait` | Wait for `Succeeded`, `Failed`, or `Error`. Requires integer `timeout_seconds` from 1 to 25. Returns HTTP 200 with the latest observed state when the wait window expires after a successful read. |
 | `GET` | `/api/v1/workflows/{name}/logs` | Fetch or stream logs by node ID, name, or display name (`node`, `follow`, `tail_lines`) |
 | `POST` | `/api/v1/workflows/{name}/terminate` | Request Argo termination and retain the workflow record |
 | `GET` | `/api/v1/usage` | Report tenant active workload counts, default queue quota, cohort, and configured isolation profiles |

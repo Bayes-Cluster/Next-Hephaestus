@@ -22,6 +22,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -49,14 +50,18 @@ func TestStreamShutdownPreservesRequestContext(t *testing.T) {
 }
 
 func TestShutdownDrainsLongRequests(t *testing.T) {
-	testLongRequestCancellation(t, false)
+	testLongRequestCancellation(t, false, false)
 }
 
 func TestRemoteMCPWaitRequestCancellation(t *testing.T) {
-	testLongRequestCancellation(t, true)
+	testLongRequestCancellation(t, true, false)
 }
 
-func testLongRequestCancellation(t *testing.T, disconnectMCP bool) {
+func TestWorkflowWaitShutdown(t *testing.T) {
+	testLongRequestCancellation(t, false, true)
+}
+
+func testLongRequestCancellation(t *testing.T, disconnectMCP, workflow bool) {
 	t.Helper()
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
@@ -98,7 +103,7 @@ func testLongRequestCancellation(t *testing.T, disconnectMCP bool) {
 		released <- release{name, ctx.Err()}
 		return ctx.Err()
 	}
-	jobsClient, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://kubernetes.test"}, &http.Client{
+	upstream := &http.Client{
 		Transport: shutdownTransport(func(r *http.Request) (*http.Response, error) {
 			var body string
 			switch name := path.Base(r.URL.Path); name {
@@ -123,12 +128,23 @@ func testLongRequestCancellation(t *testing.T, disconnectMCP bool) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 				Body: io.NopCloser(strings.NewReader(body))}, nil
 		}),
-	})
+	}
+	restConfig := &rest.Config{Host: "http://kubernetes.test"}
+	jobsClient, err := kubernetes.NewForConfigAndClient(restConfig, upstream)
 	if err != nil {
 		t.Fatal(err)
 	}
 	services := k8s.New(client, dyn, cfg)
 	services.Jobs = k8s.New(jobsClient, dyn, cfg).Jobs
+	waitPath := "/api/v1/jobs/rest-wait/wait?timeout_seconds=25"
+	if workflow {
+		workflowClient, err := dynamic.NewForConfigAndClient(restConfig, upstream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		services.WorkflowService = k8s.New(client, workflowClient, cfg).WorkflowService
+		waitPath = "/api/v1/workflows/rest-wait/wait?timeout_seconds=25"
+	}
 	backend := interactiveBackend{run: func(ctx context.Context, _, _ string, _ []string, _ remotecommand.StreamOptions) error {
 		return hold(ctx, "exec")
 	}}
@@ -189,7 +205,7 @@ func testLongRequestCancellation(t *testing.T, disconnectMCP bool) {
 		return
 	}
 
-	restWait := start(http.MethodGet, "/api/v1/jobs/rest-wait/wait?timeout_seconds=25", "")
+	restWait := start(http.MethodGet, waitPath, "")
 	mcpWait := start(http.MethodPost, "/mcp", mcpCall)
 	exec := start(http.MethodPost, "/api/v1/devpods/studio/exec", `{"command":["wait"],"timeout_seconds":60}`)
 	finite := start(http.MethodGet, "/api/v1/jobs/finite", "")

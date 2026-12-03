@@ -49,9 +49,10 @@ func TestTerminalEventsInformer(t *testing.T) {
 		"conditions": []any{map[string]any{"type": "Failed", "status": "True"}},
 	})
 	workflow := object("workflow", "Workflow", workflowVersion, map[string]any{"phase": "Error"})
+	successfulWorkflow := object("successful", "Workflow", workflowVersion, map[string]any{"phase": "Running"})
 	client := fake.NewSimpleClientset(job("original"))
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow)
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow, successfulWorkflow)
 	cfg := &config.Config{}
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	manager := New(client, dyn, cfg)
@@ -112,11 +113,17 @@ func TestTerminalEventsInformer(t *testing.T) {
 	waitForEvents(3)
 	stop = start()
 	defer stop()
+	if err := unstructured.SetNestedField(successfulWorkflow.Object, "Succeeded", "status", "phase"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(Workflows).Namespace(u.Namespace).UpdateStatus(ctx, successfulWorkflow, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	counts := map[string]int{}
-	for _, event := range waitForEvents(4) {
+	for _, event := range waitForEvents(5) {
 		counts[event.Kind]++
 	}
-	if counts["job.succeeded"] != 2 || counts["job.failed"] != 1 || counts["workflow.failed"] != 1 {
+	if counts["job.succeeded"] != 2 || counts["job.failed"] != 1 || counts["workflow.failed"] != 1 || counts["workflow.succeeded"] != 1 {
 		t.Fatalf("unexpected event counts: %v", counts)
 	}
 }

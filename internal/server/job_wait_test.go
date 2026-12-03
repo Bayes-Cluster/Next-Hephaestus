@@ -12,7 +12,7 @@ import (
 func TestJobWait(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	calls := 0
-	job, err := waitForJob(t.Context(), wake, func() (api.JobInfo, error) {
+	job, err := waitForTerminal(t.Context(), wake, func() (api.JobInfo, error) {
 		calls++
 		if calls == 1 {
 			wake <- struct{}{}
@@ -25,7 +25,7 @@ func TestJobWait(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
-	_, err = waitForJob(ctx, nil, func() (api.JobInfo, error) {
+	_, err = waitForTerminal(ctx, nil, func() (api.JobInfo, error) {
 		return api.JobInfo{Status: "Pending"}, nil
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {

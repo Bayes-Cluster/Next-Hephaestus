@@ -17,6 +17,7 @@ func (s server) registerComputeRoutes(mux *routes) {
 	mux.HandleFunc("POST /api/v1/workflows", s.protected(s.submitWorkflow))
 	mux.HandleFunc("GET /api/v1/workflows", s.protected(s.listWorkflows))
 	mux.HandleFunc("GET /api/v1/workflows/{name}", s.protected(s.getWorkflow))
+	mux.HandleFunc("GET /api/v1/workflows/{name}/wait", s.protected(s.workflowWait))
 	mux.HandleFunc("GET /api/v1/workflows/{name}/logs", s.protected(s.workflowLogs))
 	mux.HandleFunc("POST /api/v1/workflows/{name}/terminate", s.protected(s.terminateWorkflow))
 	mux.HandleFunc("DELETE /api/v1/workflows/{name}", s.protected(s.deleteWorkflow))

@@ -252,6 +252,10 @@ type WorkflowInfo struct {
 	Nodes      []WorkflowNode `json:"nodes"`
 }
 
+func (w WorkflowInfo) Terminal() bool {
+	return w.Status == "Succeeded" || w.Status == "Failed" || w.Status == "Error"
+}
+
 type WorkflowNode struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`

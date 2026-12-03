@@ -76,6 +76,8 @@ func terminalObservation(obj meta.Object, kind, status string) (terminalEvent, b
 	switch {
 	case kind == api.KindWorkflow && (status == "Failed" || status == "Error"):
 		event.Kind, event.Severity, event.Title = "workflow.failed", "error", "Workflow failed"
+	case kind == api.KindWorkflow && status == "Succeeded":
+		event.Kind, event.Severity, event.Title = "workflow.succeeded", "info", "Workflow succeeded"
 	case kind != api.KindWorkflow && status == "Failed":
 		event.Kind, event.Severity, event.Title = "job.failed", "error", "Job failed"
 	case kind != api.KindWorkflow && status == "Succeeded":

@@ -10,33 +10,33 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func waitForJob(ctx context.Context, wake <-chan struct{}, get func() (api.JobInfo, error)) (api.JobInfo, error) {
+func waitForTerminal[T interface{ Terminal() bool }](ctx context.Context, wake <-chan struct{}, get func() (T, error)) (T, error) {
 	// Periodically refresh the status if event storage is unavailable or delayed.
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
-	var job api.JobInfo
+	var last T
 	for {
 		if err := ctx.Err(); err != nil {
-			return job, err
+			return last, err
 		}
 		next, err := get()
 		if err != nil {
-			return job, err
+			return last, err
 		}
-		job = next
-		if job.Terminal() {
-			return job, nil
+		last = next
+		if last.Terminal() {
+			return last, nil
 		}
 		select {
 		case <-ctx.Done():
-			return job, ctx.Err()
+			return last, ctx.Err()
 		case <-wake:
 		case <-ticker.C:
 		}
 	}
 }
 
-func (s server) doWaitJob(ctx context.Context, user api.UserInfo, name string, timeout time.Duration) (api.JobInfo, error) {
+func waitForWorkload[T interface{ Terminal() bool }](ctx context.Context, s server, user api.UserInfo, timeout time.Duration, get func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var wake <-chan struct{}
@@ -45,19 +45,31 @@ func (s server) doWaitJob(ctx context.Context, user api.UserInfo, name string, t
 		defer unsubscribe()
 		wake = ch
 	}
-	return waitForJob(ctx, wake, func() (api.JobInfo, error) {
+	return waitForTerminal(ctx, wake, func() (T, error) { return get(ctx) })
+}
+
+func (s server) doWaitJob(ctx context.Context, user api.UserInfo, name string, timeout time.Duration) (api.JobInfo, error) {
+	return waitForWorkload(ctx, s, user, timeout, func(ctx context.Context) (api.JobInfo, error) {
 		return s.doGetJob(ctx, user, name)
 	})
 }
 
-func (s server) jobWait(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
+func workloadWaitTimeout(r *http.Request) (time.Duration, error) {
 	seconds, err := strconv.Atoi(r.URL.Query().Get("timeout_seconds"))
 	if err != nil || seconds < 1 || seconds > 25 {
-		return invalid("timeout_seconds must be between 1 and 25")
+		return 0, invalid("timeout_seconds must be between 1 and 25")
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+func (s server) jobWait(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
+	timeout, err := workloadWaitTimeout(r)
+	if err != nil {
+		return err
 	}
 	r, release := s.streamRequest(r)
 	defer release()
-	job, err := s.doWaitJob(r.Context(), user, r.PathValue("name"), time.Duration(seconds)*time.Second)
+	job, err := s.doWaitJob(r.Context(), user, r.PathValue("name"), timeout)
 	if errors.Is(err, context.DeadlineExceeded) && job.Name != "" && r.Context().Err() == nil {
 		err = nil
 	}
