@@ -1350,6 +1350,8 @@ test.each([
   expect(await drawer.findByText(sampling)).toBeVisible()
   const actions = drawer.getByRole("button", { name: "Job actions" })
   expect(actions).toBeEnabled()
+  expect(drawer.getByRole("tablist", { name: "Job details" }).parentElement).toContainElement(actions)
+  expect(drawer.getByRole("tabpanel", { name: "Overview" })).not.toContainElement(actions)
   fireEvent.keyDown(actions, { key: "Enter" })
   const menu = await screen.findByRole("menu")
   expect(within(menu).getByRole("menuitem", { name: action })).not.toHaveAttribute("aria-disabled", "true")
