@@ -1,12 +1,16 @@
 import { useRef, useState } from "react"
-import { Plus } from "lucide-react"
-import { Choice, FormDialog, GridTable, QuantityField, QueryState, Status, TextField, formText, memoryUnits, quantityText } from "@/components/dashboard"
+import { Ellipsis, Plus } from "lucide-react"
+import { Link } from "react-router"
+import { Choice, ConfirmDialog, FormDialog, PageToolbar, QuantityField, QueryState, Status, TextField, formText, memoryUnits, quantityText } from "@/components/dashboard"
+import { DataTable, dataTableColumns } from "@/components/data-table"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { TableCell, TableRow } from "@/components/ui/table"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { mutate, resource, useQuery } from "@/lib/api"
+import { formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
-import { Secrets } from "./secrets"
+import { readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
 
 type Volume = {
   name: string
@@ -17,8 +21,10 @@ type Volume = {
   mounted_by: { kind: string; name: string }[]
 }
 
-type VolumeDialog = { action: "create" }
-  | { action: "expand" | "delete"; volume: Volume }
+type StorageDialog = { action: "create" | "set" }
+  | { action: "expand"; volume: Volume }
+  | { action: "delete"; volume: Volume }
+  | { action: "delete-secret"; name: string }
 
 type DialogControls = { onClose: () => void; onCloseAutoFocus: (event: Event) => void }
 
@@ -60,26 +66,57 @@ function CreateVolume({ classes, error, controls, onCreated }: {
   </FormDialog>
 }
 
-export function Storage() {
-  return <Tabs defaultValue="volumes">
-    <TabsList aria-label="Storage & Secrets">
-      <TabsTrigger value="volumes">Volumes</TabsTrigger>
-      <TabsTrigger value="secrets">Secrets</TabsTrigger>
-    </TabsList>
-    <TabsContent value="volumes" className="min-w-0"><Volumes /></TabsContent>
-    <TabsContent value="secrets" className="min-w-0"><Secrets /></TabsContent>
-  </Tabs>
+const volumeColumn = dataTableColumns<Volume>()
+const workloadCollections: Record<string, string> = {
+  devpod: "devpods", job: "jobs", jobset: "jobs", workflow: "workflows",
 }
+const volumeColumns = volumeColumn.columns([
+  volumeColumn.accessor("name", { header: "Name", meta: { className: "font-medium" } }),
+  volumeColumn.accessor((volume) => quantity(volume.size), {
+    id: "capacity", header: "Requested size", cell: ({ row }) => formatMemory(row.original.size),
+  }),
+  volumeColumn.accessor("storage_class", { header: "Storage class" }),
+  volumeColumn.accessor("access_mode", { header: "Access mode" }),
+  volumeColumn.accessor("phase", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
+  volumeColumn.display({ id: "mounted_by", header: "Mounted by", cell: ({ row }) => {
+    const mounts = row.original.mounted_by
+    return mounts.length ? <ul aria-label="Workloads using this volume">
+      {mounts.map(({ kind, name }) => {
+        const collection = workloadCollections[kind]
+        return <li key={`${kind}/${name}`}>
+          {collection ? <Link className="text-primary underline underline-offset-4"
+            to={`/workloads/${collection}/${encodeURIComponent(name)}`}>{kind}/{name}</Link> : `${kind}/${name}`}
+        </li>
+      })}
+    </ul> : <span className="text-muted-foreground">—</span>
+  } }),
+])
 
-function Volumes() {
-  const query = useQuery<Volume[]>(volumesPath)
-  // The classes a volume may use come from the server; the form offers nothing it would refuse.
-  const classes = useQuery<StorageClass[]>("/api/v1/storage-classes")
-  const [dialog, setDialog] = useState<VolumeDialog>()
-  const createButton = useRef<HTMLButtonElement>(null)
+const secretColumn = dataTableColumns<SecretMetadata>()
+const secretColumns = secretColumn.columns([
+  secretColumn.accessor("name", { header: "Name", meta: { className: "font-medium" } }),
+  secretColumn.display({ id: "keys", header: "Keys", meta: { className: "w-full whitespace-normal" }, cell: ({ row }) => {
+    const { name, keys } = row.original
+    return keys.length ? <ul aria-label={`Keys for ${name}`} className="flex flex-wrap gap-1">
+      {keys.map((key) => <li key={key} className="min-w-0 max-w-full">
+        <Badge variant="secondary" className="h-auto max-w-full whitespace-normal wrap-anywhere font-mono">{key}</Badge>
+      </li>)}
+    </ul> : <span className="text-muted-foreground">—</span>
+  } }),
+])
+
+export function Storage() {
+  const [tab, setTab] = useState("volumes")
+  const showVolumes = tab === "volumes"
+  const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes })
+  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: !showVolumes })
+  const classes = useQuery<StorageClass[]>("/api/v1/storage-classes", undefined, { enabled: showVolumes })
+  const query = showVolumes ? volumes : secrets
+  const [dialog, setDialog] = useState<StorageDialog>()
+  const primary = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
-  function openDialog(next: VolumeDialog, button: HTMLButtonElement) {
+  function openDialog(next: StorageDialog, button: HTMLButtonElement | null) {
     trigger.current = button
     setDialog(next)
   }
@@ -90,58 +127,87 @@ function Volumes() {
       event.preventDefault()
       const button = trigger.current
       if (button?.isConnected && !button.disabled) button.focus()
-      else createButton.current?.focus()
+      else primary.current?.focus()
     },
   }
 
-  return <div className="space-y-2">
-    <div className="flex items-center justify-end gap-3">
-      <span role="status" className="text-sm text-muted-foreground">{query.data && query.loading && "Refreshing…"}</span>
-      <Button ref={createButton} size="sm" disabled={query.loading && !query.data}
-        onClick={(event) => openDialog({ action: "create" }, event.currentTarget)}><Plus />Create volume</Button>
-    </div>
-    <QueryState query={query}>
-      <GridTable columns={["Name", "Requested size", "Storage class", "Access mode", "Status", "Mounted by", "Actions"]} empty="No volumes">
-        {query.data?.length ? query.data.map((volume) => {
-          const terminating = volume.phase === "Terminating"
-          const inUse = volume.mounted_by.length > 0
-          return <TableRow key={volume.name}>
-            <TableCell className="font-medium">{volume.name}</TableCell>
-            <TableCell>{volume.size}</TableCell>
-            <TableCell>{volume.storage_class}</TableCell>
-            <TableCell>{volume.access_mode}</TableCell>
-            <TableCell><Status value={volume.phase} /></TableCell>
-            <TableCell>{inUse ? <ul aria-label="Workloads using this volume">
-              {volume.mounted_by.map(({ kind, name }) => <li key={`${kind}/${name}`}>{kind}/{name}</li>)}
-            </ul> : <span className="text-muted-foreground">—</span>}</TableCell>
-            <TableCell>
-              <div className="flex justify-end gap-1">
-                <Button size="sm" variant="outline" aria-label={`Expand ${volume.name}`} disabled={query.loading || terminating}
-                  onClick={(event) => openDialog({ action: "expand", volume }, event.currentTarget)}>Expand</Button>
-                <Button size="sm" variant="outline" aria-label={`Delete ${volume.name}`} disabled={query.loading || inUse || terminating}
-                  onClick={(event) => openDialog({ action: "delete", volume }, event.currentTarget)}>Delete</Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        }) : null}
-      </GridTable>
-    </QueryState>
+  const deletion = dialog?.action === "delete" || dialog?.action === "delete-secret" ? dialog : undefined
+  const deleteVolume = deletion?.action === "delete"
+  const deleteName = deletion?.action === "delete" ? deletion.volume.name : deletion?.name
+
+  return <Tabs value={tab} onValueChange={setTab}>
+    <PageToolbar primary={<TabsList aria-label="Storage & Secrets">
+      <TabsTrigger value="volumes">Volumes</TabsTrigger>
+      <TabsTrigger value="secrets">Secrets</TabsTrigger>
+    </TabsList>} actions={<Button ref={primary} size="sm" disabled={query.loading && !query.data}
+      onClick={(event) => openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)}>
+      <Plus />{showVolumes ? "Create volume" : "Set secret"}
+    </Button>} />
+    <span role="status" className="sr-only">{query.data && query.loading && "Refreshing…"}</span>
+    <TabsContent value="volumes" className="min-w-0">
+      <QueryState query={volumes}>
+        <DataTable columns={volumeColumns} data={volumes.data} rowId={(volume) => volume.name} empty="No volumes"
+          actions={{ render: (volume) => {
+            const disabled = volumes.loading || volume.phase === "Terminating"
+            return <div className="flex justify-end gap-1">
+              <Button size="sm" variant="outline" aria-label={`Expand ${volume.name}`} disabled={disabled}
+                onClick={(event) => openDialog({ action: "expand", volume }, event.currentTarget)}>Expand</Button>
+              <DeleteMenu name={volume.name} disabled={disabled || volume.mounted_by.length > 0}
+                onDelete={(button) => openDialog({ action: "delete", volume }, button)} />
+            </div>
+          } }} />
+      </QueryState>
+    </TabsContent>
+    <TabsContent value="secrets" className="min-w-0">
+      <QueryState query={secrets}>
+        <DataTable columns={secretColumns} data={secrets.data} rowId={(secret) => secret.name} empty="No secrets"
+          actions={{ render: ({ name }) => <DeleteMenu name={name} disabled={secrets.loading}
+            onDelete={(button) => openDialog({ action: "delete-secret", name }, button)} /> }} />
+      </QueryState>
+    </TabsContent>
     {dialog?.action === "create" && <CreateVolume classes={classes.data ?? []} error={classes.error} controls={dialogControls}
-      onCreated={() => void query.refetch()} />}
+      onCreated={() => void volumes.refetch()} />}
     {dialog?.action === "expand" && <FormDialog title={`Expand ${dialog.volume.name}`} submit="Expand volume"
-      description={`Current requested size is ${dialog.volume.size}.`} {...dialogControls}
+      description={`Current requested size is ${formatMemory(dialog.volume.size)}.`} {...dialogControls}
       onSubmit={async (form) => {
         await mutate(resource("volumes", dialog.volume.name), "PATCH", { size: quantityText(form, "size") })
-        void query.refetch()
+        void volumes.refetch()
       }}>
       <QuantityField name="size" label="New size" units={memoryUnits} defaultValue={dialog.volume.size} required />
     </FormDialog>}
-    {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.volume.name}?`} submit="Delete volume"
-      description="Deleting the volume can permanently remove its data." destructive {...dialogControls}
-      onSubmit={async () => {
-        await mutate(resource("volumes", dialog.volume.name), "DELETE")
+    {dialog?.action === "set" && <SetSecretDialog {...dialogControls} onSaved={() => void secrets.refetch()} />}
+    {deleteName && <ConfirmDialog title={`Delete ${deleteName}?`} submit={deleteVolume ? "Delete volume" : "Delete secret"}
+      description={deleteVolume ? "Deleting the volume can permanently remove its data." : undefined} {...dialogControls}
+      onConfirm={async () => {
+        try {
+          await mutate(resource(deleteVolume ? "volumes" : "secrets", deleteName), "DELETE")
+        } catch (error) {
+          if (deleteVolume) throw error
+          throw new Error("Could not delete secret.")
+        }
         trigger.current = null
-        void query.refetch()
+        void (deleteVolume ? volumes : secrets).refetch()
       }} />}
-  </div>
+  </Tabs>
+}
+
+function DeleteMenu({ name, disabled, onDelete }: {
+  name: string; disabled: boolean; onDelete: (button: HTMLButtonElement | null) => void
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const openingDialog = useRef(false)
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button ref={button} size="icon-sm" variant="ghost" aria-label={`Actions for ${name}`}><Ellipsis /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+      if (openingDialog.current) event.preventDefault()
+      openingDialog.current = false
+    }}>
+      <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={() => {
+        openingDialog.current = true
+        onDelete(button.current)
+      }}>Delete</DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
 }
