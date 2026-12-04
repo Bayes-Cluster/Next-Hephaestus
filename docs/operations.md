@@ -144,17 +144,33 @@ Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-s
 
 ### Headless CLI authentication
 
-Inject `HEPH_TOKEN` from your CI secret store with a short-lived IdP token
-accepted by the server's CLI OIDC verifier. Set `HEPH_SERVER` to the server's
+Run `heph login`, then create a personal API token with
+`heph token create --name ci --scope read:rest --expires-in 24h`.
+The command prints the secret once. With `--json`, the create response also
+contains the secret. Use `heph token ls` for metadata and
+`heph token revoke ID` to revoke it. The dashboard account menu offers the
+same operations under **Personal settings**. CLI token management uses the
+saved login with `HEPH_TOKEN` unset.
+
+Inject the personal API token, or a short-lived IdP token accepted by the CLI
+OIDC verifier, from your CI secret store as `HEPH_TOKEN`. Set `HEPH_SERVER` to the server's
 HTTPS URL, or specify `--server` to override it. Run `heph whoami` to check the
 identity. CLI commands use this token directly without browser login, local
 credential storage, or automatic refresh.
 
+For personal tokens, `read:rest` permits allowlisted REST reads and `rest`
+also permits allowlisted writes. Use `mcp` for the remote `/mcp` endpoint,
+where the client sends the token in the Authorization bearer header.
+Existing tenant and group permissions still apply. Personal tokens cannot
+access admin, interactive exec, or token management routes. Expired and
+revoked tokens are rejected.
+
 For job and workflow submissions, set `HEPH_GIT_TOKEN` to the repository
 credential. It takes precedence over the local Git credential helper in this
 mode. The CLI sends a separate Git credential only over HTTPS. If neither the
-environment nor a local helper supplies a credential, the existing server
-submission path uses the API bearer token as its Git fallback.
+environment nor a local helper supplies a credential, the server can use an
+OIDC bearer token as its Git fallback. Personal API tokens require a separate
+Git credential for private repositories.
 
 ### Git credentials for remote submissions
 

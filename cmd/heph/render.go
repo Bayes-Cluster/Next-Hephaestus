@@ -77,6 +77,10 @@ func (r terminalRenderer) write(value any) error {
 		output = r.list([]string{"Name", "Mount Path", "Description"}, "datasets", -1, rowsFor(v, func(d api.DatasetInfo) []string {
 			return []string{d.Name, d.MountPath, d.Description}
 		}))
+	case []api.APIToken:
+		output = r.list([]string{"ID", "Name", "Scopes", "Expires"}, "tokens", -1, rowsFor(v, func(t api.APIToken) []string {
+			return []string{t.ID, t.Name, strings.Join(t.Scope, ", "), t.ExpiresAt.Format(time.RFC3339)}
+		}))
 	case []api.GroupMembership:
 		output = r.list([]string{"Name", "Role", "Default"}, "groups", -1, rowsFor(v, func(g api.GroupMembership) []string {
 			if g.Default {
