@@ -229,6 +229,17 @@ test("CPU-only nodes show their role without GPU cells", () => {
   expect(within(card).getByText(/control-plane, worker/)).toBeVisible()
 })
 
+test("node cards format allocatable capacity and show individual taint badges", () => {
+  render(<GpuFleet fleet={gpuFleet(cluster([node("cpu-01", {
+    cpu_allocatable: "63500m",
+    memory_allocatable: "262144000Ki",
+    taints: ["dedicated=gpu:NoSchedule", { key: "maintenance", effect: "NoExecute" }],
+  })]))} />)
+  expect(screen.getByText(/63.5 cores · 250 GiB RAM/)).toBeVisible()
+  expect(screen.getByText("dedicated=gpu:NoSchedule")).toHaveAttribute("data-slot", "badge")
+  expect(screen.getByText("maintenance:NoExecute")).toHaveAttribute("data-slot", "badge")
+})
+
 test("GPUs without telemetry render as placeholders instead of free cells", () => {
   render(<GpuFleet fleet={gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "4" }), node("gpu-02", { gpu_allocatable: "4" })], [gpu({ device_uuid: "a", node: "gpu-02" })]))} />)
   const [silent, partial] = screen.getAllByRole("listitem")
@@ -269,3 +280,13 @@ test("focusing a GPU cell reveals its allocation and utilization details", async
   fireEvent.focus(cell)
   expect(await screen.findByRole("tooltip")).toHaveTextContent(/50% reserved.*40 \/ 80 GiB.*2 containers.*62% utilization.*49 \/ 80 GiB used/)
 })
+
+test.each([[0.79, "default"], [0.8, "warning"], [0.95, "warning"], [0.951, "critical"]])(
+  "GPU utilization %s uses the %s tracker color",
+  (ratio, tone) => {
+    render(<GpuFleet fleet={gpuFleet(cluster([node("gpu-01", { gpu_allocatable: "1" })], [
+      gpu({ memory_allocated_bytes: 8 * GiB, core_utilization_ratio: ratio }),
+    ]))} />)
+    expect(screen.getByRole("img").querySelector("[data-slot=progress-indicator]")).toHaveAttribute("data-tone", tone)
+  },
+)
