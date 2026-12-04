@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Check, Plus, Upload, X } from "lucide-react"
+import { Check, Plus, RotateCw, Upload, X } from "lucide-react"
 import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -227,7 +227,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           <GridTable columns={["Version", "Status", "Actions"]} empty="No versions">
             {a.versions.length ? a.versions.map((v) => <TableRow key={v.id}>
               <TableCell>v{v.version}</TableCell><TableCell>
-                <Status value={v.status === "private" && v.import ? v.import.status : v.status} />
+                <Status value={v.import?.status === "recovery_paused" ? "Recovery paused" : v.status === "private" && v.import ? v.import.status : v.status} />
                 {v.import?.error && <p className="mt-1 max-w-xs break-words text-xs text-destructive">{v.import.error}</p>}
               </TableCell>
               <TableCell><div className="flex flex-wrap justify-end gap-1">
@@ -241,6 +241,8 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
                 })}
                 {a.owned && v.status === "private" && (!v.import || v.import.status === "failed") && <Button size="sm" variant="outline" disabled={busy}
                   onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> Upload archive</Button>}
+                {a.owned && v.import?.status === "recovery_paused" && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={() => void update(resource("artifacts", a.id) + "/retry-recovery", { version: v.version, group })}><RotateCw /> Retry recovery</Button>}
                 {a.owned && v.status === "private" && !v.import && <Button size="sm" variant="outline" disabled={busy}
                   onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version, group }, event.currentTarget)}>Import</Button>}
                 {a.owned && (v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy || (!!v.import && v.import.status !== "imported")}

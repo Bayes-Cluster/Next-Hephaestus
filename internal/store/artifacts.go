@@ -13,7 +13,7 @@ import (
 )
 
 // Each version is read with the import recorded for it, when it has one.
-const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,i.status,i.error,i.job_uid"
+const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid"
 const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id LEFT JOIN artifact_imports i ON i.version_id=v.id"
 const artifactFields = "a.id,a.owner,a.name,a.type,a.description,a.tags_json"
 
@@ -251,16 +251,17 @@ func (s *Store) artifactRegistered(ctx context.Context, tx *sql.Tx, save JobArti
 // ArtifactImport is an import whose transfer Job the reconciler drives.
 type ArtifactImport struct {
 	api.ArtifactVersion
-	TenantID  string
-	Namespace string
-	Group     string
-	Source    string
-	CreatedAt time.Time
+	TenantID      string
+	Namespace     string
+	Group         string
+	Source        string
+	CreatedAt     time.Time
+	RecoveryUntil int64
 }
 
 func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source,i.created_at"+artifactVersionJoin+
-		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' AND i.source<>'archive-pending' ORDER BY a.owner,a.name,v.version"))
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source,i.created_at,i.recovery_until"+artifactVersionJoin+
+		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' AND i.recovery_until>=0 AND i.source<>'archive-pending' ORDER BY a.owner,a.name,v.version"))
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +272,7 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 		var i importColumns
 		var created int64
 		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
-			&c.TenantID, &c.Namespace, &c.Group, &c.Source, &created); err != nil {
+			&c.TenantID, &c.Namespace, &c.Group, &c.Source, &created, &c.RecoveryUntil); err != nil {
 			return nil, err
 		}
 		c.CreatedAt = time.Unix(created, 0)

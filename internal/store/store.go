@@ -83,6 +83,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateColumns(ctx, tx, "runtime-settings", "platform_settings", "value_json TEXT"); err != nil {
 			return err
 		}
+		if err := migrateColumns(ctx, tx, "archive-recovery", "artifact_imports", "recovery_until BIGINT NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
 		if err := migrateColumns(ctx, tx, "artifact-metadata", "artifacts",
 			"description TEXT NOT NULL DEFAULT ''", "tags_json TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return err

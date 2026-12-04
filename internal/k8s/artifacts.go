@@ -89,6 +89,7 @@ func (m *Transfers) cleanArtifactUploads(ctx context.Context) error {
 func ArchiveImportJob(uploadID string) string { return ArtifactImportJob(uploadID) }
 
 const archiveImportLifetime = time.Hour
+const archiveRecoveryLifetime = 5 * time.Minute
 const archiveWriterFinalizer = "next-hephaestus.io/archive-publication"
 
 func (m *Transfers) releaseArchiveWriter(ctx context.Context, namespace, name string) error {
@@ -112,6 +113,12 @@ func (m *Transfers) releaseArchiveWriter(ctx context.Context, namespace, name st
 // reconcileArtifactImport queues the import Job of a version that is still importing whenever the
 // Job is missing, so a save needs no memory of the request, and records the Job's outcome.
 func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.ArtifactImport) error {
+	if imp.RecoveryUntil < 0 {
+		return nil
+	}
+	if imp.RecoveryUntil > 0 && time.Now().Unix() >= imp.RecoveryUntil {
+		return m.dataStore.SetArchiveRecoveryDeadline(ctx, imp, -1)
+	}
 	name := ArtifactImportJob(imp.ID)
 	var deadline time.Time
 	if spec, ok := strings.CutPrefix(imp.Source, "archive:"); ok {
@@ -182,6 +189,12 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 }
 
 func (m *Transfers) reconcileArchivePublication(ctx context.Context, imp store.ArtifactImport, writer *batch.Job, failure string) error {
+	switch {
+	case imp.RecoveryUntil == 0:
+		if err := m.dataStore.SetArchiveRecoveryDeadline(ctx, imp, time.Now().Add(archiveRecoveryLifetime).Unix()); err != nil {
+			return err
+		}
+	}
 	name := writer.Name + "-check"
 	jobs := m.client.BatchV1().Jobs(imp.Namespace)
 	probe, err := jobs.Get(ctx, name, meta.GetOptions{})

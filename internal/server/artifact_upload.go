@@ -63,6 +63,25 @@ func (s server) startArtifactUpload(w http.ResponseWriter, r *http.Request, u ap
 	return nil
 }
 
+func (s server) retryArchiveRecovery(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req struct {
+		Version int    `json:"version"`
+		Group   string `json:"group"`
+	}
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	ctx, err := s.withGroup(r.Context(), u, req.Group)
+	if err != nil {
+		return err
+	}
+	v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, r.PathValue("id"), req.Version)
+	if err != nil {
+		return err
+	}
+	return storageResult(w, http.StatusNoContent, nil, s.db.ResumeArchiveRecovery(ctx, u.TenantID, config.Group(ctx).ID, v.ID))
+}
+
 func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	client, err := s.platform(u)
 	if err != nil {

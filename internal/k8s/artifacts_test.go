@@ -349,6 +349,50 @@ func TestArtifactImportReconcile(t *testing.T) {
 				t.Fatal(err)
 			}
 			probe.UID = types.UID(name)
+			if outcome == "true" {
+				probe.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue}}
+				if _, err := jobs.Update(ctx, probe, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				active, err := db.ArtifactImports(ctx)
+				if err != nil || len(active) != 1 || active[0].RecoveryUntil <= time.Now().Unix() {
+					t.Fatalf("missing durable recovery budget: %v, %v", active, err)
+				}
+				imp.RecoveryUntil = active[0].RecoveryUntil
+				for range 2 {
+					if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+						t.Fatal(err)
+					}
+					if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := jobs.Update(ctx, probe, meta.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				expired := time.Now().Add(-time.Minute).Unix()
+				if err := db.SetArchiveRecoveryDeadline(ctx, imp, expired); err != nil {
+					t.Fatal(err)
+				}
+				imp.RecoveryUntil = expired
+				if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+					t.Fatal(err)
+				}
+				paused, err := db.PrivateArtifactVersion(ctx, alice.ID, v.ArtifactID, v.Version)
+				if err != nil || paused.Import == nil || paused.Import.Status != "recovery_paused" {
+					t.Fatalf("recovery did not pause: %+v, %v", paused, err)
+				}
+				if pending, err := db.ArtifactImports(ctx); err != nil || len(pending) != 0 {
+					t.Fatalf("paused import remains queued: %v, %v", pending, err)
+				}
+				if err := db.ResumeArchiveRecovery(ctx, alice.ID, "other-group", v.ID); err == nil {
+					t.Fatal("another group resumed recovery")
+				}
+				if err := db.ResumeArchiveRecovery(ctx, alice.ID, "lab", v.ID); err != nil {
+					t.Fatal(err)
+				}
+				imp.RecoveryUntil = 0
+			}
 			probe.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
 			if _, err := jobs.Update(ctx, probe, meta.UpdateOptions{}); err != nil {
 				t.Fatal(err)

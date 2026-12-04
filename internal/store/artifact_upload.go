@@ -33,7 +33,7 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 			SELECT id,?,?, 'archive-pending', '', ?, 'importing', ? FROM artifact_versions
 			WHERE id=? AND artifact_id=? AND status='private'
 			ON CONFLICT (version_id) DO UPDATE SET source=excluded.source, group_id=excluded.group_id,
-				idempotency_key=excluded.idempotency_key, status='importing', error=''
+				idempotency_key=excluded.idempotency_key, status='importing', error='', recovery_until=0
 			WHERE artifact_imports.status='failed' AND artifact_imports.idempotency_key LIKE 'upload:%'`),
 			u.TenantID, u.Group, "upload:"+u.ID, time.Now().Unix(), u.VersionID, artifact)
 		if err := uploadChanged(result, err); err != nil {
@@ -44,6 +44,20 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 			u.ID, u.VersionID, u.TenantID, u.Group, u.Size, u.Expires)
 		return err
 	})
+}
+
+func (s *Store) SetArchiveRecoveryDeadline(ctx context.Context, imp ArtifactImport, deadline int64) error {
+	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET recovery_until=?
+		WHERE version_id=? AND source=? AND status='importing' AND recovery_until=?`),
+		deadline, imp.ID, imp.Source, imp.RecoveryUntil)
+	return err
+}
+
+func (s *Store) ResumeArchiveRecovery(ctx context.Context, tenant, group, versionID string) error {
+	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET recovery_until=0
+		WHERE version_id=? AND tenant_id=? AND group_id=? AND status='importing' AND recovery_until=-1`),
+		versionID, tenant, group)
+	return uploadChanged(result, err)
 }
 
 func uploadChanged(result sql.Result, err error) error {

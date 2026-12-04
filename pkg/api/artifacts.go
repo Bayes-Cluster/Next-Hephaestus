@@ -38,7 +38,7 @@ type ArtifactVersion struct {
 
 // ArtifactImportState reports the transfer into a private version.
 type ArtifactImportState struct {
-	Status string `json:"status" jsonschema:"importing, imported or failed"`
+	Status string `json:"status" jsonschema:"importing, imported, failed or recovery_paused"`
 	Error  string `json:"error,omitempty"`
 	JobUID string `json:"job_uid,omitempty"`
 }
