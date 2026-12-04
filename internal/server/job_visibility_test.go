@@ -77,6 +77,7 @@ func TestUserJobVisibility(t *testing.T) {
 	}
 	set := resource("jobset.x-k8s.io/v1alpha2", "JobSet", ns, "distributed")
 	set.SetUID("distributed-uid")
+	set.SetLabels(map[string]string{"next-hephaestus.io/group": group})
 	cluster := resource(cfg.Tenant.KueueAPIVersion, "ClusterQueue", "", cfg.Tenant.DefaultClusterQueue)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",

@@ -200,6 +200,7 @@ type CreateDevPodRequest struct {
 }
 
 type DevPodInfo struct {
+	Group              string         `json:"-"`
 	Name               string         `json:"name"`
 	UID                string         `json:"uid"`
 	Flavor             string         `json:"flavor"`
@@ -261,6 +262,7 @@ type WorkflowStep struct {
 }
 
 type WorkflowInfo struct {
+	Group      string         `json:"-"`
 	Name       string         `json:"name"`
 	Status     string         `json:"status"`
 	CreatedAt  time.Time      `json:"created_at"`
@@ -282,6 +284,8 @@ type WorkflowNode struct {
 	Message     string `json:"message,omitempty"`
 }
 
+// UsageSummary counts active workloads in the caller's namespace for the selected group.
+// The Overview Active Workloads card sums the three counts for that group.
 type UsageSummary struct {
 	Username          string        `json:"username"`
 	Namespace         string        `json:"namespace"`

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -61,7 +63,8 @@ func TestPhaseEndpoints(t *testing.T) {
 		t.Fatal("a workflow with no pods must not open a log stream")
 		return nil, nil
 	})
-	db, err := store.Open(t.Context(), "sqlite", ":memory:")
+	dsn := filepath.Join(t.TempDir(), "usage.db")
+	db, err := store.Open(t.Context(), "sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +73,7 @@ func TestPhaseEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	joinGroup(t, db, "alice", "lab")
+	alice := joinGroup(t, db, "alice", "other")
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{Store: db})
 	flavor := api.FlavorInfo{Name: "new-flavor", IsolationProfile: "new-profile"}
 	if err := db.MutateFlavor(t.Context(), flavor, "create", "admin", api.RateCard{}); err != nil {
@@ -128,6 +132,63 @@ func TestPhaseEndpoints(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("usage isolates groups", func(t *testing.T) {
+		ctx := t.Context()
+		bear := func(method, path, user, body string) *http.Request {
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+user+"-token")
+			return req
+		}
+		checkRequest(t, h, bear("DELETE", "/api/v1/devpods/sandbox", "alice", ""), 204, "")
+		for _, group := range []string{"lab", "other"} {
+			for path, fields := range map[string]string{
+				"jobs":      `"command":["true"],"git":{"repo_url":"https://github.com/org/repo.git","commit_sha":"0123456789012345678901234567890123456789"}`,
+				"devpods":   `"ports":[8888]`,
+				"workflows": `"steps":[{"name":"train","command":["true"]}]`,
+			} {
+				body := fmt.Sprintf(`{"name":%q,"group":%q,"flavor":"cpu-small","image":"pytorch-cpu",%s}`, "scoped-"+group, group, fields)
+				checkRequest(t, h, bear("POST", "/api/v1/"+path, "alice", body), 201, "")
+			}
+		}
+		removeGroup := []byte(`{"metadata":{"labels":{"next-hephaestus.io/group":null}}}`)
+		if _, err := client.BatchV1().Jobs("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.AppsV1().Deployments("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dyn.Resource(workflow).Namespace("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		assertCounts := func(t *testing.T, query string, want int) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, bear("GET", "/api/v1/usage"+query, "alice", ""))
+			var got api.UsageSummary
+			if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil {
+				t.Fatalf("usage%s: %d %s", query, w.Code, w.Body)
+			}
+			if got.ActiveJobs != want || got.ActiveDevPods != want || got.ActiveWorkflows != want {
+				t.Errorf("usage%s: jobs=%d devpods=%d workflows=%d, want %d each", query, got.ActiveJobs, got.ActiveDevPods, got.ActiveWorkflows, want)
+			}
+		}
+		t.Run("unlabeled workloads without migration ownership are excluded", func(t *testing.T) {
+			assertCounts(t, "", 1)
+			assertCounts(t, "?group=lab", 0)
+		})
+		raw, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer raw.Close()
+		if _, err := raw.ExecContext(ctx, "INSERT INTO legacy_workload_groups VALUES (?, 'lab')", alice.ID); err != nil {
+			t.Fatal(err)
+		}
+		assertCounts(t, "", 1)
+		assertCounts(t, "?group=lab", 1)
+		checkRequest(t, h, bear("GET", "/api/v1/usage?group=lab", "bob", ""), 404, "NOT_FOUND")
+	})
 
 	t.Run("DevPod delete checks instance UID", func(t *testing.T) {
 		const name = "protected"

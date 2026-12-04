@@ -160,6 +160,10 @@ func (r terminalRenderer) write(value any) error {
 	case api.UsageSummary:
 		active := fmt.Sprintf("%d jobs, %d devpods, %d workflows", v.ActiveJobs, v.ActiveDevPods, v.ActiveWorkflows)
 		output = r.quota(v.Quota, active)
+	case statusSummary:
+		active := fmt.Sprintf("%d jobs, %d devpods, %d workflows", v.ActiveJobs, v.ActiveDevPods, v.ActiveWorkflows)
+		output = r.card("Status", "Group", v.GroupID, "Balance", currency(v.BalanceMicros, v.Currency)) +
+			"\n\n" + r.quota(v.Quota, active)
 	case api.JobInfo:
 		output = r.card("Job", "Name", v.Name, "Kind", v.Kind, "Flavor", v.Flavor, "Queue", v.Queue, "Status", v.Status)
 		if a := v.Admission; a != nil {

@@ -121,6 +121,7 @@ function Memberships({ scope }: { scope: GroupScope }) {
 export function Overview({ me, group, scope }: PageProps) {
   const quota = useGroupQuery<Quota>("/api/v1/quota", group)
   const billing = useGroupQuery<BillingSummary>("/api/v1/billing/summary", group)
+  // The API counts active workloads in this tenant for the selected group.
   const usage = useGroupQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage", group)
   const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
 

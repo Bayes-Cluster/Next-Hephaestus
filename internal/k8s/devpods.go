@@ -182,7 +182,7 @@ func runtimeMinutes(settings config.Server, minutes int) (int, error) {
 }
 
 func devInfo(d *apps.Deployment) api.DevPodInfo {
-	out := api.DevPodInfo{Name: d.Name, UID: string(d.UID), Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
+	out := api.DevPodInfo{Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StartedAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[startedAt])

@@ -560,7 +560,7 @@ func (m *WorkflowService) ListWorkflows(ctx context.Context, ns string) ([]api.W
 }
 
 func workflowInfo(obj *unstructured.Unstructured, pods []core.Pod) api.WorkflowInfo {
-	out := api.WorkflowInfo{Name: obj.GetName(), CreatedAt: obj.GetCreationTimestamp().Time, Nodes: []api.WorkflowNode{}}
+	out := api.WorkflowInfo{Name: obj.GetName(), Group: obj.GetLabels()[groupLabel], CreatedAt: obj.GetCreationTimestamp().Time, Nodes: []api.WorkflowNode{}}
 	out.Status, _, _ = unstructured.NestedString(obj.Object, "status", "phase")
 	if out.Status == "" {
 		out.Status = "Pending"

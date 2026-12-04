@@ -175,6 +175,7 @@ func newRoot() *cobra.Command {
 		groupCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
 		groupCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
 		groupCommand(client, "usage", "Show active workloads and group quota", (*heph.Client).Usage),
+		statusCommand(client),
 		billingCommand(client),
 		eventsCommand(client),
 		devCommand(client),
