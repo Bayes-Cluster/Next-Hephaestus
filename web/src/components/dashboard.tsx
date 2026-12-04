@@ -1,16 +1,21 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react"
-import { AlertCircle, ArrowUpRight, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react"
+import { toast } from "sonner"
+import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, LoaderCircle } from "lucide-react"
 import { Link } from "react-router"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { messageOf } from "@/lib/api"
+import { copyText } from "@/lib/clipboard"
 import { humanize } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -25,8 +30,25 @@ export function QueryState({ query, children, loadingText = "Loading…" }: {
   query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode; loadingText?: string
 }) {
   if (query.error) return <><ErrorAlert>{query.error}</ErrorAlert>{query.data !== undefined && children}</>
-  if (query.loading && query.data === undefined) return <p role="status" className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{loadingText}</p>
+  if (query.loading && query.data === undefined) return <div role="status" aria-busy="true" className="grid gap-3">
+    <span className="sr-only">{loadingText}</span>
+    <Skeleton className="h-3 w-32" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-3/5" />
+  </div>
   return children
+}
+
+// Copies and confirms with a toast. False when the clipboard is unavailable, so the caller can explain how to copy by hand.
+export async function copyWithToast(value: string, message = "Copied", container?: HTMLElement) {
+  try {
+    await copyText(value, container)
+    toast.success(message)
+    return true
+  } catch {
+    return false
+  }
 }
 
 const statusColors: Record<string, string> = {
@@ -38,6 +60,7 @@ const statusColors: Record<string, string> = {
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
 
+// The dot repeats the tone for a scan across rows; the label alone carries the meaning.
 export function Status({ value, title }: { value?: string; title?: string }) {
   const color = value && statusColors[value.toLowerCase().replaceAll(" ", "_")]
   return value ? <Badge title={title} variant="outline" className={cn(
@@ -47,7 +70,7 @@ export function Status({ value, title }: { value?: string; title?: string }) {
     color === "info" && "border-sky-600/25 bg-sky-500/10 text-sky-800 dark:text-sky-300",
     color === "neutral" && "border-slate-600/25 bg-slate-500/10 text-slate-800 dark:text-slate-300",
     color === "danger" && "border-red-600/25 bg-red-500/10 text-red-800 dark:text-red-300",
-  )}>{humanize(value)}</Badge> : <span className="text-muted-foreground">—</span>
+  )}><span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />{humanize(value)}</Badge> : <span className="text-muted-foreground">—</span>
 }
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
@@ -95,7 +118,9 @@ export function GridTable({ columns, empty, children }: { columns: string[]; emp
   </Card>
 }
 
-export function Pagination({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
+export function Pagination({ offset, pageSize = 50, total, onChange }: {
+  offset: number; pageSize?: number; total: number; onChange: (offset: number) => void
+}) {
   return <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
     <span className={numeric}>{total ? offset + 1 : 0}–{Math.min(offset + pageSize, total)} / {total}</span>
     <Button size="icon-sm" variant="outline" aria-label="Previous page" disabled={offset === 0} onClick={() => onChange(Math.max(offset - pageSize, 0))}><ChevronLeft /></Button>
@@ -105,7 +130,7 @@ export function Pagination({ offset, total, onChange }: { offset: number; total:
 
 export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId()
-  return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label>{children(id)}</div>
+  return <div className="grid gap-2"><Label htmlFor={id} id={`${id}-label`}>{label}</Label>{children(id)}</div>
 }
 
 export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label: string; error?: string }) {
@@ -122,6 +147,46 @@ export function Choice({ label, options, value, onChange }: {
     <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Select…" /></SelectTrigger>
     <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
   </Select>}</Field>
+}
+
+// Combobox is a form select whose options narrow as the user types. The choice is submitted under `name`.
+export function Combobox({ name, label, options }: {
+  name: string; label: string; options: { value: string; description?: string; keywords?: string[] }[]
+}) {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState("")
+  const chosen = options.find((option) => option.value === value)
+  const search = `Search ${label.toLowerCase()}`
+  return <Field label={label}>{(id) => <>
+    <input type="hidden" name={name} value={value} />
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button type="button" id={id} variant="outline" role="combobox" aria-labelledby={`${id}-label`} aria-expanded={open}
+          disabled={!options.length} className="w-full justify-between font-normal">
+          <span className="min-w-0 truncate">{chosen?.value ?? (options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`)}</span>
+          <ChevronsUpDown className="text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+        <Command label={search}>
+          <CommandInput placeholder={`${search}…`} />
+          <CommandList label={`${label} options`}>
+            <CommandEmpty>No {label.toLowerCase()} found.</CommandEmpty>
+            <CommandGroup>
+              {options.map((option) => <CommandItem key={option.value} value={option.value} keywords={option.keywords}
+                onSelect={(current) => { setValue(current); setOpen(false) }}>
+                <span className="min-w-0">
+                  <span className="block truncate">{option.value}</span>
+                  {option.description && <span className="block truncate text-xs text-muted-foreground">{option.description}</span>}
+                </span>
+                {value === option.value && <Check className="ml-auto" />}
+              </CommandItem>)}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  </>}</Field>
 }
 
 export function FormDialog({ title, description, submit, destructive, submitDisabled, onClose, onCloseAutoFocus, onSubmit, children }: {

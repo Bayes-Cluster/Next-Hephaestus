@@ -24,11 +24,13 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.63 0.13 65);
-  --chart-2: oklch(0.55 0.105 178);
-  --chart-3: oklch(0.56 0.13 252);
-  --chart-4: oklch(0.57 0.12 308);
-  --chart-5: oklch(0.58 0.14 19);
+  /* Series colors, assigned to series in this fixed order and validated for color-vision separation on the card (#ffffff, #171717 in dark mode).
+     Light chart-3 to chart-5 sit below 3:1 on white: pair them with direct labels or a table view. */
+  --chart-1: oklch(0.5753 0.1626 255.53); /* blue #2a78d6 */
+  --chart-2: oklch(0.6708 0.175 40.64); /* orange #eb6834 */
+  --chart-3: oklch(0.669 0.1408 162.11); /* aqua #1baf7a */
+  --chart-4: oklch(0.7644 0.1612 75.12); /* yellow #eda100 */
+  --chart-5: oklch(0.7163 0.1412 357.39); /* magenta #e87ba4 */
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -59,11 +61,11 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.78 0.13 72);
-  --chart-2: oklch(0.73 0.12 175);
-  --chart-3: oklch(0.73 0.13 252);
-  --chart-4: oklch(0.74 0.12 308);
-  --chart-5: oklch(0.74 0.13 19);
+  --chart-1: oklch(0.6221 0.1612 255.05); /* blue #3987e5 */
+  --chart-2: oklch(0.6221 0.1726 40.11); /* orange #d95926 */
+  --chart-3: oklch(0.6212 0.1283 163.11); /* aqua #199e70 */
+  --chart-4: oklch(0.6699 0.1425 73.23); /* yellow #c98500 */
+  --chart-5: oklch(0.6224 0.1712 0.84); /* magenta #d55181 */
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.922 0 0);
@@ -76,6 +78,7 @@
 
 @theme inline {
   --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

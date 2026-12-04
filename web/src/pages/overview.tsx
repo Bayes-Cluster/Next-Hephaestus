@@ -1,16 +1,16 @@
 import { useState } from "react"
-import { Activity, Check, ChevronDown, Coins, Copy, Layers3, Terminal, Wallet } from "lucide-react"
-import { ErrorAlert, GridTable, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { Activity, ChevronDown, Coins, Copy, Layers3, Terminal, Wallet } from "lucide-react"
+import { copyWithToast, ErrorAlert, GridTable, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, useGroupQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
 import { formatCredits, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
 import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
+import { usageTone } from "@/lib/utils"
 
 export interface PageProps {
   me: MeResponse
@@ -36,7 +36,7 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         const percent = capacity > 0 && Number.isFinite(usage) ? Math.min(100, Math.max(0, 100 * usage / capacity)) : 0
         return <div className="grid gap-1.5" key={`${flavor}/${name}`}>
           <div className="flex flex-wrap justify-between gap-1 text-xs"><span>{flavor} / {name}</span><span className={numeric}>{used} / {limit}</span></div>
-          <Progress value={percent} aria-label={`${queue.name} ${flavor} ${name} usage`} className="h-1.5" />
+          <Progress value={percent} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} className="h-1.5" />
         </div>
       })}
     </div>
@@ -44,7 +44,6 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
 }
 
 function Connect() {
-  const [copied, setCopied] = useState("")
   const [error, setError] = useState("")
   const origin = window.location.origin
   const snippets = [
@@ -57,15 +56,9 @@ function Connect() {
     { label: "Remote MCP", value: `${origin}/mcp` },
   ]
 
-  async function copy(label: string, value: string) {
-    setCopied("")
+  async function copy(value: string) {
     setError("")
-    try {
-      await copyText(value)
-      setCopied(label)
-    } catch {
-      setError("Clipboard access failed. Select the text to copy it manually.")
-    }
+    if (!await copyWithToast(value)) setError("Clipboard access failed. Select the text to copy it manually.")
   }
 
   return <details className="group rounded-lg border bg-card">
@@ -76,11 +69,8 @@ function Connect() {
       {snippets.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto]">
         <span className="col-span-2 text-xs font-medium text-muted-foreground sm:col-span-1">{label}</span>
         <code className="select-all whitespace-pre-wrap text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
-        <Button size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} title={copied === label ? "Copied" : "Copy"} onClick={() => void copy(label, value)}>
-          {copied === label ? <Check /> : <Copy />}
-        </Button>
+        <Button size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} onClick={() => void copy(value)}><Copy /></Button>
       </div>)}
-      <span role="status" className="sr-only">{copied && `${copied} copied`}</span>
       {error && <ErrorAlert>{error}</ErrorAlert>}
     </div>
   </details>

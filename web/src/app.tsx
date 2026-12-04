@@ -10,6 +10,7 @@ import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { Toaster } from "@/components/ui/sonner"
 import { messageOf, mutate, useGroupQuery, useQuery } from "@/lib/api"
 import { useAvatarInit } from "@/lib/avatar"
 import { useDashboardEvents } from "@/lib/dashboard-events"
@@ -72,13 +73,15 @@ function Session() {
     window.localStorage.setItem("heph-theme", dark ? "dark" : "light")
   }, [dark])
 
-  if (signedOut || session.status === 401) return <SignIn dark={dark} onTheme={() => setDark(!dark)} />
-  if (!me) return <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
-    {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
-
-  return <Dashboard me={me} dark={dark} onTheme={() => setDark(!dark)}
-    onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
-    onRefresh={() => void session.refetch()} />
+  return <>
+    <Toaster theme={dark ? "dark" : "light"} position="bottom-center" />
+    {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={() => setDark(!dark)} />
+      : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
+        {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
+      : <Dashboard me={me} dark={dark} onTheme={() => setDark(!dark)}
+        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
+        onRefresh={() => void session.refetch()} />}
+  </>
 }
 
 type DashboardProps = {

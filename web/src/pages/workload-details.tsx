@@ -1,12 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Copy, FileText, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
-import { FormDialog, QueryState, Status } from "@/components/dashboard"
+import { copyWithToast, FormDialog, QueryState, Status } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { mutate, useQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
 import { date, number } from "@/lib/format"
 import type { JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -56,20 +55,13 @@ export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
 }
 
 function CopyLogPath({ path, pod }: { path: string; pod: string }) {
-  const [status, setStatus] = useState("")
+  const [failed, setFailed] = useState(false)
   return <div className="flex flex-wrap items-center gap-2">
     <Button size="sm" variant="outline" aria-label={`Copy log path for ${pod}`} title={path}
-      onClick={async (event) => {
-        try {
-          await copyText(path, event.currentTarget.parentElement ?? undefined)
-          setStatus("Path copied")
-        } catch {
-          setStatus("Clipboard access failed.")
-        }
-      }}>
+      onClick={(event) => void copyWithToast(path, "Path copied", event.currentTarget.parentElement ?? undefined).then((copied) => setFailed(!copied))}>
       <Copy />Copy log path
     </Button>
-    {status && <span role="status">{status}</span>}
+    {failed && <span role="status">Clipboard access failed.</span>}
   </div>
 }
 

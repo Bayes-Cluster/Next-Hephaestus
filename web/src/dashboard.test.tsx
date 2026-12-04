@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { toast } from "sonner"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
 import { WorkloadLogs } from "./components/workload-logs"
@@ -56,6 +57,20 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
   })
   vi.stubGlobal("fetch", fetch)
   return fetch
+}
+
+// A toast delivers `message`.
+async function expectToast(message: string) {
+  const notice = await screen.findByText(message)
+  expect(notice.closest("[data-sonner-toast]")).not.toBeNull()
+}
+
+// Picks from a Combobox field: open it, narrow the options by typing, then choose.
+async function choose(label: string, option: RegExp, search?: string) {
+  fireEvent.click(await screen.findByRole("combobox", { name: label }))
+  const options = await screen.findByRole("listbox", { name: `${label} options` })
+  if (search) fireEvent.change(screen.getByRole("combobox", { name: `Search ${label.toLowerCase()}` }), { target: { value: search } })
+  fireEvent.click(await within(options).findByRole("option", { name: option }))
 }
 
 beforeEach(() => {
@@ -141,6 +156,8 @@ test("admins can set the DevPod maximum runtime", async () => {
 
 afterEach(() => {
   cleanup()
+  // Toasts outlive the dashboard that raised them.
+  toast.dismiss()
   vi.unstubAllGlobals()
   history.replaceState({}, "", "/")
 })
@@ -766,9 +783,12 @@ test.each([false, true])("DevPod creation reconciles a stale inventory (external
   fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
   const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
   fireEvent.change(form.getByLabelText("Name"), { target: { value: "studio" } })
-  fireEvent.change(await form.findByLabelText("Image"), { target: { value: "pytorch" } })
-  fireEvent.change(form.getByLabelText("Flavor"), { target: { value: "cpu-small" } })
-  expect(form.queryByRole("option", { name: "job-only" })).toBeNull()
+  await choose("Image", /^pytorch/, "torch")
+  fireEvent.click(await screen.findByRole("combobox", { name: "Flavor" }))
+  const flavors = within(await screen.findByRole("listbox", { name: "Flavor options" }))
+  expect(await flavors.findAllByRole("option")).toHaveLength(2)
+  expect(flavors.queryByRole("option", { name: /^job-only/ })).toBeNull()
+  fireEvent.click(flavors.getByRole("option", { name: /^cpu-small$/ }))
   fireEvent.change(form.getByLabelText("Ports"), { target: { value: "8888, 8080" } })
   const submit = form.getByRole("button", { name: "Create DevPod" })
   fireEvent.click(submit)
@@ -830,7 +850,7 @@ test.each([
   expect(await drawer.findByText(action === "Stop" ? "250 mCPU" : "No metrics sample yet")).toBeVisible()
   fireEvent.click(await drawer.findByRole("button", { name: action }))
   const form = within(screen.getByRole("dialog", { name: `${action} studio${action === "Delete" ? "?" : ""}` }))
-  if (action === "Resize") fireEvent.change(await form.findByLabelText("Flavor"), { target: { value: "gpu-large" } })
+  if (action === "Resize") await choose("Flavor", /^gpu-large/)
   const submit = form.getByRole("button", { name: action })
   fireEvent.click(submit)
   expect(await form.findByRole("alert")).toHaveTextContent("Operation temporarily unavailable")
@@ -972,8 +992,8 @@ test("DevPod creation sends the idle policy and runtime limit", async () => {
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
   const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
-  fireEvent.change(await form.findByLabelText("Image"), { target: { value: "pytorch" } })
-  fireEvent.change(form.getByLabelText("Flavor"), { target: { value: "cpu-small" } })
+  await choose("Image", /^pytorch/)
+  await choose("Flavor", /^cpu-small$/)
   fireEvent.change(form.getByLabelText("Idle policy"), { target: { value: "delete" } })
   fireEvent.change(form.getByLabelText("Idle timeout (minutes)"), { target: { value: "15" } })
   fireEvent.change(form.getByLabelText("Max runtime (minutes)"), { target: { value: "240" } })
@@ -1121,7 +1141,7 @@ test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the 
   expect(within(confirmation).getByText(/This also deletes/)).toBeVisible()
   expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
   fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel job" }))
-  expect(await screen.findByText("Job cancelled.")).toBeVisible()
+  await expectToast("Job cancelled.")
   expect(await screen.findByRole("link", { name: "next-job" })).toBeVisible()
   expect(screen.queryByRole("link", { name: "train" })).toBeNull()
   expect(location.pathname).toBe("/workloads")
@@ -1155,7 +1175,7 @@ test("deleting a completed JobSet from a direct link reports failure and support
   expect(await confirmation.findByRole("alert")).toHaveTextContent("Deletion failed")
   expect(location.pathname).toBe("/workloads/jobs/distributed")
   fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
-  expect(await screen.findByText("Job deleted.")).toBeVisible()
+  await expectToast("Job deleted.")
   expect(await screen.findByText("No jobs")).toBeVisible()
   expect(location.pathname).toBe("/workloads/jobs")
 })
@@ -1193,7 +1213,8 @@ test("revisiting a removed JobSet waits for fresh details, metrics and logs", as
   fireEvent.click(screen.getByRole("button", { name: "Delete job" }))
   const confirmation = within(await screen.findByRole("dialog", { name: "Delete job?" }))
   fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
-  expect(await screen.findByText("Job deleted.")).toBeVisible()
+  await expectToast("Job deleted.")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   await screen.findByRole("row", { name: /distributed Running/ })
 
   let finishDetail!: (response: Response) => void
@@ -1583,7 +1604,7 @@ test("workload logs refresh the selected tail and copy cleaned text", async () =
     `${path}/logs?tail_lines=100`, `${path}/logs?tail_lines=500`, `${path}/logs?tail_lines=500`,
   ])
   fireEvent.click(screen.getByRole("button", { name: "Copy logs" }))
-  expect(await screen.findByText("Logs copied")).toBeInTheDocument()
+  await expectToast("Logs copied")
   expect(writeText).toHaveBeenCalledExactlyOnceWith("ready\nreport\n")
 })
 
@@ -1679,10 +1700,10 @@ test.each([
   expect(displayed).toBe(expected)
   expect(cancel).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole("button", { name: "Copy logs" }))
-  expect(await screen.findByText("Logs copied")).toBeInTheDocument()
+  await expectToast("Logs copied")
   expect(writeText).toHaveBeenCalledExactlyOnceWith(expected)
   fireEvent.click(screen.getByRole("button", { name: "Copy log path for training-pod" }))
-  expect(await screen.findByText("Path copied")).toBeVisible()
+  await expectToast("Path copied")
   expect(writeText).toHaveBeenLastCalledWith(logPath)
 })
 
@@ -2096,23 +2117,74 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
 test("tenant search and the account status filter list matching users", async () => {
   history.replaceState({}, "", "/admin/tenants")
   mockAPI(admin, {
-    "/api/v1/admin/tenants": { tenants },
+    "/api/v1/admin/tenants": { tenants: [...tenants,
+      { ...tenants[0], id: "mail", username: "morgan", email: "morgan@lee.example", namespace: "morgan-labs" },
+    ] },
   })
   render(<App />)
-  expect(await screen.findByRole("row", { name: /riley.*Local/ })).toBeVisible()
+  const table = within(await screen.findByRole("table"))
   // A user carries neither a queue binding nor a balance: both belong to groups.
-  expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["User", "Source", "Role", "Status", "Actions"])
+  expect(table.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["User", "Source", "Role", "Status", "Actions"])
   const search = screen.getByRole("searchbox", { name: "Search users" })
+  // The search reads the username, email and namespace.
+  fireEvent.change(search, { target: { value: "LEE.example" } })
+  expect(await screen.findByRole("row", { name: /^morgan / })).toBeVisible()
+  fireEvent.change(search, { target: { value: "morgan-labs" } })
+  expect(screen.getByRole("row", { name: /^morgan / })).toBeVisible()
   fireEvent.change(search, { target: { value: "LEE" } })
-  expect(screen.queryByRole("row", { name: /riley.*Local/ })).toBeNull()
-  expect(screen.getByRole("row", { name: /lee.*External/ })).toBeVisible()
+  expect(screen.queryByRole("row", { name: /riley/ })).toBeNull()
+  expect(screen.getByRole("row", { name: /^lee / })).toBeVisible()
   const status = screen.getByRole("combobox", { name: "Account status" })
   fireEvent.keyDown(status, { key: "Enter" })
-  fireEvent.click(await screen.findByRole("option", { name: "Active" }))
-  expect(screen.getByText("No matching tenants")).toBeVisible()
-  fireEvent.keyDown(status, { key: "Enter" })
-  fireEvent.click(await screen.findByRole("option", { name: "All" }))
-  expect(screen.getByRole("row", { name: /lee.*External/ })).toBeVisible()
+  fireEvent.click(await screen.findByRole("option", { name: "Suspended" }))
+  // Nothing matches both: the empty state offers the way back instead of a primary action.
+  expect(screen.getByText("No tenants")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
+  expect(screen.getByRole("row", { name: /^riley / })).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull()
+  expect(search).toHaveValue("")
+  expect(status).toHaveTextContent("All")
+})
+
+test("a failed tenant list reports its error instead of an empty table", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  mockAPI(admin, { "/api/v1/admin/tenants": Response.json({ error: { message: "Directory unavailable" } }, { status: 500 }) })
+  render(<App />)
+  expect(await screen.findByText("Directory unavailable")).toBeVisible()
+  expect(screen.queryByRole("table")).toBeNull()
+})
+
+test("tenant table sorts from its headers and pages long directories", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  const extra = Array.from({ length: 48 }, (_, index) => ({ id: `user-${index}`, username: `user-${index}`, auth_source: "local", status: "active", role: "member" }))
+  mockAPI(admin, { "/api/v1/admin/tenants": { tenants: [...tenants, ...extra] } })
+  render(<App />)
+  const table = () => within(screen.getByRole("table"))
+  const usernames = () => table().getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent)
+  await screen.findByRole("row", { name: /^riley / })
+  expect(screen.getByText("1–50 / 51")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(screen.getByText("51–51 / 51")).toBeVisible()
+  expect(usernames()).toEqual(["user-47"])
+
+  const user = table().getByRole("columnheader", { name: "User" })
+  // Each sortable header is a button, so the keyboard reaches it.
+  expect(user).not.toHaveAttribute("aria-sort")
+  fireEvent.click(within(user).getByRole("button", { name: "User" }))
+  // Sorting starts again from the first page.
+  expect(await screen.findByText("1–50 / 51")).toBeVisible()
+  expect(user).toHaveAttribute("aria-sort", "ascending")
+  expect(usernames().slice(0, 4)).toEqual(["avery", "lee", "riley", "user-0"])
+  fireEvent.click(within(user).getByRole("button", { name: "User" }))
+  expect(user).toHaveAttribute("aria-sort", "descending")
+  expect(usernames().slice(0, 3)).toEqual(["user-47", "user-46", "user-45"])
+  // The status filter narrows the rows and the count with it.
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Account status" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "Pending" }))
+  // The filter keeps the chosen order.
+  expect(usernames()).toEqual(["lee", "avery"])
+  expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull()
 })
 
 test("catalog shows hourly and monthly prices and defaults to supported workload kinds", async () => {

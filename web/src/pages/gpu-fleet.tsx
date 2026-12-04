@@ -1,10 +1,11 @@
 import { Fragment } from "react"
 import { Status, numeric } from "@/components/dashboard"
 import { Card } from "@/components/ui/card"
+import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { number, quantity } from "@/lib/format"
 import type { ClusterInfo, ClusterNode, HamiGPU } from "@/lib/types"
-import { cn } from "@/lib/utils"
+import { cn, usageTone } from "@/lib/utils"
 
 const GiB = 2 ** 30
 
@@ -145,9 +146,8 @@ function describe(device: FleetDevice) {
 /** One GPU slot: hollow = free, filled by its reserved share = allocated, dashed = no telemetry. */
 function Slot({ state, reserved }: { state: DeviceState | "unreported"; reserved?: number }) {
   return state === "allocated"
-    ? <span aria-hidden="true" className="block h-6 w-9 overflow-hidden rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20">
-      <span className="block h-full bg-primary" style={{ width: `${Math.max(12, (reserved ?? 0) * 100)}%` }} />
-    </span>
+    ? <Progress aria-hidden="true" value={Math.max(12, (reserved ?? 0) * 100)} tone={reserved == null ? "default" : usageTone(reserved * 100)}
+      className="h-6 w-9 rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20" />
     : <span aria-hidden="true" className={cn("grid h-6 w-9 place-items-center rounded-md border border-muted-foreground/70 text-[10px] leading-none text-muted-foreground",
       state !== "free" && "border-dashed")}>{state === "free" ? "" : "?"}</span>
 }

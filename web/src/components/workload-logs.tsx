@@ -1,11 +1,10 @@
 import ansiRegex from "ansi-regex"
 import { useState } from "react"
 import { Copy, FileText, RefreshCw } from "lucide-react"
-import { ErrorAlert, QueryState } from "@/components/dashboard"
+import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { request, useQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
 
 const tailOptions = ["100", "500", "1000"]
 const logLimitKiB = 256
@@ -33,44 +32,35 @@ export function WorkloadLogs({ endpoint, defaultOpen = false }: LogProps & { def
 
 function LogTail({ endpoint }: LogProps) {
   const [tailLines, setTailLines] = useState(tailOptions[0])
-  const [copyResult, setCopyResult] = useState<{ output: LogOutput; copied: boolean }>()
+  // A failure stays tied to the output it concerns, so a new tail clears it.
+  const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
   url.searchParams.set("tail_lines", tailLines)
   const query = useQuery(url.pathname + url.search, readLogTail)
   const output = query.data
-  const copied = copyResult?.output === output ? copyResult?.copied : undefined
 
   async function copyLogs(container: HTMLElement | undefined) {
-    if (!output?.text) return
-    try {
-      await copyText(output.text, container)
-      setCopyResult({ output, copied: true })
-    } catch {
-      setCopyResult({ output, copied: false })
-    }
+    setFailed(undefined)
+    if (output?.text && !await copyWithToast(output.text, "Logs copied", container)) setFailed(output)
   }
 
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <Select value={tailLines} onValueChange={(lines) => { setTailLines(lines); setCopyResult(undefined) }}>
+      <Select value={tailLines} onValueChange={setTailLines}>
         <SelectTrigger aria-label="Tail lines" size="sm"><SelectValue /></SelectTrigger>
         <SelectContent>
           {tailOptions.map((lines) => <SelectItem key={lines} value={lines}>{lines} lines</SelectItem>)}
         </SelectContent>
       </Select>
-      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.loading} onClick={() => {
-        setCopyResult(undefined)
-        void query.refetch()
-      }}>
+      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.loading} onClick={() => void query.refetch()}>
         <RefreshCw className={query.loading ? "animate-spin" : undefined} />Refresh
       </Button>
       <Button size="sm" variant="outline" aria-label="Copy logs" disabled={query.loading || !output?.text}
         onClick={(event) => void copyLogs(event.currentTarget.parentElement ?? undefined)}>
         <Copy />Copy
       </Button>
-      {copied && <span role="status" className="text-sm text-muted-foreground">Logs copied</span>}
     </div>
-    {copied === false && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
+    {failed && failed === output && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
     <QueryState query={query}>
       {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
       {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}

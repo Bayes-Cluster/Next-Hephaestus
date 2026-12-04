@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
 import { GridTable, QueryState, Status, numeric } from "@/components/dashboard"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -35,7 +36,6 @@ export function Workloads({ group, scope }: PageProps) {
     if (staleDetail) navigate(`/workloads/${kind ?? "jobs"}`, { replace: true, state: null })
   }, [group, kind, navigate, staleDetail])
   const tabs = useRef<HTMLDivElement>(null)
-  const [jobNotice, setJobNotice] = useState("")
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
   const collection = collections.find((item) => item.kind === (kind ?? "jobs"))
   // Workload names are Kubernetes resource names.
@@ -54,7 +54,7 @@ export function Workloads({ group, scope }: PageProps) {
   }
 
   function closeAfterJobRemoval(message: string) {
-    setJobNotice(message)
+    toast(message)
     closeDetail()
   }
 
@@ -67,10 +67,8 @@ export function Workloads({ group, scope }: PageProps) {
         {collection.kind === "devpods" && <CreateDevPod group={group} />}
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
-        {kind === collection.kind && <>
-          {kind === "jobs" && jobNotice && !name && <p role="status" className="mb-2 text-sm">{jobNotice}</p>}
-          {(kind !== "jobs" || !scope.pending) && <WorkloadList key={kind === "jobs" ? group : kind} group={group} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
-        </>}
+        {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
+          <WorkloadList key={kind === "jobs" ? group : kind} group={group} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
