@@ -1098,6 +1098,7 @@ func TestUnpackChecksDirectoryLocalHeader(t *testing.T) {
 		{"CRC", 14},
 		{"compressed size", 18},
 		{"uncompressed size", 22},
+		{"name", 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := rawEntry{}.bytes()
@@ -1108,6 +1109,32 @@ func TestUnpackChecksDirectoryLocalHeader(t *testing.T) {
 			}
 			if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
 				t.Fatalf("published: %v, work %v", stat, names(filepath.Dir(target)))
+			}
+		})
+	}
+}
+
+func TestUnpackLocatesDirectoryLocalHeader(t *testing.T) {
+	archive := rawEntry{}.bytes()
+	end := len(archive) - 22
+	le := binary.LittleEndian
+	directorySize := le.Uint32(archive[end+12:])
+	directoryOffset := le.Uint32(archive[end+16:])
+	extended := littleEndian(0x06064b50, 44, 0, 45<<16|45, 0, 0, 1, 0, 1, 0, directorySize, 0, directoryOffset, 0)
+	locator := littleEndian(0x07064b50, 0, uint32(end), 0, 1)
+	endRecord := slices.Clone(archive[end:])
+	le.PutUint32(endRecord[16:], 0xffffffff)
+	for name, fixture := range map[string][]byte{
+		"archive prefix":   append([]byte("PKprefix"), archive...),
+		"ZIP64 end record": bytes.Join([][]byte{archive[:end], extended, locator, endRecord}, nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			target, err := unpackBytes(t, fixture, testLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := names(target); !slices.Equal(got, []string{"dir"}) {
+				t.Fatalf("directory tree = %v", got)
 			}
 		})
 	}
