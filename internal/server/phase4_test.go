@@ -56,7 +56,7 @@ func joinGroup(t *testing.T, db *store.Store, username, group string) api.AdminT
 		t.Fatal(err)
 	}
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, platform, group, u.ID, "member"); err != nil {
@@ -85,10 +85,10 @@ func TestGroupArtifactAPI(t *testing.T) {
 	}
 	cfg.StoragePool.SharedStorageClass = "shared"
 	db := phase4Store(t)
-	alice := joinGroup(t, db, "alice", "-lab")
+	alice := joinGroup(t, db, "alice", "lab")
 	bob := joinGroup(t, db, "bob", "other")
 	carol := joinGroup(t, db, "carol", "third")
-	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "-lab", carol.ID, "member"); err != nil {
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", carol.ID, "member"); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Auth.AdminUsernames = []string{"alice", "bob"}
@@ -106,17 +106,19 @@ func TestGroupArtifactAPI(t *testing.T) {
 		return r
 	}
 	const endpoint = "/api/v1/artifacts"
-	const body = `{"group_id":"-lab","name":"data","type":"dataset"}`
+	const body = `{"group_id":"lab","name":"data","type":"dataset"}`
 	checkRequest(t, h, post(endpoint, "bob", body), 404, "group not found")
-	checkRequest(t, h, post(endpoint, "alice", `{"group":"-lab","name":"data","type":"dataset"}`), 400, "group")
-	w := checkRequest(t, h, post(endpoint, "alice", body), 201, `"owner":"group/-lab"`)
+	checkRequest(t, h, post(endpoint, "alice", `{"group":"lab","name":"data","type":"dataset"}`), 400, "group")
+	w := checkRequest(t, h, post(endpoint, "alice", body), 201, `"owner":"group/lab"`)
 	var a api.Artifact
 	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || len(a.Versions) != 1 || a.Versions[0].Status != "private" {
 		t.Fatalf("create = %+v, %v", a, err)
 	}
+	// The listing that holds the artifact acts under the group that owns it.
+	group := strings.TrimPrefix(a.Owner, "group/")
 	checkListing := func(id string, want int) {
 		t.Helper()
-		items, err := db.Artifacts(ctx, id, "dataset")
+		items, _, err := db.Artifacts(ctx, id, group, api.ArtifactListOptions{Type: "dataset", Limit: 50})
 		if err != nil || len(items) != want {
 			t.Fatalf("listing for %s = %+v, %v, want %d", id, items, err, want)
 		}
@@ -125,7 +127,7 @@ func TestGroupArtifactAPI(t *testing.T) {
 	publish := endpoint + "/" + a.ID + "/publish"
 	checkRequest(t, h, post(publish, "bob", `{"version":1}`), 409, "artifact is unavailable")
 	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 202, `"status":"copying"`)
-	if err := db.RemoveGroupMember(ctx, api.UserInfo{Role: "admin"}, "-lab", alice.ID); err != nil {
+	if err := db.RemoveGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 409, "artifact is unavailable")
@@ -146,7 +148,7 @@ func TestArtifactImportGroup(t *testing.T) {
 	db := phase4Store(t)
 	alice := joinGroup(t, db, "alice", "lab")
 	joinGroup(t, db, "bob", "other")
-	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "research"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "research", alice.ID, "member"); err != nil {
@@ -157,7 +159,7 @@ func TestArtifactImportGroup(t *testing.T) {
 	s := server{cfg: cfg, db: db, tenants: tenant.New(client, dyn, cfg), jobs: k8s.New(client, dyn, cfg)}
 	user := api.UserInfo{TenantID: alice.ID, Namespace: alice.Namespace}
 	for _, group := range []string{"", "research", "other"} {
-		artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data"+group)
+		artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data"+group, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +303,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	// The balance, the usage and the arrears belong to the group the tenant runs under.
 	const group = "lab"
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, platform, group, id, "member"); err != nil {
@@ -413,7 +415,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	for range 2 {
 		checkRequest(t, h, pay(body, sign(body)), 204, "")
 	}
-	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"group_id":"lab","mode":"prepaid","currency":"USD","billing_state":"normal","balance_micros":25`)
+	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"group_id":"lab","display_name":"lab","mode":"prepaid","currency":"USD","billing_state":"normal","balance_micros":25`)
 	w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, `"total":2`)
 	buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
 	if err != nil || len(buckets) != 2 {
@@ -431,7 +433,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		t.Fatalf("ledger = %s, want %s", body, charge)
 	}
 	w = checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
-	if want := `"groups":[{"group_id":"lab","billing_state":"normal","balance_micros":25,"topup_micros":125,"month_spend_micros":0,"total_spend_micros":2234866,"gpu_hours":0.0375}]`; !strings.Contains(w.Body.String(), want) {
+	if want := `"groups":[{"group_id":"lab","display_name":"lab","billing_state":"normal","balance_micros":25,"topup_micros":125,"month_spend_micros":0,"total_spend_micros":2234866,"gpu_hours":0.0375}]`; !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("admin billing summary = %s, want %s", w.Body, want)
 	}
 	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary?format=csv", "admin", ""), 200, "group_id,billing_state,balance_micros,topup_micros,month_spend_micros,total_spend_micros,gpu_hours")

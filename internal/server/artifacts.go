@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -18,9 +18,11 @@ func (s server) registerArtifacts(mux *routes) {
 		"GET /api/v1/artifacts":                             s.listArtifacts,
 		"POST /api/v1/artifacts":                            s.createArtifact,
 		"GET /api/v1/artifacts/{id}":                        s.getArtifact,
+		"PATCH /api/v1/artifacts/{id}":                      s.updateArtifact,
 		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
 		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
 		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
+		"POST /api/v1/job-history/{uid}/artifact":           s.saveJobArtifact,
 		"DELETE /api/v1/artifacts/{id}":                     s.deleteArtifact,
 		"GET /api/v1/admin/artifacts/pending":               s.pendingArtifacts,
 		"POST /api/v1/admin/artifacts/{id}/approve":         s.decideArtifact(api.ApprovalDecision{Approve: true}),
@@ -44,45 +46,87 @@ func (s server) registerArtifacts(mux *routes) {
 }
 
 func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	kind := r.URL.Query().Get("type")
 	ctx, err := s.groupRequest(r, u)
 	if err != nil {
 		return err
 	}
-	out, err := s.doListArtifacts(ctx, u, kind)
+	limit, offset, err := page(r)
+	if err != nil {
+		return err
+	}
+	query := r.URL.Query()
+	out, err := s.doListArtifacts(ctx, u, api.ArtifactListOptions{
+		Type: query.Get("type"), Query: query.Get("q"), Tag: query.Get("tag"), Visibility: query.Get("visibility"),
+		Limit: limit, Offset: offset,
+	})
 	return storageResult(w, http.StatusOK, out, err)
 }
 
-func (s server) doListArtifacts(ctx context.Context, u api.UserInfo, kind string) ([]api.Artifact, error) {
-	if kind != "" && !k8s.ValidArtifactType(kind) {
-		return *new([]api.Artifact), invalid("type must be dataset or model")
+// doListArtifacts returns one page of the listing that acts under the caller's group: the
+// datasets configured for the group first, then the registry's rows. The registry narrows its
+// rows to what the caller may see under that group before it searches and pages them, so a
+// hidden artifact matches no search and moves no page.
+func (s server) doListArtifacts(ctx context.Context, u api.UserInfo, opt api.ArtifactListOptions) (api.ArtifactPage, error) {
+	if opt.Type != "" && !k8s.ValidArtifactType(opt.Type) {
+		return api.ArtifactPage{}, invalid("type must be dataset or model")
 	}
-	items, err := s.db.Artifacts(ctx, u.TenantID, kind)
+	switch opt.Visibility {
+	case "", api.ArtifactPrivate, api.ArtifactGroup, api.ArtifactPublic:
+	default:
+		return api.ArtifactPage{}, invalid("visibility must be private, group, or public")
+	}
+	if opt.Limit == 0 {
+		opt.Limit = defaultPageSize
+	}
+	if opt.Limit < 1 || opt.Limit > maxPageSize || opt.Offset < 0 {
+		return api.ArtifactPage{}, invalid("invalid limit or offset")
+	}
+	out := api.ArtifactPage{Artifacts: []api.Artifact{}}
+	// The datasets configured for the group are public, untagged artifacts outside the registry.
+	if opt.Type != "model" && (opt.Visibility == "" || opt.Visibility == api.ArtifactPublic) && strings.TrimSpace(opt.Tag) == "" {
+		text := strings.ToLower(strings.TrimSpace(opt.Query))
+		static := []api.Artifact{}
+		for _, a := range s.jobs.Transfers.StaticArtifacts(ctx) {
+			if strings.Contains(strings.ToLower(a.Name), text) {
+				static = append(static, a)
+			}
+		}
+		if opt.Offset < len(static) {
+			end := min(opt.Offset+opt.Limit, len(static))
+			out.Artifacts = append(out.Artifacts, static[opt.Offset:end]...)
+			// The registry fills the rest of this page and every page after the last dataset.
+			opt.Limit -= end - opt.Offset
+		}
+		opt.Offset = max(opt.Offset-len(static), 0)
+		out.Total = len(static)
+	}
+	items, total, err := s.db.Artifacts(ctx, u.TenantID, config.Group(ctx).ID, opt)
 	if err != nil {
-		return *new([]api.Artifact), err
+		return api.ArtifactPage{}, err
 	}
-	if kind != "model" {
-		items = append(items, s.jobs.Transfers.StaticArtifacts(ctx)...)
-	}
-	return items, nil
+	out.Artifacts = append(out.Artifacts, items...)
+	out.Total += total
+	return out, nil
 }
 
+// getArtifact reads one artifact by ID, wherever the caller may read it. A dataset configured
+// for the caller's group counts as one.
 func (s server) getArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	ctx, err := s.groupRequest(r, u)
 	if err != nil {
 		return err
 	}
-	list, err := s.db.Artifacts(ctx, u.TenantID, "")
-	if err != nil {
-		return err
+	id := r.PathValue("id")
+	a, err := s.db.Artifact(ctx, u.TenantID, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		for _, static := range s.jobs.Transfers.StaticArtifacts(ctx) {
+			if static.ID == id {
+				a, err = static, nil
+				break
+			}
+		}
 	}
-	list = append(list, s.jobs.Transfers.StaticArtifacts(ctx)...)
-	i := slices.IndexFunc(list, func(a api.Artifact) bool { return a.ID == r.PathValue("id") })
-	if i < 0 {
-		return sql.ErrNoRows
-	}
-	write(w, http.StatusOK, list[i])
-	return nil
+	return storageResult(w, http.StatusOK, a, err)
 }
 
 func (s server) requireStoragePool() error {
@@ -103,10 +147,14 @@ func (s server) createArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 
 func (s server) doCreateArtifact(ctx context.Context, u api.UserInfo, req api.CreateArtifactRequest) (api.Artifact, error) {
 	if err := s.requireStoragePool(); err != nil {
-		return *new(api.Artifact), err
+		return api.Artifact{}, err
 	}
 	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
-		return *new(api.Artifact), invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+		return api.Artifact{}, invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+	}
+	description, tags, err := artifactMetadata(req.Description, req.Tags)
+	if err != nil {
+		return api.Artifact{}, err
 	}
 	owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
 	if req.GroupID != "" {
@@ -115,8 +163,46 @@ func (s server) doCreateArtifact(ctx context.Context, u api.UserInfo, req api.Cr
 		}
 		owner = "group/" + req.GroupID
 	}
-	a, _, err := s.db.CreateArtifact(ctx, u.TenantID, owner, req.Type, req.Name)
+	a, _, err := s.db.CreateArtifact(ctx, u.TenantID, owner, req.Type, req.Name, description, tags)
 	return a, err
+}
+
+func artifactMetadata(description string, tags []string) (string, []string, error) {
+	normalized, err := k8s.ArtifactDescription(description)
+	if err != nil {
+		return "", nil, err
+	}
+	labels, err := k8s.ArtifactTags(tags)
+	return normalized, labels, err
+}
+
+func (s server) updateArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req api.ArtifactPatch
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	out, err := s.doUpdateArtifact(r.Context(), u, r.PathValue("id"), req)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+// doUpdateArtifact changes the description or tags of an artifact and returns it. The store
+// leaves out every artifact its caller did not create.
+func (s server) doUpdateArtifact(ctx context.Context, u api.UserInfo, id string, req api.ArtifactPatch) (api.Artifact, error) {
+	if req.Description != nil {
+		description, err := k8s.ArtifactDescription(*req.Description)
+		if err != nil {
+			return api.Artifact{}, err
+		}
+		req.Description = &description
+	}
+	if req.Tags != nil {
+		tags, err := k8s.ArtifactTags(req.Tags)
+		if err != nil {
+			return api.Artifact{}, err
+		}
+		req.Tags = tags
+	}
+	return s.db.UpdateArtifact(ctx, u.TenantID, id, req)
 }
 
 func (s server) createArtifactVersion(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -180,8 +266,85 @@ func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string,
 	if group, ok := strings.CutPrefix(v.Owner, "group/"); ok && group != config.Group(ctx).ID {
 		return api.ArtifactImport{}, denied("NOT_FOUND", "artifact is unavailable in the selected group")
 	}
+	// The transfer Job is named after the version. A version a saved job fills is completed by
+	// its recorded import alone, so no other import may take that Job first.
+	if v.Import != nil {
+		return api.ArtifactImport{}, denied("CONFLICT", "this version is filled by the import of a saved job")
+	}
 	name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
 	return api.ArtifactImport{Job: name, Version: v}, err
+}
+
+func (s server) saveJobArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req api.SaveJobArtifactRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	out, err := s.doSaveJobArtifact(r.Context(), u, r.URL.Query().Get("group"), r.PathValue("uid"), req)
+	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+// doSaveJobArtifact stores the run directory that a finished job of the caller's tenant retained
+// as the next version of the caller's artifact, creating the artifact when needed. The transfer
+// reconciler queues the copy, so the version reports an import until its Job ends. A retry that
+// presents the idempotency key of an earlier save gets the version that save stored.
+func (s server) doSaveJobArtifact(ctx context.Context, u api.UserInfo, group, uid string, req api.SaveJobArtifactRequest) (api.ArtifactImport, error) {
+	if err := s.requireStoragePool(); err != nil {
+		return api.ArtifactImport{}, err
+	}
+	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
+		return api.ArtifactImport{}, invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+	}
+	if !validIdempotencyKey(req.IdempotencyKey) {
+		return api.ArtifactImport{}, invalid("idempotency_key must be 1 to 128 letters, digits or one of -_.:")
+	}
+	// The description and tags are stored when the save creates the artifact.
+	description, tags, err := artifactMetadata(req.Description, req.Tags)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	// The import is charged to the group the job ran under, which is also the only group that may own the artifact.
+	ctx, err = s.submitGroup(ctx, u, group)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	group = config.Group(ctx).ID
+	if req.GroupID != "" && req.GroupID != group {
+		return api.ArtifactImport{}, invalid("group_id must name the job's group")
+	}
+	owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
+	if req.GroupID != "" {
+		owner = "group/" + group
+	}
+	save := store.JobArtifactSave{TenantID: u.TenantID, Key: req.IdempotencyKey, JobUID: uid, Group: group, Owner: owner,
+		Type: req.Type, Name: req.Name, Description: description, Tags: tags}
+	if v, found, err := s.db.SavedJobArtifact(ctx, save); found || err != nil {
+		return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+	}
+	jobs, err := s.db.JobHistory(ctx, u.TenantID, group, uid)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	// A job UID addresses one run of a name that later runs may reuse.
+	if len(jobs) != 1 || jobs[0].Namespace != u.Namespace {
+		return api.ArtifactImport{}, denied("NOT_FOUND", "job not found")
+	}
+	if !jobs[0].Terminal {
+		return api.ArtifactImport{}, denied("CONFLICT", "job has not finished")
+	}
+	save.Source, err = s.jobs.Transfers.WorkspaceSource(ctx, u.Namespace, jobs[0].RunDirectory)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	v, err := s.db.SaveJobArtifact(ctx, save)
+	return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+}
+
+// validIdempotencyKey admits the opaque tokens clients generate for a request, such as a UUID.
+func validIdempotencyKey(key string) bool {
+	return key != "" && len(key) <= 128 && strings.IndexFunc(key, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:", r)
+	}) < 0
 }
 
 func (s server) deleteArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

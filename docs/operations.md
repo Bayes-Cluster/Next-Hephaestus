@@ -72,6 +72,8 @@ The workspace request defaults to 50Gi and accepts smaller sizes. Existing claim
 
 Publish requests enter the Admin Console approval queue by default. An administrator can exempt a tenant via `PATCH /api/v1/admin/storage/settings/tenants/{id}` with `{"public_approval_exempt":true}`. After approval the publisher observes `copying` until the control-plane Job succeeds. Finish writes to the private version before requesting publication because the Job reads that directory when it runs. Ensure all eligible nodes can pull the server image used by that Job. The public copy is immutable through workload mounts. Deleting an artifact withdraws it from the catalog and prevents new bindings. Existing mounts and filesystem data are retained, and the name stays reserved to prevent reuse of stale data.
 
+`POST /api/v1/job-history/{uid}/artifact` stores the run directory a finished Job retained as a new version of a dataset or model (see [the artifact API](artifact-api.md)). The request only records the import: the transfer reconciler queues the import Job within three seconds, on whichever replica holds leadership, and records the outcome on the version's `import` status. An import whose Job disappears before it ends is queued again, and a transfer that finds its version directory already present succeeds without copying.
+
 ## Optional external S3
 
 The overlays ship with `object_storage.enabled: false`. To enable platform object import and export, provision an external bucket on self-hosted RustFS, MinIO, AWS S3, OSS, or R2. Set `enabled: true` and configure `endpoint`, `public_endpoint`, `bucket`, `region`, and `force_path_style` for the provider. The public endpoint is the exact SigV4 origin reachable by clients. Preserve the signed Host, path, and query at any proxy.
@@ -182,6 +184,18 @@ uses the existing short-lived Git Secret for eligible clones and mounts it in
 the clone init container.
 | No GPU usage or idle telemetry | Check DCGM/HAMi series labels and the Prometheus query endpoint. Allow a full metering minute with live Pods and compare the tenant billing breakdown. |
 | Control plane fails to roll out | Check Secret keys, PostgreSQL connectivity, migration logs, and OIDC discovery from the server Pod. |
+## Group display names
+
+Administrators create groups in the admin console by display name. The server derives the ID
+and never changes it, so `allowed_groups` in the server configuration, `heph --group`, artifact
+owners and `lq-<group>` LocalQueues keep addressing a group by its ID after a rename. Two
+groups may share a display name and are told apart by the ID shown under the name.
+
+On startup the server adds the display name and description to an existing database. Every
+group it already holds keeps its ID and is listed under that ID until an administrator renames
+it under **Groups**. Nothing needs to be migrated by hand and no workload, queue or ledger
+entry changes.
+
 ## Group billing schema and payment webhook replay
 
 Startup converts the tenant billing schema in one database transaction. It

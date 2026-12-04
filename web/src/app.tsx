@@ -14,7 +14,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { messageOf, mutate, useGroupQuery, useQuery } from "@/lib/api"
 import { useAvatarInit } from "@/lib/avatar"
 import { useDashboardEvents } from "@/lib/dashboard-events"
-import { clearGroupSelection, useGroupScope, type GroupScope } from "@/lib/groups"
+import { clearGroupSelection, useGroupScope, useLinkedGroup, type GroupScope } from "@/lib/groups"
 import type { BillingSummary, MeResponse } from "@/lib/types"
 import { Overview, type PageProps } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
@@ -95,7 +95,7 @@ function blocked(status?: MeResponse["status"]) {
 function Dashboard(props: DashboardProps) {
   const isAdmin = props.me.role === "admin"
   // The selected group outlives navigation between pages.
-  const scope = useGroupScope(!blocked(props.me.status))
+  const scope = useLinkedGroup(useGroupScope(!blocked(props.me.status)))
   const pages = isAdmin ? [...workspace, ...administration] : workspace
   return useRoutes([
     ...pages.map((page) => ({

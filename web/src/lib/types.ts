@@ -30,6 +30,7 @@ export interface MeResponse extends AvatarAccount {
 
 export interface GroupMembership {
   id: string
+  display_name: string
   role: Role
   default: boolean
 }
@@ -40,6 +41,8 @@ export interface GroupMember {
 }
 export interface Group {
   id: string
+  display_name: string
+  description: string
   cluster_queue: string
   cohort: string
   allowed_datasets: string[] | null
@@ -100,6 +103,23 @@ export interface JobInfo {
   pods: { uid?: string; name: string; phase: string; replica?: string; reason?: string; exit_code?: number; log_path?: string }[] | null
   admission?: AdmissionInfo
 }
+export const workloadTypes: Record<string, string> = { job: "Job", jobset: "JobSet", devpod: "DevPod", workflow: "Workflow" }
+/** The durable record of one workload UID, as `GET /api/v1/job-history/{uid}` returns it. */
+export interface JobRecord {
+  uid: string
+  group: string
+  name: string
+  kind: string
+  flavor?: string
+  status: string
+  terminal: boolean
+  reason?: string
+  exitCode?: number
+  runDirectory?: string
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+}
 export interface WorkloadMetrics {
   name: string
   pods: {
@@ -150,6 +170,7 @@ export interface WorkflowInfo {
 }
 export interface BillingSummary {
   group_id: string
+  display_name: string
   mode: BillingMode
   currency: string
   billing_state: BillingState
@@ -220,6 +241,7 @@ export interface ClusterInfo {
 }
 export interface GroupBilling {
   group_id: string
+  display_name: string
   billing_state?: BillingState
   balance_micros?: number
   topup_micros?: number

@@ -3,15 +3,18 @@ package api
 import "time"
 
 type GroupMembership struct {
-	ID      string `json:"id"`
-	Role    string `json:"role"`
-	Default bool   `json:"default"`
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+	Default     bool   `json:"default"`
 }
 
 // Group owns the balance, the ClusterQueue and the dataset allowlist that its members'
-// workloads use.
+// workloads use. Its ID is derived from the display name at creation and never changes.
 type Group struct {
 	ID                 string        `json:"id"`
+	DisplayName        string        `json:"display_name"`
+	Description        string        `json:"description"`
 	ClusterQueue       string        `json:"cluster_queue"`
 	Cohort             string        `json:"cohort"`
 	AllowedDatasets    []string      `json:"allowed_datasets"`
@@ -28,14 +31,20 @@ type GroupMember struct {
 	Role     string `json:"role"`
 }
 
+// CreateGroupRequest names a new group. The server derives its ID from the display name.
 type CreateGroupRequest struct {
-	ID string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Description string `json:"description"`
 }
 
+// GroupPatch changes a group. A field left out keeps its value; the audit entry records only
+// the fields that were set.
 type GroupPatch struct {
-	ClusterQueue         *string   `json:"cluster_queue"`
-	Cohort               *string   `json:"cohort"`
-	AllowedDatasets      *[]string `json:"allowed_datasets"`
+	DisplayName          *string   `json:"display_name,omitempty"`
+	Description          *string   `json:"description,omitempty"`
+	ClusterQueue         *string   `json:"cluster_queue,omitempty"`
+	Cohort               *string   `json:"cohort,omitempty"`
+	AllowedDatasets      *[]string `json:"allowed_datasets,omitempty"`
 	ResetAllowedDatasets bool      `json:"reset_allowed_datasets,omitempty"`
 }
 

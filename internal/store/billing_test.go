@@ -20,7 +20,7 @@ func TestPostgresConcurrentGroupSettlement(t *testing.T) {
 	db := groupStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	// Hold the FK lock long enough for concurrent inserts to overlap.
@@ -77,7 +77,7 @@ func TestDailyUsageCollapsesMonthOfMinuteBuckets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, group := range []string{"lab", "research"} {
-		if err := s.CreateGroup(ctx, group, "admin"); err != nil {
+		if _, err := s.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 	db := groupStore(t)
 	platform := api.UserInfo{Username: "admin", Role: "admin", TenantID: "carol"}
 	for _, g := range []string{"lab", "research"} {
-		if err := db.CreateGroup(ctx, g, "admin"); err != nil {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: g}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.SetGroupMember(ctx, platform, g, "alice", "member"); err != nil {
@@ -293,8 +293,8 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 
 	billings, err := db.GroupBillings(ctx, start)
 	want := []api.GroupBilling{
-		{ID: "lab", BillingState: "normal", BalanceMicros: 750, TopupMicros: 1250, MonthSpendMicros: 500, TotalSpendMicros: 500, GPUHours: 2.0 / 60},
-		{ID: "research", BillingState: "normal", TopupMicros: 500, MonthSpendMicros: 500, TotalSpendMicros: 500, GPUHours: 2.0 / 60},
+		{ID: "lab", DisplayName: "lab", BillingState: "normal", BalanceMicros: 750, TopupMicros: 1250, MonthSpendMicros: 500, TotalSpendMicros: 500, GPUHours: 2.0 / 60},
+		{ID: "research", DisplayName: "research", BillingState: "normal", TopupMicros: 500, MonthSpendMicros: 500, TotalSpendMicros: 500, GPUHours: 2.0 / 60},
 	}
 	if err != nil || !reflect.DeepEqual(billings, want) {
 		t.Fatalf("group billings = %+v, %v", billings, err)
@@ -315,7 +315,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 func TestConcurrentGroupCreditsKeepEveryUnit(t *testing.T) {
 	db := groupStore(t)
 	ctx := t.Context()
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	const credits = 20

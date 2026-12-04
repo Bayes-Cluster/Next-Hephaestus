@@ -5,13 +5,23 @@ import (
 	"strings"
 )
 
+// An artifact is private to its creator until one of its versions is approved, public from then
+// on, and belongs to a group when the group owns it.
+const (
+	ArtifactPrivate = "private"
+	ArtifactGroup   = "group"
+	ArtifactPublic  = "public"
+)
+
 type Artifact struct {
-	ID       string            `json:"id"`
-	Owner    string            `json:"owner"`
-	Owned    bool              `json:"owned,omitempty"`
-	Name     string            `json:"name"`
-	Type     string            `json:"type"`
-	Versions []ArtifactVersion `json:"versions"`
+	ID          string            `json:"id"`
+	Owner       string            `json:"owner"`
+	Owned       bool              `json:"owned,omitempty"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Description string            `json:"description"`
+	Tags        []string          `json:"tags"`
+	Versions    []ArtifactVersion `json:"versions"`
 }
 
 type ArtifactVersion struct {
@@ -22,12 +32,51 @@ type ArtifactVersion struct {
 	Type       string `json:"type"`
 	Version    int    `json:"version"`
 	Status     string `json:"status"`
+
+	Import *ArtifactImportState `json:"import,omitempty"`
+}
+
+// ArtifactImportState reports the transfer Job that copies a finished job's run directory into
+// a private version.
+type ArtifactImportState struct {
+	Status string `json:"status" jsonschema:"importing, imported or failed"`
+	Error  string `json:"error,omitempty"`
+	JobUID string `json:"job_uid,omitempty"`
+}
+
+// ArtifactPage is one page of the listing that acts under a group, the datasets configured for
+// that group first.
+type ArtifactPage struct {
+	Artifacts []Artifact `json:"artifacts"`
+	Total     int        `json:"total"`
+}
+
+// ArtifactListOptions selects one page of the listing that acts under one group. The server
+// narrows the rows to what the caller may see under that group before it filters, searches and
+// pages them.
+type ArtifactListOptions struct {
+	Type       string `json:"type,omitempty" jsonschema:"dataset or model, omit for both"`
+	Query      string `json:"q,omitempty" jsonschema:"Artifacts whose name contains this text"`
+	Tag        string `json:"tag,omitempty" jsonschema:"Artifacts carrying this tag"`
+	Visibility string `json:"visibility,omitempty" jsonschema:"private (your personal artifacts without an approved version), group (owned by the group the listing acts under), or public (has an approved version). Omit for all of them"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"Artifacts to return, 1 to 500. Defaults to 50"`
+	Offset     int    `json:"offset,omitempty" jsonschema:"Artifacts to skip"`
 }
 
 type CreateArtifactRequest struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	GroupID string `json:"group_id,omitempty"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	GroupID     string   `json:"group_id,omitempty"`
+	Description string   `json:"description,omitempty" jsonschema:"Plain text of at most 1024 characters"`
+	Tags        []string `json:"tags,omitempty" jsonschema:"Up to 20 lowercase DNS labels, such as llm or computer-vision, that group the artifact in search"`
+}
+
+// ArtifactPatch changes the description or tags of an artifact. An omitted field keeps its
+// value and empty tags remove every tag. Unlike an omitted list, `tags` is sent even when it is
+// empty, so the two cannot be told apart by leaving the field out.
+type ArtifactPatch struct {
+	Description *string  `json:"description,omitempty"`
+	Tags        []string `json:"tags"`
 }
 
 type PublishArtifactRequest struct {
@@ -38,6 +87,13 @@ type ImportArtifactRequest struct {
 	Version int    `json:"version"`
 	Source  string `json:"source"`
 	Group   string `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
+}
+
+// SaveJobArtifactRequest stores the run directory of the finished job named in the URL as the
+// next version of an artifact.
+type SaveJobArtifactRequest struct {
+	CreateArtifactRequest
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"Unique per request. A retry with the same key returns the version the first request stored"`
 }
 
 type ArtifactImport struct {

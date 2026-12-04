@@ -454,13 +454,26 @@ func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (ou
 	return out, remoteError(err)
 }
 
-func (s remoteService) ListArtifacts(ctx context.Context, kind, group string) (out []api.Artifact, err error) {
+func (s remoteService) ListArtifacts(ctx context.Context, opt api.ArtifactListOptions, group string) (out api.ArtifactPage, err error) {
 	ctx, u, err := s.prepareGroup(ctx, true, group)
 	if err != nil {
-		return *new([]api.Artifact), err
+		return api.ArtifactPage{}, err
 	}
 
-	out, err = s.doListArtifacts(ctx, u, kind)
+	out, err = s.doListArtifacts(ctx, u, opt)
+	return out, remoteArtifactError(err)
+}
+
+func (s remoteService) UpdateArtifact(ctx context.Context, id string, req api.ArtifactPatch) (out api.Artifact, err error) {
+	ctx, u, err := s.prepareArtifact(ctx)
+	if err != nil {
+		return api.Artifact{}, err
+	}
+	if !validRemoteName(id) {
+		return api.Artifact{}, fmt.Errorf("invalid resource name")
+	}
+
+	out, err = s.doUpdateArtifact(ctx, u, id, req)
 	return out, remoteArtifactError(err)
 }
 

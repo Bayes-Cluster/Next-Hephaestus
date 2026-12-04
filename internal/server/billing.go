@@ -52,7 +52,7 @@ func (s server) doBillingSummary(ctx context.Context) (api.BillingSummary, error
 	if err != nil {
 		return *new(api.BillingSummary), err
 	}
-	return api.BillingSummary{GroupID: g.ID, Mode: s.billingMode(), Currency: rates.Currency, BillingState: g.BillingState,
+	return api.BillingSummary{GroupID: g.ID, DisplayName: g.DisplayName, Mode: s.billingMode(), Currency: rates.Currency, BillingState: g.BillingState,
 		BalanceMicros: g.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: g.WarningSince, Breakdown: breakdown}, nil
 }
 

@@ -4,20 +4,44 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (c *Client) ListArtifacts(ctx context.Context, kind, group string) (out []api.Artifact, err error) {
+// ListArtifacts reads one page of the listing that acts under a group. A limit of zero leaves
+// the page size to the server.
+func (c *Client) ListArtifacts(ctx context.Context, opt api.ArtifactListOptions, group string) (out api.ArtifactPage, err error) {
 	query := url.Values{}
-	if kind != "" {
-		query.Set("type", kind)
+	for key, value := range map[string]string{"type": opt.Type, "q": opt.Query, "tag": opt.Tag, "visibility": opt.Visibility, "group": group} {
+		if value != "" {
+			query.Set(key, value)
+		}
 	}
-	if group != "" {
-		query.Set("group", group)
+	if opt.Limit > 0 {
+		query.Set("limit", strconv.Itoa(opt.Limit))
+	}
+	if opt.Offset > 0 {
+		query.Set("offset", strconv.Itoa(opt.Offset))
 	}
 	err = c.json(ctx, http.MethodGet, "/artifacts?"+query.Encode(), nil, &out)
 	return
+}
+
+// AllArtifacts reads every artifact of the listing under a group that matches the options, one
+// page after another.
+func (c *Client) AllArtifacts(ctx context.Context, opt api.ArtifactListOptions, group string) ([]api.Artifact, error) {
+	var out []api.Artifact
+	for {
+		page, err := c.ListArtifacts(ctx, opt, group)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Artifacts...)
+		if opt.Offset += len(page.Artifacts); len(page.Artifacts) == 0 || opt.Offset >= page.Total {
+			return out, nil
+		}
+	}
 }
 
 func (c *Client) GetArtifact(ctx context.Context, id string) (out api.Artifact, err error) {
@@ -31,6 +55,15 @@ func (c *Client) GetArtifact(ctx context.Context, id string) (out api.Artifact, 
 
 func (c *Client) CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error) {
 	err = c.json(ctx, http.MethodPost, "/artifacts", req, &out)
+	return
+}
+
+func (c *Client) UpdateArtifact(ctx context.Context, id string, req api.ArtifactPatch) (out api.Artifact, err error) {
+	path, err := resourcePath("/artifacts", id)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodPatch, path, req, &out)
 	return
 }
 

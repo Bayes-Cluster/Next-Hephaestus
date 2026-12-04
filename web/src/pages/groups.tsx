@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
-import { Choice, ErrorAlert, FormDialog, formText, GridTable, QueryState, Status, TextField, numeric } from "@/components/dashboard"
+import { Choice, ErrorAlert, FormDialog, formText, GridTable, GroupName, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -17,23 +17,29 @@ type GroupsDialog = { type: "create" } | { type: "edit"; group: Group } | { type
 
 const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.every((name) => b.includes(name))
 
+// The server derives the ID of a new group from its name.
 function CreateGroup({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {
   return <FormDialog title="Create group" submit="Create group" onClose={onClose} onSubmit={async (form) => {
-    await mutate(groupsPath, "POST", { id: formText(form, "id") })
+    await mutate(groupsPath, "POST", { display_name: formText(form, "name"), description: formText(form, "description") })
     refresh()
   }}>
-    <TextField label="ID" name="id" autoComplete="off" required />
+    <TextField label="Name" name="name" autoComplete="off" required maxLength={80} />
+    <TextField label="Description" name="description" maxLength={500} />
   </FormDialog>
 }
 
-// EditGroup binds the group to a ClusterQueue and a cohort and sets the datasets it may mount.
-// An empty queue is the configured default queue, and a group without an override mounts the
-// datasets configured for it.
+// EditGroup renames a group and binds it to a ClusterQueue and a cohort and sets the datasets
+// it may mount. An empty queue is the configured default queue, and a group without an
+// override mounts the datasets configured for it.
 function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => void; refresh: () => void }) {
   const datasets = useQuery<DatasetInfo[]>("/api/v1/admin/datasets")
   const [override, setOverride] = useState(group.datasets_overridden)
   return <FormDialog title="Edit group" description={group.id} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
+    const name = formText(form, "name")
+    const description = formText(form, "description")
+    if (name !== group.display_name) patch.display_name = name
+    if (description !== group.description) patch.description = description
     const queue = formText(form, "cluster_queue")
     const cohort = formText(form, "cohort")
     if (queue !== group.cluster_queue) patch.cluster_queue = queue
@@ -48,6 +54,8 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
     await mutate(resource("admin/groups", group.id), "PATCH", patch)
     refresh()
   }}>
+    <TextField label="Name" name="name" autoComplete="off" required maxLength={80} defaultValue={group.display_name} />
+    <TextField label="Description" name="description" maxLength={500} defaultValue={group.description} />
     <TextField label="Cluster queue" name="cluster_queue" defaultValue={group.cluster_queue} placeholder="Default" />
     <TextField label="Cohort" name="cohort" defaultValue={group.cohort} />
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={override} onChange={(event) => setOverride(event.target.checked)} />Override allowed datasets</label>
@@ -85,7 +93,7 @@ function Members({ group, onClose, refresh }: { group: Group; onClose: () => voi
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto" aria-describedby={undefined}>
-      <DialogHeader><DialogTitle>Members of {group.id}</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>Members of {group.display_name}</DialogTitle></DialogHeader>
       {error && <ErrorAlert>{error}</ErrorAlert>}
       <GridTable columns={["User", "Role", "Actions"]} empty="No members">
         {members.map((member) => <TableRow key={member.tenant_id}>
@@ -122,7 +130,10 @@ export function Groups({ refresh }: PageProps) {
     <QueryState query={query}>
       <GridTable columns={["Group", "Cluster queue", "Cohort", "Datasets", "Members", "Balance", "Billing", "Actions"]} empty="No groups">
         {groups.map((group) => <TableRow key={group.id}>
-          <TableCell className="font-medium">{group.id}</TableCell>
+          <TableCell className="font-medium">
+            <GroupName name={group.display_name} id={group.id} />
+            {group.description && <span className="mt-1 line-clamp-2 max-w-64 text-sm font-normal text-muted-foreground" title={group.description}>{group.description}</span>}
+          </TableCell>
           <TableCell className={numeric}>{group.cluster_queue || "default"}</TableCell>
           <TableCell>{group.cohort || "—"}</TableCell>
           <TableCell className="max-w-64 whitespace-normal">{group.datasets_overridden ? group.allowed_datasets?.join(", ") || "None" : "Configured"}</TableCell>
@@ -135,7 +146,7 @@ export function Groups({ refresh }: PageProps) {
           <TableCell><Status value={group.billing_state} /></TableCell>
           <TableCell className="text-right"><DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${group.id}`} title={`Actions for ${group.id}`}><Ellipsis /></Button>
+              <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${group.display_name}`} title={`Actions for ${group.display_name}`}><Ellipsis /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setDialog({ type: "edit", group })}>Edit</DropdownMenuItem>

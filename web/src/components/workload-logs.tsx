@@ -18,25 +18,28 @@ const partialOsc = String.raw`(?:\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*\x1b?`
 const truncatedAnsi = new RegExp(`${ansi.source}|(?:${partialCsi}|${partialOsc}|${partialEscape})$`, "g")
 
 type LogOutput = { text: string; truncated: boolean; snapshotTruncated: boolean }
-type LogProps = { endpoint: string }
+// `missing` is shown instead of the tail when the endpoint answers 404.
+type LogProps = { endpoint: string; missing?: string }
 
-export function WorkloadLogs({ endpoint, defaultOpen = false }: LogProps & { defaultOpen?: boolean }) {
+export function WorkloadLogs({ endpoint, defaultOpen = false, missing }: LogProps & { defaultOpen?: boolean }) {
   const [showLogs, setShowLogs] = useState(defaultOpen)
   return <section className="space-y-2">
     <Button size="sm" variant="outline" aria-expanded={showLogs} onClick={() => setShowLogs((show) => !show)}>
       <FileText />{showLogs ? "Hide logs" : "Load logs"}
     </Button>
-    {showLogs && <LogTail endpoint={endpoint} />}
+    {showLogs && <LogTail endpoint={endpoint} missing={missing} />}
   </section>
 }
 
-function LogTail({ endpoint }: LogProps) {
+function LogTail({ endpoint, missing }: LogProps) {
   const [tailLines, setTailLines] = useState(tailOptions[0])
   // A failure stays tied to the output it concerns, so a new tail clears it.
   const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
   url.searchParams.set("tail_lines", tailLines)
   const query = useQuery(url.pathname + url.search, readLogTail)
+  // A 404 means there is nothing to read, such as a job with neither a live Pod nor an archived log.
+  const absent = missing !== undefined && query.status === 404
   const output = query.data
 
   async function copyLogs(container: HTMLElement | undefined) {
@@ -61,12 +64,14 @@ function LogTail({ endpoint }: LogProps) {
       </Button>
     </div>
     {failed && failed === output && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
-    <QueryState query={query}>
-      {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
-      {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
-      <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
-        {output?.text || "No log output"}
-      </pre>
+    <QueryState query={absent ? { ...query, error: undefined } : query}>
+      {absent ? <p className="text-sm text-muted-foreground">{missing}</p> : <>
+        {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
+        {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
+        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
+          {output?.text || "No log output"}
+        </pre>
+      </>}
     </QueryState>
   </>
 }
