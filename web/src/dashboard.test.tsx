@@ -1997,6 +1997,62 @@ test("a navigation to another group's page keeps that page's own cursor", async 
   expect(location.search).toBe("?group=research&after=cursor-research")
 })
 
+test("an unscoped link with a cursor never applies it under the active group", async () => {
+  // The viewer's selection moved to another group since the link was written.
+  localStorage.setItem("heph-group", "research")
+  const fetch = mockAPI(member, { "/api/v1/groups": bothGroups })
+  history.replaceState({}, "", "/workloads/jobs?status=Failed&after=cursor-49")
+  render(<App />)
+  expect(await screen.findByText("No jobs")).toBeVisible()
+  // The filter stays and the page starts over; the link stops carrying the cursor.
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Failed"))
+  expect(screen.queryByRole("button", { name: "Previous" })).toBeNull()
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research&status=Failed`)
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("after="))).toEqual([])
+})
+
+test("a cursor of a group the viewer is outside is not applied either", async () => {
+  localStorage.setItem("heph-group", "research")
+  const fetch = mockAPI(member, { "/api/v1/groups": bothGroups })
+  history.replaceState({}, "", "/workloads/jobs?group=other&after=cursor-49")
+  render(<App />)
+  expect(await screen.findByText("No jobs")).toBeVisible()
+  await waitFor(() => expect(location.search).toBe("?group=other"))
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research`)
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("after="))).toEqual([])
+})
+
+test("a link that names its group keeps its cursor", async () => {
+  localStorage.setItem("heph-group", "research")
+  const fetch = mockAPI(member, { "/api/v1/groups": bothGroups })
+  history.replaceState({}, "", "/workloads/jobs?group=lab&after=cursor-49")
+  render(<App />)
+  expect(await screen.findByText("No jobs")).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=lab&after=cursor-49`)
+  expect(location.search).toBe("?group=lab&after=cursor-49")
+  // Previous returns to the first page of that group and keeps naming it.
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }))
+  expect(location.search).toBe("?group=lab")
+})
+
+test("a drawer opened from a later page closes back onto that page", async () => {
+  const fetch = mockAPI(member, {
+    [`${jobList}&group=lab&after=cursor-49`]: [{ name: "second", uid: "second", status: "Failed", group: "lab", kind: "job", historical: true }],
+    "GET /api/v1/jobs/second?uid=second": instanceChanged,
+    "/api/v1/job-history/second?group=lab": { ...archivedTrain, uid: "second", name: "second" },
+  })
+  history.replaceState({}, "", "/workloads/jobs?group=lab&after=cursor-49")
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "second" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "second" }))
+  expect(await drawer.findByText("OOMKilled")).toBeVisible()
+  expect(location.pathname + location.search).toBe("/workloads/jobs/second?group=lab&after=cursor-49&uid=second")
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=lab&after=cursor-49"))
+  expect(await screen.findByRole("link", { name: "second" })).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/job-history/second?group=lab")
+})
+
 test("a group the viewer loses is left like a group chosen in the switcher", async () => {
   let groups = bothGroups
   const fetch = mockAPI(member, {
@@ -2051,7 +2107,8 @@ test("job filters and pages live in the URL", async () => {
   expect(search()).toEqual({ status: "Failed", type: "jobset" })
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   expect(await screen.findByText("second-page")).toBeVisible()
-  expect(search()).toEqual({ status: "Failed", type: "jobset", after: "cursor-49" })
+  // A page is only reachable through a link that names the group the cursor came from.
+  expect(search()).toEqual({ status: "Failed", type: "jobset", group: "lab", after: "cursor-49" })
   // A reload of the shared URL restores the filters and the page.
   loaded.unmount()
   render(<App />)
@@ -2061,13 +2118,13 @@ test("job filters and pages live in the URL", async () => {
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`)
   fireEvent.click(screen.getByRole("button", { name: "Previous" }))
   expect(await screen.findByText("job-0")).toBeVisible()
-  expect(search()).toEqual({ status: "Failed", type: "jobset" })
+  expect(search()).toEqual({ status: "Failed", type: "jobset", group: "lab" })
   expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled()
   // A new filter starts again at the first page.
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   await screen.findByText("second-page")
   fireEvent.change(screen.getByLabelText("Job status"), { target: { value: "" } })
-  expect(search()).toEqual({ type: "jobset" })
+  expect(search()).toEqual({ type: "jobset", group: "lab" })
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&kind=jobset`)
 })
 

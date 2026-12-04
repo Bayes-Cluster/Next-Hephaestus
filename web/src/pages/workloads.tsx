@@ -53,17 +53,20 @@ export function Workloads({ group, scope }: PageProps) {
     (entry.current.at === at && entry.current.group !== undefined && entry.current.group !== group)
   const staleDetail = Boolean(name && (switched ||
     (state?.workloadGroup && group !== undefined && state.workloadGroup !== group)))
+  // A cursor names rows of one group, so it only counts while the URL names the group it was
+  // issued for. Under another group, or without one, it is dropped and the page starts over.
+  const strayCursor = !scope.pending && params.get("group") !== group
   useEffect(() => {
     // Cursors name rows of one group, and an open detail was opened under one group. The entry is
     // remembered only once its URL has caught up, so a render in between still drops the cursor.
     if (staleDetail) {
       navigate({ pathname: `/workloads/${kind ?? "jobs"}`, search: search(without(params, "uid", "after")) }, { replace: true, state: null })
-    } else if (switched && params.has("after")) {
+    } else if ((switched || strayCursor) && params.has("after")) {
       navigate({ pathname, search: search(without(params, "after")) }, { replace: true, state: null })
     } else {
       entry.current = { at, group }
     }
-  }, [at, group, kind, navigate, params, pathname, staleDetail, switched])
+  }, [at, group, kind, navigate, params, pathname, staleDetail, strayCursor, switched])
   const tabs = useRef<HTMLDivElement>(null)
   const [jobNotice, setJobNotice] = useState("")
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
@@ -73,8 +76,9 @@ export function Workloads({ group, scope }: PageProps) {
 
   const { Detail } = collection
   const listPath = `/workloads/${collection.kind}`
-  // The render that first sees the new group still carries the previous group's cursor in the URL.
-  const listParams = switched ? without(params, "after") : params
+  // This render still carries a cursor that does not apply: one of the previous group, or one
+  // whose group the URL does not name.
+  const listParams = switched || strayCursor ? without(params, "after") : params
   function closeDetail() {
     if (state?.fromWorkloadList) navigate(-1)
     else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
@@ -166,6 +170,8 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   function show(change: (updated: URLSearchParams) => void) {
     const updated = new URLSearchParams(params)
     change(updated)
+    // A page is only reachable through a link that names the group its cursor came from.
+    if (group && updated.has("after")) updated.set("group", group)
     setParams(updated, { replace: true, preventScrollReset: true })
   }
   const setFilter = (key: string, value: string) => show((updated) => {

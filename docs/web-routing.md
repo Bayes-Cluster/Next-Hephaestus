@@ -18,9 +18,12 @@ URL and navigation behavior with the existing build and API setup.
   from the root URL. The shell only registers Admin pages for administrators.
 - The Workloads page keeps its state in the URL. The path selects the tab
   and opens the drawer, and the query keeps the job filters (`status`,
-  `type`), the visited pages (one `after` cursor per page) and the `uid`
-  and `group` of the open job instance. A reload or a shared link restores
-  the page.
+  `type`), the visited pages and the `uid` and `group` of the open job
+  instance. A reload or a shared link restores the page.
+- A visited page is one `after` cursor, written beside the `group` it was
+  issued for. A cursor only counts while the link names the group the page
+  acts under, so an older link with a cursor but no group opens the first
+  page instead of reusing the cursor under another group.
 - Share job details as `/workloads/jobs/<name>?uid=<uid>&group=<group>`.
   The `uid` opens the same instance when a name is reused. A pinned
   instance is read from history once its object left the cluster or
