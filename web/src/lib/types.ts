@@ -207,6 +207,7 @@ export interface DailyBillingUsage {
 export interface LedgerEntry {
   id?: string | number
   tenant_id?: string
+  username?: string
   entry_type: string
   amount_micros: number
   balance_after_micros?: number

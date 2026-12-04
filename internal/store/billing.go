@@ -211,7 +211,9 @@ func (s *Store) Ledger(ctx context.Context, groupID string, limit, offset int) (
 	if err := s.db.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM ledger_entries WHERE group_id=?"), groupID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT id,COALESCE(tenant_id,''),entry_type,amount_micros,balance_after_micros,reference_id,note,created_by,created_at FROM ledger_entries WHERE group_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?"), groupID, limit, offset)
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT l.id,COALESCE(l.tenant_id,''),COALESCE(t.username,''),l.entry_type,l.amount_micros,l.balance_after_micros,l.reference_id,l.note,l.created_by,l.created_at
+		FROM ledger_entries l LEFT JOIN tenants t ON t.id=l.tenant_id
+		WHERE l.group_id=? ORDER BY l.created_at DESC,l.id LIMIT ? OFFSET ?`), groupID, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -220,7 +222,7 @@ func (s *Store) Ledger(ctx context.Context, groupID string, limit, offset int) (
 	for rows.Next() {
 		var e api.LedgerEntry
 		var created int64
-		if err := rows.Scan(&e.ID, &e.TenantID, &e.EntryType, &e.AmountMicros, &e.BalanceAfterMicros, &e.ReferenceID, &e.Note, &e.CreatedBy, &created); err != nil {
+		if err := rows.Scan(&e.ID, &e.TenantID, &e.Username, &e.EntryType, &e.AmountMicros, &e.BalanceAfterMicros, &e.ReferenceID, &e.Note, &e.CreatedBy, &created); err != nil {
 			return nil, 0, err
 		}
 		e.GroupID, e.CreatedAt = groupID, time.Unix(created, 0).UTC()
