@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -154,7 +155,7 @@ func (s remoteService) Cancel(ctx context.Context, name string) error {
 		return fmt.Errorf("invalid resource name")
 	}
 
-	err = s.doCancel(ctx, u, name, "")
+	err = s.doCancel(ctx, u, name, api.ExpectedJobUID(ctx))
 	if err == nil && s.db != nil {
 		s.auditWorkload(ctx, u, "DELETE", "jobs/"+name)
 	}
@@ -534,14 +535,14 @@ func (s remoteService) Logs(ctx context.Context, name, pod string, tail int, fol
 	if tail < 0 {
 		return invalid("tail_lines must be a non-negative integer")
 	}
-	pods, err := s.jobLogPods(ctx, u, name, pod)
+	pods, source, err := s.resolveJobLogs(ctx, u, name, url.Values{"pod": {pod}, "uid": {api.ExpectedJobUID(ctx)}, "group": {api.JobLogGroup(ctx)}})
 	if err != nil {
 		return remoteError(err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	err = proxy.CopyRecentLogs(ctx, w, s.logs, u.Namespace, pods, proxy.DevContainer, int64(tail))
+	err = proxy.CopyRecentLogs(ctx, w, source, u.Namespace, pods, proxy.DevContainer, int64(tail))
 	return remoteError(err)
 }
 

@@ -102,6 +102,7 @@ func describeJobSet(j *unstructured.Unstructured) workload {
 
 func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 	j := api.JobInfo{Name: o.GetName(), UID: string(o.GetUID()), Kind: kind, Flavor: o.GetLabels()[flavorLabel], Queue: o.GetLabels()[queueLabel], Status: status, Pods: []api.PodStatusInfo{}}
+	j.Group = o.GetLabels()[groupLabel]
 	if ts := o.GetCreationTimestamp(); !ts.IsZero() {
 		j.CreatedAt = &ts.Time
 	}

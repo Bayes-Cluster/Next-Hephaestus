@@ -170,19 +170,19 @@ func TestFollowJobDrainsRetryPodAtCompletion(t *testing.T) {
 	runFollowTest(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/jobs/example" {
 			if attached.Load() {
-				fmt.Fprint(w, `{"status":"Succeeded","pods":[{"name":"first","phase":"Failed"},{"name":"retry","phase":"Succeeded"},{"name":"stalled","phase":"Succeeded"}]}`)
+				fmt.Fprint(w, `{"status":"Succeeded","pods":[{"name":"worker","uid":"retry","phase":"Succeeded"},{"name":"stalled","phase":"Succeeded"}]}`)
 			} else {
-				fmt.Fprint(w, `{"status":"Running","pods":[{"name":"first","phase":"Running"}]}`)
+				fmt.Fprint(w, `{"status":"Running","pods":[{"name":"worker","uid":"first","phase":"Running"}]}`)
 			}
 			return
 		}
 		q := r.URL.Query()
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch {
-		case q.Get("pod") == "first" && q.Get("follow") == "true":
+		case q.Get("pod_uid") == "first" && q.Get("follow") == "true":
 			if attempts.Add(1) == 1 {
 				w.Header().Set("Content-Length", "4096")
-				writeFollowTestRecord(w, "first", "first-attempt-exit-17", 1)
+				writeFollowTestRecord(w, "worker/first", "first-attempt-exit-17", 1)
 				return
 			}
 			if got := q.Get("cursor"); got != testLogTime+"/1" {
@@ -191,21 +191,24 @@ func TestFollowJobDrainsRetryPodAtCompletion(t *testing.T) {
 			w.(http.Flusher).Flush()
 			attached.Store(true)
 			<-r.Context().Done()
-		case q.Get("pod") == "first":
-			if q.Get("cursor") == "" {
-				writeFollowTestRecord(w, "first", "first-attempt-exit-17", 1)
+		case q.Get("pod_uid") == "first":
+			if q.Get("cursor") != testLogTime+"/1" {
+				t.Errorf("first Pod drain cursor = %q", q.Get("cursor"))
 			}
+			writeFollowTestRecord(w, "worker/first", "first-attempt-archived-tail", 2)
 			fmt.Fprint(w, "event: complete\ndata: {}\n\n")
-		case q.Get("pod") == "retry" && q.Get("follow") == "false":
+		case q.Get("pod_uid") == "retry" && q.Get("follow") == "false":
 			if got := q.Get("cursor"); got != "" {
 				t.Errorf("retry Pod inherited cursor %q", got)
 			}
-			writeFollowTestRecord(w, "retry", "second-attempt-clean-checkout", 1)
+			writeFollowTestRecord(w, "worker/retry", "second-attempt-clean-checkout", 1)
 			fmt.Fprint(w, "event: complete\ndata: {}\n\n")
-		default:
+		case q.Get("pod") == "stalled":
 			<-r.Context().Done()
+		default:
+			http.Error(w, "records require one Pod UID", http.StatusBadRequest)
 		}
-	}, nil, "[first] first-attempt-exit-17\n[retry] second-attempt-clean-checkout\n", `pod "stalled" may be incomplete (terminal drain expired)`)
+	}, nil, "[worker] first-attempt-exit-17\n[worker] first-attempt-archived-tail\n[worker] second-attempt-clean-checkout\n", `pod "stalled" may be incomplete (terminal drain expired)`)
 	if got := attempts.Load(); got != 2 {
 		t.Errorf("first Pod live connections = %d, want 2", got)
 	}

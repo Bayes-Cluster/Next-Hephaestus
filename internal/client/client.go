@@ -57,6 +57,16 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 	if err != nil {
 		return nil, err
 	}
+	if uid := api.ExpectedJobUID(ctx); uid != "" && strings.HasPrefix(path, "/jobs/") {
+		query := req.URL.Query()
+		query.Set("uid", uid)
+		req.URL.RawQuery = query.Encode()
+	}
+	if group := api.JobLogGroup(ctx); group != "" && strings.HasPrefix(req.URL.Path, "/api/v1/jobs/") && strings.HasSuffix(req.URL.Path, "/logs") {
+		query := req.URL.Query()
+		query.Set("group", group)
+		req.URL.RawQuery = query.Encode()
+	}
 	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -186,6 +196,15 @@ func (c *Client) Jobs(ctx context.Context, options api.JobListOptions) (out []ap
 	if options.Kind != "" {
 		query.Set("kind", options.Kind)
 	}
+	if options.History {
+		query.Set("history", "true")
+	}
+	if options.After != "" {
+		query.Set("after", options.After)
+	}
+	if options.Group != "" {
+		query.Set("group", options.Group)
+	}
 	path := (&url.URL{Path: "/jobs", RawQuery: query.Encode()}).String()
 	err = c.json(ctx, http.MethodGet, path, nil, &out)
 	return
@@ -240,12 +259,17 @@ func (c *Client) Logs(ctx context.Context, name, pod string, tail int, follow bo
 }
 
 // JobLogRecords reads one Pod's logs after the cursor, returning nil on a completed stream.
-func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, follow bool, emit func(api.LogEvent) error, warn func(string)) error {
+func (c *Client) JobLogRecords(ctx context.Context, name string, pod api.PodStatusInfo, cursor string, follow bool, emit func(api.LogEvent) error, warn func(string)) error {
 	path, err := jobPath(name)
 	if err != nil {
 		return err
 	}
-	q := url.Values{"format": {"records"}, "pod": {pod}, "follow": {strconv.FormatBool(follow)}}
+	q := url.Values{"format": {"records"}, "pod": {pod.Name}, "follow": {strconv.FormatBool(follow)}}
+	recordPod := pod.Name
+	if pod.UID != "" {
+		q.Set("pod_uid", pod.UID)
+		recordPod += "/" + pod.UID
+	}
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
@@ -275,8 +299,8 @@ func (c *Client) JobLogRecords(ctx context.Context, name, pod, cursor string, fo
 		case "warning":
 			warn(event.Line)
 		case "":
-			if event.Pod != pod || event.Cursor == "" {
-				return fmt.Errorf("invalid log record for pod %q", pod)
+			if event.Pod != recordPod || event.Cursor == "" {
+				return fmt.Errorf("invalid log record for pod %q", recordPod)
 			}
 			return emit(event)
 		}

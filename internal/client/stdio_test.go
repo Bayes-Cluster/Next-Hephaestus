@@ -48,6 +48,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			if r.URL.Query().Get("limit") != "2" {
 				t.Error("missing limit")
 			}
+			if r.URL.Query().Get("history") != "true" {
+				t.Error("missing history")
+			}
 			io.WriteString(w, `[{"name":"demo"}]`)
 		case "POST /api/v1/jobs":
 			if r.Header.Get("X-Heph-Git-Username") != "cnb" || r.Header.Get("X-Heph-Git-Token") != "fixture-secret" {
@@ -68,11 +71,17 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		case "GET /api/v1/jobs/demo":
 			io.WriteString(w, `{"name":"demo"}`)
 		case "GET /api/v1/jobs/demo/logs":
+			if r.URL.Query().Get("uid") != "old-demo" {
+				t.Error("missing expected log UID")
+			}
 			if r.URL.Query().Get("tail_lines") != "8" {
 				t.Error("missing tail")
 			}
 			io.WriteString(w, "training")
 		case "DELETE /api/v1/jobs/demo":
+			if r.URL.Query().Get("uid") != "old-demo" {
+				t.Error("missing expected deletion UID")
+			}
 			w.WriteHeader(204)
 		case "POST /api/v1/devpods", "GET /api/v1/devpods/dev":
 			io.WriteString(w, `{"name":"dev"}`)
@@ -175,10 +184,10 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "group-flavor", "image": "python", "kind": "job", "group": "lab", "command": []string{"true"}}},
-		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "kind": "jobset"}},
+		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "kind": "jobset", "history": true}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
-		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},
-		{"cancel_job", "demo", map[string]any{"name": "demo"}},
+		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8, "uid": "old-demo"}},
+		{"cancel_job", "demo", map[string]any{"name": "demo", "uid": "old-demo"}},
 		{"create_devpod", "dev", map[string]any{"name": "dev", "flavor": "cpu-small", "image": "pytorch-cpu"}},
 		{"list_devpods", "dev", nil},
 		{"get_devpod", "dev", map[string]any{"name": "dev"}},

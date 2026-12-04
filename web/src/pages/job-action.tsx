@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import { mutate } from "@/lib/api"
 import type { JobInfo } from "@/lib/types"
 
+export const jobsWithHistoryPath = "/api/v1/jobs?history=true"
+
 export type JobRemoval = {
   acknowledge: (uid: string) => void
   close: (message: string) => void
@@ -26,13 +28,15 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
       const instance = {
         predicate: ({ queryKey: [scope, url] }: { queryKey: readonly unknown[] }) =>
           scope === "api" && typeof url === "string" &&
-          (url === path || url === `${path}/metrics` || url === `${path}/logs` || url.startsWith(`${path}/logs?`)),
+          [path, `${path}/metrics`, `${path}/logs`].includes(url.split("?", 1)[0]),
       }
       await client.cancelQueries(instance)
       client.removeQueries(instance)
       onJobRemoved.acknowledge(job.uid)
       const list = { queryKey: ["api", "/api/v1/jobs"], exact: true }
       void client.invalidateQueries(list)
+      void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+        scope === "api" && typeof url === "string" && url.startsWith(jobsWithHistoryPath) })
     },
   })
 

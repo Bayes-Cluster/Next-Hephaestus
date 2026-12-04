@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -80,8 +81,11 @@ func TestUserJobVisibility(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
 	}, set, cluster, localQueue(cfg.Tenant.KueueAPIVersion, ns, group, cfg.Tenant.DefaultClusterQueue))
-	logs := logSource(func(_ context.Context, _ string, pod string, _ core.PodLogOptions) (io.ReadCloser, error) {
+	logs := logSource(func(_ context.Context, _ string, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 		if pod == "finished-pod" {
+			if opts.Timestamps {
+				return io.NopCloser(strings.NewReader("2026-12-02T12:00:00Z live retry\n")), nil
+			}
 			return io.NopCloser(strings.NewReader("live retry\n")), nil
 		}
 		t.Errorf("opened logs for hidden Pod %s", pod)
@@ -122,6 +126,92 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 	})
 	request(t, "GET", "/api/v1/jobs/distributed", 200, worker.Name)
+	t.Run("history after pod and job deletion", func(t *testing.T) {
+		completed := job("train", userLabels)
+		completed.UID = "previous-train"
+		now := time.Now()
+		deleting := meta.NewTime(now)
+		completed.CreationTimestamp = meta.NewTime(now.Add(-time.Minute))
+		completed.DeletionTimestamp = &deleting
+		completed.Labels = map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": group}
+		completed.Status = batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue, Reason: "Complete"}}}
+		completedPod := pod(completed)
+		completedPod.Name = "previous-train-pod"
+		completedPod.UID = "previous-pod"
+		completedPod.Labels = map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"}
+		completedPod.Status = core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{
+			Name: "workload", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}},
+		}}}
+		cleanupClient := fake.NewSimpleClientset(completed, completedPod)
+		observer := k8s.New(cleanupClient, nil, cfg).Observer
+		run, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := observer.ConfigureWorkloadCache(run); err != nil {
+			t.Fatal(err)
+		}
+		if err := observer.ConfigureJobHistory(run, db); err != nil {
+			t.Fatal(err)
+		}
+		observer.StartWorkloadCache(run)
+		for deadline := now.Add(5 * time.Second); ; {
+			records, err := db.JobHistory(run, alice.ID, group, string(completed.UID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(records) == 1 && records[0].ExitCode != nil && records[0].DeletedAt != nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cleanup evidence not persisted: %+v", records)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		for _, record := range []api.JobRecord{
+			{UID: "unknown-exit", TenantID: alice.ID, Group: group, Namespace: ns, Name: "unknown", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now.Add(-time.Hour), DeletedAt: &now},
+			{UID: "hidden-group", TenantID: alice.ID, Group: "hidden", Namespace: ns, Name: "hidden", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now, DeletedAt: &now},
+			{UID: "other-tenant", TenantID: "bob", Group: group, Namespace: "u-bob", Name: "private", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now, DeletedAt: &now},
+		} {
+			if err := db.RecordJob(t.Context(), record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := cleanupClient.BatchV1().Jobs(ns).Delete(run, completed.Name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cleanupClient.CoreV1().Pods(ns).Delete(run, completedPod.Name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		w := request(t, "GET", "/api/v1/jobs?history=true", 200, `"uid":"previous-train"`)
+		var rows []map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		byUID := map[any]map[string]any{}
+		for _, row := range rows {
+			byUID[row["uid"]] = row
+		}
+		if len(rows) != 5 || byUID["train"]["name"] != "train" || byUID["previous-train"]["name"] != "train" ||
+			byUID["previous-train"]["exit_code"] != float64(0) || byUID["unknown-exit"]["exit_code"] != nil ||
+			byUID["hidden-group"] != nil || byUID["other-tenant"] != nil {
+			t.Fatalf("unexpected merged history: %+v", rows)
+		}
+		request(t, "GET", "/api/v1/jobs?history=true&status=succeeded&limit=1", 200, `"uid":"previous-train"`)
+		for _, suffix := range []string{"", "/wait", "/metrics"} {
+			request(t, "GET", "/api/v1/jobs/train"+suffix+"?uid=previous-train&timeout_seconds=1", 409, "Job instance changed")
+		}
+		request(t, "DELETE", "/api/v1/jobs/train?uid=previous-train", 409, "Job instance changed")
+		request(t, "GET", "/api/v1/jobs/train", 200, `"uid":"train"`)
+		first := request(t, "GET", "/api/v1/jobs?history=true&limit=1", 200, "")
+		var page []api.JobInfo
+		if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil || len(page) != 1 || page[0].Cursor == "" {
+			t.Fatalf("first page: %+v, %v", page, err)
+		}
+		second := request(t, "GET", "/api/v1/jobs?history=true&limit=1&after="+page[0].Cursor, 200, "")
+		previous := page[0].UID
+		if err := json.Unmarshal(second.Body.Bytes(), &page); err != nil || len(page) != 1 || page[0].UID == previous {
+			t.Fatalf("second page: %+v, %v", page, err)
+		}
+	})
 	request(t, "GET", "/api/v1/jobs/finished/wait?timeout_seconds=1", 200, "Succeeded")
 	t.Run("JobLogArchive", func(t *testing.T) {
 		ctx := t.Context()
@@ -150,6 +240,17 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		request(t, "GET", path+"&pod=finished-pod&pod_uid=finished-pod-uid", 200, "archived diagnostic")
 		request(t, "GET", path+"&pod=finished-pod&pod_uid=retry-uid", 200, "live retry")
+		records := path + "&uid=" + job.UID + "&format=records&pod=finished-pod"
+		request(t, "GET", records, 400, "record logs require one Pod UID")
+		for _, attempt := range []struct{ uid, want, unwanted string }{
+			{"finished-pod-uid", "archived diagnostic", "live retry"},
+			{"retry-uid", "live retry", "archived diagnostic"},
+		} {
+			w := request(t, "GET", records+"&pod_uid="+attempt.uid, 200, attempt.want)
+			if strings.Contains(w.Body.String(), attempt.unwanted) {
+				t.Fatalf("records for %s included another Pod: %s", attempt.uid, w.Body)
+			}
+		}
 		client.ClearActions()
 		request(t, "GET", "/api/v1/jobs/finished/logs?group=other", 404, "NOT_FOUND")
 		for _, action := range client.Actions() {
@@ -159,9 +260,16 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		other := finished.DeepCopy()
 		other.Labels["next-hephaestus.io/group"] = "other"
-		if _, err := client.BatchV1().Jobs(ns).Update(ctx, other, meta.UpdateOptions{}); err != nil {
+		if err := client.BatchV1().Jobs(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
+		other.UID = "replacement"
+		if _, err := client.BatchV1().Jobs(ns).Create(ctx, other, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		request(t, "GET", path+"&uid="+job.UID, 200, "archived diagnostic")
+		request(t, "GET", "/api/v1/jobs/finished/logs?group=other&uid="+job.UID, 404, "NOT_FOUND")
+		request(t, "GET", "/api/v1/jobs?history=true&group=other", 200, `"uid":"replacement"`)
 		client.ClearActions()
 		request(t, "GET", path, 200, "archived diagnostic")
 		for _, action := range client.Actions() {

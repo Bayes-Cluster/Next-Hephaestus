@@ -83,6 +83,13 @@ export interface AdmissionInfo {
   message?: string
 }
 export interface JobInfo {
+  cursor?: string
+  group?: string
+  historical?: boolean
+  exit_code?: number
+  started_at?: string
+  finished_at?: string
+  reason?: string
   name: string
   uid: string
   kind: string

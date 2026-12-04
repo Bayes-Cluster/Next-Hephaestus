@@ -37,6 +37,9 @@ func (m *Observer) JobMetrics(ctx context.Context, ns, name string) (api.Workloa
 	if err != nil {
 		return out, err
 	}
+	if uid := api.ExpectedJobUID(ctx); uid != "" && job.UID != uid {
+		return out, api.Error{Code: "CONFLICT", Message: "Job instance changed"}
+	}
 	results := make([]api.PodMetrics, len(job.Pods))
 	group, queryCtx := errgroup.WithContext(ctx)
 	group.SetLimit(4)

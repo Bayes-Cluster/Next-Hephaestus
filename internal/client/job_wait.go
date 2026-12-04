@@ -27,5 +27,8 @@ func (c *Client) WaitJob(ctx context.Context, name string, timeoutSeconds int) (
 		if job.Terminal() {
 			return job, nil
 		}
+		if api.ExpectedJobUID(ctx) == "" {
+			ctx = api.WithExpectedJobUID(ctx, job.UID)
+		}
 	}
 }

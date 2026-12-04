@@ -13,11 +13,13 @@ import { JobAction, type JobRemoval } from "./job-action"
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
 
-type JobDetailProps = DetailProps & { onJobRemoved: JobRemoval }
+type JobDetailProps = DetailProps & { onJobRemoved: JobRemoval; expectedUID?: string }
 
-export function JobDetail({ path, onJobRemoved }: JobDetailProps) {
-  const query = useQuery<JobInfo>(path)
-  return <WorkloadDetail<JobInfo> path={path} query={query}>{(job) => <>
+export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
+  const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
+  const query = useQuery<JobInfo>(path + suffix)
+  return <WorkloadDetail<JobInfo> path={path} query={query} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
+    ? <p role="alert">Job instance changed</p> : <>
     <JobAction key={job.uid} path={path} job={job} disabled={query.loading || Boolean(query.error)} onJobRemoved={onJobRemoved} />
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
@@ -44,7 +46,10 @@ export function JobDetail({ path, onJobRemoved }: JobDetailProps) {
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
-    <JobMetrics path={path} />
+    <JobMetrics path={`${path}/metrics${suffix}`} />
+    <WorkloadLogs endpoint={job.group && job.uid
+      ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
+      : `${path}/logs${suffix}`} />
   </>}</WorkloadDetail>
 }
 
@@ -125,7 +130,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
 }
 
 function JobMetrics({ path }: DetailProps) {
-  const query = useQuery<WorkloadMetrics>(`${path}/metrics`)
+  const query = useQuery<WorkloadMetrics>(path)
   const pods = query.data?.pods
   return <section aria-labelledby="job-metrics" className="space-y-2">
     <h3 id="job-metrics" className="text-sm font-semibold">Metrics</h3>

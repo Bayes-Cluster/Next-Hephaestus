@@ -243,6 +243,8 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 		}
 	}
 	out, err := s.doJobs(r.Context(), user, api.JobListOptions{
+		History: r.URL.Query().Get("history") == "true",
+		After:   r.URL.Query().Get("after"), Group: r.URL.Query().Get("group"),
 		Limit: limit, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"),
 	})
 	return storageResult(w, http.StatusOK, out, err)
@@ -251,6 +253,12 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 func (s server) doJobs(ctx context.Context, user api.UserInfo, options api.JobListOptions) ([]api.JobInfo, error) {
 	if options.Limit < 0 {
 		return nil, invalid("limit must be non-negative")
+	}
+	if options.History {
+		return s.jobsWithHistory(ctx, user, options)
+	}
+	if options.After != "" || options.Group != "" {
+		return nil, invalid("after and group require history")
 	}
 	return s.jobs.Jobs.ListJobs(ctx, user.Namespace, options)
 }
@@ -283,12 +291,15 @@ func (s server) doSubmit(ctx context.Context, user api.UserInfo, req api.SubmitJ
 
 func (s server) get(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
 	name := r.PathValue("name")
-	out, err := s.doGetJob(r.Context(), user, name)
+	out, err := s.doGetJob(api.WithExpectedJobUID(r.Context(), r.URL.Query().Get("uid")), user, name)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) doGetJob(ctx context.Context, user api.UserInfo, name string) (api.JobInfo, error) {
 	result, err := s.jobs.Jobs.GetJob(ctx, user.Namespace, name)
+	if uid := api.ExpectedJobUID(ctx); err == nil && uid != "" && result.UID != uid {
+		return api.JobInfo{}, denied("CONFLICT", "Job instance changed")
+	}
 	return result, err
 }
 
@@ -314,7 +325,7 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if records && (pod == "" && q.Get("pod_uid") == "" || q.Has("tail_lines")) {
 		return invalid("record logs require one pod and no tail_lines")
 	}
-	pods, source, err := s.resolveJobLogs(r, user)
+	pods, source, err := s.resolveJobLogs(r.Context(), user, r.PathValue("name"), q)
 	if err != nil {
 		return err
 	}
@@ -357,23 +368,6 @@ func cancelOn(ctx, trigger context.Context) (context.Context, func()) {
 		stop()
 		cancel()
 	}
-}
-
-func (s server) jobLogPods(ctx context.Context, user api.UserInfo, name, pod string) ([]string, error) {
-	job, err := s.jobs.Jobs.GetJob(ctx, user.Namespace, name)
-	if err != nil {
-		return nil, err
-	}
-	var pods []string
-	for _, p := range job.Pods {
-		if pod == "" || pod == p.Name {
-			pods = append(pods, p.Name)
-		}
-	}
-	if len(pods) == 0 {
-		return nil, api.Error{Code: "NOT_FOUND", Message: "no matching job pod"}
-	}
-	return pods, nil
 }
 
 func logOptions(r *http.Request) (bool, int64, error) {

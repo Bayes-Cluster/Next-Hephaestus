@@ -11,9 +11,12 @@ const (
 )
 
 type JobListOptions struct {
-	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum matching jobs"`
-	Status string `json:"status,omitempty" jsonschema:"Job status (pending, queued, running, succeeded, or failed)"`
-	Kind   string `json:"kind,omitempty" jsonschema:"Workload kind (job or jobset)"`
+	After   string `json:"after,omitempty" jsonschema:"Continue history after the last returned job cursor"`
+	Group   string `json:"group,omitempty" jsonschema:"Filter history by group"`
+	History bool   `json:"history,omitempty" jsonschema:"Include persisted job history"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum matching jobs"`
+	Status  string `json:"status,omitempty" jsonschema:"Job status (pending, queued, running, succeeded, or failed)"`
+	Kind    string `json:"kind,omitempty" jsonschema:"Workload kind (job or jobset)"`
 }
 
 type ErrorResponse struct {
@@ -138,15 +141,22 @@ type GitContext struct {
 }
 
 type JobInfo struct {
-	Name      string          `json:"name"`
-	UID       string          `json:"uid"`
-	Kind      string          `json:"kind"`
-	Flavor    string          `json:"flavor,omitempty"`
-	Queue     string          `json:"queue,omitempty"`
-	Status    string          `json:"status"`
-	CreatedAt *time.Time      `json:"created_at,omitempty"`
-	Pods      []PodStatusInfo `json:"pods"`
-	Admission *AdmissionInfo  `json:"admission,omitempty"`
+	Cursor     string          `json:"cursor,omitempty"`
+	Group      string          `json:"group,omitempty"`
+	Historical bool            `json:"historical,omitempty"`
+	ExitCode   *int32          `json:"exit_code,omitempty"`
+	StartedAt  *time.Time      `json:"started_at,omitempty"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Name       string          `json:"name"`
+	UID        string          `json:"uid"`
+	Kind       string          `json:"kind"`
+	Flavor     string          `json:"flavor,omitempty"`
+	Queue      string          `json:"queue,omitempty"`
+	Status     string          `json:"status"`
+	CreatedAt  *time.Time      `json:"created_at,omitempty"`
+	Pods       []PodStatusInfo `json:"pods"`
+	Admission  *AdmissionInfo  `json:"admission,omitempty"`
 }
 
 func (j JobInfo) Terminal() bool {

@@ -40,14 +40,18 @@ const streams: SyntheticEventSource[] = []
 function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
-    const route = routes[path]
+    const url = new URL(path, location.origin)
+    const scopedJobRead = init?.method !== "DELETE" && url.pathname.startsWith("/api/v1/jobs/") && url.searchParams.has("uid")
+    if (scopedJobRead) url.searchParams.delete("uid")
+    const route = routes[`${init?.method ?? "GET"} ${path}`] ?? routes[url.pathname + url.search] ??
+      (path.startsWith("/api/v1/jobs?history=true&") ? routes["/api/v1/jobs?history=true"] ?? routes["/api/v1/jobs"] : undefined)
     if (typeof route === "function") return route(init)
     if (init?.method && init.method !== "GET") return new Response(null, { status: 204 })
     if (path === "/api/v1/me" && !me) return new Response(null, { status: 401 })
     const name = path.split("?", 1)[0]
     const fallback = name === "/api/v1/usage" ? { active_jobs: 0, active_devpods: 0, active_workflows: 0 }
       : name === "/api/v1/groups" ? memberships : []
-    const body = path === "/api/v1/me" ? me : routes[path] ?? fallback
+    const body = path === "/api/v1/me" ? me : route ?? fallback
     return body instanceof Response ? body : Response.json(body)
   })
   vi.stubGlobal("fetch", fetch)
@@ -180,7 +184,7 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
   act(() => stream.dispatchEvent(new Event("open")))
   await waitFor(() => expect(screen.getAllByText("Succeeded")).toHaveLength(2))
   expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
-    scoped("/api/v1/billing/summary"), "/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/jobs/training/metrics", "/api/v1/me",
+    scoped("/api/v1/billing/summary"), "/api/v1/jobs/training", "/api/v1/jobs/training/metrics", scoped("/api/v1/jobs?history=true&limit=51"), "/api/v1/me",
   ])
 
   fetch.mockClear()
@@ -197,7 +201,7 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
   })))
   await waitFor(() => expect(screen.getAllByText("Completed")).toHaveLength(2))
   expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
-    "/api/v1/jobs", "/api/v1/jobs/training", "/api/v1/jobs/training/metrics",
+    "/api/v1/jobs/training", "/api/v1/jobs/training/metrics", scoped("/api/v1/jobs?history=true&limit=51"),
   ])
   expect(streams).toHaveLength(1)
   expect(stream.close).not.toHaveBeenCalled()
@@ -1265,7 +1269,7 @@ test("a Job confirmation cannot submit during detail revalidation", async () => 
   fireEvent.click(submit)
   expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
   finishRefresh(Response.json({ ...job, uid: "new", status: "Succeeded" }))
-  expect(await screen.findByRole("button", { name: "Delete job" })).toBeEnabled()
+  expect(await screen.findByText("Job instance changed")).toBeVisible()
   expect(screen.queryByRole("dialog", { name: "Cancel job?" })).toBeNull()
 })
 
@@ -1285,12 +1289,14 @@ test("workload tabs and selection follow browser history and closing returns to 
   expect(rowLink).toHaveAttribute("aria-current", "true")
   expect(location.pathname).toBe("/workloads/devpods/workspace")
   history.back()
+  await waitFor(() => expect(location.pathname).toBe("/workloads/devpods"))
   expect(await screen.findByRole("tabpanel", { name: "DevPods" })).toBeVisible()
   expect(screen.queryByRole("dialog")).toBeNull()
   history.forward()
   expect(await screen.findByRole("dialog", { name: "workspace" })).toBeVisible()
 
   fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await waitFor(() => expect(location.pathname).toBe("/workloads/devpods"))
   expect(await screen.findByRole("tabpanel", { name: "DevPods" })).toBeVisible()
   expect(location.pathname).toBe("/workloads/devpods")
   await waitFor(() => expect(rowLink).toHaveFocus())
@@ -1548,7 +1554,7 @@ test.each(["/workloads/invalid", "/workloads/jobs/invalid%2Fname"])("invalid wor
   expect(screen.queryByRole("dialog")).toBeNull()
   // Only the default list loads; the group reads belong to the dashboard around it.
   const requested = fetch.mock.calls.map(([url]) => String(url)).filter((url) => !/^\/api\/v1\/(groups|billing)/.test(url))
-  expect(requested).toEqual(["/api/v1/me", "/api/v1/jobs"])
+  expect(requested).toEqual(["/api/v1/me", scoped("/api/v1/jobs?history=true&limit=51")])
 })
 
 test("workload logs refresh the selected tail and copy cleaned text", async () => {
@@ -1598,7 +1604,7 @@ test("workload logs abort requests when the tail selection or detail changes", a
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
-  expect(screen.getByText("Loading…")).toBeVisible()
+  expect(within(screen.getByRole("dialog")).getByText("Loading…")).toBeVisible()
   expect(screen.getByRole("button", { name: "Copy logs" })).toBeDisabled()
   await waitFor(() => expect(requests).toHaveLength(1))
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Tail lines" }), { key: "Enter" })
@@ -1688,6 +1694,83 @@ test.each([
   expect(await screen.findByText("Job not found")).toBeVisible()
   expect(location.pathname + location.search).toBe(path + "?from=bookmark")
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/missing/logs?tail_lines=100")
+})
+
+test("Workloads rejects a replacement job opened from a stale row", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs": [{ name: "train", uid: "old", status: "Running" }],
+    "GET /api/v1/jobs/train?uid=old": { name: "train", uid: "new", status: "Running" },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  expect(await screen.findByText("Job instance changed")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull()
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/jobs/train?uid=old")
+})
+
+test("Workloads closes old job logs and actions when switching groups", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const job = { name: "train", uid: "old", status: "Running", pods: [] }
+  const path = "/api/v1/jobs?history=true&limit=51"
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
+    [scoped(path)]: [job],
+    [`${path}&group=research`]: [],
+    "/api/v1/jobs/train": job,
+    "/api/v1/jobs/train/logs?tail_lines=100": new Response("old group logs"),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("old group logs")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Cancel job" })).toBeEnabled()
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
+  expect(screen.queryByRole("dialog")).toBeNull()
+  expect(screen.queryByText("old group logs")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull()
+  fetch.mockClear()
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${path}&group=research`))
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/v1/jobs/train?uid=old")
+})
+
+test("Workloads resets the cursor when switching groups", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const path = "/api/v1/jobs?history=true&limit=51"
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
+    [scoped(path)]: Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Succeeded", historical: true })),
+    [`${scoped(path)}&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Succeeded", historical: true }],
+    [`${path}&group=research`]: [{ name: "research-job", uid: "research", status: "Succeeded", historical: true }],
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }))
+  expect(await screen.findByText("second-page")).toBeVisible()
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  expect(await screen.findByText("research-job")).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain(`${path}&group=research&after=cursor-49`)
+})
+
+test("Workloads shows cleaned jobs alongside a live job with the same name", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  mockAPI(member, { "/api/v1/jobs?history=true": [
+    { name: "train", uid: "new", status: "Running", group: "lab" },
+    { name: "train", uid: "old", status: "Succeeded", group: "lab", historical: true, exit_code: 0,
+      started_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:05:00Z", reason: "Complete" },
+    { name: "failed", uid: "failed", status: "Failed", group: "lab", historical: true },
+  ] })
+  render(<App />)
+  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+  const completed = within(screen.getByRole("row", { name: /train.*Succeeded/ }))
+  for (const value of ["lab", "0", "5m", "Complete"]) {
+    expect(completed.getByRole("cell", { name: value })).toBeVisible()
+  }
+  expect(completed.queryByRole("link")).toBeNull()
+  expect(within(screen.getByRole("row", { name: /failed.*Failed/i })).queryByRole("cell", { name: "0" })).toBeNull()
 })
 
 test.each([member, admin])("$role can navigate to personal workloads from the default page", async (me) => {

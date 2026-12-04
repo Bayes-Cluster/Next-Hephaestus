@@ -14,6 +14,31 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+func TestJobWaitPinsUID(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			io.WriteString(w, `{"name":"train","uid":"old","status":"Running"}`)
+			return
+		}
+		if r.URL.Query().Get("uid") != "old" {
+			t.Error("wait lost the first observed UID")
+		}
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"error":{"code":"CONFLICT","message":"Job instance changed"}}`)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.WaitJob(t.Context(), "train", 5)
+	if err == nil || !strings.Contains(err.Error(), "Job instance changed") || requests != 2 {
+		t.Fatalf("wait returned %v after %d requests", err, requests)
+	}
+}
+
 func TestJobLogRecordsFollowEnd(t *testing.T) {
 	const record = "data: {\"pod\":\"worker\",\"line\":\"finished\",\"cursor\":\"2026-12-02T12:00:00Z/1\"}\n\n"
 	const complete = "event: complete\ndata: {}\n\n"
@@ -43,7 +68,7 @@ func TestJobLogRecordsFollowEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			var lines []string
-			err = client.JobLogRecords(t.Context(), "example", "worker", "", true, func(event api.LogEvent) error {
+			err = client.JobLogRecords(t.Context(), "example", api.PodStatusInfo{Name: "worker"}, "", true, func(event api.LogEvent) error {
 				lines = append(lines, event.Line)
 				return nil
 			}, func(warning string) { t.Errorf("unexpected warning: %s", warning) })

@@ -17,14 +17,14 @@ function GroupSwitcher({ scope }: { scope: GroupScope }) {
   return <SidebarMenu><SidebarMenuItem>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <SidebarMenuButton type="button" aria-label={label} title={label} disabled={!scope.memberships.length}
+        <SidebarMenuButton type="button" data-group-switcher aria-label={label} title={label} disabled={!scope.memberships.length}
           className="h-10 data-[state=open]:bg-sidebar-accent">
           <UsersRound />
           <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{active ?? label}</span>
           <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side={mobile ? "bottom" : "right"} align="start" sideOffset={8} className="min-w-48">
+      <DropdownMenuContent data-group-switcher side={mobile ? "bottom" : "right"} align="start" sideOffset={8} className="min-w-48">
         {scope.memberships.map((membership) => <DropdownMenuItem key={membership.id} className="gap-3" onSelect={() => scope.select(membership.id)}>
           <span className="truncate font-mono text-xs">{membership.id}</span>
           <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">

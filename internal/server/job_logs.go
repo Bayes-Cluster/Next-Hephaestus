@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,13 +17,11 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 )
 
-func (s server) resolveJobLogs(r *http.Request, user api.UserInfo) ([]string, proxy.Source, error) {
-	ctx, err := s.groupRequest(r, user)
+func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name string, q url.Values) ([]string, proxy.Source, error) {
+	ctx, err := s.withGroup(ctx, user, q.Get("group"))
 	if err != nil {
 		return nil, nil, err
 	}
-	name := r.PathValue("name")
-	q := r.URL.Query()
 	pod, podUID, uid := q.Get("pod"), q.Get("pod_uid"), q.Get("uid")
 	group := config.Group(ctx).ID
 	job, err := s.jobs.Jobs.GetGroupJob(ctx, user.Namespace, name, group, uid)

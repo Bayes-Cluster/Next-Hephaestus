@@ -16,7 +16,12 @@ type empty struct{}
 type jobInput struct {
 	Name string `json:"name"`
 }
+type jobInstanceInput struct {
+	Name string `json:"name"`
+	UID  string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
+}
 type jobWaitInput struct {
+	UID            string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
 	Name           string `json:"name"`
 	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300)"`
 }
@@ -25,6 +30,8 @@ type eventsInput struct {
 	Limit int   `json:"limit,omitempty"`
 }
 type logsInput struct {
+	Group     string `json:"group,omitempty" jsonschema:"Group to read logs from"`
+	UID       string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
 	Name      string `json:"name"`
 	Pod       string `json:"pod,omitempty"`
 	TailLines *int   `json:"tail_lines,omitempty"`
@@ -63,13 +70,15 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	} else {
 		registerSubmissions(server)
 	}
-	AddTool(server, "list_jobs", "List jobs and their current states", func(ctx context.Context, in api.JobListOptions) ([]api.JobInfo, error) { return c.Jobs(ctx, in) })
-	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInput) (api.JobInfo, error) { return c.GetJob(ctx, in.Name) })
+	AddTool(server, "list_jobs", "List jobs with optional history", func(ctx context.Context, in api.JobListOptions) ([]api.JobInfo, error) { return c.Jobs(ctx, in) })
+	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInstanceInput) (api.JobInfo, error) {
+		return c.GetJob(api.WithExpectedJobUID(ctx, in.UID), in.Name)
+	})
 	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, up to 300 seconds", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
 		if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 300 {
 			return api.JobInfo{}, fmt.Errorf("timeout_seconds must be between 1 and 300")
 		}
-		return c.WaitJob(ctx, in.Name, in.TimeoutSeconds)
+		return c.WaitJob(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
 	})
 	AddTool(server, "get_job_metrics", "Read job metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
 	AddTool(server, "whoami", "Read the current user and tenant", func(ctx context.Context, _ empty) (api.UserInfo, error) { return c.WhoAmI(ctx) })
@@ -79,13 +88,14 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 			tail = *in.TailLines
 		}
 		var out strings.Builder
+		ctx = api.WithJobLogGroup(api.WithExpectedJobUID(ctx, in.UID), in.Group)
 		if err := c.Logs(ctx, in.Name, in.Pod, tail, false, &logExcerpt{w: &out, remaining: 1 << 20}); err != nil {
 			return nil, nil, err
 		}
 		return textResult(out.String()), nil, nil
 	})
-	AddTool(server, "cancel_job", "Cancel and delete a job", func(ctx context.Context, in jobInput) (map[string]string, error) {
-		if err := c.Cancel(ctx, in.Name); err != nil {
+	AddTool(server, "cancel_job", "Cancel and delete a job", func(ctx context.Context, in jobInstanceInput) (map[string]string, error) {
+		if err := c.Cancel(api.WithExpectedJobUID(ctx, in.UID), in.Name); err != nil {
 			return nil, err
 		}
 		return map[string]string{"name": in.Name, "status": "cancelled"}, nil

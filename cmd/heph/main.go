@@ -146,8 +146,13 @@ func newRoot() *cobra.Command {
 	ps.Flags().IntVar(&jobOptions.Limit, "limit", 0, "maximum number of matching jobs")
 	ps.Flags().StringVar(&jobOptions.Status, "status", "", "filter by job status")
 	ps.Flags().StringVar(&jobOptions.Kind, "kind", "", "filter by workload kind (job or jobset)")
+	ps.Flags().BoolVar(&jobOptions.History, "history", false, "include historical jobs")
+	ps.Flags().StringVar(&jobOptions.After, "after", "", "continue after a job history cursor")
+	ps.Flags().StringVar(&jobOptions.Group, "group", "", "filter job history by group")
 	var jobMetrics bool
+	var getUID string
 	get := namedCommand(client, "get", "Inspect a job", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		ctx = api.WithExpectedJobUID(ctx, getUID)
 		if jobMetrics {
 			result, err := c.JobMetrics(ctx, name)
 			if err != nil {
@@ -162,6 +167,7 @@ func newRoot() *cobra.Command {
 		return printOutput(cmd, result)
 	})
 	get.Flags().BoolVar(&jobMetrics, "metrics", false, "show job metrics")
+	get.Flags().StringVar(&getUID, "uid", "", "require this live job UID")
 	root.AddCommand(
 		jsonCommand(client, "whoami", "Show the current user and tenant", (*heph.Client).WhoAmI),
 		jsonCommand(client, "flavors", "List compute flavors", (*heph.Client).Flavors),
@@ -264,7 +270,9 @@ func newRoot() *cobra.Command {
 			ctx, cancel = context.WithTimeout(ctx, waitTimeout)
 			defer cancel()
 		}
+		ctx = api.WithExpectedJobUID(ctx, result.UID)
 		if followRun {
+			ctx = api.WithJobLogGroup(ctx, result.Group)
 			result, err = followJob(ctx, c, result.Name, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		} else {
 			result, err = c.WaitJob(ctx, result.Name, 0)
@@ -303,12 +311,15 @@ func newRoot() *cobra.Command {
 	var follow bool
 	var pod string
 	var tail int
+	var logsUID string
+	var logsGroup string
 	logs := &cobra.Command{Use: "logs job-name", Short: "Read job logs", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
-		err = c.Logs(cmd.Context(), args[0], pod, tail, follow, cmd.OutOrStdout())
+		ctx := api.WithJobLogGroup(api.WithExpectedJobUID(cmd.Context(), logsUID), logsGroup)
+		err = c.Logs(ctx, args[0], pod, tail, follow, cmd.OutOrStdout())
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
@@ -317,17 +328,22 @@ func newRoot() *cobra.Command {
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "follow logs as they arrive")
 	logs.Flags().StringVar(&pod, "pod", "", "specific job pod")
 	logs.Flags().IntVar(&tail, "tail", api.DefaultTailLines, "number of lines to read per pod")
+	logs.Flags().StringVar(&logsUID, "uid", "", "require this live job UID")
+	logs.Flags().StringVar(&logsGroup, "group", "", "group to read logs from")
 	root.AddCommand(logs)
-	root.AddCommand(&cobra.Command{Use: "cancel job-name", Short: "Cancel a job", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var cancelUID string
+	cancelJob := &cobra.Command{Use: "cancel job-name", Short: "Cancel a job", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := client()
 		if err != nil {
 			return err
 		}
-		if err := c.Cancel(cmd.Context(), args[0]); err != nil {
+		if err := c.Cancel(api.WithExpectedJobUID(cmd.Context(), cancelUID), args[0]); err != nil {
 			return err
 		}
 		return printStatus(cmd, args[0], map[string]string{"name": args[0], "status": "cancelled"})
-	}})
+	}}
+	cancelJob.Flags().StringVar(&cancelUID, "uid", "", "require this live job UID")
+	root.AddCommand(cancelJob)
 	root.AddCommand(&cobra.Command{Use: "mcp", Short: "Serve Next-Hephaestus tools over stdio MCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
 		if err != nil {

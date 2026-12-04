@@ -49,8 +49,13 @@ func waitForWorkload[T interface{ Terminal() bool }](ctx context.Context, s serv
 }
 
 func (s server) doWaitJob(ctx context.Context, user api.UserInfo, name string, timeout time.Duration) (api.JobInfo, error) {
+	uid := api.ExpectedJobUID(ctx)
 	return waitForWorkload(ctx, s, user, timeout, func(ctx context.Context) (api.JobInfo, error) {
-		return s.doGetJob(ctx, user, name)
+		job, err := s.doGetJob(api.WithExpectedJobUID(ctx, uid), user, name)
+		if err == nil && uid == "" {
+			uid = job.UID
+		}
+		return job, err
 	})
 }
 
@@ -69,7 +74,7 @@ func (s server) jobWait(w http.ResponseWriter, r *http.Request, user api.UserInf
 	}
 	r, release := s.streamRequest(r)
 	defer release()
-	job, err := s.doWaitJob(r.Context(), user, r.PathValue("name"), timeout)
+	job, err := s.doWaitJob(api.WithExpectedJobUID(r.Context(), r.URL.Query().Get("uid")), user, r.PathValue("name"), timeout)
 	if errors.Is(err, context.DeadlineExceeded) && job.Name != "" && r.Context().Err() == nil {
 		err = nil
 	}
