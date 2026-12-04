@@ -1663,15 +1663,17 @@ test.each([
     cancel,
   })
   const logs = "/api/v1/jobs/training/logs?tail_lines=100"
+  const logPath = "/workspace/runs/training/123/logs/training-pod.log"
   const fetch = mockAPI(member, {
-    "/api/v1/jobs/training": { name: "training", status: "Failed" },
-    [logs]: new Response(stream),
+    "/api/v1/jobs/training": { name: "training", status: "Failed", pods: [{ name: "training-pod", phase: "Failed", log_path: logPath }] },
+    [logs]: new Response(stream, { headers: { "X-Heph-Log-Snapshot-Truncated": "true" } }),
   })
   render(<App />)
   const load = await screen.findByRole("button", { name: "Load logs" })
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(logs)
   fireEvent.click(load)
   expect(await screen.findByText("Log output truncated at 256 KiB.")).toBeVisible()
+  expect(screen.getByText("Archived log snapshot truncated at 256 KiB per container.")).toBeVisible()
   const displayed = screen.getByLabelText("Log tail").textContent!
   expect(displayed.slice(prefix.length)).toBe("\u00e9")
   expect(displayed).toBe(expected)
@@ -1679,6 +1681,9 @@ test.each([
   fireEvent.click(screen.getByRole("button", { name: "Copy logs" }))
   expect(await screen.findByText("Logs copied")).toBeInTheDocument()
   expect(writeText).toHaveBeenCalledExactlyOnceWith(expected)
+  fireEvent.click(screen.getByRole("button", { name: "Copy log path for training-pod" }))
+  expect(await screen.findByText("Path copied")).toBeVisible()
+  expect(writeText).toHaveBeenLastCalledWith(logPath)
 })
 
 test.each([

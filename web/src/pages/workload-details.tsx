@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { FileText, Square, Trash2 } from "lucide-react"
+import { Copy, FileText, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 import { FormDialog, QueryState, Status } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { mutate, useQuery } from "@/lib/api"
+import { copyText } from "@/lib/clipboard"
 import { date, number } from "@/lib/format"
 import type { JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -36,10 +37,11 @@ export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
     <section className="space-y-2">
       <h3 className="text-sm font-semibold">Pods</h3>
       {job.pods?.length ? <ul className="divide-y rounded-md border">
-        {job.pods.map((pod) => <li key={pod.name} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
+        {job.pods.map((pod) => <li key={pod.uid || pod.name} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">{pod.name}</span><Status value={pod.phase} />
           </div>
+          {pod.log_path && <CopyLogPath path={pod.log_path} pod={pod.name} />}
           {(pod.replica || pod.reason || pod.exit_code != null) && <p className="text-muted-foreground">
             {[pod.replica && `Replica ${pod.replica}`, pod.reason, pod.exit_code != null && `Exit code ${pod.exit_code}`].filter(Boolean).join(" · ")}
           </p>}
@@ -51,6 +53,24 @@ export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} />
   </>}</WorkloadDetail>
+}
+
+function CopyLogPath({ path, pod }: { path: string; pod: string }) {
+  const [status, setStatus] = useState("")
+  return <div className="flex flex-wrap items-center gap-2">
+    <Button size="sm" variant="outline" aria-label={`Copy log path for ${pod}`} title={path}
+      onClick={async (event) => {
+        try {
+          await copyText(path, event.currentTarget.parentElement ?? undefined)
+          setStatus("Path copied")
+        } catch {
+          setStatus("Clipboard access failed.")
+        }
+      }}>
+      <Copy />Copy log path
+    </Button>
+    {status && <span role="status">{status}</span>}
+  </div>
 }
 
 type WorkflowAction = "Terminate" | "Delete"

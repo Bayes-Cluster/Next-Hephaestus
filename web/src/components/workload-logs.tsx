@@ -18,7 +18,7 @@ const partialOsc = String.raw`(?:\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*\x1b?`
 // Match complete sequences first, then allow an unfinished sequence at the byte limit.
 const truncatedAnsi = new RegExp(`${ansi.source}|(?:${partialCsi}|${partialOsc}|${partialEscape})$`, "g")
 
-type LogOutput = { text: string; truncated: boolean }
+type LogOutput = { text: string; truncated: boolean; snapshotTruncated: boolean }
 type LogProps = { endpoint: string }
 
 export function WorkloadLogs({ endpoint, defaultOpen = false }: LogProps & { defaultOpen?: boolean }) {
@@ -72,6 +72,7 @@ function LogTail({ endpoint }: LogProps) {
     </div>
     {copied === false && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
     <QueryState query={query}>
+      {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
       {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
       <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
         {output?.text || "No log output"}
@@ -81,8 +82,10 @@ function LogTail({ endpoint }: LogProps) {
 }
 
 async function readLogTail(url: string, signal: AbortSignal): Promise<LogOutput> {
-  const reader = (await request(url, { signal, cache: "no-store" })).body?.getReader()
-  if (!reader) return { text: "", truncated: false }
+  const response = await request(url, { signal, cache: "no-store" })
+  const snapshotTruncated = response.headers.get("X-Heph-Log-Snapshot-Truncated") === "true"
+  const reader = response.body?.getReader()
+  if (!reader) return { text: "", truncated: false, snapshotTruncated }
 
   const decoder = new TextDecoder()
   let text = ""
@@ -90,12 +93,12 @@ async function readLogTail(url: string, signal: AbortSignal): Promise<LogOutput>
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) return { text: (text + decoder.decode()).replace(ansi, ""), truncated: false }
+      if (done) return { text: (text + decoder.decode()).replace(ansi, ""), truncated: false, snapshotTruncated }
       if (value.byteLength > remaining) {
         // Keep decoder carry unflushed when the limit splits a UTF-8 character.
         text += decoder.decode(value.subarray(0, remaining), { stream: true })
         void reader.cancel().catch(() => {})
-        return { text: text.replace(truncatedAnsi, ""), truncated: true }
+        return { text: text.replace(truncatedAnsi, ""), truncated: true, snapshotTruncated }
       }
       text += decoder.decode(value, { stream: true })
       remaining -= value.byteLength

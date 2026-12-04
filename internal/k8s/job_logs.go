@@ -113,7 +113,8 @@ func (m *dependencies) archiveJobPod(ctx context.Context, pod *core.Pod, owner *
 }
 
 func readJobLogTail(r io.Reader) ([]byte, error) {
-	tail := make([]byte, 0, store.JobLogBytes)
+	// Retain one extra byte so the store can distinguish an exact fit from truncation.
+	tail := make([]byte, 0, store.JobLogBytes+1)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(buf)

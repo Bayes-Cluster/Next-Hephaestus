@@ -329,6 +329,13 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	if err != nil {
 		return err
 	}
+	for _, snapshots := range source.archive {
+		for _, snapshot := range snapshots {
+			if snapshot.Truncated {
+				w.Header().Set("X-Heph-Log-Snapshot-Truncated", "true")
+			}
+		}
+	}
 	if records {
 		if len(pods) != 1 {
 			return invalid("record logs require one Pod UID")

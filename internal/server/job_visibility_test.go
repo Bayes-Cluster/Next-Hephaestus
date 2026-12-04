@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"io"
 	"net/http/httptest"
 	"slices"
@@ -220,7 +221,8 @@ func TestUserJobVisibility(t *testing.T) {
 		if err := db.RecordJob(ctx, job); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.RecordJobLog(ctx, job.UID, "finished-pod-uid", "finished-pod", "init", false, "OOMKilled", []byte("2026-12-02T12:00:00Z archived diagnostic\n")); err != nil {
+		data := strings.Repeat("x", store.JobLogBytes) + "\n2026-12-02T12:00:00Z archived diagnostic\n"
+		if err := db.RecordJobLog(ctx, job.UID, "finished-pod-uid", "finished-pod", "init", false, "OOMKilled", []byte(data)); err != nil {
 			t.Fatal(err)
 		}
 		path := "/api/v1/jobs/finished/logs?group=lab"
@@ -281,7 +283,10 @@ func TestUserJobVisibility(t *testing.T) {
 		if err := client.BatchV1().Jobs(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		request(t, "GET", path+"&uid="+job.UID, 200, "OOMKilled")
+		w = request(t, "GET", path+"&uid="+job.UID, 200, "OOMKilled")
+		if w.Header().Get("X-Heph-Log-Snapshot-Truncated") != "true" {
+			t.Fatal("missing archived snapshot truncation header")
+		}
 		request(t, "GET", path+"&uid=other", 404, "NOT_FOUND")
 		r := httptest.NewRequest("GET", path+"&uid="+job.UID, nil)
 		r.Header.Set("Authorization", "Bearer bob-token")

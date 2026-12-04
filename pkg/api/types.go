@@ -171,6 +171,7 @@ type AdmissionInfo struct {
 }
 
 type PodStatusInfo struct {
+	LogPath  string `json:"log_path,omitempty"`
 	UID      string `json:"uid,omitempty"`
 	Name     string `json:"name"`
 	Phase    string `json:"phase"`

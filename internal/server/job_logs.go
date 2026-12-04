@@ -17,16 +17,16 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 )
 
-func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name string, q url.Values) ([]string, proxy.Source, error) {
+func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name string, q url.Values) ([]string, jobLogSources, error) {
 	ctx, err := s.withGroup(ctx, user, q.Get("group"))
 	if err != nil {
-		return nil, nil, err
+		return nil, jobLogSources{}, err
 	}
 	pod, podUID, uid := q.Get("pod"), q.Get("pod_uid"), q.Get("uid")
 	group := config.Group(ctx).ID
 	job, err := s.jobs.Jobs.GetGroupJob(ctx, user.Namespace, name, group, uid)
 	if err != nil && !apie.IsNotFound(err) {
-		return nil, nil, err
+		return nil, jobLogSources{}, err
 	}
 	if err == nil {
 		uid = job.UID
@@ -44,7 +44,7 @@ func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name stri
 	}
 	history, err := s.db.JobHistory(ctx, user.TenantID, group, uid)
 	if err != nil {
-		return nil, nil, err
+		return nil, jobLogSources{}, err
 	}
 	for _, record := range history {
 		if record.Namespace != user.Namespace || record.Name != name || (record.Kind != api.KindJob && record.Kind != api.KindJobSet) {
@@ -52,7 +52,7 @@ func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name stri
 		}
 		logs, err := s.db.JobLogs(ctx, record.UID, pod)
 		if err != nil {
-			return nil, nil, err
+			return nil, jobLogSources{}, err
 		}
 		for _, log := range logs {
 			if !matches(log.Pod, log.PodUID) {
@@ -69,7 +69,7 @@ func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name stri
 		break
 	}
 	if len(ids) == 0 {
-		return nil, nil, denied("NOT_FOUND", "no matching job pod")
+		return nil, jobLogSources{}, denied("NOT_FOUND", "no matching job pod")
 	}
 	counts := map[string]int{}
 	names := make([]string, len(ids))

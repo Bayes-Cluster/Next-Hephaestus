@@ -97,7 +97,7 @@ export interface JobInfo {
   queue?: string
   status: string
   created_at?: string
-  pods: { name: string; phase: string; replica?: string; reason?: string; exit_code?: number }[] | null
+  pods: { uid?: string; name: string; phase: string; replica?: string; reason?: string; exit_code?: number; log_path?: string }[] | null
   admission?: AdmissionInfo
 }
 export interface WorkloadMetrics {

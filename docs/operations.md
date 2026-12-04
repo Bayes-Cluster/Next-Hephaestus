@@ -206,3 +206,34 @@ the customer again. A successful callback or identical retry returns HTTP 204.
 A correctly signed tenant-only payload returns 400. Reusing its signature on
 the changed body returns 401. A conflicting amount or group for an existing
 provider and external ID returns 409.
+## Workspace job logs
+
+Set `HEPH_JOB_LOG_HELPER_IMAGE` on the server deployment to the digest of a released
+`hephaestus-server` image built from a revision that includes `storage-helper install-log-helper`
+and `run-with-log`. The release workflow builds this image for Linux amd64 and arm64.
+Existing deployments leave the setting unset. `sync_image` continues to select the
+storage transfer image independently.
+
+Enable this setting only in workload namespaces that admit a UID 0 init container.
+The installer drops all capabilities, uses a read-only root filesystem, and mounts
+only the helper emptyDir. Its UID can write a default root-owned emptyDir. The main
+container mounts the helper read-only. The Pod uses its existing workspace ownership
+and mount permissions.
+
+For a workspace-enabled Job or JobSet, the training container writes
+`/heph-run/logs/<pod>.log`. Its `/heph-run` mount points to the workspace PVC
+subdirectory `runs/<job>/<id>`. Open that workspace at `/workspace` to access
+`/workspace/runs/<job>/<id>/logs/<pod>.log`, the path shown by the Web copy action.
+PVC write failures, the 64 MiB per-file limit, a full write queue, and a one-second
+flush timeout emit `heph: workspace log incomplete` on container stderr.
+The file can contain only a prefix of the original output under these conditions.
+After Pod cleanup, CLI and MCP read the archived container tails. Each snapshot
+holds up to 256 KiB.
+
+Before enabling in production, submit a workspace-enabled Job in a disposable tenant
+with the intended storage class and workload UID. Verify that the installer starts,
+the Pod mounts the tenant's workspace claim, and stdout and stderr appear both in
+Pod logs and at the copied path from a second workload mounting the same workspace.
+Repeat with a workspace directory the training UID cannot write and confirm that
+training output and exit code survive. After cleanup, verify archived output using
+`heph logs` and MCP `get_job_logs`.

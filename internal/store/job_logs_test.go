@@ -19,7 +19,7 @@ func TestJobLogSnapshots(t *testing.T) {
 		}
 	}
 	rows, err := db.JobLogs(ctx, "job", "pod")
-	if err != nil || len(rows) != 1 || !bytes.Equal(rows[0].Data, input[7:]) || rows[0].Reason != "OOMKilled" {
+	if err != nil || len(rows) != 1 || !rows[0].Truncated || !bytes.Equal(rows[0].Data, input[7:]) || rows[0].Reason != "OOMKilled" {
 		t.Fatalf("unexpected snapshot count %d (error %v)", len(rows), err)
 	}
 	rows, err = db.JobLogs(ctx, "another-job", "pod")

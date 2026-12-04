@@ -22,6 +22,7 @@ func (s *Store) HistoryOwner(ctx context.Context, namespace, uid string) (string
 type JobLog struct {
 	PodUID, Pod, Container, Reason string
 	Previous                       bool
+	Truncated                      bool
 	Data                           []byte
 }
 
@@ -32,11 +33,15 @@ func (s *Store) HasJobLog(ctx context.Context, jobUID, podUID, container string,
 }
 
 func (s *Store) RecordJobLog(ctx context.Context, jobUID, podUID, pod, container string, previous bool, reason string, data []byte) error {
-	if len(data) > JobLogBytes {
+	truncated := len(data) > JobLogBytes
+	if truncated {
 		data = data[len(data)-JobLogBytes:]
 	}
 	var compressed bytes.Buffer
 	w := gzip.NewWriter(&compressed)
+	if truncated {
+		w.Comment = "truncated"
+	}
 	if _, err := w.Write(data); err != nil {
 		return err
 	}
@@ -67,6 +72,7 @@ func (s *Store) JobLogs(ctx context.Context, jobUID, pod string) ([]JobLog, erro
 		if err != nil {
 			return nil, err
 		}
+		log.Truncated = r.Comment == "truncated"
 		log.Data, err = io.ReadAll(io.LimitReader(r, JobLogBytes+1))
 		r.Close()
 		if err != nil {

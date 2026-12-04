@@ -287,6 +287,9 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 
 func podStatus(p core.Pod) api.PodStatusInfo {
 	result := api.PodStatusInfo{Name: p.Name, UID: string(p.UID), Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Annotations["batch.kubernetes.io/job-completion-index"]}
+	if dir := p.Annotations[workspaceLogAnnotation]; dir != "" {
+		result.LogPath = dir + "/" + p.Name + ".log"
+	}
 	main := containerName
 	if len(p.Spec.Containers) == 1 {
 		main = p.Spec.Containers[0].Name

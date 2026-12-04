@@ -36,6 +36,9 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "storage-helper" {
+		if len(os.Args) >= 5 && os.Args[2] == "run-with-log" {
+			os.Exit(runWithLog("/heph-run", os.Args[3], os.Args[4:], jobLogFileLimit))
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		if err := runStorageHelper(ctx, os.Args[2:]); err != nil {
@@ -188,6 +191,8 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
+	case len(args) == 2 && args[0] == "install-log-helper":
+		return installLogHelper(args[1])
 	case len(args) == 1 && args[0] == "wait":
 		<-ctx.Done()
 		return nil

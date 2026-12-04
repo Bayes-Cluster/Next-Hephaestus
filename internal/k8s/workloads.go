@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -141,14 +142,20 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	}
 	template := m.podTemplate(req, flavor, image.Image, inputName, token != "", selected)
 	template.Annotations = rateAnnotations(catalog.Version, flavor, m.cfg.Billing.CardMemoryMiB)
-	if m.cfg.StoragePool.SharedStorageClass != "" && ptr.Deref(req.MountWorkspace, true) {
+	logImage := os.Getenv("HEPH_JOB_LOG_HELPER_IMAGE")
+	shared := m.cfg.StoragePool.SharedStorageClass != ""
+	if (shared || logImage != "") && ptr.Deref(req.MountWorkspace, true) {
 		dir := path.Join("runs", req.Name, strings.TrimPrefix(inputName, "heph-git-"))
 		if template.Annotations == nil {
 			template.Annotations = map[string]string{}
 		}
 		template.Annotations[runDirectoryAnnotation] = dir
 		// Retry Pods need a fresh checkout, while their run outputs share the PVC.
-		m.storage.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "" && retries == 0, replicas > 1)
+		m.storage.retainRunDirectory(&template.Spec, dir, shared && req.Git.RepoURL != "" && retries == 0, replicas > 1)
+		if logImage != "" {
+			template.Annotations[workspaceLogAnnotation] = path.Join("/workspace", dir, "logs")
+			addJobLogLauncher(&template.Spec, logImage)
+		}
 	}
 	if err := m.storage.applyStorage(ctx, settings.Server, namespace, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
 		return api.JobInfo{}, err

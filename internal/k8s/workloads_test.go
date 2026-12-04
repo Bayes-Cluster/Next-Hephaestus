@@ -61,6 +61,7 @@ func TestListJobsFilters(t *testing.T) {
 }
 
 func TestSubmitCPUAndJobSet(t *testing.T) {
+	t.Setenv("HEPH_JOB_LOG_HELPER_IMAGE", "server:log-helper")
 	ctx := context.Background()
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
@@ -128,6 +129,16 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	}
 	pod := job.Spec.Template.Spec
 	main := pod.Containers[0]
+	installer := pod.InitContainers[1]
+	if installer.Image != "server:log-helper" || ptr.Deref(installer.SecurityContext.RunAsUser, -1) != 0 ||
+		!ptr.Deref(installer.SecurityContext.ReadOnlyRootFilesystem, false) ||
+		len(installer.VolumeMounts) != 1 || installer.VolumeMounts[0].Name != "heph-helper" ||
+		pod.SecurityContext != nil {
+		t.Fatalf("helper installer must have write access only to its emptyDir: %+v", installer)
+	}
+	if !slices.Equal(main.Command, []string{"/heph-helper/hephaestus-server", "storage-helper", "run-with-log", "/heph-run/logs/$(HEPH_LOG_POD).log", "python", "train.py"}) {
+		t.Fatalf("missing log launcher: %v", main.Command)
+	}
 	source := pod.InitContainers[0].VolumeMounts[0]
 	if source.Name != "source" || source.SubPath != "" {
 		t.Fatalf("Git init must use a fresh checkout on each Pod attempt: %+v", source)
@@ -138,6 +149,15 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 		t.Fatal("Git checkout must be backed by Pod-local storage")
 	}
 	runDir := job.Annotations[runDirectoryAnnotation]
+	if !slices.ContainsFunc(pod.Volumes, func(v core.Volume) bool {
+		return v.Name == "workspace" && v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == cfg.Tenant.Workspace.Name
+	}) {
+		t.Fatal("run logs must use the tenant workspace PVC")
+	}
+	logPod := core.Pod{ObjectMeta: meta.ObjectMeta{Name: "cpu-attempt", Annotations: job.Spec.Template.Annotations}}
+	if got, want := podStatus(logPod).LogPath, "/workspace/"+runDir+"/logs/cpu-attempt.log"; got != want {
+		t.Fatalf("workspace log path = %q, want %q", got, want)
+	}
 	if runDir == "" || !slices.ContainsFunc(main.VolumeMounts, func(m core.VolumeMount) bool {
 		return m.Name == "workspace" && m.MountPath == "/heph-run" && m.SubPath == runDir
 	}) {
