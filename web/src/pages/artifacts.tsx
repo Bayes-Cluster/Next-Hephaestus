@@ -1,7 +1,9 @@
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Check, Plus, X } from "lucide-react"
-import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { toast } from "sonner"
+import { ErrorAlert, FormDialog, GridTable, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -35,6 +37,14 @@ type ArtifactDialog = { action: "create"; group?: string }
 
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
+type ArtifactRow = Artifact & { open: () => void }
+const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["columns"] = [
+  { accessorKey: "name", header: "Name", cell: ({ row }) => <div>
+    <Button variant="link" className="h-auto p-0" onClick={row.original.open}>{row.original.name}</Button>
+    <div className="text-xs text-muted-foreground">{row.original.owner}</div>
+  </div> },
+  { id: "versions", header: "Versions", accessorFn: (item) => item.versions.length },
+]
 
 export function Artifacts({ refresh, group, scope }: PageProps) {
   const [params, setParams] = useSearchParams()
@@ -67,16 +77,17 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
   if (tag.trim()) query.set("tag", tag.trim())
   const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group)
 
-  async function save(path: string, method: "POST" | "DELETE", data?: object) {
+  async function save(path: string, method: "POST" | "DELETE", message: string, data?: object) {
     setError("")
     await mutate(path, method, data)
+    toast.success(message)
     refresh()
   }
 
-  async function update(path: string, data?: object) {
+  async function update(path: string, message: string, data?: object) {
     setBusy(true)
     try {
-      await save(path, "POST", data)
+      await save(path, "POST", message, data)
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -109,7 +120,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           <TabsTrigger value="dataset">Dataset</TabsTrigger>
           <TabsTrigger value="model">Model</TabsTrigger>
         </TabsList>
-        <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>
+        {items.data?.total !== 0 && <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>}
       </div>
       <div className="flex flex-wrap gap-2">
         <input aria-label="Search artifacts" placeholder="Search artifacts" className="rounded-md border bg-background px-2 py-1"
@@ -124,13 +135,11 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0 space-y-3">
         {kind === value && <QueryState query={items}>
-          <GridTable columns={["Name", "Owner", "Versions"]} empty={kind === "dataset" ? "No datasets" : "No models"}>
-            {items.data?.artifacts.length ? items.data.artifacts.map((item) => <TableRow key={item.id}>
-              <TableCell><Button variant="link" className="h-auto p-0" onClick={() => select(item.id)}>{item.name}</Button></TableCell>
-              <TableCell>{item.owner}</TableCell><TableCell>{item.versions.length}</TableCell>
-            </TableRow>) : null}
-          </GridTable>
-          <Pagination offset={offset} total={items.data?.total ?? 0} onChange={setOffset} />
+          <DataTable columns={artifactColumns} rowId={(item) => item.id}
+            data={items.data?.artifacts.map((item) => ({ ...item, open: () => select(item.id) }))}
+            empty={kind === "dataset" ? "No datasets" : "No models"}
+            emptyAction={<Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>}
+            pageSize={pageSize} page={{ index: offset / pageSize, total: items.data?.total ?? 0, onChange: (index) => setOffset(index * pageSize) }} />
         </QueryState>}
       </TabsContent>)}
     </Tabs>
@@ -144,7 +153,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           {!!a.tags?.length && <p>{a.tags.join(", ")}</p>}
           {a.owned && <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => void update(resource("artifacts", a.id) + "/versions")}>New version</Button>
+              onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>
             <Button size="sm" variant="outline" disabled={busy || a.versions.some((version) => version.status === "copying")}
               onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
           </div>}
@@ -163,7 +172,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
                 {a.owned && v.status === "private" && <Button size="sm" variant="outline" disabled={busy}
                   onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version, group }, event.currentTarget)}>Import</Button>}
                 {a.owned && (v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={() => void update(resource("artifacts", a.id) + "/publish", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</Button>}
+                  onClick={() => void update(resource("artifacts", a.id) + "/publish", "Publication requested", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</Button>}
               </div></TableCell>
             </TableRow>) : null}
           </GridTable>
@@ -171,7 +180,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       </QueryState>
     </section>}
     {dialog?.action === "create" && <FormDialog title={`Create ${kind}`} submit={`Create ${kind}`} {...dialogControls}
-      onSubmit={(form) => save("/api/v1/artifacts", "POST", {
+      onSubmit={(form) => save("/api/v1/artifacts", "POST", kind === "dataset" ? "Dataset created" : "Model created", {
         name: form.get("name"), type: kind, group_id: form.get("scope") === "group" ? dialog.group : undefined,
       })}>
       <TextField label="Artifact name" name="name" required />
@@ -185,12 +194,12 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
     </FormDialog>}
     {dialog?.action === "import" && <FormDialog title="Import artifact" description={`${dialog.artifact.name} v${dialog.version}`}
       submit="Start import" {...dialogControls}
-      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source"), group: dialog.group })}>
+      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", "Import started", { version: dialog.version, source: form.get("source"), group: dialog.group })}>
       <TextField label="Import source" name="source" placeholder="workspace:path" required />
     </FormDialog>}
     {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
       submit="Delete" destructive {...dialogControls} onSubmit={async () => {
-        await save(resource("artifacts", dialog.artifact.id), "DELETE")
+        await save(resource("artifacts", dialog.artifact.id), "DELETE", "Artifact deleted")
         select()
         dialogTrigger.current = null
       }} />}

@@ -108,6 +108,38 @@ beforeEach(() => {
   })
 })
 
+test.each(["ctrlKey", "metaKey"])("command palette navigates with %s and Enter", async (modifier) => {
+  history.replaceState({}, "", "/overview")
+  mockAPI(member)
+  render(<App />)
+  await screen.findByRole("heading", { name: "Overview" })
+  fireEvent.keyDown(window, { key: "k", [modifier]: true })
+  const dialog = await screen.findByRole("dialog", { name: "Command palette" })
+  const search = within(dialog).getByRole("combobox")
+  fireEvent.change(search, { target: { value: "Workloads" } })
+  await waitFor(() => expect(within(dialog).getByRole("option", { name: "Workloads" })).toHaveAttribute("data-selected", "true"))
+  fireEvent.keyDown(search, { key: "Enter" })
+  await screen.findByRole("heading", { name: "Workloads" })
+  expect(location.pathname).toMatch(/^\/workloads(?:\/|$)/)
+})
+
+test("command palette switches the linked workload group and drops the old detail", async () => {
+  history.replaceState({}, "", "/workloads/jobs/training?group=lab&uid=old&after=cursor")
+  mockAPI(member, {
+    "/api/v1/groups": [...memberships, { id: "vision", display_name: "Vision team", role: "member" }],
+  })
+  render(<App />)
+  await screen.findByRole("button", { name: "Group Lab" })
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+  const dialog = await screen.findByRole("dialog", { name: "Command palette" })
+  const search = within(dialog).getByRole("combobox")
+  fireEvent.change(search, { target: { value: "Vision team" } })
+  await waitFor(() => expect(within(dialog).getByRole("option", { name: "Vision team" })).toHaveAttribute("data-selected", "true"))
+  fireEvent.keyDown(search, { key: "Enter" })
+  await screen.findByRole("button", { name: "Group Vision team" })
+  expect(location.pathname + location.search).toBe("/workloads/jobs?group=vision")
+})
+
 test("members cannot open platform settings", async () => {
   history.replaceState({}, "", "/admin/settings")
   const fetch = mockAPI(member)
