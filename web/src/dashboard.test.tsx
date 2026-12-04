@@ -3137,7 +3137,8 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   mockAPI(admin, {
     "/api/v1/admin/cluster": {
       nodes: [{ name: "worker", ready: true, gpu_allocatable: "4" }],
-      queues: [{ name: "default", pending_workloads: 2, reserving_workloads: 8, admitted_workloads: 5 }],
+      queues: [{ name: "default", pending_workloads: 2, reserving_workloads: 8, admitted_workloads: 5,
+        nominal_quota: { standard: { cpu: "4000m" } }, usage: { standard: { cpu: "500m" } } }],
       hami: { enabled: true, gpus: [{ node: "worker", device_uuid: "GPU-1", memory_allocated_bytes: 2 ** 30, memory_total_bytes: 8 * 2 ** 30 }] },
     },
     "/api/v1/admin/tenants": { tenants },
@@ -3150,6 +3151,10 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   const nodes = await screen.findByRole("list", { name: "Nodes" })
   expect(within(nodes).getByRole("img", { name: /^GPU 0 GPU-1: 13% reserved/ })).toBeVisible()
   expect(within(await screen.findByRole("group", { name: "Free GPUs" })).getByText("0 / 4")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "default" }))
+  const quota = within(await screen.findByRole("dialog", { name: "default" }))
+  expect(quota.getByText("0.5 cores / 4 cores")).toBeVisible()
+  fireEvent.click(quota.getByRole("button", { name: "Close" }))
   const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "false")
@@ -3560,6 +3565,10 @@ test("audit search resets pagination and displays matches from the server", asyn
   expect(await screen.findByRole("row", { name: /sam logout/ })).toBeVisible()
   fireEvent.change(screen.getByRole("searchbox", { name: "Search audit entries" }), { target: { value: "research" } })
   expect(await screen.findByRole("row", { name: /riley grant/ })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "View details" }))
+  const details = within(await screen.findByRole("dialog", { name: "Audit details" }))
+  expect(details.getByText(/"note": "Research"/)).toBeVisible()
+  fireEvent.click(details.getByRole("button", { name: "Close" }))
   expect(screen.queryByRole("row", { name: /sam logout/ })).toBeNull()
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled()
   fireEvent.click(screen.getByRole("button", { name: "Next page" }))
@@ -4116,8 +4125,12 @@ function mockGroups(routes: Record<string, unknown> = {}) {
 
 // openGroupAction opens an action of the group shown under a display name.
 async function openGroupAction(name: string, action: "Edit" | "Members") {
-  fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${name}` }), { key: "Enter" })
-  fireEvent.click(await screen.findByRole("menuitem", { name: action }))
+  if (action === "Members") {
+    fireEvent.click(await screen.findByRole("button", { name: `Members of ${name}` }))
+  } else {
+    fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${name}` }), { key: "Enter" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: action }))
+  }
   return within(await screen.findByRole("dialog", { name: action === "Edit" ? "Edit group" : `Members of ${name}` }))
 }
 
@@ -4129,9 +4142,7 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   const lab = within(await screen.findByRole("row", { name: /^Lab lab/ }))
   expect(lab.getByText("default")).toBeVisible()
   expect(lab.getByText("Configured")).toBeVisible()
-  // An administrator of the group is marked; an ordinary member is listed by name.
-  expect(within(lab.getByText("riley")).getByText("Admin")).toBeVisible()
-  expect(lab.getByText("lee")).toBeVisible()
+  expect(lab.getByRole("cell", { name: "2" })).toBeVisible()
   const research = within(await screen.findByRole("row", { name: /^Research Group research/ }))
   expect(research.getByText("Projects on the shared GPU pool")).toBeVisible()
   expect(research.getByText("research-cq")).toBeVisible()
@@ -4258,10 +4269,16 @@ test("admins add, promote and remove the members of a group", async () => {
   const { groups, fetch } = mockGroups()
   render(<App />)
   const dialog = await openGroupAction("Lab", "Members")
+  expect(within(dialog.getByRole("row", { name: /^riley/ })).getByText("Admin")).toBeVisible()
+  expect(location.search).toBe("?selected=lab")
   fireEvent.click(within(dialog.getByRole("row", { name: /^riley/ })).getByRole("button", { name: "Make member" }))
   await waitFor(() => expect(within(dialog.getByRole("row", { name: /^riley/ })).getByText("Member")).toBeVisible())
   expect(fetch).toHaveBeenCalledWith("/api/v1/groups/lab/members/local", expect.objectContaining({ method: "PUT", body: JSON.stringify({ role: "member" }) }))
-  fireEvent.click(within(dialog.getByRole("row", { name: /^lee/ })).getByRole("button", { name: "Remove" }))
+  fireEvent.keyDown(dialog.getByRole("button", { name: "Actions for lee" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
+  const confirm = within(await screen.findByRole("dialog", { name: "Remove member" }))
+  expect(groups.find((group) => group.id === "lab")?.members).toHaveLength(2)
+  fireEvent.click(confirm.getByRole("button", { name: "Remove member" }))
   await waitFor(() => expect(dialog.queryByRole("row", { name: /^lee/ })).toBeNull())
   expect(fetch).toHaveBeenCalledWith("/api/v1/groups/lab/members/external", expect.objectContaining({ method: "DELETE" }))
 
