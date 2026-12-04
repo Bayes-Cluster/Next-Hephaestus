@@ -274,7 +274,7 @@ test("Overview refreshes quota and usage for a workload event", async () => {
   quota.local_queue.name = "after-event"
   act(() => streams[0].dispatchEvent(new MessageEvent("job.succeeded", { data: '{"resource_name":"training"}' })))
   await screen.findByText("after-event")
-  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([scoped("/api/v1/quota"), scoped("/api/v1/usage")])
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(["/api/v1/jobs", scoped("/api/v1/quota"), scoped("/api/v1/usage")])
 })
 
 test.each([
@@ -1769,13 +1769,189 @@ test("Workloads shows cleaned jobs alongside a live job with the same name", asy
     { name: "failed", uid: "failed", status: "Failed", group: "lab", historical: true },
   ] })
   render(<App />)
-  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+  expect(await screen.findAllByRole("link", { name: "train" })).toHaveLength(2)
   const completed = within(screen.getByRole("row", { name: /train.*Succeeded/ }))
   for (const value of ["lab", "0", "5m", "Complete"]) {
     expect(completed.getByRole("cell", { name: value })).toBeVisible()
   }
-  expect(completed.queryByRole("link")).toBeNull()
   expect(within(screen.getByRole("row", { name: /failed.*Failed/i })).queryByRole("cell", { name: "0" })).toBeNull()
+})
+
+// The record GET /api/v1/job-history/{uid} returns for a job whose object left the cluster.
+const archivedTrain = {
+  uid: "old", tenantId: "riley", group: "lab", namespace: "u-riley", name: "train", kind: "jobset", flavor: "gpu-large",
+  status: "Failed", terminal: true, reason: "OOMKilled", exitCode: 137, runDirectory: "runs/train/8d2a71", createdAt: "2026-12-01T00:00:00Z",
+  startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:05:00Z",
+}
+const liveTrain = { name: "train", uid: "new", kind: "job", status: "Running", group: "lab", pods: [] }
+const archivedLogs = "/api/v1/jobs/train/logs?uid=old&group=lab&tail_lines=100"
+// The mock resolves job reads by their URL without the UID.
+const logsRoute = "/api/v1/jobs/train/logs?group=lab&tail_lines=100"
+const instanceChanged = () => Response.json({ error: { code: "CONFLICT", message: "Job instance changed" } }, { status: 409 })
+const search = () => Object.fromEntries(new URLSearchParams(location.search))
+
+test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs?history=true": [liveTrain, {
+      name: "train", uid: "old", status: "Failed", group: "lab", historical: true, exit_code: 137, kind: "jobset",
+      started_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:05:00Z", reason: "OOMKilled",
+    }],
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "/api/v1/jobs/train": liveTrain,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    [logsRoute]: new Response("archived train logs"),
+  })
+  history.replaceState({}, "", "/workloads/jobs")
+  render(<App />)
+  fireEvent.click(within(await screen.findByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" }))
+  let drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  for (const value of ["JobSet", "gpu-large", "137", "OOMKilled", "/workspace/runs/train/8d2a71"]) expect(await drawer.findByText(value)).toBeVisible()
+  expect(drawer.queryByRole("button", { name: "Cancel job" })).toBeNull()
+  expect(drawer.queryByRole("button", { name: "Delete job" })).toBeNull()
+  expect(search()).toEqual({ uid: "old" })
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/old?group=lab")
+  fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
+  expect(await drawer.findByText("archived train logs")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(archivedLogs)
+  expect(within(screen.getByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" })).toHaveAttribute("aria-current", "true")
+
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  fireEvent.click(within(await screen.findByRole("row", { name: /train.*Running/ })).getByRole("link", { name: "train" }))
+  drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(drawer.queryByText("gpu-large")).toBeNull()
+  expect(search()).toEqual({ uid: "new" })
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/jobs/train?uid=new")
+})
+
+test("a job without archived logs says so instead of failing", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    [logsRoute]: () => Response.json({ error: { code: "NOT_FOUND", message: "no matching job pod" } }, { status: 404 }),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old")
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  const drawer = within(screen.getByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText("No archived logs")).toBeVisible()
+  expect(drawer.queryByRole("alert")).toBeNull()
+  expect(drawer.queryByLabelText("Log tail")).toBeNull()
+  expect(screen.getByRole("button", { name: "Copy logs" })).toBeDisabled()
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(archivedLogs)
+})
+
+test("a live job without Pods or archived logs reports the missing archive", async () => {
+  mockAPI(member, {
+    "/api/v1/jobs/train": { ...liveTrain, status: "Succeeded" },
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+    [logsRoute]: () => Response.json({ error: { code: "NOT_FOUND", message: "no matching job pod" } }, { status: 404 }),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=new")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText("No pods")).toBeVisible()
+  fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
+  expect(await drawer.findByText("No archived logs")).toBeVisible()
+  expect(drawer.queryByRole("alert")).toBeNull()
+})
+
+test("a pinned job whose object left the cluster opens from history", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": () => new Response(null, { status: 404 }),
+    // A zero exit code is a value, not a missing one.
+    [scoped("/api/v1/job-history/old")]: { ...archivedTrain, status: "Succeeded", reason: "Completed", exitCode: 0 },
+    [logsRoute]: new Response("archived train logs"),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  for (const value of ["Completed", "0"]) expect(await drawer.findByText(value)).toBeVisible()
+  fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
+  expect(await drawer.findByText("archived train logs")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/train/metrics?uid=old")
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
+})
+
+test("a job that is in neither the cluster nor history is reported missing", async () => {
+  mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": () => new Response(null, { status: 404 }),
+    [scoped("/api/v1/job-history/old")]: () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 }),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old")
+  render(<App />)
+  expect(await screen.findByText("job not found")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Load logs" })).toBeNull()
+})
+
+test("job filters and pages live in the URL", async () => {
+  const path = "/api/v1/jobs?history=true&limit=51"
+  const first = Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Failed", kind: "jobset", historical: true }))
+  const fetch = mockAPI(member, {
+    [`${scoped(path)}&status=Failed&kind=jobset`]: first,
+    [`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Failed", kind: "jobset", historical: true }],
+  })
+  history.replaceState({}, "", "/workloads/jobs")
+  const loaded = render(<App />)
+  fireEvent.change(await screen.findByLabelText("Job status"), { target: { value: "Failed" } })
+  fireEvent.change(screen.getByLabelText("Job type"), { target: { value: "jobset" } })
+  expect(await screen.findByText("job-0")).toBeVisible()
+  expect(search()).toEqual({ status: "Failed", type: "jobset" })
+  fireEvent.click(screen.getByRole("button", { name: "Next" }))
+  expect(await screen.findByText("second-page")).toBeVisible()
+  expect(search()).toEqual({ status: "Failed", type: "jobset", after: "cursor-49" })
+  // A reload of the shared URL restores the filters and the page.
+  loaded.unmount()
+  render(<App />)
+  expect(await screen.findByText("second-page")).toBeVisible()
+  expect(screen.getByLabelText("Job status")).toHaveValue("Failed")
+  expect(screen.getByLabelText("Job type")).toHaveValue("jobset")
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`)
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }))
+  expect(await screen.findByText("job-0")).toBeVisible()
+  expect(search()).toEqual({ status: "Failed", type: "jobset" })
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled()
+  // A new filter starts again at the first page.
+  fireEvent.click(screen.getByRole("button", { name: "Next" }))
+  await screen.findByText("second-page")
+  fireEvent.change(screen.getByLabelText("Job status"), { target: { value: "" } })
+  expect(search()).toEqual({ type: "jobset" })
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&kind=jobset`)
+})
+
+test("an unknown filter in a shared link is ignored", async () => {
+  const fetch = mockAPI(member)
+  history.replaceState({}, "", "/workloads/jobs?status=Bogus&type=job")
+  render(<App />)
+  expect(await screen.findByText("No jobs")).toBeVisible()
+  expect(screen.getByLabelText("Job status")).toHaveValue("")
+  expect(screen.getByLabelText("Job type")).toHaveValue("job")
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs?history=true&limit=51&group=lab&kind=job")
+})
+
+test("a job row opens its own instance in the URL and closing returns to the filtered list", async () => {
+  const path = "/api/v1/jobs?history=true&limit=51"
+  const fetch = mockAPI(member, { [`${scoped(path)}&status=Running`]: [liveTrain], "/api/v1/jobs/train": liveTrain })
+  history.replaceState({}, "", "/workloads/jobs?status=Running")
+  const opened = render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  let drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(location.pathname + location.search).toBe("/workloads/jobs/train?status=Running&uid=new")
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running"))
+  // The same link opened elsewhere pins the instance and still closes onto the filtered list.
+  opened.unmount()
+  history.replaceState({}, "", "/workloads/jobs/train?status=Running&uid=new")
+  render(<App />)
+  drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running"))
+  expect(await screen.findByLabelText("Job status")).toHaveValue("Running")
 })
 
 test.each([member, admin])("$role can navigate to personal workloads from the default page", async (me) => {
@@ -2056,11 +2232,75 @@ test("Overview links to active workloads and keeps connection commands behind Co
     fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(value))
   }
-  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs")
-  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/devpods")
-  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/workflows")
   fireEvent.click(active)
   expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeVisible()
+})
+
+test("Overview lists running and blocked workloads first and drops the Namespace card", async () => {
+  const sweep = { name: "sweep", uid: "sweep-uid", kind: "jobset", status: "Queued", group: "lab", pods: [], admission: { admitted: false, reason: "Pending", message: "Waiting for quota" } }
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs": [
+      { name: "train", uid: "train-uid", kind: "job", status: "Running", group: "lab", pods: [] },
+      sweep,
+      { name: "boot", uid: "boot-uid", kind: "job", status: "Pending", group: "lab", pods: [] },
+      { name: "done", uid: "done-uid", kind: "job", status: "Succeeded", group: "lab", pods: [] },
+      { name: "other", uid: "other-uid", kind: "job", status: "Running", group: "research", pods: [] },
+    ],
+    "/api/v1/jobs/sweep": sweep,
+    "/api/v1/devpods": [
+      { name: "studio", uid: "studio", status: "Running" },
+      { name: "hold", uid: "hold", status: "Stopped", stop_reason: "billing_hold" },
+      { name: "crash", uid: "crash", status: "Failed" },
+      { name: "nap", uid: "nap", status: "Stopped", stop_reason: "idle" },
+      { name: "off", uid: "off", status: "Stopped", stop_reason: "manual" },
+    ],
+    "/api/v1/workflows": [{ name: "pipeline", status: "Running" }, { name: "wait", status: "Pending" }, { name: "lost", status: "Failed" }],
+  })
+  render(<App />)
+  const running = within(await screen.findByRole("region", { name: "Running" }))
+  const blocked = within(screen.getByRole("region", { name: "Blocked" }))
+  expect(await running.findAllByRole("link")).toHaveLength(3)
+  expect(running.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([
+    ["train", "Job", "Running"],
+    ["studio", "DevPod", "Running"],
+    ["pipeline", "Workflow", "Running"],
+  ])
+  expect(blocked.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([
+    ["sweep", "JobSet", "Queued", "Waiting for quota"],
+    ["boot", "Job", "Pending", "—"],
+    ["hold", "DevPod", "StoppedBilling hold", "—"],
+    ["crash", "DevPod", "Failed", "—"],
+    ["wait", "Workflow", "Pending", "—"],
+  ])
+  expect(screen.getByRole("link", { name: "train" })).toHaveAttribute("href", "/workloads/jobs/train?uid=train-uid")
+  expect(screen.getByRole("link", { name: "hold" })).toHaveAttribute("href", "/workloads/devpods/hold")
+  expect(screen.queryByText("Namespace")).toBeNull()
+  expect(screen.getAllByRole("heading", { level: 2 }).slice(0, 2).map((heading) => heading.textContent)).toEqual(["Running", "Blocked"])
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(expect.arrayContaining(["/api/v1/jobs", "/api/v1/devpods", "/api/v1/workflows"]))
+
+  fireEvent.click(screen.getByRole("link", { name: "sweep" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "sweep" }))
+  expect(await drawer.findByText(/Waiting for quota/)).toBeVisible()
+  expect(location.pathname + location.search).toBe("/workloads/jobs/sweep?uid=sweep-uid")
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(location.pathname).toBe("/overview"))
+  expect(screen.getByRole("region", { name: "Running" })).toBeVisible()
+})
+
+test("Overview reports workloads it cannot read", async () => {
+  mockAPI(member, { "/api/v1/jobs": () => Response.json({ error: { message: "Jobs unavailable" } }, { status: 500 }) })
+  render(<App />)
+  expect(await screen.findByText("Jobs unavailable")).toBeVisible()
+  expect(screen.queryByRole("region", { name: "Running" })).toBeNull()
+  expect(screen.queryByRole("region", { name: "Blocked" })).toBeNull()
+})
+
+test("Overview without active workloads says so in both lists", async () => {
+  mockAPI(member)
+  render(<App />)
+  const running = within(await screen.findByRole("region", { name: "Running" }))
+  expect(await running.findByText("No running workloads")).toBeVisible()
+  expect(within(screen.getByRole("region", { name: "Blocked" })).getByText("No blocked workloads")).toBeVisible()
 })
 
 test("admins land on Cluster & GPUs and can collapse and navigate the inset sidebar", async () => {

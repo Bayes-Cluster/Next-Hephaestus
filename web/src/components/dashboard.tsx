@@ -51,7 +51,8 @@ export function Status({ value, title }: { value?: string; title?: string }) {
 }
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
-  return <section className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
+  const id = useId()
+  return <section aria-labelledby={id} className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 id={id} className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
 }
 
 interface Metric {
@@ -80,7 +81,8 @@ function MetricCard({ label, value, icon, subtitle, to }: Metric) {
 
 export function MetricCards({ metrics }: { metrics: Metric[] }) {
   return <div className="@container">
-    <div className={cn("grid min-w-0 gap-3 @sm:grid-cols-2", metrics.length > 2 && "@4xl:grid-cols-4")}>
+    <div className={cn("grid min-w-0 gap-3 @sm:grid-cols-2", metrics.length === 3 && "@4xl:grid-cols-3",
+      metrics.length > 3 && "@4xl:grid-cols-4")}>
       {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
     </div>
   </div>

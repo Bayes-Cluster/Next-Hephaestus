@@ -16,8 +16,16 @@ URL and navigation behavior with the existing build and API setup.
   Secrets between Workloads and Artifacts in `web/src/app.tsx` when #45 ships.
 - Members enter at `/overview` and administrators enter at `/admin/cluster`
   from the root URL. The shell only registers Admin pages for administrators.
-- Share detail URLs as `/workloads/jobs/<name>`,
-  `/workloads/devpods/<name>` or `/workloads/workflows/<name>`.
+- The Workloads page keeps its state in the URL. The path selects the tab
+  and opens the drawer, and the query keeps the job filters (`status`,
+  `type`), the visited pages (one `after` cursor per page) and the `uid`
+  of the open job instance. A reload or a shared link restores the page.
+- Share job details as `/workloads/jobs/<name>?uid=<uid>` so that the link
+  opens the same instance when a name is reused. A pinned instance is read
+  from history once its object left the cluster or another job took its
+  name, together with its archived logs. Without `uid` the name opens the
+  live instance. DevPod and workflow details are
+  `/workloads/devpods/<name>` and `/workloads/workflows/<name>`.
   Previous hash URLs open the workloads list. The former `/account` page
   has been replaced by `/overview`.
 - The sign-in link passes the current URL to the server as `next`.

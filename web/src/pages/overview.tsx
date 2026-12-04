@@ -1,16 +1,20 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { Activity, Check, ChevronDown, Coins, Copy, Layers3, Terminal, Wallet } from "lucide-react"
+import { Activity, Check, ChevronDown, Coins, Copy, Terminal, Wallet } from "lucide-react"
+import { Link } from "react-router"
 import { ErrorAlert, GridTable, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { messageOf, useGroupQuery } from "@/lib/api"
+import { messageOf, useGroupQuery, useQuery } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
+import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import { formatCredits, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
-import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
+import { workloadTypes, type BillingSummary, type DevPodInfo, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
+import { workloadLink } from "@/lib/workload-links"
 
 export interface PageProps {
   me: MeResponse
@@ -118,22 +122,77 @@ function Memberships({ scope }: { scope: GroupScope }) {
   </Section>
 }
 
-export function Overview({ me, group, scope }: PageProps) {
+// A workload is blocked while it cannot make progress on its own: it waits to start, failed to
+// start, or is held until the group balance recovers.
+const blockedStatuses: Record<string, readonly string[]> = {
+  job: ["Queued", "Pending"], jobset: ["Queued", "Pending"], devpod: ["Queued", "Pending", "Failed"], workflow: ["Pending"],
+}
+
+// The DevPod inventory rows carry the lifecycle fields.
+type DevPodRow = Pick<DevPodInfo, "name" | "status"> & Partial<Pick<DevPodInfo, "uid" | "stop_reason">>
+
+type ActiveWorkload = { kind: string; name: string; status: string; stopReason?: string; reason?: string; to: string }
+
+function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: WorkflowInfo[], group?: string) {
+  const rows: ActiveWorkload[] = [
+    ...jobs.filter((job) => !group || job.group === group).map((job) => ({
+      kind: job.kind, name: job.name, status: job.status, reason: job.admission?.message ?? job.admission?.reason,
+      to: workloadLink("jobs", job.name, job.uid),
+    })),
+    ...devPods.map((pod) => ({
+      kind: "devpod", name: pod.name, status: pod.status, stopReason: pod.stop_reason, to: workloadLink("devpods", pod.name),
+    })),
+    ...workflows.map(({ name, status }) => ({ kind: "workflow", name, status, to: workloadLink("workflows", name) })),
+  ]
+  return {
+    running: rows.filter((row) => row.status === "Running"),
+    blocked: rows.filter((row) => blockedStatuses[row.kind]?.includes(row.status) || row.stopReason === "billing_hold"),
+  }
+}
+
+function WorkloadTable({ title, rows, reason }: { title: string; rows: ActiveWorkload[]; reason?: boolean }) {
+  return <Section title={title}>
+    <GridTable columns={["Name", "Type", "Status", ...(reason ? ["Reason"] : [])]} empty={`No ${title.toLowerCase()} workloads`}>
+      {rows.length ? rows.map((row) => <TableRow key={`${row.kind}/${row.name}`}>
+        <TableCell className="w-64 font-medium"><Link className="underline underline-offset-4" to={row.to} state={{ fromWorkloadList: true }}>{row.name}</Link></TableCell>
+        <TableCell className="w-44">{workloadTypes[row.kind] ?? row.kind}</TableCell>
+        <TableCell className="w-56"><div className="flex flex-wrap gap-1"><Status value={row.status} />{row.stopReason && <Status value={row.stopReason} />}</div></TableCell>
+        {reason && <TableCell className="whitespace-normal wrap-anywhere">{row.reason || "—"}</TableCell>}
+      </TableRow>) : undefined}
+    </GridTable>
+  </Section>
+}
+
+export function Overview({ group, scope }: PageProps) {
+  const client = useQueryClient()
   const quota = useGroupQuery<Quota>("/api/v1/quota", group)
   const billing = useGroupQuery<BillingSummary>("/api/v1/billing/summary", group)
   // The API counts active workloads in this tenant for the selected group.
   const usage = useGroupQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage", group)
   const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
+  // A workload that runs or waits is still in the cluster, so the live inventories cover them.
+  const jobs = useQuery<JobInfo[]>("/api/v1/jobs")
+  const devPods = useQuery<DevPodRow[] | null>(devPodsPath, (_, signal) => readDevPodInventory(client, signal),
+    { refetchInterval: () => devPodInventoryInterval(client) })
+  const workflows = useQuery<WorkflowInfo[] | null>("/api/v1/workflows")
+  const lists = [jobs, devPods, workflows]
+  const workloads = lists.every((list) => list.data !== undefined)
+    ? activeWorkloads(jobs.data ?? [], devPods.data ?? [], workflows.data ?? [], group) : undefined
 
   return <>
     <MetricCards metrics={[
-      { label: "Namespace", value: me.namespace || "—", icon: <Layers3 /> },
       { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency), icon: <Wallet /> },
       { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
       { label: "Active Workloads", value: active, icon: <Activity />, to: "/workloads" },
     ]} />
     {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}
+    <QueryState query={{ error: lists.find((list) => list.error)?.error, loading: lists.some((list) => list.loading), data: workloads }}>
+      {workloads && <>
+        <WorkloadTable title="Running" rows={workloads.running} />
+        <WorkloadTable title="Blocked" rows={workloads.blocked} reason />
+      </>}
+    </QueryState>
     <Memberships scope={scope} />
     {group && <Section title="Kueue Quota">
       <QueryState query={quota}>{quota.data && <div className="grid gap-3">

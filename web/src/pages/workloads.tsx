@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { GridTable, QueryState, Status, numeric } from "@/components/dashboard"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -11,6 +11,7 @@ import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib
 import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
 import { duration } from "@/lib/format"
 import type { DevPodInfo, JobInfo } from "@/lib/types"
+import { workloadLink } from "@/lib/workload-links"
 import { CreateDevPod, DevPodDetail } from "./devpods"
 import { type PageProps } from "./overview"
 import { JobDetail, WorkflowDetail } from "./workload-details"
@@ -22,18 +23,39 @@ const collections = [
   { kind: "workflows", label: "Workflows", Detail: WorkflowDetail },
 ] as const
 
+const jobStatuses = ["Pending", "Queued", "Running", "Succeeded", "Failed", "Deleted"]
+const jobTypes = ["job", "jobset"]
+// A filter counts only while it names an option. Anything else would hide every row behind a
+// select that shows no selection.
+const filter = (value: string | null, options: string[]) => options.find((option) => option === value) ?? ""
+const without = (params: URLSearchParams, ...keys: string[]) => {
+  const next = new URLSearchParams(params)
+  for (const key of keys) next.delete(key)
+  return next
+}
+const search = (params: URLSearchParams) => params.toString() ? `?${params}` : ""
+
+// The URL is the page state: the path names the tab and the open drawer, and the query keeps the
+// job filters, the visited pages and the UID of the open job instance. A link restores all of it.
 export function Workloads({ group, scope }: PageProps) {
   const { kind, name } = useParams()
-  const { state } = useLocation()
-  const expectedUID = collectionUID(kind, state?.jobUID)
+  const [params, setParams] = useSearchParams()
+  const { pathname, state } = useLocation()
+  const uid = kind === "jobs" ? params.get("uid") ?? undefined : undefined
   const navigate = useNavigate()
   const previousGroup = useRef(group)
   const groupChanged = previousGroup.current !== group && previousGroup.current !== undefined
   const staleDetail = Boolean(name && (groupChanged || (state?.workloadGroup && state.workloadGroup !== group)))
   useEffect(() => {
     previousGroup.current = group
-    if (staleDetail) navigate(`/workloads/${kind ?? "jobs"}`, { replace: true, state: null })
-  }, [group, kind, navigate, staleDetail])
+    // Cursors name rows of one group, and an open detail was opened under one group.
+    if (staleDetail) {
+      navigate({ pathname: `/workloads/${kind ?? "jobs"}`, search: search(without(params, "uid", ...(groupChanged ? ["after"] : []))) },
+        { replace: true, state: null })
+    } else if (groupChanged && params.has("after")) {
+      navigate({ pathname, search: search(without(params, "after")) }, { replace: true, state: null })
+    }
+  }, [group, groupChanged, kind, navigate, params, pathname, staleDetail])
   const tabs = useRef<HTMLDivElement>(null)
   const [jobNotice, setJobNotice] = useState("")
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
@@ -43,9 +65,11 @@ export function Workloads({ group, scope }: PageProps) {
 
   const { Detail } = collection
   const listPath = `/workloads/${collection.kind}`
+  // The render that first sees a new group still reads the previous group's cursor in the URL.
+  const listParams = groupChanged ? without(params, "after") : params
   function closeDetail() {
     if (state?.fromWorkloadList) navigate(-1)
-    else navigate(listPath, { replace: true })
+    else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
   }
 
   function acknowledgeJobRemoval(uid: string) {
@@ -69,7 +93,7 @@ export function Workloads({ group, scope }: PageProps) {
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && <>
           {kind === "jobs" && jobNotice && !name && <p role="status" className="mb-2 text-sm">{jobNotice}</p>}
-          {(kind !== "jobs" || !scope.pending) && <WorkloadList key={kind === "jobs" ? group : kind} group={group} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
+          {(kind !== "jobs" || !scope.pending) && <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
         </>}
       </TabsContent>)}
     </Tabs>
@@ -83,7 +107,9 @@ export function Workloads({ group, scope }: PageProps) {
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           const panel = tabs.current?.querySelector<HTMLDivElement>('[role="tabpanel"][data-state="active"]')
-          const rowLink = panel?.querySelector<HTMLAnchorElement>(`a[href="${listPath}/${encodeURIComponent(name)}"]`)
+          const detailPath = `${listPath}/${encodeURIComponent(name)}`
+          const rowLink = Array.from(panel?.querySelectorAll<HTMLAnchorElement>("a") ?? [])
+            .find((link) => link.pathname === detailPath && (!uid || new URL(link.href).searchParams.get("uid") === uid))
           const focusTarget = rowLink ?? panel
           focusTarget?.focus()
         }}
@@ -92,7 +118,7 @@ export function Workloads({ group, scope }: PageProps) {
           <SheetTitle className="wrap-anywhere">{name}</SheetTitle>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <Detail key={`${collection.kind}/${name}/${expectedUID ?? ""}`} path={resource(collection.kind, name)} expectedUID={expectedUID}
+          <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
         </div>
       </SheetContent>}
@@ -100,73 +126,94 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function collectionUID(kind: string | undefined, uid: unknown) {
-  return kind === "jobs" && typeof uid === "string" ? uid : undefined
-}
-
-function WorkloadList({ kind, group, label, selected, removed }: {
-  kind: string; group?: string; label: string; selected?: string; removed?: ReadonlySet<string>
+function WorkloadList({ params, kind, group, label, selected, removed }: {
+  params: URLSearchParams; kind: string; group?: string; label: string; selected?: string; removed?: ReadonlySet<string>
 }) {
   const client = useQueryClient()
+  const [, setParams] = useSearchParams()
   const devPods = kind === "devpods"
   const jobs = kind === "jobs"
-  const [status, setStatus] = useState("")
-  const [jobKind, setJobKind] = useState("")
-  const [pages, setPages] = useState<string[]>([])
-  const after = pages.at(-1)
-  const params = new URLSearchParams({ limit: "51" })
-  if (group) params.set("group", group)
-  if (status) params.set("status", status)
-  if (jobKind) params.set("kind", jobKind)
-  if (after) params.set("after", after)
+  const uid = jobs ? params.get("uid") : null
+  const status = filter(params.get("status"), jobStatuses)
+  const jobKind = filter(params.get("type"), jobTypes)
+  // Each visited page adds the cursor it continued after.
+  const pages = params.getAll("after")
+  const request = new URLSearchParams({ limit: "51" })
+  if (group) request.set("group", group)
+  if (status) request.set("status", status)
+  if (jobKind) request.set("kind", jobKind)
+  if (pages.length) request.set("after", pages.at(-1)!)
   const now = useMinuteClock()
-  const query = useQuery<(Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo>)[] | null>(devPods ? devPodsPath : jobs ? `${jobsWithHistoryPath}&${params}` : `/api/v1/${kind}`,
+  const query = useQuery<(Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo>)[] | null>(devPods ? devPodsPath : jobs ? `${jobsWithHistoryPath}&${request}` : `/api/v1/${kind}`,
     devPods ? (_, signal) => readDevPodInventory(client, signal) : undefined,
     devPods ? { refetchInterval: () => devPodInventoryInterval(client) } : undefined)
   const items = (jobs ? query.data?.slice(0, 50) : query.data)?.filter(({ uid, historical }) => historical || !uid || !removed?.has(uid))
   const next = (query.data?.length ?? 0) > 50 ? query.data?.[49]?.cursor : undefined
   const columns = devPods ? ["Name", "Status", "Idle in", "Runtime left"]
     : jobs ? ["Name", "Status", "Group", "Exit code", "Runtime", "Reason"] : ["Name", "Status"]
-  return <QueryState query={query}>
+  // Changing the list replaces the history entry, so Back leaves the page instead of stepping
+  // through every filter and page.
+  function show(change: (updated: URLSearchParams) => void) {
+    const updated = new URLSearchParams(params)
+    change(updated)
+    setParams(updated, { replace: true, preventScrollReset: true })
+  }
+  const setFilter = (key: string, value: string) => show((updated) => {
+    if (value) updated.set(key, value)
+    else updated.delete(key)
+    // A cursor belongs to the result set it was issued for.
+    updated.delete("after")
+  })
+  // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
+  return <>
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
-      <select aria-label="Job status" value={status} onChange={(event) => { setStatus(event.target.value); setPages([]) }}>
+      <select aria-label="Job status" value={status} onChange={(event) => setFilter("status", event.target.value)}>
         <option value="">All statuses</option>
-        {["Pending", "Queued", "Running", "Succeeded", "Failed", "Deleted"].map((value) => <option key={value}>{value}</option>)}
+        {jobStatuses.map((value) => <option key={value}>{value}</option>)}
       </select>
-      <select aria-label="Job type" value={jobKind} onChange={(event) => { setJobKind(event.target.value); setPages([]) }}>
+      <select aria-label="Job type" value={jobKind} onChange={(event) => setFilter("type", event.target.value)}>
         <option value="">All types</option><option value="job">Job</option><option value="jobset">JobSet</option>
       </select>
     </div>}
-    <GridTable columns={columns} empty={`No ${label.toLowerCase()}`}>
-      {items?.length ? items.map((item) => <TableRow key={item.uid || item.name} data-state={!item.historical && selected === item.name ? "selected" : undefined}>
-        <TableCell className="whitespace-normal wrap-anywhere">
-          {item.historical ? <span className="font-medium">{item.name}</span> : <Link
-            aria-current={selected === item.name ? "true" : undefined}
-            className="font-medium underline underline-offset-4"
-            to={`/workloads/${kind}/${encodeURIComponent(item.name)}`}
-            state={{ fromWorkloadList: true, workloadGroup: group, jobUID: jobs ? item.uid : undefined }}
-          >{item.name}</Link>}
-        </TableCell>
-        <TableCell><div className="flex flex-wrap gap-1">
-          <Status value={item.status} />
-          {item.stop_reason && <Status value={item.stop_reason} />}
-        </div></TableCell>
-        {jobs && <>
-          <TableCell>{item.group || "—"}</TableCell>
-          <TableCell className={numeric}>{item.exit_code ?? "—"}</TableCell>
-          <TableCell className={numeric}>{item.started_at && item.finished_at
-            ? duration(Date.parse(item.finished_at) - Date.parse(item.started_at)) : "—"}</TableCell>
-          <TableCell className="whitespace-normal wrap-anywhere">{item.reason || "—"}</TableCell>
-        </>}
-        {devPods && <>
-          <TableCell className={numeric}>{idleCountdown(item, now)}</TableCell>
-          <TableCell className={numeric}>{runtimeCountdown(item, now)}</TableCell>
-        </>}
-      </TableRow>) : undefined}
-    </GridTable>
-    {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
-      <button type="button" disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>Previous</button>
-      <button type="button" disabled={!next} onClick={() => { if (next) setPages([...pages, next]) }}>Next</button>
-    </div>}
-  </QueryState>
+    <QueryState query={query}>
+      <GridTable columns={columns} empty={`No ${label.toLowerCase()}`}>
+        {items?.length ? items.map((item) => {
+          // A UID in the URL names the open instance; without one the live row of that name is open.
+          const open = jobs && uid ? item.uid === uid : !item.historical && selected === item.name
+          return <TableRow key={item.uid || item.name} data-state={open ? "selected" : undefined}>
+            <TableCell className="whitespace-normal wrap-anywhere">
+              <Link
+                aria-current={open ? "true" : undefined}
+                className="font-medium underline underline-offset-4"
+                to={workloadLink(kind, item.name, jobs ? item.uid : undefined, params)}
+                state={{ fromWorkloadList: true, workloadGroup: group }}
+              >{item.name}</Link>
+            </TableCell>
+            <TableCell><div className="flex flex-wrap gap-1">
+              <Status value={item.status} />
+              {item.stop_reason && <Status value={item.stop_reason} />}
+            </div></TableCell>
+            {jobs && <>
+              <TableCell>{item.group || "—"}</TableCell>
+              <TableCell className={numeric}>{item.exit_code ?? "—"}</TableCell>
+              <TableCell className={numeric}>{item.started_at && item.finished_at
+                ? duration(Date.parse(item.finished_at) - Date.parse(item.started_at)) : "—"}</TableCell>
+              <TableCell className="whitespace-normal wrap-anywhere">{item.reason || "—"}</TableCell>
+            </>}
+            {devPods && <>
+              <TableCell className={numeric}>{idleCountdown(item, now)}</TableCell>
+              <TableCell className={numeric}>{runtimeCountdown(item, now)}</TableCell>
+            </>}
+          </TableRow>}) : undefined}
+      </GridTable>
+      {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
+        <button type="button" disabled={!pages.length} onClick={() => show((updated) => {
+          const visited = updated.getAll("after")
+          updated.delete("after")
+          visited.slice(0, -1).forEach((cursor) => updated.append("after", cursor))
+        })}>Previous</button>
+        <button type="button" disabled={!next} onClick={() => show((updated) => { if (next) updated.append("after", next) })}>Next</button>
+      </div>}
+    </QueryState>
+  </>
 }
