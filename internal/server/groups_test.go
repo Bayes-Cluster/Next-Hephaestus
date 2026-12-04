@@ -56,17 +56,18 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("", http.MethodGet, groups, "", http.StatusUnauthorized, "UNAUTHENTICATED")
 	call("bob", http.MethodGet, groups, "", http.StatusOK, "[]")
 
-	// Only platform admins create groups and list every group.
-	call("lead", http.MethodPost, all, `{"id":"lab"}`, forbidden, "administrator role required")
+	// Only platform admins create groups and list every group. A group is created under a
+	// display name: the server derives its ID, and no request picks one.
+	call("lead", http.MethodPost, all, `{"display_name":"lab"}`, forbidden, "administrator role required")
 	call("lead", http.MethodGet, all, "", forbidden, "administrator role required")
-	call("admin", http.MethodPost, all, `{"id":"Lab"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPost, all, `{"display_name":" "}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	const (
-		newGroup   = `"cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
-		boundGroup = `"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
+		unboundGroup = `"cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
+		boundGroup   = `"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
 	)
-	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusCreated, `{"id":"lab",`+newGroup+`"members":[]}`)
-	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusConflict, "ALREADY_EXISTS")
-	call("admin", http.MethodPost, all, `{"id":"research"}`, http.StatusCreated, "")
+	call("admin", http.MethodPost, all, `{"display_name":"lab"}`, http.StatusCreated, `{"id":"lab","display_name":"lab","description":"",`+unboundGroup+`"members":[]}`)
+	call("admin", http.MethodPost, all, `{"display_name":"research"}`, http.StatusCreated, `{"id":"research","display_name":"research",`)
 
 	// Only platform admins bind a queue or set the dataset allowlist, so only they list every dataset.
 	call("lead", http.MethodGet, "/api/v1/admin/datasets", "", forbidden, "administrator role required")
@@ -75,6 +76,7 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPatch, all+"/ghost", `{"cluster_queue":"research-cq"}`, missing, "NOT_FOUND")
 	call("admin", http.MethodPatch, all+"/lab", `{"cohort":"Bad Name"}`, http.StatusBadRequest, "invalid queue or cohort name")
 	call("admin", http.MethodPatch, all+"/lab", `{"allowed_datasets":["unknown"]}`, http.StatusBadRequest, "unknown dataset")
+	call("admin", http.MethodPatch, all+"/lab", `{"display_name":" "}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	call("admin", http.MethodPatch, all+"/lab", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[]}`, noContent, "")
 	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
 		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")
@@ -82,9 +84,9 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPut, member("lab")+bob, set("owner"), http.StatusBadRequest, "role must be admin or member")
 	call("admin", http.MethodPut, member("lab")+"ghost", set("member"), missing, "NOT_FOUND")
 	call("admin", http.MethodPut, member("ghost")+bob, set("member"), missing, "NOT_FOUND")
-	const memberships = `[{"id":"lab","role":"admin","default":false},{"id":"research","role":"member","default":false}]`
+	const memberships = `[{"id":"lab","display_name":"lab","role":"admin","default":false},{"id":"research","display_name":"research","role":"member","default":false}]`
 	call("lead", http.MethodGet, groups, "", http.StatusOK, memberships)
-	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","role":"member","default":false}]`)
+	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"member","default":false}]`)
 
 	if err := db.RecordJob(t.Context(), api.JobRecord{UID: "history-uid", TenantID: lead, Group: "lab", Name: "training"}); err != nil {
 		t.Fatal(err)
@@ -99,16 +101,17 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	// learn nothing about groups they do not belong to.
 	lab := `"members":[{"tenant_id":"` + alice + `","username":"alice","role":"member"},` +
 		`{"tenant_id":"` + lead + `","username":"lead","role":"admin"}]`
-	research := `{"id":"research",` + newGroup + `"members":[{"tenant_id":"` + lead + `","username":"lead","role":"member"}]}`
+	research := `{"id":"research","display_name":"research","description":"",` + unboundGroup + `"members":[{"tenant_id":"` + lead + `","username":"lead","role":"member"}]}`
+	const labGroup = `{"id":"lab","display_name":"lab","description":"",`
 	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
 	call("admin", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
 	call("alice", http.MethodGet, groups+"/lab", "", forbidden, "group administrator role required")
 	call("lead", http.MethodGet, groups+"/research", "", forbidden, "group administrator role required")
 	call("bob", http.MethodGet, groups+"/lab", "", missing, "NOT_FOUND")
 	call("lead", http.MethodGet, groups+"/ghost", "", missing, "NOT_FOUND")
-	call("admin", http.MethodGet, all, "", http.StatusOK, `[{"id":"lab",`+boundGroup+lab+`},`+research+`]`)
+	call("admin", http.MethodGet, all, "", http.StatusOK, `[`+labGroup+boundGroup+lab+`},`+research+`]`)
 	// A group administrator sees the balance and the bindings of the group it administers.
-	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `{"id":"lab",`+boundGroup+lab+`}`)
+	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, labGroup+boundGroup+lab+`}`)
 
 	// Group admins exercise their role only inside their own group.
 	call("lead", http.MethodPut, member("lab")+bob, set("member"), noContent, "")
@@ -151,7 +154,7 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPut, member("lab")+carol, set("admin"), noContent, "")
 	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `"username":"carol","role":"admin"`)
 	call("admin", http.MethodPatch, "/api/v1/admin/tenants/"+carol, `{"status":"pending_approval"}`, http.StatusOK, `"status":"pending_approval"`)
-	call("carol", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","role":"admin","default":false}]`)
+	call("carol", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false}]`)
 	call("carol", http.MethodPut, groups+"/lab/default", "", noContent, "")
 	call("carol", http.MethodGet, groups, "", http.StatusOK, `"default":true`)
 	call("carol", http.MethodGet, groups+"/lab", "", forbidden, "TENANT_PENDING_APPROVAL")
@@ -159,6 +162,11 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("carol", http.MethodDelete, member("lab")+lead, "", forbidden, "TENANT_PENDING_APPROVAL")
 	call("admin", http.MethodPatch, "/api/v1/admin/tenants/"+carol, `{"status":"active"}`, http.StatusOK, `"status":"active"`)
 	call("carol", http.MethodPut, member("lab")+bob, set("member"), noContent, "")
+
+	// A rename changes what a group is shown by. The ID it is addressed by stays.
+	call("admin", http.MethodPatch, all+"/research", `{"display_name":"Research Lab","description":"Long-term projects"}`, noContent, "")
+	call("lead", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false},`+
+		`{"id":"research","display_name":"Research Lab","role":"member","default":false}]`)
 
 	// Every mutation is attributed to the actor who performed it.
 	type entry struct{ Actor, Action, Target, Detail string }
@@ -174,8 +182,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		audit[entry{e.Actor, e.Action, e.Target, e.Detail}] = true
 	}
 	expected := map[entry]bool{
-		{"admin", "group.create", "lab", "{}"}:                                                                             true,
-		{"admin", "group.create", "research", "{}"}:                                                                        true,
+		{"admin", "group.create", "lab", `{"display_name":"lab","description":""}`}:                                        true,
+		{"admin", "group.create", "research", `{"display_name":"research","description":""}`}:                              true,
 		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:                                true,
 		{"admin", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:                              true,
 		{"admin", "group.member.set", "research", `{"tenant_id":"` + lead + `","role":"member"}`}:                          true,
@@ -187,6 +195,7 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		{"admin", "group.update", "lab", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[]}`}: true,
 		{"lead", "group.member.remove", "lab", `{"tenant_id":"` + bob + `"}`}:                                              true,
 		{"carol", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:                                true,
+		{"admin", "group.update", "research", `{"display_name":"Research Lab","description":"Long-term projects"}`}:        true,
 	}
 	if page.Total != len(expected) || !reflect.DeepEqual(audit, expected) {
 		t.Fatalf("audit = %v, total = %d", audit, page.Total)

@@ -33,7 +33,7 @@ type ArtifactDialog = { action: "create"; group?: string }
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
 
-export function Artifacts({ refresh, group }: PageProps) {
+export function Artifacts({ refresh, group, scope }: PageProps) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
   const [filter, setFilter] = useState<typeof filters[number]>("All")
   const [dialog, setDialog] = useState<ArtifactDialog>()
@@ -128,7 +128,7 @@ export function Artifacts({ refresh, group }: PageProps) {
         Owner
         <select name="scope" defaultValue={filter === "Group" ? "group" : "private"} className="rounded-md border bg-background p-2">
           <option value="private">Private</option>
-          <option value="group">Group ({dialog.group})</option>
+          <option value="group">Group ({scope.name(dialog.group)})</option>
         </select>
       </label>}
     </FormDialog>}

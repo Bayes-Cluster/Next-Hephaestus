@@ -272,7 +272,7 @@ func (s *Store) DailyUsage(ctx context.Context, groupID string, from, to time.Ti
 // GroupBillings returns the standing of every group: its balance and state, what was topped up
 // and what was spent.
 func (s *Store) GroupBillings(ctx context.Context, month time.Time) ([]api.GroupBilling, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT g.id,g.billing_state,g.balance_micros,COALESCE(c.topup,0),COALESCE(u.month_spend,0),COALESCE(u.total_spend,0),COALESCE(u.gpu,0)/60.0
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT g.id,g.display_name,g.billing_state,g.balance_micros,COALESCE(c.topup,0),COALESCE(u.month_spend,0),COALESCE(u.total_spend,0),COALESCE(u.gpu,0)/60.0
 		FROM groups g
 		LEFT JOIN (SELECT group_id, CAST(SUM(CASE WHEN entry_type IN ('topup','grant') AND amount_micros>0 THEN amount_micros ELSE 0 END) AS BIGINT) topup
 			FROM ledger_entries GROUP BY group_id) c ON c.group_id=g.id
@@ -286,7 +286,7 @@ func (s *Store) GroupBillings(ctx context.Context, month time.Time) ([]api.Group
 	out := []api.GroupBilling{}
 	for rows.Next() {
 		var g api.GroupBilling
-		if err := rows.Scan(&g.ID, &g.BillingState, &g.BalanceMicros, &g.TopupMicros, &g.MonthSpendMicros, &g.TotalSpendMicros, &g.GPUHours); err != nil {
+		if err := rows.Scan(&g.ID, &g.DisplayName, &g.BillingState, &g.BalanceMicros, &g.TopupMicros, &g.MonthSpendMicros, &g.TotalSpendMicros, &g.GPUHours); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
