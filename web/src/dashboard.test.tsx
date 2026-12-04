@@ -357,7 +357,12 @@ test("the OAuth return path follows browser history after sign-out", async () =>
   fireEvent.click(await screen.findByRole("link", { name: "Active Workloads" }))
   fireEvent.click(await screen.findByRole("link", { name: "training" }))
   history.back()
-  await waitFor(() => expect(location.pathname).toBe("/workloads"))
+  // The URL changes before React Router renders the traversal. Opening the account menu while
+  // the job sheet is still mounted closes it with a second back().
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
   fireEvent.keyDown(await screen.findByRole("button", { name: "Account menu for riley" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
   const signIn = await screen.findByRole("link", { name: "Sign in with OAuth2" })
@@ -1291,9 +1296,12 @@ test("workload tabs and selection follow browser history and closing returns to 
   expect(rowLink).toHaveAttribute("aria-current", "true")
   expect(location.pathname).toBe("/workloads/devpods/workspace")
   history.back()
-  await waitFor(() => expect(location.pathname).toBe("/workloads/devpods"))
+  // The URL changes before React Router renders the traversal.
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/devpods")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
   expect(await screen.findByRole("tabpanel", { name: "DevPods" })).toBeVisible()
-  expect(screen.queryByRole("dialog")).toBeNull()
   history.forward()
   expect(await screen.findByRole("dialog", { name: "workspace" })).toBeVisible()
 
