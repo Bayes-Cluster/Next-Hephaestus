@@ -1,9 +1,11 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, Copy, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
+import { ArrowUpRight, Copy, Ellipsis, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
 import { Navigate } from "react-router"
 import { DetailField, Combobox, copyWithToast, ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
@@ -13,7 +15,6 @@ import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/t
 import { WorkloadDetail } from "./workload-details"
 import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
 
-const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 export function CreateDevPod({ group, onCreated, initial, binding, onBindingClose }: {
   group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo
@@ -23,7 +24,7 @@ export function CreateDevPod({ group, onCreated, initial, binding, onBindingClos
   const button = useRef<HTMLButtonElement>(null)
   const created = useRef(false)
   return <>
-    <Button ref={button} size="sm" onClick={() => {
+    <Button ref={button} size="sm" variant={initial ? "outline" : "default"} onClick={() => {
       created.current = false
       setOpen(true)
     }}>{initial ? "Clone" : <><Plus />Create DevPod</>}</Button>
@@ -83,14 +84,17 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
 }
 
 function PolicyFields({ policy, onChange }: { policy: DevPodPolicy; onChange: (policy: DevPodPolicy) => void }) {
-  const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+  const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement>) =>
     onChange({ ...policy, [field]: event.target.value })
   return <>
-    <Field label="Idle policy">{(id) => <select id={id} value={policy.onIdle} onChange={set("onIdle")} className={selectClassName}>
-      <option value="stop">Stop</option>
-      <option value="delete">Delete</option>
-      <option value="off">Off</option>
-    </select>}</Field>
+    <Field label="Idle policy">{(id) => <Select value={policy.onIdle} onValueChange={(onIdle) => onChange({ ...policy, onIdle })}>
+      <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="stop">Stop</SelectItem>
+        <SelectItem value="delete">Delete</SelectItem>
+        <SelectItem value="off">Off</SelectItem>
+      </SelectContent>
+    </Select>}</Field>
     {policy.onIdle !== "off" && <TextField label="Idle timeout (minutes)" type="number" min={1} step={1}
       placeholder="Platform default" value={policy.idleTimeout} onChange={set("idleTimeout")} />}
     <TextField label="Max runtime (minutes)" type="number" min={1} step={1}
@@ -165,24 +169,22 @@ function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string
   const client = useQueryClient()
   const [action, setAction] = useState<Action>()
   const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLButtonElement>(null)
   const stopped = pod.status === "Stopped"
   return <div className="flex flex-wrap gap-2" role="group" aria-label="DevPod actions">
-    <Button size="sm" variant="outline" onClick={(event) => {
+    <Button size="sm" onClick={(event) => {
       trigger.current = event.currentTarget
       setAction(stopped ? "Start" : "Stop")
     }}>{stopped ? <><Play />Start</> : <><Square />Stop</>}</Button>
-    <Button size="sm" variant="outline" onClick={(event) => {
-      trigger.current = event.currentTarget
-      setAction("Resize")
-    }}><Scaling />Resize</Button>
-    <Button size="sm" variant="outline" onClick={(event) => {
-      trigger.current = event.currentTarget
-      setAction("Edit")
-    }}><Pencil />Edit</Button>
-    <Button size="sm" variant="outline" className="text-destructive" disabled={!pod.uid} onClick={(event) => {
-      trigger.current = event.currentTarget
-      setAction("Delete")
-    }}><Trash2 />Delete</Button>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild><Button ref={menu} size="icon-sm" variant="outline" aria-label="More DevPod actions"><Ellipsis /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onSelect={() => { trigger.current = menu.current; setAction("Resize") }}><Scaling />Resize</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { trigger.current = menu.current; setAction("Edit") }}><Pencil />Edit</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={!pod.uid}
+          onSelect={() => { trigger.current = menu.current; setAction("Delete") }}><Trash2 />Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
     <Button size="icon-sm" variant="ghost" aria-label="Refresh DevPod" title="Refresh DevPod"
       onClick={() => void refreshDevPod(client, path)}><RefreshCw /></Button>
     {action && <DevPodActionDialog action={action} pod={pod} path={path} onDeleted={onDeleted}

@@ -1,8 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Copy, FileText, Save, Square, Trash2 } from "lucide-react"
+import { Copy, Ellipsis, FileText, Save, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
-import { copyWithToast, DetailField, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
+import { ConfirmDialog, copyWithToast, DetailField, Field, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
@@ -149,7 +151,8 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
     {version?.import?.error && <p role="alert" className="text-sm text-destructive">{version.import.error}</p>}
     {detail.error && <p role="alert" className="text-sm text-destructive">{detail.error}</p>}
     {open && <FormDialog title="Save as artifact" submit="Save" onClose={() => setOpen(false)} onSubmit={async (form) => {
-      const body = { name: formText(form, "name"), type: formText(form, "type"), group_id: formText(form, "owner") }
+      const owner = formText(form, "owner")
+      const body = { name: formText(form, "name"), type: formText(form, "type"), group_id: owner === "personal" ? "" : job.group }
       const signature = JSON.stringify(body)
       const key = requestKeys.current.get(signature) ?? crypto.randomUUID()
       requestKeys.current.set(signature, key)
@@ -161,16 +164,14 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
       void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
     }}>
       <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
-      <label className="grid gap-2 text-sm">Type
-        <select name="type" className="h-9 rounded-md border bg-background px-3">
-          <option value="dataset">Dataset</option><option value="model">Model</option>
-        </select>
-      </label>
-      <label className="grid gap-2 text-sm">Owner
-        <select name="owner" className="h-9 rounded-md border bg-background px-3">
-          <option value="">Personal</option><option value={job.group}>{job.group}</option>
-        </select>
-      </label>
+      <Field label="Type">{(id) => <Select name="type" defaultValue="dataset">
+        <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="dataset">Dataset</SelectItem><SelectItem value="model">Model</SelectItem></SelectContent>
+      </Select>}</Field>
+      <Field label="Owner">{(id) => <Select name="owner" defaultValue="personal">
+        <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="personal">Personal</SelectItem><SelectItem value="group">{job.group}</SelectItem></SelectContent>
+      </Select>}</Field>
     </FormDialog>}
   </div>
 }
@@ -194,7 +195,6 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
   const [action, setAction] = useState<WorkflowAction>()
   const [nodeId, setNodeId] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
-  const deleteButton = useRef<HTMLButtonElement>(null)
   const operation = useMutation({
     mutationFn: ({ action }: { action: WorkflowAction; name: string }) =>
       action === "Terminate" ? mutate(`${path}/terminate`, "POST") : mutate(path, "DELETE"),
@@ -223,12 +223,14 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
     const endpoint = `${path}/logs${selectedNode ? `?${new URLSearchParams({ node: selectedNode.id })}` : ""}`
 
     return <>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={["Succeeded", "Failed", "Error"].includes(status)}
-          onClick={(event) => { trigger.current = event.currentTarget; setAction("Terminate") }}><Square />Terminate</Button>
-        <Button ref={deleteButton} size="sm" variant="outline"
-          onClick={(event) => { trigger.current = event.currentTarget; setAction("Delete") }}><Trash2 />Delete</Button>
-      </div>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild><Button ref={trigger} size="icon-sm" variant="outline" aria-label="Workflow actions"><Ellipsis /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem variant="destructive" disabled={["Succeeded", "Failed", "Error"].includes(status)}
+            onSelect={() => setAction("Terminate")}><Square />Terminate</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onSelect={() => setAction("Delete")}><Trash2 />Delete</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">Nodes</h3>
         {nodes?.length ? <ul className="divide-y rounded-md border">
@@ -247,15 +249,13 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
         </ul> : <p className="text-sm text-muted-foreground">No nodes</p>}
       </section>
       <WorkloadLogs key={endpoint} endpoint={endpoint} defaultOpen={Boolean(selectedNode)} />
-      {action && <FormDialog title={`${action} ${name}?`} submit={action} destructive
+      {action && <ConfirmDialog title={`${action} ${name}?`} submit={action}
         onClose={() => setAction(undefined)}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          const button = trigger.current
-          if (button?.isConnected && !button.disabled) button.focus()
-          else deleteButton.current?.focus()
+          trigger.current?.focus()
         }}
-        onSubmit={async () => {
+        onConfirm={async () => {
           await operation.mutateAsync({ action, name }, { onSuccess: action === "Delete" ? onDeleted : undefined })
         }} />}
     </>
