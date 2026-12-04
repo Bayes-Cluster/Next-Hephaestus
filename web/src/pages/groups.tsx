@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
 import { useSearchParams } from "react-router"
-import { Choice, Combobox, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, GroupName, QueryState, Status, TextField, numeric } from "@/components/dashboard"
+import { Choice, Combobox, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,7 +16,7 @@ import { roles } from "./admin"
 import type { PageProps } from "./overview"
 
 const groupsPath = "/api/v1/admin/groups"
-type GroupsDialog = { type: "create" } | { type: "edit"; group: Group }
+type GroupsDialog = { type: "create" } | { type: "edit" | "delete"; group: Group }
 type Member = NonNullable<Group["members"]>[number]
 
 const memberColumn = dataTableColumns<Member>()
@@ -93,7 +93,7 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
     <TextField label="Name" name="name" autoComplete="off" required maxLength={80} defaultValue={group.display_name} />
     <TextField label="Description" name="description" maxLength={500} defaultValue={group.description} />
     <Combobox label="Cluster queue" value={queue} onChange={pick} options={queueOptions} />
-    <Choice label="Cohort" value={cohort} onChange={setCohort} options={cohortOptions} />
+    <Combobox label="Cohort" value={cohort} onChange={setCohort} options={cohortOptions} />
     {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
     <label className="flex items-center gap-2 text-sm"><Checkbox checked={override} onCheckedChange={(checked) => setOverride(checked === true)} />Override allowed datasets</label>
     {override && <div role="group" aria-label="Allowed datasets" className="grid gap-2 rounded-md border p-3">
@@ -185,8 +185,8 @@ export function Groups({ refresh }: PageProps) {
   const columns = groupColumn.columns([
     groupColumn.accessor((group) => [group.display_name, group.id, group.description].join(" "), {
       id: "group", header: "Group", cell: ({ row: { original: group } }) => <>
-        <GroupName name={group.display_name} id={group.id} />
-        {group.description && <span className="mt-1 line-clamp-2 max-w-64 text-xs text-muted-foreground" title={group.description}>{group.description}</span>}
+        <span className="block max-w-64 truncate font-medium" title={group.display_name}>{group.display_name}</span>
+        {group.description && <span className="line-clamp-2 max-w-64 text-xs text-muted-foreground" title={group.description}>{group.description}</span>}
       </>,
     }),
     groupColumn.accessor("cluster_queue", { header: "Cluster queue", cell: ({ getValue }) => getValue() || "default" }),
@@ -215,12 +215,19 @@ export function Groups({ refresh }: PageProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setDialog({ type: "edit", group })}>Edit</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", group })}>Delete group</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div> }} />
     </QueryState>
     {dialog?.type === "create" && <CreateGroup onClose={() => setDialog(undefined)} refresh={refresh} />}
     {dialog?.type === "edit" && <EditGroup group={dialog.group} onClose={() => setDialog(undefined)} refresh={refresh} />}
+    {dialog?.type === "delete" && <ConfirmDialog title="Delete group" description={dialog.group.display_name} submit="Delete group"
+      onClose={() => setDialog(undefined)} onConfirm={async () => {
+        await mutate(resource("admin/groups", dialog.group.id), "DELETE")
+        if (members?.id === dialog.group.id) select()
+        refresh()
+      }} />}
     {members && <Members key={members.id} group={members} onClose={() => select()} refresh={refresh} opener={membersOpener.current} />}
   </>
 }

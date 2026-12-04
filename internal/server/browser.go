@@ -156,7 +156,19 @@ func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.Admi
 				return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
 			}
 		}
-		if u.Namespace, err = s.tenants.EnsureTenant(ctx, name, groups); err != nil {
+		ensureQueue := func(ctx context.Context, ns string, g api.Group) error {
+			return s.db.WithGroupSubmissionLock(ctx, g.ID, func() error {
+				group, err := s.db.SelectGroup(ctx, t.ID, g.ID)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				return s.tenants.EnsureGroupQueue(ctx, ns, group)
+			})
+		}
+		if u.Namespace, err = s.tenants.EnsureTenant(ctx, name, groups, ensureQueue); err != nil {
 			return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
 		}
 	}
@@ -189,18 +201,29 @@ func (s server) groupRequest(r *http.Request, u api.UserInfo) (context.Context, 
 
 // submitGroup selects the group a new workload is charged to and refuses the submission while
 // prepaid billing holds that group.
-func (s server) submitGroup(ctx context.Context, u api.UserInfo, id string) (context.Context, error) {
+func submitGroup[T any](ctx context.Context, s server, u api.UserInfo, id string, run func(context.Context) (T, error)) (T, error) {
+	var out T
 	ctx, err := s.withGroup(ctx, u, id)
 	if err != nil {
-		return ctx, err
+		return out, err
 	}
-	if state := config.Group(ctx).BillingState; s.billingMode() == "prepaid" && (state == "suspended" || state == "warning" && s.cfg.Billing.BlockDuringWarning) {
-		return ctx, denied("PAYMENT_REQUIRED", "group has an outstanding balance")
-	}
-	if err := s.tenants.EnsureGroupQueue(ctx, u.Namespace, config.Group(ctx)); err != nil {
-		return ctx, denied("UNAVAILABLE", "group queue is unavailable")
-	}
-	return ctx, nil
+	id = config.Group(ctx).ID
+	err = s.db.WithGroupSubmissionLock(ctx, id, func() error {
+		ctx, err := s.withGroup(ctx, u, id)
+		if err != nil {
+			return err
+		}
+		group := config.Group(ctx)
+		if state := group.BillingState; s.billingMode() == "prepaid" && (state == "suspended" || state == "warning" && s.cfg.Billing.BlockDuringWarning) {
+			return denied("PAYMENT_REQUIRED", "group has an outstanding balance")
+		}
+		if err := s.tenants.EnsureGroupQueue(ctx, u.Namespace, group); err != nil {
+			return denied("UNAVAILABLE", "group queue is unavailable")
+		}
+		out, err = run(ctx)
+		return err
+	})
+	return out, err
 }
 
 func (s server) auditWorkload(ctx context.Context, u api.UserInfo, method, path string) {

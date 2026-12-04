@@ -18,6 +18,8 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -43,8 +45,12 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	// queue binding against its ClusterQueues.
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	clusterQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "clusterqueues")
+	localQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")
+	workloads := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads")
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		clusterQueues: "ClusterQueueList",
+		clusterQueues: "ClusterQueueList", k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues"): "LocalQueueList",
+		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"):   "WorkloadList",
 	}, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "ClusterQueue",
 		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
@@ -95,6 +101,80 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	)
 	call("admin", http.MethodPost, all, `{"display_name":"lab"}`, http.StatusCreated, `{"id":"lab","display_name":"lab","description":"",`+unboundGroup+`"members":[]}`)
 	call("admin", http.MethodPost, all, `{"display_name":"research"}`, http.StatusCreated, `{"id":"research","display_name":"research",`)
+	call("bob", http.MethodDelete, all+"/research", "", forbidden, "administrator role required")
+	call("admin", http.MethodDelete, all+"/missing", "", missing, "NOT_FOUND")
+	call("admin", http.MethodPost, all, `{"display_name":"disposable"}`, http.StatusCreated, "")
+	idle := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "LocalQueue",
+		"metadata": map[string]any{"name": "lq-disposable", "namespace": "fixture"},
+		"status":   map[string]any{"pendingWorkloads": int64(0), "reservingWorkloads": int64(0), "admittedWorkloads": int64(0)},
+	}}
+	queues := dyn.Resource(localQueues).Namespace("fixture")
+	if _, err := queues.Create(t.Context(), idle, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"pendingWorkloads", "reservingWorkloads", "admittedWorkloads"} {
+		active := idle.DeepCopy()
+		if err := unstructured.SetNestedField(active.Object, int64(1), "status", field); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := queues.Update(t.Context(), active, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, field)
+	}
+	if _, err := queues.Update(t.Context(), idle, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	legacyLabels := map[string]string{"kueue.x-k8s.io/queue-name": idle.GetName()}
+	deployments := kube.AppsV1().Deployments("fixture")
+	if _, err := deployments.Create(t.Context(), &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy", Labels: legacyLabels},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, "DevPod references")
+	if err := deployments.Delete(t.Context(), "legacy", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, gvr := range map[string]schema.GroupVersionResource{
+		"JobSet":   k8s.JobSets,
+		"Workflow": k8s.Workflows,
+		"Workload": workloads,
+	} {
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(gvr.GroupVersion().WithKind(kind))
+		obj.SetName("legacy")
+		obj.SetNamespace("fixture")
+		if kind == "Workload" {
+			if err := unstructured.SetNestedField(obj.Object, idle.GetName(), "spec", "queueName"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			obj.SetLabels(legacyLabels)
+		}
+		resource := dyn.Resource(gvr).Namespace("fixture")
+		if _, err := resource.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, kind+" references")
+		if err := resource.Delete(t.Context(), obj.GetName(), metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("admin", http.MethodDelete, all+"/disposable", "", noContent, "")
+	if _, err := queues.Get(t.Context(), idle.GetName(), metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call("admin", http.MethodDelete, all+"/disposable", "", missing, "NOT_FOUND")
+	_, err = kube.BatchV1().Jobs("fixture").Create(t.Context(), &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "active", Labels: map[string]string{"kueue.x-k8s.io/queue-name": "lq-research"}},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("admin", http.MethodDelete, all+"/research", "", http.StatusConflict, "Job references")
+	call("admin", http.MethodGet, all, "", http.StatusOK, `"id":"research"`)
 
 	// Only platform admins bind a queue or set the dataset allowlist, so only they list every dataset.
 	call("lead", http.MethodGet, "/api/v1/admin/datasets", "", forbidden, "administrator role required")
@@ -110,6 +190,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
 		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")
 	}
+	call("lead", http.MethodDelete, all+"/lab", "", forbidden, "administrator role required")
+	call("admin", http.MethodDelete, all+"/lab", "", http.StatusConflict, "still has members")
 	call("admin", http.MethodPut, member("lab")+bob, set("owner"), http.StatusBadRequest, "role must be admin or member")
 	call("admin", http.MethodPut, member("lab")+"ghost", set("member"), missing, "NOT_FOUND")
 	call("admin", http.MethodPut, member("ghost")+bob, set("member"), missing, "NOT_FOUND")
@@ -261,6 +343,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		audit[entry{e.Actor, e.Action, e.Target, e.Detail}] = true
 	}
 	expected := map[entry]bool{
+		{"admin", "group.create", "disposable", `{"display_name":"disposable","description":""}`}:                          true,
+		{"admin", "group.delete", "disposable", "{}"}:                                                                      true,
 		{"admin", "group.create", "lab", `{"display_name":"lab","description":""}`}:                                        true,
 		{"admin", "group.create", "research", `{"display_name":"research","description":""}`}:                              true,
 		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:                                true,

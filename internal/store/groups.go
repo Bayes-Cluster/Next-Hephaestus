@@ -180,6 +180,17 @@ func (s *Store) CreateGroup(ctx context.Context, req api.CreateGroupRequest, act
 			if count == 0 {
 				continue
 			}
+			// Check after inserting, when a concurrent deletion of this ID has finished.
+			deleted, err := s.groupIDRetired(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if deleted {
+				if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM groups WHERE id=?"), id); err != nil {
+					return err
+				}
+				continue
+			}
 			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description,
 				AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
 			return s.audit(ctx, tx, actor, "group.create", id, string(detail))
@@ -276,6 +287,12 @@ func (s *Store) authorizeGroupAdmin(ctx context.Context, tx *sql.Tx, u api.UserI
 // platform admin or one of the group's administrators when the change is made. An unknown
 // group or tenant and a caller outside the group return sql.ErrNoRows.
 func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
+	return s.WithGroupSubmissionLock(ctx, groupID, func() error {
+		return s.setGroupMember(ctx, u, groupID, tenantID, role)
+	})
+}
+
+func (s *Store) setGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
 			return err
@@ -300,6 +317,12 @@ func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, ten
 // must still be a platform admin or one of the group's administrators when the membership is
 // removed. A missing group or membership and a caller outside the group return sql.ErrNoRows.
 func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
+	return s.WithGroupSubmissionLock(ctx, groupID, func() error {
+		return s.removeGroupMember(ctx, u, groupID, tenantID)
+	})
+}
+
+func (s *Store) removeGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
 			return err

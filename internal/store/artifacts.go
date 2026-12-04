@@ -89,6 +89,12 @@ func (s *Store) CreateArtifact(ctx context.Context, tenantID, owner, kind, name,
 // insertArtifact registers an artifact with its description and tags. A group artifact requires
 // the caller's membership, and a deleted artifact keeps its name reserved.
 func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a api.Artifact, tenantID string) error {
+	group, groupOwned := strings.CutPrefix(a.Owner, "group/")
+	if groupOwned {
+		if err := s.guardGroupReference(ctx, tx, group); err != nil {
+			return err
+		}
+	}
 	tags := a.Tags
 	if tags == nil {
 		tags = []string{}
@@ -100,7 +106,7 @@ func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a api.Artifact, 
 	result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifacts(id,tenant_id,owner,name,type,description,tags_json)
 		SELECT ?,?,?,?,?,?,? WHERE NOT ? OR EXISTS (SELECT 1 FROM group_members WHERE group_id=? AND tenant_id=?)
 		ON CONFLICT(owner,name) DO NOTHING`), a.ID, tenantID, a.Owner, a.Name, a.Type, a.Description, string(encoded),
-		strings.HasPrefix(a.Owner, "group/"), strings.TrimPrefix(a.Owner, "group/"), tenantID)
+		groupOwned, group, tenantID)
 	return artifactChanged(result, err, "artifact name is already reserved")
 }
 
@@ -205,6 +211,9 @@ func (s *Store) SaveJobArtifact(ctx context.Context, save JobArtifactSave) (api.
 }
 
 func (s *Store) saveJobArtifact(ctx context.Context, tx *sql.Tx, v *api.ArtifactVersion, save JobArtifactSave) error {
+	if err := s.guardGroupReference(ctx, tx, save.Group); err != nil {
+		return err
+	}
 	var artifactID, creator, kind string
 	err := tx.QueryRowContext(ctx, s.bind("SELECT id,tenant_id,type FROM artifacts WHERE owner=? AND name=?"), save.Owner, save.Name).Scan(&artifactID, &creator, &kind)
 	switch {

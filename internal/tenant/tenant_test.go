@@ -56,7 +56,7 @@ func TestEnsureTenantPreservesBoundWorkspaceSpecAndReservesStorage(t *testing.T)
 	cfg := &config.Config{Tenant: config.Tenant{DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
 		Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "new-class", Size: "20Gi", AccessMode: "ReadWriteMany"}}}
 	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
-	if _, err := r.EnsureTenant(t.Context(), "alice", nil); err != nil {
+	if _, err := r.EnsureTenant(t.Context(), "alice", nil, r.EnsureGroupQueue); err != nil {
 		t.Fatal(err)
 	}
 	claim, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(t.Context(), "workspace-pvc", metav1.GetOptions{})
@@ -91,7 +91,7 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 	r := New(client, dynamic, cfg)
 	groups := []api.Group{{ID: "research"}}
 	for i := 0; i < 2; i++ {
-		ns, err := r.EnsureTenant(ctx, "alice", groups)
+		ns, err := r.EnsureTenant(ctx, "alice", groups, r.EnsureGroupQueue)
 		if ns != "u-alice" || err != nil {
 			t.Fatalf("EnsureTenant = %q, %v", ns, err)
 		}
@@ -129,7 +129,7 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 	}
 	// Every group adds its own queue and widens the namespace with its datasets.
 	groups = append(groups, api.Group{ID: "other", AllowedDatasets: []string{"private"}, DatasetsOverridden: true})
-	if _, err := r.EnsureTenant(ctx, "alice", groups); err != nil {
+	if _, err := r.EnsureTenant(ctx, "alice", groups, r.EnsureGroupQueue); err != nil {
 		t.Fatal(err)
 	}
 	if list, err = client.CoreV1().PersistentVolumeClaims("u-alice").List(ctx, metav1.ListOptions{}); err != nil || len(list.Items) != 4 {
@@ -142,7 +142,7 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 	if _, err := client.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.EnsureTenant(ctx, "alice", nil); err == nil {
+	if _, err := r.EnsureTenant(ctx, "alice", nil, r.EnsureGroupQueue); err == nil {
 		t.Fatal("accepted mismatched namespace owner")
 	}
 }

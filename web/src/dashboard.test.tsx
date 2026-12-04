@@ -4212,26 +4212,51 @@ function mockGroups(routes: Record<string, unknown> = {}) {
 }
 
 // openGroupAction opens an action of the group shown under a display name.
-async function openGroupAction(name: string, action: "Edit" | "Members") {
+async function openGroupAction(name: string, action: "Edit" | "Members" | "Delete group") {
   if (action === "Members") {
     fireEvent.click(await screen.findByRole("button", { name: `Members of ${name}` }))
   } else {
     fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${name}` }), { key: "Enter" })
     fireEvent.click(await screen.findByRole("menuitem", { name: action }))
   }
-  return within(await screen.findByRole("dialog", { name: action === "Edit" ? "Edit group" : `Members of ${name}` }))
+  return within(await screen.findByRole("dialog", { name: action === "Edit" ? "Edit group" : action === "Members" ? `Members of ${name}` : action }))
 }
+
+test("admins can delete empty groups and see why other groups are kept", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { groups, fetch } = mockGroups()
+  const read = fetch.getMockImplementation()!
+  fetch.mockImplementation(async (input, init) => {
+    if (init?.method !== "DELETE") return read(input, init)
+    if (String(input) === `${adminGroups}/lab`) {
+      return Response.json({ error: { message: "Group still has members" } }, { status: 409 })
+    }
+    expect(input).toBe(`${adminGroups}/research`)
+    groups.splice(1, 1)
+    return new Response(null, { status: 204 })
+  })
+  render(<App />)
+  const blocked = await openGroupAction("Lab", "Delete group")
+  fireEvent.click(blocked.getByRole("button", { name: "Delete group" }))
+  expect(await blocked.findByRole("alert")).toHaveTextContent("Group still has members")
+  fireEvent.click(blocked.getByRole("button", { name: "Cancel" }))
+  expect(await screen.findByRole("row", { name: /^Lab / })).toBeVisible()
+  const empty = await openGroupAction("Research Group", "Delete group")
+  fireEvent.click(empty.getByRole("button", { name: "Delete group" }))
+  await waitFor(() => expect(screen.queryByRole("row", { name: /^Research Group / })).toBeNull())
+  expect(screen.getByRole("row", { name: /^Lab / })).toBeVisible()
+})
 
 test("admins create groups by name, rename them and bind each one to a queue, a cohort and a dataset allowlist", async () => {
   history.replaceState({}, "", "/admin/groups")
   const { groups, fetch } = mockGroups()
   render(<App />)
-  // A group is listed under its display name and description, above the ID that addresses it.
-  const lab = within(await screen.findByRole("row", { name: /^Lab lab/ }))
+  const lab = within(await screen.findByRole("row", { name: /^Lab / }))
+  expect(lab.queryByText("lab")).not.toBeInTheDocument()
   expect(lab.getByText("default")).toBeVisible()
   expect(lab.getByText("Configured")).toBeVisible()
   expect(lab.getByRole("cell", { name: "2" })).toBeVisible()
-  const research = within(await screen.findByRole("row", { name: /^Research Group research/ }))
+  const research = within(await screen.findByRole("row", { name: /^Research Group / }))
   expect(research.getByText("Projects on the shared GPU pool")).toBeVisible()
   expect(research.getByText("research-cq")).toBeVisible()
   expect(research.getByText("pool")).toBeVisible()
@@ -4247,11 +4272,11 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   }
   await create({ Name: " Vision Lab ", Description: "Legged robots" })
   expect(fetch).toHaveBeenCalledWith(adminGroups, expect.objectContaining({ method: "POST", body: JSON.stringify({ display_name: "Vision Lab", description: "Legged robots" }) }))
-  const created = within(await screen.findByRole("row", { name: /^Vision Lab vision-lab/ }))
+  const created = within(await screen.findByRole("row", { name: /^Vision Lab Legged robots/ }))
   expect(created.getByText("Legged robots")).toBeVisible()
-  // A second group of the same name is listed under the next ID.
+  // A second group of the same name is listed without exposing either ID.
   await create({ Name: "Vision Lab" })
-  expect(await screen.findByRole("row", { name: /^Vision Lab vision-lab-2/ })).toBeVisible()
+  expect(await screen.findAllByRole("row", { name: /^Vision Lab / })).toHaveLength(2)
 
   // Renaming sends the new name to the same ID. An unchanged field is left out.
   const edit = await openGroupAction("Research Group", "Edit")
@@ -4269,7 +4294,7 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ display_name: "Robotics Lab", cluster_queue: "vision-cq", cohort: "vision-pool", allowed_datasets: ["open", "closed"] }),
   }))
-  const rebound = within(await screen.findByRole("row", { name: /^Robotics Lab research/ }))
+  const rebound = within(await screen.findByRole("row", { name: /^Robotics Lab / }))
   expect(rebound.getByText("vision-cq")).toBeVisible()
   expect(rebound.getByText("vision-pool")).toBeVisible()
   expect(rebound.getByText("open, closed")).toBeVisible()
@@ -4329,7 +4354,7 @@ test("a saved queue the cluster no longer has stays visible and is replaced from
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ cluster_queue: "", cohort: "" }),
   }))
-  const row = within(await screen.findByRole("row", { name: /^Platform Team research/ }))
+  const row = within(await screen.findByRole("row", { name: /^Platform Team / }))
   const [queueCell, cohortCell] = row.getAllByRole("cell").slice(1, 3)
   expect(queueCell).toHaveTextContent("default")
   expect(cohortCell).toHaveTextContent("—")
