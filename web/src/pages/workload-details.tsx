@@ -5,6 +5,7 @@ import { copyWithToast, FormDialog, formText, QueryState, Status, TextField } fr
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
+import { FileBrowser } from "@/components/file-browser"
 import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
@@ -47,6 +48,8 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
       </dl>
       {archived.terminal && archived.runDirectory &&
         <SaveJobArtifact key={JSON.stringify([archived.uid, archived.group])} job={archived} />}
+      {archived.runDirectory && <FileBrowser endpoint={`${resource("job-history", archived.uid)}/files`}
+        group={archived.group || group} label="Browse output" title="Job output" />}
       <WorkloadLogs endpoint={`${path}/logs?${new URLSearchParams({ uid: archived.uid, ...(archived.group && { group: archived.group }) })}`}
         missing="No archived logs" />
     </>}</WorkloadDetail>
@@ -82,6 +85,9 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
     <JobMetrics path={`${path}/metrics${suffix}`} />
+    {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
+      endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
+      label="Browse output" title="Job output" />}
     <WorkloadLogs endpoint={job.group && job.uid
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} missing="No archived logs" />

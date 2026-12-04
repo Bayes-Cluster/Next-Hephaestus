@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router"
 import { Check, Plus, X } from "lucide-react"
 import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { FileBrowser } from "@/components/file-browser"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -152,6 +153,8 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
             {a.versions.length ? a.versions.map((v) => <TableRow key={v.id}>
               <TableCell>v{v.version}</TableCell><TableCell><Status value={v.status} /></TableCell>
               <TableCell><div className="flex flex-wrap justify-end gap-1">
+                <FileBrowser key={JSON.stringify([v.id, group])} endpoint={`${resource("artifact-versions", v.id)}/files`}
+                  group={group} label="Browse files" title={`${a.name} v${v.version} files`} />
                 {(v.status === "approved" || (a.owned && !groupOwned && v.status === "private")) && ["devpods", "jobs"].map((kind) => {
                   const source = `${v.status === "private" ? "me" : a.owner}/${a.name}@v${v.version}`
                   return <Button key={kind} size="sm" variant="outline" asChild>
