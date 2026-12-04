@@ -32,7 +32,9 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) => <>
-      {archived.clone_config && <CreateJob group={group} initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />}
+      {archived.clone_config
+        ? <CreateJob group={group} initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />
+        : <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
       <dl className="grid gap-3 sm:grid-cols-2">
         <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
         <DetailField label="Flavor">{archived.flavor}</DetailField>
