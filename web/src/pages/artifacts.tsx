@@ -1,16 +1,23 @@
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Check, Plus, RotateCw, Upload, X } from "lucide-react"
+import { Check, Ellipsis, Plus, X } from "lucide-react"
 import { toast } from "sonner"
-import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { FileBrowser } from "@/components/file-browser"
+import { Badge } from "@/components/ui/badge"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Progress } from "@/components/ui/progress"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Sheet } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, get, messageOf, mutate, resource, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import type { PageProps } from "./overview"
+import { formatBytes } from "@/lib/format"
 
 type ArtifactVersion = {
   id: string
@@ -19,6 +26,7 @@ type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
+  size_bytes?: number
   import?: { status: string; error?: string; can_retry_archive?: boolean }
 }
 
@@ -41,12 +49,43 @@ type ArtifactDialog = { action: "create"; group?: string }
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
 type ArtifactRow = Artifact & { open: () => void }
+function visibility(item: Artifact) {
+  if (item.owner.startsWith("group/")) return "Group"
+  return item.versions.some((version) => version.status === "approved") ? "Public" : "Private"
+}
+
+function latest(item: Artifact) {
+  return item.versions.reduce<ArtifactVersion | undefined>((current, version) =>
+    !current || current.version < version.version ? version : current, undefined)
+}
+
+function Tags({ tags }: { tags?: string[] }) {
+  return tags?.length ? <div className="flex flex-wrap gap-1">{tags.map((tag) =>
+    <Badge key={tag} variant="secondary">{tag}</Badge>)}</div> : <span className="text-muted-foreground">—</span>
+}
+
 const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["columns"] = [
   { accessorKey: "name", header: "Name", cell: ({ row }) => <div>
     <Button variant="link" className="h-auto p-0" onClick={row.original.open}>{row.original.name}</Button>
-    <div className="text-xs text-muted-foreground">{row.original.owner}</div>
+    <div className="font-mono text-xs text-muted-foreground">{row.original.owner}</div>
   </div> },
-  { id: "versions", header: "Versions", accessorFn: (item) => item.versions.length },
+  { id: "visibility", header: "Visibility", cell: ({ row }) => <Badge variant="outline">{visibility(row.original)}</Badge> },
+  { id: "latest", header: "Latest Version", cell: ({ row }) => {
+    const version = latest(row.original)
+    return <span className="font-mono tabular-nums">{version ? `v${version.version}` : "—"}</span>
+  } },
+  { id: "size", header: "Size", cell: ({ row }) =>
+    <span className="font-mono tabular-nums">{formatBytes(latest(row.original)?.size_bytes)}</span> },
+  { id: "tags", header: "Tags", cell: ({ row }) => <Tags tags={row.original.tags} /> },
+]
+type VersionRow = ArtifactVersion & { actions: React.ReactNode }
+const versionColumns: React.ComponentProps<typeof DataTable<VersionRow>>["columns"] = [
+  { accessorKey: "version", header: "Version", cell: ({ row }) => <span className="font-mono tabular-nums">v{row.original.version}</span> },
+  { id: "status", header: "Status", cell: ({ row: { original: v } }) => <>
+    <Status value={v.import?.status === "recovery_paused" ? "Recovery paused" : v.status === "private" && v.import ? v.import.status : v.status} />
+    {v.import?.error && <p className="mt-1 max-w-xs whitespace-normal wrap-anywhere text-xs text-destructive">{v.import.error}</p>}
+  </> },
+  { id: "actions", header: "Actions", cell: ({ row }) => row.original.actions },
 ]
 
 type UploadTransfer = { id: string; url: string; headers: Record<string, string[]>; expires_at: string }
@@ -125,23 +164,23 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
     <label className="grid gap-1 text-sm">
       Archive
-      <input type="file" accept=".tar.gz,.zip" disabled={!!session.current} onChange={(event) => setFile(event.currentTarget.files?.[0])} />
+      <Input type="file" accept=".tar.gz,.zip" disabled={!!session.current} onChange={(event) => setFile(event.currentTarget.files?.[0])} />
     </label>
-    {progress !== undefined && <progress className="w-full" value={progress} max={1} aria-label="Archive upload progress" />}
+    {progress !== undefined && <Progress value={progress * 100} aria-label="Archive upload progress" />}
   </FormDialog>
 }
 
 export function Artifacts({ refresh, group, scope }: PageProps) {
   const [params, setParams] = useSearchParams()
-  const selected = params.get("artifact")
+  const selected = params.get("selected")
   const detail = useGroupQuery<Artifact>(resource("artifacts", selected ?? ""), group, get, {
     enabled: Boolean(selected),
     refetchInterval: (query) => query.state.data?.versions.some((v) => v.import?.status === "importing") ? 3000 : false,
   })
   function select(id?: string) {
     const next = new URLSearchParams(params)
-    if (id) next.set("artifact", id)
-    else next.delete("artifact")
+    if (id) next.set("selected", id)
+    else next.delete("selected")
     setParams(next)
   }
   const [search, setSearch] = useState("")
@@ -185,7 +224,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
     }
   }
 
-  function openDialog(next: ArtifactDialog, trigger: HTMLButtonElement) {
+  function openDialog(next: ArtifactDialog, trigger: HTMLButtonElement | null) {
     dialogTrigger.current = trigger
     setDialog(next)
   }
@@ -202,96 +241,125 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
 
   const a = detail.data
   const groupOwned = a?.owner.startsWith("group/")
+  const detailTrigger = useRef<HTMLElement | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement | null>(null)
+  const filtered = Boolean(search.trim() || tag.trim() || filter !== "All")
 
   return <section className="grid gap-3" aria-label="Artifacts">
     <Tabs value={kind} onValueChange={(value) => { setKind(value === "model" ? "model" : "dataset"); setOffset(0) }}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <TabsList aria-label="Artifact type">
           <TabsTrigger value="dataset">Dataset</TabsTrigger>
           <TabsTrigger value="model">Model</TabsTrigger>
         </TabsList>
-        {items.data?.total !== 0 && <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>}
+        <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <input aria-label="Search artifacts" placeholder="Search artifacts" className="rounded-md border bg-background px-2 py-1"
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:flex">
+        <Input aria-label="Search artifacts" placeholder="Search artifacts" className="h-8 min-w-0 sm:w-60"
           value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0) }} />
-        <input aria-label="Filter by tag" placeholder="Filter by tag" className="rounded-md border bg-background px-2 py-1"
+        <Select value={filter} onValueChange={(value: typeof filter) => { setFilter(value); setOffset(0) }}>
+          <SelectTrigger size="sm" aria-label="Artifact visibility"><SelectValue /></SelectTrigger>
+          <SelectContent position="popper">{filters.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+        </Select>
+        <Input aria-label="Filter by tag" placeholder="Filter by tag" className="h-8 min-w-0 sm:w-40"
           value={tag} onChange={(event) => { setTag(event.target.value); setOffset(0) }} />
       </div>
-      <div role="group" aria-label="Artifact visibility" className="mt-2 flex flex-wrap gap-1">
-        {filters.map((value) => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"}
-          aria-pressed={filter === value} onClick={() => { setFilter(value); setOffset(0) }}>{value}</Button>)}
-      </div>
-      {error && <ErrorAlert>{error}</ErrorAlert>}
       {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0 space-y-3">
         {kind === value && <QueryState query={items}>
           <DataTable columns={artifactColumns} rowId={(item) => item.id}
-            data={items.data?.artifacts.map((item) => ({ ...item, open: () => select(item.id) }))}
-            empty={kind === "dataset" ? "No datasets" : "No models"}
-            emptyAction={<Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>}
+            data={items.data?.artifacts.map((item) => ({ ...item, open: () => {
+              detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+              select(item.id)
+            } }))}
+            empty={filtered ? "No matching artifacts" : kind === "dataset" ? "No datasets" : "No models"}
+            emptyAction={filtered && <Button size="sm" variant="outline" onClick={() => {
+              setSearch(""); setTag(""); setFilter("All"); setOffset(0)
+            }}>Clear filters</Button>}
             enableSorting={false} />
           <Pagination offset={offset} total={items.data?.total ?? 0} onChange={setOffset} />
         </QueryState>}
       </TabsContent>)}
     </Tabs>
-    {selected && <section aria-label="Artifact details" className="grid gap-3 border-t pt-3">
-      <Button className="justify-self-end" variant="ghost" onClick={() => select()}>Close details</Button>
+    <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
+      <DetailSheet title={a?.name ?? "Artifact details"} description={a?.owner}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (detailTrigger.current?.isConnected) detailTrigger.current.focus()
+          else createButton.current?.focus()
+        }}>
       <QueryState query={detail}>
-        {a && <>
-          <h2 className="font-semibold">{a.name}</h2>
-          <p>{a.owner}</p>
-          {a.description && <p className="whitespace-pre-wrap break-words">{a.description}</p>}
-          {!!a.tags?.length && <p>{a.tags.join(", ")}</p>}
+        {a && <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{visibility(a)}</Badge>
+            {!!a.tags?.length && <Tags tags={a.tags} />}
+          </div>
+          {a.description && <p className="whitespace-pre-wrap wrap-anywhere text-sm">{a.description}</p>}
+          {error && <ErrorAlert>{error}</ErrorAlert>}
           {a.owned && <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy}
               onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>
-            <Button size="sm" variant="outline" disabled={busy || a.versions.some((version) => version.status === "copying")}
+            <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
               onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
           </div>}
-          <GridTable columns={["Version", "Status", "Actions"]} empty="No versions">
-            {a.versions.length ? a.versions.map((v) => <TableRow key={v.id}>
-              <TableCell>v{v.version}</TableCell><TableCell>
-                <Status value={v.import?.status === "recovery_paused" ? "Recovery paused" : v.status === "private" && v.import ? v.import.status : v.status} />
-                {v.import?.error && <p className="mt-1 max-w-xs break-words text-xs text-destructive">{v.import.error}</p>}
-              </TableCell>
-              <TableCell><div className="flex flex-wrap justify-end gap-1">
-                {(!v.import || v.import.status === "imported") && <FileBrowser key={JSON.stringify([v.id, group])}
+          <DataTable columns={versionColumns} rowId={(v) => v.id} enableSorting={false} empty="No versions"
+            data={a.versions.map((v) => {
+              const ready = !v.import || v.import.status === "imported"
+              const workload = v.status === "approved" || (a.owned && !groupOwned && v.status === "private" && ready)
+              const upload = a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive)
+              const recover = a.owned && v.import?.status === "recovery_paused"
+              const importable = a.owned && v.status === "private" && !v.import
+              const publish = a.owned && (v.status === "private" || v.status === "rejected")
+              const actions = <div className="flex justify-end gap-1">
+                {ready && <FileBrowser key={JSON.stringify([v.id, group])}
                   endpoint={`${resource("artifact-versions", v.id)}/files`} group={group}
-                  label="Browse files" title={`${a.name} v${v.version} files`} />}
-                {(v.status === "approved" || (a.owned && !groupOwned && v.status === "private" && (!v.import || v.import.status === "imported"))) && ["devpods", "jobs"].map((kind) => {
+                  label="Browse" title={`${a.name} v${v.version} files`} />}
+                {(workload || upload || recover || importable || publish) && <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon-sm" variant="ghost" aria-label={`Version v${v.version} actions`} title="Version actions"
+                      onFocus={(event) => { menuTrigger.current = event.currentTarget }}
+                      onPointerDown={(event) => { menuTrigger.current = event.currentTarget }}><Ellipsis /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" onCloseAutoFocus={(event) => { if (dialog) event.preventDefault() }}>
+                {workload && ["devpods", "jobs"].map((kind) => {
                   const source = `${v.status === "private" ? "me" : a.owner}/${a.name}@v${v.version}`
-                  return <Button key={kind} size="sm" variant="outline" asChild>
+                  return <DropdownMenuItem key={kind} asChild>
                     <Link to={withGroup(`/workloads/${kind}?binding=${encodeURIComponent(source)}`, group)}>
                       {kind === "devpods" ? "Create DevPod" : "Create Job"}
                     </Link>
-                  </Button>
+                  </DropdownMenuItem>
                 })}
-                {a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive) && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> {v.import ? "Retry archive import" : "Upload archive"}</Button>}
-                {a.owned && v.import?.status === "recovery_paused" && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={() => void update(resource("artifacts", a.id) + "/retry-recovery", "Recovery restarted", { version: v.version, group })}><RotateCw /> Retry recovery</Button>}
-                {a.owned && v.status === "private" && !v.import && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version, group }, event.currentTarget)}>Import</Button>}
-                {a.owned && (v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy || (!!v.import && v.import.status !== "imported")}
-                  onClick={() => void update(resource("artifacts", a.id) + "/publish", "Publication requested", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</Button>}
-              </div></TableCell>
-            </TableRow>) : null}
-          </GridTable>
-        </>}
+                {upload && <DropdownMenuItem disabled={busy}
+                  onSelect={() => openDialog({ action: "upload", artifact: a, version: v.version, group }, menuTrigger.current)}>{v.import ? "Retry archive import" : "Upload archive"}</DropdownMenuItem>}
+                {recover && <DropdownMenuItem disabled={busy}
+                  onSelect={() => void update(resource("artifacts", a.id) + "/retry-recovery", "Recovery restarted", { version: v.version, group })}>Retry recovery</DropdownMenuItem>}
+                {importable && <DropdownMenuItem disabled={busy}
+                  onSelect={() => openDialog({ action: "import", artifact: a, version: v.version, group }, menuTrigger.current)}>Import</DropdownMenuItem>}
+                {publish && <DropdownMenuItem disabled={busy || !ready}
+                  onSelect={() => void update(resource("artifacts", a.id) + "/publish", "Publication requested", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</DropdownMenuItem>}
+                  </DropdownMenuContent>
+                </DropdownMenu>}
+              </div>
+              return { ...v, actions }
+            })} />
+        </div>}
       </QueryState>
-    </section>}
+      </DetailSheet>
+    </Sheet>
     {dialog?.action === "create" && <FormDialog title={`Create ${kind}`} submit={`Create ${kind}`} {...dialogControls}
       onSubmit={(form) => save("/api/v1/artifacts", "POST", kind === "dataset" ? "Dataset created" : "Model created", {
         name: form.get("name"), type: kind, group_id: form.get("scope") === "group" ? dialog.group : undefined,
       })}>
       <TextField label="Artifact name" name="name" required />
-      {dialog.group && <label className="grid gap-1 text-sm">
-        Owner
-        <select name="scope" defaultValue={filter === "Group" ? "group" : "private"} className="rounded-md border bg-background p-2">
-          <option value="private">Private</option>
-          <option value="group">Group ({scope.name(dialog.group)})</option>
-        </select>
-      </label>}
+      {dialog.group && <div className="grid gap-1 text-sm">
+        <label htmlFor="artifact-owner">Owner</label>
+        <Select name="scope" defaultValue={filter === "Group" ? "group" : "private"}>
+          <SelectTrigger id="artifact-owner" className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="private">Private</SelectItem>
+            <SelectItem value="group">Group ({scope.name(dialog.group)})</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>}
     </FormDialog>}
     {dialog?.action === "import" && <FormDialog title="Import artifact" description={`${dialog.artifact.name} v${dialog.version}`}
       submit="Start import" {...dialogControls}
@@ -302,8 +370,8 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       await detail.refetch()
       refresh()
     }} />}
-    {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
-      submit="Delete" destructive {...dialogControls} onSubmit={async () => {
+    {dialog?.action === "delete" && <ConfirmDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
+      submit="Delete" {...dialogControls} onConfirm={async () => {
         await save(resource("artifacts", dialog.artifact.id), "DELETE", "Artifact deleted")
         select()
         dialogTrigger.current = null
