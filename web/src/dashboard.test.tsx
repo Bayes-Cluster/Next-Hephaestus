@@ -1279,7 +1279,7 @@ test("Job drawer shows Pod usage and keeps a zero GPU sample visible", async () 
   })
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "train" }))
-  const metrics = within(await drawer.findByRole("region", { name: "Metrics" }))
+  const metrics = within(await drawer.findByRole("region", { name: "Pod resource usage" }))
   for (const value of ["train-pod", "250 mCPU", "512 MiB", "0%"]) {
     expect(await metrics.findByText(value)).toBeVisible()
   }

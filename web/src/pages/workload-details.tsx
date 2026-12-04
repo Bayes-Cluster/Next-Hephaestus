@@ -66,8 +66,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   }
   return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
     ? <p role="alert">Job instance changed</p> : <JobTabs key={job.uid} job={job} group={pending ? undefined : job.group || group}
-      live={activeJob(job.status)} onMetricsOpen={setMetricsOpen}
-      podMetrics={<PodMetrics path={`${path}/metrics${suffix}`} />}>
+      live={activeJob(job.status)} onMetricsOpen={setMetricsOpen}>
     <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
     {job.clone_config && <CreateJob group={group} initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
     <dl className="grid gap-3 sm:grid-cols-2">
@@ -96,6 +95,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
+    <PodMetrics path={`${path}/metrics${suffix}`} />
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
@@ -105,8 +105,8 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   </JobTabs>}</WorkloadDetail>
 }
 
-function JobTabs({ job, group, children, podMetrics, live = false, onMetricsOpen }: {
-  job: Pick<JobRecord, "uid" | "name" | "kind">; group?: string; children: ReactNode; podMetrics?: ReactNode
+function JobTabs({ job, group, children, live = false, onMetricsOpen }: {
+  job: Pick<JobRecord, "uid" | "name" | "kind">; group?: string; children: ReactNode
   live?: boolean; onMetricsOpen?: (open: boolean) => void
 }) {
   return <Tabs defaultValue="overview" onValueChange={(value) => onMetricsOpen?.(value === "metrics")}>
@@ -117,7 +117,6 @@ function JobTabs({ job, group, children, podMetrics, live = false, onMetricsOpen
     <TabsContent value="overview" className="space-y-5">{children}</TabsContent>
     <TabsContent value="metrics" className="min-w-0 space-y-5">
       {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} live={live} />}
-      {podMetrics}
     </TabsContent>
   </Tabs>
 }
