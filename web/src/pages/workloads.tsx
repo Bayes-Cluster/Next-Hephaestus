@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { DetailSheet, QueryState, Status, numeric } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
-import { duration } from "@/lib/format"
-import type { DevPodInfo, JobInfo } from "@/lib/types"
+import { duration, formatDate, number } from "@/lib/format"
+import type { DevPodInfo, JobInfo, WorkflowInfo } from "@/lib/types"
 import { workloadLink } from "@/lib/workload-links"
 import { CreateDevPod, DevPodDetail } from "./devpods"
 import { type PageProps } from "./overview"
@@ -28,7 +30,8 @@ const collections = [
 
 const jobStatuses = ["Pending", "Queued", "Running", "Succeeded", "Failed", "Deleted"]
 const jobTypes = ["job", "jobset"]
-type WorkloadRow = Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo> & {
+type WorkloadItem = Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo & WorkflowInfo>
+type WorkloadRow = WorkloadItem & {
   href: string; active: boolean; workloadGroup?: string; groupLabel?: string; elapsed: string; idle: string; remaining: string
 }
 type WorkloadColumns = React.ComponentProps<typeof DataTable<WorkloadRow>>["columns"]
@@ -52,6 +55,13 @@ const devPodColumns: WorkloadColumns = [
   ...workloadColumns,
   { accessorKey: "idle", header: "Idle in", meta: { className: numeric }, enableSorting: false },
   { accessorKey: "remaining", header: "Runtime left", meta: { className: numeric }, enableSorting: false },
+]
+const workflowColumns: WorkloadColumns = [
+  ...workloadColumns,
+  { id: "nodes", accessorFn: (item) => item.nodes?.length, header: "Nodes", meta: { className: numeric },
+    cell: ({ row }) => number(row.original.nodes?.length) },
+  { accessorKey: "created_at", header: "Created", cell: ({ row }) => formatDate(row.original.created_at) },
+  { accessorKey: "elapsed", header: "Runtime", meta: { className: numeric }, enableSorting: false },
 ]
 // A filter counts only while it names an option. Anything else would hide every row behind a
 // select that shows no selection.
@@ -96,6 +106,7 @@ export function Workloads({ group, scope }: PageProps) {
     }
   }, [at, group, kind, navigate, params, pathname, staleDetail, strayCursor, switched])
   const tabs = useRef<HTMLDivElement>(null)
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
   const collection = collections.find((item) => item.kind === (kind ?? "jobs"))
   // Workload names are Kubernetes resource names.
@@ -137,10 +148,11 @@ export function Workloads({ group, scope }: PageProps) {
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
+        <div ref={setToolbar} />
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
-          <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
+          <WorkloadList key={kind === "jobs" ? group : kind} toolbar={toolbar} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
             selected={name} removed={kind === "jobs" ? removedJobs : undefined}
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
@@ -149,7 +161,8 @@ export function Workloads({ group, scope }: PageProps) {
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
       {name && !staleDetail && <DetailSheet title={name}
-        className="w-full min-w-0 gap-0 sm:max-w-xl"
+        wide={collection.kind !== "devpods"}
+        className="w-full min-w-0 gap-0"
         aria-describedby={undefined}
         onInteractOutside={(event) => {
           if (event.target instanceof Element && event.target.closest("[data-group-switcher]")) event.preventDefault()
@@ -172,7 +185,8 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
+function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
+  toolbar: HTMLDivElement | null
   params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
   removed?: ReadonlySet<string>
   createDevPod?: React.ReactNode
@@ -194,7 +208,7 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   if (jobKind) request.set("kind", jobKind)
   if (pages.length) request.set("after", pages.at(-1)!)
   const now = useMinuteClock()
-  const query = useQuery<(Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo>)[] | null>(devPods ? devPodsPath : jobs ? `${jobsWithHistoryPath}&${request}` : `/api/v1/${kind}`,
+  const query = useQuery<WorkloadItem[] | null>(devPods ? devPodsPath : jobs ? `${jobsWithHistoryPath}&${request}` : `/api/v1/${kind}`,
     devPods ? (_, signal) => readDevPodInventory(client, signal) : undefined,
     devPods ? { refetchInterval: () => devPodInventoryInterval(client) } : undefined)
   const items = (jobs ? query.data?.slice(0, 50) : query.data)?.filter(({ uid, historical }) => historical || !uid || !removed?.has(uid))
@@ -205,7 +219,7 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
     workloadGroup: group,
     active: jobs && uid ? item.uid === uid : !item.historical && selected === item.name,
     groupLabel: item.group ? groupName(item.group) : item.flavor,
-    elapsed: item.started_at && item.finished_at ? duration(Date.parse(item.finished_at) - Date.parse(item.started_at)) : "—",
+    elapsed: duration(item.finished_at ? Date.parse(item.finished_at) - Date.parse((jobs ? item.started_at : item.created_at) ?? "") : undefined),
     idle: devPods ? idleCountdown(item, now) : "",
     remaining: devPods ? runtimeCountdown(item, now) : "",
   }))
@@ -227,30 +241,38 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
   const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status && !jobKind
   const renderList = (jobTrigger?: React.ReactNode) => <>
-    {createDevPod && <div ref={createTrigger} className={empty ? "[&>button]:hidden" : "mb-2 flex justify-end"}>{createDevPod}</div>}
-    {!empty && jobTrigger && <div className="mb-2 flex justify-end">{jobTrigger}</div>}
+    {toolbar && createDevPod && createPortal(<div ref={createTrigger} className={empty ? "[&>button]:hidden" : undefined}>{createDevPod}</div>, toolbar)}
+    {toolbar && !empty && jobTrigger && createPortal(jobTrigger, toolbar)}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
-      <select aria-label="Job status" value={status} onChange={(event) => setFilter("status", event.target.value)}>
-        <option value="">All statuses</option>
-        {jobStatuses.map((value) => <option key={value}>{value}</option>)}
-      </select>
-      <select aria-label="Job type" value={jobKind} onChange={(event) => setFilter("type", event.target.value)}>
-        <option value="">All types</option><option value="job">Job</option><option value="jobset">JobSet</option>
-      </select>
+      <Select value={status || "all"} onValueChange={(value) => setFilter("status", value === "all" ? "" : value)}>
+        <SelectTrigger aria-label="Job status" size="sm"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All statuses</SelectItem>
+          {jobStatuses.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Select value={jobKind || "all"} onValueChange={(value) => setFilter("type", value === "all" ? "" : value)}>
+        <SelectTrigger aria-label="Job type" size="sm"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All types</SelectItem>
+          <SelectItem value="job">Job</SelectItem>
+          <SelectItem value="jobset">JobSet</SelectItem>
+        </SelectContent>
+      </Select>
     </div>}
     <QueryState query={query}>
-      <DataTable columns={devPods ? devPodColumns : jobs ? jobColumns : workloadColumns} data={rows}
+      <DataTable columns={devPods ? devPodColumns : jobs ? jobColumns : workflowColumns} data={rows}
         rowId={(item) => `${item.name}:${item.uid ?? ""}`} empty={`No ${label.toLowerCase()}`}
         emptyAction={empty && (jobTrigger ?? (createDevPod && <Button size="sm" onClick={() => createTrigger.current?.querySelector("button")?.click()}>
           Create DevPod
         </Button>))} enableSorting={!jobs} />
       {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
-        <button type="button" disabled={!pages.length} onClick={() => show((updated) => {
+        <Button size="sm" variant="outline" disabled={!pages.length} onClick={() => show((updated) => {
           const visited = updated.getAll("after")
           updated.delete("after")
           visited.slice(0, -1).forEach((cursor) => updated.append("after", cursor))
-        })}>Previous</button>
-        <button type="button" disabled={!next} onClick={() => show((updated) => { if (next) updated.append("after", next) })}>Next</button>
+        })}>Previous</Button>
+        <Button size="sm" variant="outline" disabled={!next} onClick={() => show((updated) => { if (next) updated.append("after", next) })}>Next</Button>
       </div>}
     </QueryState>
   </>

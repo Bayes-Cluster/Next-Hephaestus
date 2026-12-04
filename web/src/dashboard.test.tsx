@@ -54,6 +54,16 @@ async function versionAction(name: string) {
   return screen.findByRole("menuitem", { name })
 }
 
+async function chooseDevPodAction(drawer: ReturnType<typeof within>, name: string) {
+  fireEvent.keyDown(await drawer.findByRole("button", { name: "More DevPod actions" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name }))
+}
+
+async function chooseJobAction(name: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Job actions" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name }))
+}
+
 class SyntheticEventSource extends EventTarget {
   close = vi.fn()
 
@@ -157,6 +167,7 @@ test("members cannot open platform settings", async () => {
 })
 
 test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and reset %s", async (key) => {
+  const label = key === "git.allowed_hosts" ? "Allowed Git Hosts" : "Git Credential Hosts"
   history.replaceState({}, "", "/admin/settings")
   const base = "/api/v1/admin/settings"
   const initial = { key, default: ["default.example"], effective: ["default.example"], override: null }
@@ -176,18 +187,22 @@ test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and re
   })
   vi.stubGlobal("fetch", fetch)
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${label}` }))
   fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "invalid" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
   expect(await screen.findByText("Invalid host")).toBeInTheDocument()
   fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "one.example\ntwo.example" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-  expect(await screen.findByText("two.example")).toBeInTheDocument()
-  fireEvent.click(screen.getByRole("button", { name: `Reset ${key}` }))
+  expect(await screen.findByText("one.example, two.example")).toBeInTheDocument()
+  expect(screen.getByText("Overridden")).toBeVisible()
+  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${label}` }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Reset" }))
+  expect(screen.getByRole("dialog", { name: `Reset ${label}?` })).toBeVisible()
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
   fireEvent.click(screen.getByRole("button", { name: "Reset to YAML default" }))
   await waitFor(() => {
-    expect(screen.queryByText("two.example")).toBeNull()
-    expect(screen.getByRole("button", { name: `Reset ${key}` })).toBeDisabled()
+    expect(screen.queryByText("one.example, two.example")).toBeNull()
+    expect(screen.queryByRole("button", { name: `Actions for ${label}` })).toBeNull()
   })
 })
 
@@ -206,10 +221,10 @@ test("admins can set the DevPod maximum runtime", async () => {
     return Response.json(String(input) === base ? [setting] : String(input) === "/api/v1/groups" ? [] : admin)
   }))
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
-  fireEvent.change(screen.getByLabelText("Maximum runtime (minutes)"), { target: { value: "480" } })
+  fireEvent.click(await screen.findByRole("button", { name: "Edit DevPod Runtime" }))
+  fireEvent.change(screen.getByLabelText("DevPod Runtime (minutes)"), { target: { value: "480" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-  expect(await screen.findByText("480")).toBeVisible()
+  expect(await screen.findByText(/8h 0m/)).toBeVisible()
   expect(setting.effective).toBe(480)
 })
 
@@ -482,6 +497,12 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
 })
 
 const volumePath = "/api/v1/volumes"
+async function openStorageActions(name: string) {
+  const trigger = await screen.findByRole("button", { name: `Actions for ${name}` })
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  return screen.findByRole("menuitem", { name: "Delete" })
+}
+
 const cacheVolume = {
   name: "cache", size: "1Gi", storage_class: "local-path", access_mode: "ReadWriteOnce",
   phase: "Bound", created_at: "2026-04-01T00:00:00Z", mounted_by: [] as { kind: string; name: string }[],
@@ -545,9 +566,12 @@ test.each([
   expect(create.getByLabelText("Size")).toHaveValue("1")
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
 
-  const row = within(await screen.findByRole("row", { name: /cache.*1Gi/ }))
-  expect(row.getByText("job/training")).toBeVisible()
-  expect(row.getByRole("button", { name: "Delete cache" })).toBeDisabled()
+  const row = within(await screen.findByRole("row", { name: /cache.*1 GiB/ }))
+  expect(row.getByRole("link", { name: "job/training" })).toHaveAttribute("href", "/workloads/jobs/training")
+  expect(row.getByText("ReadWriteOnce")).toBeVisible()
+  await openStorageActions("cache")
+  expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveAttribute("aria-disabled", "true")
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
   expect(fetch).toHaveBeenCalledWith(volumePath, expect.objectContaining({
     method: "POST", body: JSON.stringify({ name: "cache", size: "1Gi" }),
   }))
@@ -563,13 +587,12 @@ test.each([
   fireEvent.change(expand.getByLabelText("New size"), { target: { value: "2" } })
   await choose(expand.getByRole("combobox", { name: "New size unit" }), "GiB")
   fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
-  expect(await row.findByText("2Gi")).toBeVisible()
+  expect(await row.findByText("2 GiB")).toBeVisible()
 
   volumes = [{ ...volumes[0], mounted_by: [] }]
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  const remove = row.getByRole("button", { name: "Delete cache" })
-  await waitFor(() => expect(remove).toBeEnabled())
-  fireEvent.click(remove)
+  await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement())
+  fireEvent.click(await openStorageActions("cache"))
   const confirm = within(screen.getByRole("dialog", { name: "Delete cache?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete volume" }))
   expect(await screen.findByText("No volumes")).toBeVisible()
@@ -593,12 +616,12 @@ test("volumes show list errors and a delete conflict after a workload mounts the
   expect(screen.queryByText("No volumes")).toBeNull()
   unavailable = false
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Delete cache" }))
+  fireEvent.click(await openStorageActions("cache"))
   const dialog = within(screen.getByRole("dialog", { name: "Delete cache?" }))
   fireEvent.click(dialog.getByRole("button", { name: "Delete volume" }))
   expect(await dialog.findByRole("alert")).toHaveTextContent('volume "cache" is still referenced by pod "training"')
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
-  expect(screen.getByRole("row", { name: /cache.*1Gi/ })).toBeVisible()
+  expect(screen.getByRole("row", { name: /cache.*1 GiB/ })).toBeVisible()
 })
 
 test("volumes close the create form while the list refreshes", async () => {
@@ -726,10 +749,10 @@ test("secrets show key names and refresh metadata after setting and deleting", a
     },
   })
   const panel = within(await openSecrets())
-  expect(await panel.findByText("OLD_KEY")).toBeVisible()
+  expect(await panel.findByText("OLD_KEY")).toHaveAttribute("data-slot", "badge")
   expect(panel.getByRole("table")).not.toHaveTextContent(demoValue.trim())
 
-  fireEvent.click(panel.getByRole("button", { name: "Set secret" }))
+  fireEvent.click(screen.getByRole("button", { name: "Set secret" }))
   const form = within(screen.getByRole("dialog", { name: "Set secret" }))
   fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
   fireEvent.change(form.getByLabelText("Key 1"), { target: { value: "FIRST" } })
@@ -754,13 +777,13 @@ test("secrets show key names and refresh metadata after setting and deleting", a
     method: "PUT", body: JSON.stringify({ FIRST: demoValue, SECOND: multilineValue }),
   }))
 
-  fireEvent.click(panel.getByRole("button", { name: "Delete demo" }))
+  fireEvent.click(await openStorageActions("demo"))
   const confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
   expect(await panel.findByText("No secrets")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(`${secretsPath}/demo`, expect.objectContaining({ method: "DELETE" }))
   expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(3)
-  expect(panel.getByRole("button", { name: "Set secret" })).toHaveFocus()
+  expect(screen.getByRole("button", { name: "Set secret" })).toHaveFocus()
 })
 
 test("secrets keep failures free of values and cancel without changing the list", async () => {
@@ -776,7 +799,7 @@ test("secrets keep failures free of values and cancel without changing the list"
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
   expect(await panel.findByText("OLD_KEY")).toBeVisible()
 
-  const setButton = panel.getByRole("button", { name: "Set secret" })
+  const setButton = screen.getByRole("button", { name: "Set secret" })
   fireEvent.click(setButton)
   const form = within(screen.getByRole("dialog", { name: "Set secret" }))
   fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
@@ -803,11 +826,10 @@ test("secrets keep failures free of values and cancel without changing the list"
   expect(reopened).toHaveFocus()
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }))
 
-  const deleteButton = panel.getByRole("button", { name: "Delete demo" })
-  fireEvent.click(deleteButton)
+  fireEvent.click(await openStorageActions("demo"))
   let confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Cancel" }))
-  fireEvent.click(deleteButton)
+  fireEvent.click(await openStorageActions("demo"))
   confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
   expect(await confirm.findByRole("alert")).toHaveTextContent("Could not delete secret.")
@@ -1025,7 +1047,8 @@ test.each([
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
   expect(await drawer.findByText(action === "Stop" ? "0.25 cores" : "No metrics sample yet")).toBeVisible()
-  fireEvent.click(await drawer.findByRole("button", { name: action }))
+  if (action === "Start" || action === "Stop") fireEvent.click(await drawer.findByRole("button", { name: action }))
+  else await chooseDevPodAction(drawer, action)
   const form = within(screen.getByRole("dialog", { name: `${action} studio${action === "Delete" ? "?" : ""}` }))
   if (action === "Resize") await chooseCombobox("Flavor", /^gpu-large/)
   const submit = form.getByRole("button", { name: action })
@@ -1077,8 +1100,8 @@ test("a stale DevPod delete confirmation cannot delete a replacement until it is
   })
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
-  fireEvent.click(await drawer.findByRole("button", { name: "Delete" }))
-  const stale = within(screen.getByRole("dialog", { name: "Delete studio?" }))
+  await chooseDevPodAction(drawer, "Delete")
+  const stale = within(await screen.findByRole("dialog", { name: "Delete studio?" }))
   pod = replacement
   fireEvent.click(stale.getByRole("button", { name: "Delete" }))
   expect(await stale.findByRole("alert")).toHaveTextContent(changed)
@@ -1086,7 +1109,7 @@ test("a stale DevPod delete confirmation cannot delete a replacement until it is
   fireEvent.click(stale.getByRole("button", { name: "Cancel" }))
   fireEvent.click(drawer.getByRole("button", { name: "Refresh DevPod" }))
   expect(await drawer.findByText(replacement.image)).toBeVisible()
-  fireEvent.click(drawer.getByRole("button", { name: "Delete" }))
+  await chooseDevPodAction(drawer, "Delete")
   const current = within(screen.getByRole("dialog", { name: "Delete studio?" }))
   fireEvent.click(current.getByRole("button", { name: "Delete" }))
   expect(await screen.findByText("No devpods")).toBeVisible()
@@ -1171,7 +1194,7 @@ test("DevPod creation sends the idle policy and runtime limit", async () => {
   const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
   await chooseCombobox("Image", /^pytorch/)
   await chooseCombobox("Flavor", /^cpu-small$/)
-  fireEvent.change(form.getByLabelText("Idle policy"), { target: { value: "delete" } })
+  await choose(form.getByLabelText("Idle policy"), "Delete")
   fireEvent.change(form.getByLabelText("Idle timeout (minutes)"), { target: { value: "15" } })
   fireEvent.change(form.getByLabelText("Max runtime (minutes)"), { target: { value: "240" } })
   fireEvent.click(form.getByRole("button", { name: "Create DevPod" }))
@@ -1218,7 +1241,7 @@ test("DevPod edit saves only the limits that changed", async () => {
   })
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
-  fireEvent.click(await drawer.findByRole("button", { name: "Edit" }))
+  await chooseDevPodAction(drawer, "Edit")
   const form = within(screen.getByRole("dialog", { name: "Edit studio" }))
   const save = form.getByRole("button", { name: "Edit" })
   expect(save).toBeDisabled()
@@ -1228,9 +1251,9 @@ test("DevPod edit saves only the limits that changed", async () => {
   fireEvent.click(save)
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
   // Turning idle reaping off must not resend the stored idle timeout.
-  fireEvent.click(drawer.getByRole("button", { name: "Edit" }))
+  await chooseDevPodAction(drawer, "Edit")
   const off = within(screen.getByRole("dialog", { name: "Edit studio" }))
-  fireEvent.change(off.getByLabelText("Idle policy"), { target: { value: "off" } })
+  await choose(off.getByLabelText("Idle policy"), "Off")
   expect(off.queryByLabelText("Idle timeout (minutes)")).toBeNull()
   fireEvent.click(off.getByRole("button", { name: "Edit" }))
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
@@ -1343,7 +1366,7 @@ test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the 
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  await chooseJobAction("Cancel job")
   const confirmation = await screen.findByRole("dialog", { name: "Cancel job?" })
   expect(within(confirmation).getByText(/This also deletes/)).toBeVisible()
   expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
@@ -1376,7 +1399,7 @@ test("deleting a completed JobSet from a direct link reports failure and support
     [`${base}/distributed/metrics`]: { name: "distributed", pods: [] },
   })
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: "Delete job" }))
+  await chooseJobAction("Delete job")
   const confirmation = within(await screen.findByRole("dialog", { name: "Delete job?" }))
   fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
   expect(await confirmation.findByRole("alert")).toHaveTextContent("Deletion failed")
@@ -1417,7 +1440,7 @@ test("revisiting a removed JobSet waits for fresh details, metrics and logs", as
   fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
   expect(await screen.findByText("previous logs")).toBeVisible()
   expect(await screen.findByText("previous-pod")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "Delete job" }))
+  await chooseJobAction("Delete job")
   const confirmation = within(await screen.findByRole("dialog", { name: "Delete job?" }))
   fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
   await expectToast("Job deleted.")
@@ -1433,7 +1456,7 @@ test("revisiting a removed JobSet waits for fresh details, metrics and logs", as
   fireEvent.click(screen.getByRole("link", { name: "distributed" }))
   const drawer = within(await screen.findByRole("dialog", { name: "distributed" }))
   expect(drawer.queryByText("previous-queue")).toBeNull()
-  expect(drawer.queryByRole("button", { name: "Delete job" })).toBeNull()
+  expect(drawer.queryByRole("button", { name: "Job actions" })).toBeNull()
   finishDetail(Response.json(newJob))
   expect(await drawer.findByText("current-queue")).toBeVisible()
   expect(drawer.queryByText("previous-pod")).toBeNull()
@@ -1460,7 +1483,7 @@ test("a cancelled Job stays hidden if the drawer closes before DELETE completes"
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  await chooseJobAction("Cancel job")
   const confirmation = within(await screen.findByRole("dialog", { name: "Cancel job?" }))
   fireEvent.click(confirmation.getByRole("button", { name: "Cancel job" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${base}/train?uid=old`, expect.objectContaining({ method: "DELETE" })))
@@ -1487,7 +1510,7 @@ test("a Job confirmation cannot submit during detail revalidation", async () => 
   const link = await screen.findByRole("link", { name: "train" })
   const refresh = screen.getByRole("button", { name: "Refresh" })
   fireEvent.click(link)
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }))
+  await chooseJobAction("Cancel job")
   const confirmation = within(await screen.findByRole("dialog", { name: "Cancel job?" }))
   const submit = confirmation.getByRole("button", { name: "Cancel job" })
   let finishRefresh!: (response: Response) => void
@@ -1556,6 +1579,8 @@ test("an administrator can reload a workflow deep link and close it to its list"
   fireEvent.click(within(drawer).getByRole("button", { name: "Close" }))
   const panel = await screen.findByRole("tabpanel", { name: "Workflows" })
   expect(await within(panel).findByRole("link", { name: "pipeline" })).toBeVisible()
+  expect(within(panel).getByRole("columnheader", { name: /Nodes/ })).toBeVisible()
+  expect(within(panel).getByRole("columnheader", { name: /Created/ })).toBeVisible()
   expect(location.pathname).toBe("/workloads/workflows")
   expect(screen.queryByRole("dialog")).toBeNull()
 })
@@ -1667,24 +1692,31 @@ test.each(["Terminate", "Delete"] as const)("workflow %s confirms, shows API err
   })
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
-  const trigger = await drawer.findByRole("button", { name: action })
-  fireEvent.click(trigger)
+  const trigger = await drawer.findByRole("button", { name: "Workflow actions" })
+  const selectAction = async () => {
+    fireEvent.keyDown(trigger, { key: "Enter" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: action }))
+  }
+  await selectAction()
   let dialog = within(await screen.findByRole("dialog", { name: `${action} pipeline?` }))
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
   expect(attempts).toBe(0)
+  await waitFor(() => expect(trigger).toHaveFocus())
 
-  fireEvent.click(trigger)
+  await selectAction()
   dialog = within(await screen.findByRole("dialog", { name: `${action} pipeline?` }))
   fireEvent.click(dialog.getByRole("button", { name: action }))
   expect(await dialog.findByRole("alert")).toHaveTextContent(error)
   fireEvent.click(dialog.getByRole("button", { name: action }))
   if (terminating) {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Terminate pipeline?" })).toBeNull())
-    expect(drawer.getByRole("button", { name: "Terminate" })).toBeDisabled()
-    expect(drawer.getByRole("button", { name: "Delete" })).toBeEnabled()
+    fireEvent.keyDown(trigger, { key: "Enter" })
+    expect(await screen.findByRole("menuitem", { name: "Terminate" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("menuitem", { name: "Delete" })).not.toHaveAttribute("aria-disabled")
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
     expect(drawer.getAllByText("Failed")).toHaveLength(4)
     fireEvent.click(drawer.getByRole("button", { name: "Close" }))
-    const row = within(await screen.findByRole("row", { name: "pipeline Failed" }))
+    const row = within(await screen.findByRole("row", { name: /^pipeline Failed\b/ }))
     expect(row.getByText("Failed")).toBeVisible()
   } else {
     expect(await screen.findByText("No workflows")).toBeVisible()
@@ -1726,7 +1758,8 @@ test("workflow deletion removes the row despite a failed refresh and allows a sa
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "pipeline" }))
   const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
-  fireEvent.click(await drawer.findByRole("button", { name: "Delete" }))
+  fireEvent.keyDown(await drawer.findByRole("button", { name: "Workflow actions" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
   const confirmation = within(await screen.findByRole("dialog", { name: "Delete pipeline?" }))
   const refreshInventory = () => act(() => streams[0].dispatchEvent(new MessageEvent("workflow.succeeded", {
     data: '{"resource_name":"another-pipeline"}',
@@ -1743,7 +1776,7 @@ test("workflow deletion removes the row despite a failed refresh and allows a sa
 
   replacementReady = true
   refreshInventory()
-  expect(await screen.findByRole("row", { name: "pipeline Pending" })).toBeVisible()
+  expect(await screen.findByRole("row", { name: /^pipeline Pending\b/ })).toBeVisible()
   expect(screen.queryByRole("alert")).toBeNull()
 })
 
@@ -1771,7 +1804,8 @@ test("workflow deletion clears cached detail and logs before reopening a reused 
   let drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
   fireEvent.click(await drawer.findByRole("button", { name: "compile" }))
   expect(await drawer.findByText("deleted workflow logs")).toBeVisible()
-  fireEvent.click(drawer.getByRole("button", { name: "Delete" }))
+  fireEvent.keyDown(drawer.getByRole("button", { name: "Workflow actions" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
   const confirmation = within(await screen.findByRole("dialog", { name: "Delete pipeline?" }))
   fireEvent.click(confirmation.getByRole("button", { name: "Delete" }))
   expect(await screen.findByText("No workflows")).toBeVisible()
@@ -1958,7 +1992,7 @@ test("Workloads rejects a replacement job opened from a stale row", async () => 
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
   expect(await screen.findByText("Job instance changed")).toBeVisible()
-  expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Job actions" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/jobs/train?uid=old")
 })
 
@@ -1977,14 +2011,14 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
   fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
   expect(await screen.findByText("old group logs")).toBeVisible()
-  expect(screen.getByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(screen.getByRole("button", { name: "Job actions" })).toBeEnabled()
   fireEvent.keyDown(screen.getByRole("button", { name: "Group Lab" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Research research" }))
   // The link now names the group the page acts under, and the old group's drawer is gone.
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=research"))
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(screen.queryByText("old group logs")).toBeNull()
-  expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Job actions" })).toBeNull()
   fetch.mockClear()
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${path}&group=research`))
@@ -2095,8 +2129,7 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   fireEvent.click(within(await screen.findByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" }))
   let drawer = within(await screen.findByRole("dialog", { name: "train" }))
   for (const value of ["JobSet", "gpu-large", "137", "OOMKilled", "/workspace/runs/train/8d2a71"]) expect(await drawer.findByText(value)).toBeVisible()
-  expect(drawer.queryByRole("button", { name: "Cancel job" })).toBeNull()
-  expect(drawer.queryByRole("button", { name: "Delete job" })).toBeNull()
+  expect(drawer.queryByRole("button", { name: "Job actions" })).toBeNull()
   // The link names the instance and the group whose history keeps it.
   expect(search()).toEqual({ uid: "old", group: "lab" })
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/old?group=lab")
@@ -2108,7 +2141,7 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   fireEvent.click(within(await screen.findByRole("row", { name: /train.*Running/ })).getByRole("link", { name: "train" }))
   drawer = within(await screen.findByRole("dialog", { name: "train" }))
-  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
   expect(drawer.queryByText("gpu-large")).toBeNull()
   expect(search()).toEqual({ uid: "new", group: "lab" })
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/jobs/train?uid=new")
@@ -2464,8 +2497,8 @@ test("job filters and pages live in the URL", async () => {
   })
   history.replaceState({}, "", "/workloads/jobs")
   const loaded = render(<App />)
-  fireEvent.change(await screen.findByLabelText("Job status"), { target: { value: "Failed" } })
-  fireEvent.change(screen.getByLabelText("Job type"), { target: { value: "jobset" } })
+  await choose(await screen.findByLabelText("Job status"), "Failed")
+  await choose(screen.getByLabelText("Job type"), "JobSet")
   expect(await screen.findByText("job-0")).toBeVisible()
   expect(search()).toEqual({ status: "Failed", type: "jobset" })
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
@@ -2476,8 +2509,8 @@ test("job filters and pages live in the URL", async () => {
   loaded.unmount()
   render(<App />)
   expect(await screen.findByText("second-page")).toBeVisible()
-  expect(screen.getByLabelText("Job status")).toHaveValue("Failed")
-  expect(screen.getByLabelText("Job type")).toHaveValue("jobset")
+  expect(screen.getByLabelText("Job status")).toHaveTextContent("Failed")
+  expect(screen.getByLabelText("Job type")).toHaveTextContent("JobSet")
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`)
   fireEvent.click(screen.getByRole("button", { name: "Previous" }))
   expect(await screen.findByText("job-0")).toBeVisible()
@@ -2486,7 +2519,7 @@ test("job filters and pages live in the URL", async () => {
   // A new filter starts again at the first page.
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   await screen.findByText("second-page")
-  fireEvent.change(screen.getByLabelText("Job status"), { target: { value: "" } })
+  await choose(screen.getByLabelText("Job status"), "All statuses")
   expect(search()).toEqual({ type: "jobset", group: "lab" })
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&kind=jobset`)
 })
@@ -2496,8 +2529,8 @@ test("an unknown filter in a shared link is ignored", async () => {
   history.replaceState({}, "", "/workloads/jobs?status=Bogus&type=job")
   render(<App />)
   expect(await screen.findByText("No jobs")).toBeVisible()
-  expect(screen.getByLabelText("Job status")).toHaveValue("")
-  expect(screen.getByLabelText("Job type")).toHaveValue("job")
+  expect(screen.getByLabelText("Job status")).toHaveTextContent("All statuses")
+  expect(screen.getByLabelText("Job type")).toHaveTextContent("Job")
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs?history=true&limit=51&group=lab&kind=job")
 })
 
@@ -2508,7 +2541,7 @@ test("a job row opens its own instance in the URL and closing returns to the fil
   const opened = render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
   let drawer = within(await screen.findByRole("dialog", { name: "train" }))
-  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
   expect(location.pathname + location.search).toBe("/workloads/jobs/train?status=Running&uid=new&group=lab")
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
@@ -2518,11 +2551,11 @@ test("a job row opens its own instance in the URL and closing returns to the fil
   history.replaceState({}, "", "/workloads/jobs/train?status=Running&uid=new&group=lab")
   render(<App />)
   drawer = within(await screen.findByRole("dialog", { name: "train" }))
-  expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
+  expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running&group=lab"))
-  expect(await screen.findByLabelText("Job status")).toHaveValue("Running")
+  expect(await screen.findByLabelText("Job status")).toHaveTextContent("Running")
 })
 
 test.each([member, admin])("$role can navigate to personal workloads from the default page", async (me) => {
@@ -3249,9 +3282,11 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   })
   render(<App />)
   for (const name of ["fixed", "unit"]) {
-    const row = within(await screen.findByRole("row", { name: new RegExp(name) }))
-    expect(await row.findByText("$0.25")).toBeVisible()
-    expect(row.getByText("$182.50")).toBeVisible()
+    await waitFor(() => {
+      const row = within(screen.getByRole("row", { name: new RegExp(name) }))
+      expect(row.getByText("$0.25")).toBeVisible()
+      expect(row.getByText("$182.50")).toBeVisible()
+    })
   }
   fireEvent.click(screen.getByRole("button", { name: "Add flavor" }))
   expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
@@ -3291,7 +3326,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
   const dialog = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
-  dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
   // Every field shows the saved value: quantities with the unit they were saved in, the rate as
   // an amount, and the node selector and tolerations as rows instead of JSON.
   expect(dialog.getByLabelText("CPU")).toHaveValue("4")
@@ -3326,7 +3361,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   const edit = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
     const opened = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
-    opened.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(opened.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return opened
   }
   const changed = await edit()
@@ -3366,7 +3401,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   // A profile the server no longer offers stays selectable and is marked once its list arrived.
   fireEvent.click(await screen.findByRole("button", { name: "Edit legacy" }))
   const legacy = within(await screen.findByRole("dialog", { name: "Edit legacy" }))
-  legacy.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  fireEvent.click(legacy.getByRole("button", { name: "GPU, scheduling, and storage" }))
   const profile = legacy.getByRole("combobox", { name: "Isolation profile" })
   await waitFor(() => expect(profile).toHaveTextContent("passthrough (unknown)"))
   fireEvent.keyDown(profile, { key: "Enter" })
@@ -3408,7 +3443,7 @@ test("removing a scheduling row drops that row alone, and a label may have an em
   const edit = async (name: string) => {
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
     const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
-    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return dialog
   }
   // Each row keeps its own inputs: removing the first label and the first toleration leaves
@@ -3461,7 +3496,7 @@ test("a saved quantity is sent as it was saved until it is edited, however it wa
   const edit = async (name: string) => {
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
     const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
-    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return dialog
   }
   // Each is shown as a plain number with a unit that holds it exactly.
