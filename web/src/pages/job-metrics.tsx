@@ -1,5 +1,5 @@
-import { useQueries } from "@tanstack/react-query"
-import { useState } from "react"
+import { useQueries, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef, useState } from "react"
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { QueryState } from "@/components/dashboard"
 import { get, resource, useQuery, withGroup } from "@/lib/api"
@@ -38,6 +38,16 @@ export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boo
 export const jobMetricsRefreshInterval = 30_000
 
 export function JobMetrics({ job, group, live }: { job: Job; group: string; live: boolean }) {
+  const client = useQueryClient()
+  const previous = useRef({ group, uid: job.uid, live })
+  useEffect(() => {
+    const last = previous.current
+    previous.current = { group, uid: job.uid, live }
+    if (live || !last.live || last.group !== group || last.uid !== job.uid) return
+    const match = { queryKey: ["job-scalar-metrics", group, job.uid], exact: true } as const
+    // An in-flight poll may have started before the final scalars were written.
+    void client.cancelQueries(match).then(() => client.refetchQueries({ ...match, type: "active" }))
+  }, [client, group, job.uid, live])
   const history = useQuery<JobRecord[]>(withGroup("/api/v1/job-history", group))
   const [comparison, setComparison] = useState<string[]>([])
   const [selectedTag, setTag] = useState("")

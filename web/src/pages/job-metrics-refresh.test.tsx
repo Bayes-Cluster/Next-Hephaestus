@@ -19,13 +19,14 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   const job = { uid: "run", name: "train", kind: "job" }
   const first = { tag: "loss", step: 1, value: 2 }
   const second = { tag: "loss", step: 2, value: 1 }
+  const last = { tag: "loss", step: 3, value: 0.5 }
   const metrics = vi.fn()
     .mockResolvedValueOnce(Response.json({ points: [] }))
     .mockResolvedValueOnce(Response.json({ points: [first] }))
     .mockResolvedValueOnce(Response.json({ points: [first, second] }))
-    .mockResolvedValueOnce(Response.json({ points: [first, second] }))
+    .mockResolvedValueOnce(Response.json({ points: [first, second, last] }))
   vi.stubGlobal("fetch", (url: string) =>
-    url.includes("/metrics") ? metrics() : Promise.resolve(Response.json([])))
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
   const client = new QueryClient()
   const view = (live: boolean) => <QueryClientProvider client={client}>
     <JobMetrics job={job} group="lab" live={live} />
@@ -42,10 +43,15 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second])
   rerender(view(false))
   await advance(90_000)
-  expect(metrics).toHaveBeenCalledTimes(3)
-  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
-  await act(async () => { await client.refetchQueries({ queryKey: ["job-scalar-metrics"] }) })
   expect(metrics).toHaveBeenCalledTimes(4)
+  expect(metrics).toHaveBeenLastCalledWith("/api/v1/job-history/run/metrics?group=lab")
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second, last])
+  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
   cleanup()
   client.clear()
+  metrics.mockResolvedValueOnce(Response.json({ points: [last] }))
+  render(view(false))
+  await advance(90_000)
+  expect(metrics).toHaveBeenCalledTimes(5)
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([last])
 })
