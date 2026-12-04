@@ -9,6 +9,8 @@ import { WorkloadLogs } from "./components/workload-logs"
 import { useQuery } from "./lib/api"
 import { useDashboardEvents } from "./lib/dashboard-events"
 import { formatCredits } from "./lib/format"
+import { useGroupScope } from "./lib/groups"
+import { Artifacts } from "./pages/artifacts"
 
 // Radix scrolls the focused option into view when a select opens.
 Element.prototype.scrollIntoView ??= () => {}
@@ -1736,6 +1738,9 @@ test("Artifacts tabs switch from datasets to models", async () => {
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Group", exact: true }))
+  expect(await screen.findByText("No datasets")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "All", exact: true }))
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Model" }), { button: 0, ctrlKey: false })
   expect(screen.getByRole("tabpanel", { name: "Model" })).toBeVisible()
   expect(await screen.findByText("weights")).toBeVisible()
@@ -1823,6 +1828,34 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   items.splice(0)
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
   expect(await screen.findByText("No datasets")).toBeVisible()
+})
+
+test("Artifacts import retains its original group when the selected group changes", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const path = "/api/v1/artifacts?type=dataset"
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
+    [scoped(path)]: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }],
+    [path + "&group=research"]: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }],
+    "/api/v1/artifacts/a/import": {},
+  })
+  const client = new QueryClient()
+  function View({ group }: { group: string }) {
+    const scope = useGroupScope(false)
+    return <Artifacts me={{ ...member, role: "member" }} refresh={() => {}} group={group} scope={scope} />
+  }
+  const view = (group: string) => <QueryClientProvider client={client}><View group={group} /></QueryClientProvider>
+  const { rerender } = render(view("lab"))
+  fireEvent.click(await screen.findByRole("button", { name: "Import", exact: true }))
+  rerender(view("research"))
+  expect(await screen.findByText("Research data")).toBeInTheDocument()
+  expect(screen.getByText("Lab data v1")).toBeVisible()
+  fireEvent.change(screen.getByLabelText("Import source"), { target: { value: "workspace:data" } })
+  fireEvent.click(screen.getByRole("button", { name: "Start import" }))
+  await waitFor(() => {
+    const request = fetch.mock.calls.find(([url, init]) => url === "/api/v1/artifacts/a/import" && init?.method === "POST")
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ version: 1, source: "workspace:data", group: "lab" })
+  })
 })
 
 test("Artifacts approvals refresh decisions and report policy failures", async () => {

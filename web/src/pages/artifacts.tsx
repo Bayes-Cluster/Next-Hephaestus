@@ -26,14 +26,16 @@ type Artifact = {
 }
 
 type Settings = { require_public_approval: boolean }
-type ArtifactDialog = { action: "create" }
-  | { action: "import"; artifact: Artifact; version: number }
+type ArtifactDialog = { action: "create"; group?: string }
+  | { action: "import"; artifact: Artifact; version: number; group?: string }
   | { action: "delete"; artifact: Artifact }
 
 const kinds = ["dataset", "model"] as const
+const filters = ["All", "Private", "Group", "Public"] as const
 
 export function Artifacts({ refresh, group }: PageProps) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
+  const [filter, setFilter] = useState<typeof filters[number]>("All")
   const [dialog, setDialog] = useState<ArtifactDialog>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -73,6 +75,13 @@ export function Artifacts({ refresh, group }: PageProps) {
     },
   }
 
+  const rows = items.data?.flatMap((a) => a.versions.flatMap((v, index) => {
+    const groupOwned = a.owner.startsWith("group/")
+    const visibility = groupOwned ? "Group" : a.owner === "public" || v.status === "approved" ? "Public" : "Private"
+    return (groupOwned && a.owner !== `group/${group}`) || (filter !== "All" && filter !== visibility)
+      ? [] : [{ a, v, index, groupOwned }]
+  }))
+
   return <section className="grid gap-3" aria-label="Artifacts">
     <Tabs value={kind} onValueChange={(value) => setKind(value === "model" ? "model" : "dataset")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -80,20 +89,24 @@ export function Artifacts({ refresh, group }: PageProps) {
           <TabsTrigger value="dataset">Dataset</TabsTrigger>
           <TabsTrigger value="model">Model</TabsTrigger>
         </TabsList>
-        <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create" }, event.currentTarget)}><Plus />Create {kind}</Button>
+        <Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>
+      </div>
+      <div role="group" aria-label="Artifact visibility" className="mt-2 flex flex-wrap gap-1">
+        {filters.map((value) => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"}
+          aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</Button>)}
       </div>
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0">
         {kind === value && <QueryState query={items}>
           <GridTable columns={["Name", "Owner", "Version", "Status", "Actions"]} empty={kind === "dataset" ? "No datasets" : "No models"}>
-            {items.data?.length ? items.data.flatMap((a) => a.versions.map((v, index) => <TableRow key={v.id}>
-              <TableCell className="font-medium">{a.name}</TableCell><TableCell>{a.owner}</TableCell>
+            {rows?.length ? rows.map(({ a, v, index, groupOwned }) => <TableRow key={v.id}>
+              <TableCell className="font-medium">{a.name}</TableCell><TableCell>{a.owner}{groupOwned && <span className="ml-2 text-xs text-muted-foreground">Group</span>}</TableCell>
               <TableCell>v{v.version}</TableCell><TableCell><Status value={v.status} /></TableCell>
               <TableCell>{a.owned && <div className="flex flex-wrap justify-end gap-1">
                 {v.status === "private" && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version }, event.currentTarget)}>Import</Button>}
+                  onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version, group }, event.currentTarget)}>Import</Button>}
                 {(v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={() => void update(resource("artifacts", a.id) + "/publish", { version: v.version })}>Publish</Button>}
+                  onClick={() => void update(resource("artifacts", a.id) + "/publish", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</Button>}
                 {index === a.versions.length - 1 && <>
                   <Button size="sm" variant="outline" disabled={busy}
                     onClick={() => void update(resource("artifacts", a.id) + "/versions")}>New version</Button>
@@ -101,18 +114,27 @@ export function Artifacts({ refresh, group }: PageProps) {
                     onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
                 </>}
               </div>}</TableCell>
-            </TableRow>)) : null}
+            </TableRow>) : null}
           </GridTable>
         </QueryState>}
       </TabsContent>)}
     </Tabs>
     {dialog?.action === "create" && <FormDialog title={`Create ${kind}`} submit={`Create ${kind}`} {...dialogControls}
-      onSubmit={(form) => save("/api/v1/artifacts", "POST", { name: form.get("name"), type: kind })}>
+      onSubmit={(form) => save("/api/v1/artifacts", "POST", {
+        name: form.get("name"), type: kind, group_id: form.get("scope") === "group" ? dialog.group : undefined,
+      })}>
       <TextField label="Artifact name" name="name" required />
+      {dialog.group && <label className="grid gap-1 text-sm">
+        Owner
+        <select name="scope" defaultValue={filter === "Group" ? "group" : "private"} className="rounded-md border bg-background p-2">
+          <option value="private">Private</option>
+          <option value="group">Group ({dialog.group})</option>
+        </select>
+      </label>}
     </FormDialog>}
     {dialog?.action === "import" && <FormDialog title="Import artifact" description={`${dialog.artifact.name} v${dialog.version}`}
       submit="Start import" {...dialogControls}
-      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source"), group })}>
+      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source"), group: dialog.group })}>
       <TextField label="Import source" name="source" placeholder="workspace:path" required />
     </FormDialog>}
     {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."

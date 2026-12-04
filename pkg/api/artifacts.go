@@ -55,9 +55,9 @@ type StorageSettings struct {
 
 type DataBinding struct {
 	Type      string `json:"type"`
-	Source    string `json:"source"`
+	Source    string `json:"source" jsonschema:"For a group artifact use group/<group_id>/<name>@vN in a workload in that group"`
 	MountPath string `json:"mount_path"`
-	Mode      string `json:"mode,omitempty"`
+	Mode      string `json:"mode,omitempty" jsonschema:"Use ro or omit for an approved group artifact"`
 }
 
 func ParseBinding(raw string) (DataBinding, error) {
