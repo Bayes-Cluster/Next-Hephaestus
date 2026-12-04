@@ -358,8 +358,8 @@ test("Overview quota distinguishes zero, unavailable, and borrowed capacity", as
     },
   } })
   render(<App />)
-  expect(await screen.findByRole("progressbar", { name: "shared gpu cpu usage" })).toHaveAttribute("aria-valuenow", "0")
-  const gpuQuota = screen.getByRole("progressbar", { name: "shared gpu nvidia.com/gpu usage" })
+  expect(await screen.findByRole("progressbar", { name: "shared gpu CPU usage" })).toHaveAttribute("aria-valuenow", "0")
+  const gpuQuota = screen.getByRole("progressbar", { name: "shared gpu GPUs usage" })
   expect(gpuQuota).toHaveAttribute("aria-valuenow", "100")
   expect(gpuQuota).toHaveAttribute("aria-valuetext", "6 of 4 nominal quota")
   expect(screen.getByText("Zero nominal quota")).toBeVisible()
@@ -3053,8 +3053,13 @@ test("Overview links to active workloads and keeps connection commands behind Co
   const active = await screen.findByRole("link", { name: "Active Workloads" })
   expect(active).toHaveAttribute("href", "/workloads")
   expect(await within(active).findByText("3")).toBeVisible()
-  expect(screen.getByText("heph skills install")).not.toBeVisible()
-  fireEvent.click(screen.getByText("Connect"))
+  expect(screen.getByRole("link", { name: "Credit Balance" })).toHaveAttribute("href", "/billing")
+  expect(screen.getByRole("link", { name: "Monthly Spend" })).toHaveAttribute("href", "/billing")
+  const connect = screen.getByRole("button", { name: "Connect" })
+  expect(connect).toHaveAttribute("aria-expanded", "false")
+  expect(screen.queryByText("heph skills install")).not.toBeInTheDocument()
+  fireEvent.click(connect)
+  expect(connect).toHaveAttribute("aria-expanded", "true")
   for (const [label, value] of [["CLI login", `heph login ${location.origin}`], ["Agent skills", "heph skills install"], ["heph.yaml", "profiles:\n  train:\n    setup: pip install numpy\n    run: python train.py"], ["Remote MCP", `${location.origin}/mcp`]]) {
     const snippet = screen.getByText(value, { normalizer: (text) => text })
     expect(snippet).toBeVisible()
@@ -4048,6 +4053,16 @@ test("an account outside every group is told so instead of reading a default gro
   expect(await screen.findByRole("alert")).toHaveTextContent("No group")
   expect(screen.getByRole("button", { name: "No group" })).toBeDisabled()
   expect(fetch.mock.calls.map(([path]) => String(path)).some((path) => /^\/api\/v1\/(billing|quota|usage)/.test(path))).toBe(false)
+})
+
+test("Overview without group access omits billing links and quota requests", async () => {
+  history.replaceState({}, "", "/overview")
+  const fetch = mockAPI(member, { "/api/v1/groups": [] })
+  render(<App />)
+  expect(await screen.findByText("No groups")).toBeVisible()
+  expect(screen.queryByRole("link", { name: "Credit Balance" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("link", { name: "Monthly Spend" })).not.toBeInTheDocument()
+  expect(fetch.mock.calls.some(([path]) => /^\/api\/v1\/(billing|quota|usage)/.test(String(path)))).toBe(false)
 })
 
 const adminGroups = "/api/v1/admin/groups"
