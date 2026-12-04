@@ -120,6 +120,11 @@ var migrations = []string{
 		container TEXT NOT NULL, previous BOOLEAN NOT NULL, reason TEXT NOT NULL, data BYTEA NOT NULL,
 		PRIMARY KEY (job_uid,pod_uid,container,previous)
 	)`,
+	`CREATE TABLE IF NOT EXISTS api_tokens (
+		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+		name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope_json TEXT NOT NULL,
+		expires_at BIGINT NOT NULL, revoked_at BIGINT, created_at BIGINT NOT NULL
+	)`,
 }
 
 func (s *Store) migrateEvents(ctx context.Context, tx *sql.Tx) error {
