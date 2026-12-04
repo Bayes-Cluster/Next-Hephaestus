@@ -83,22 +83,33 @@ export function initialBinding(source?: string): Binding[] | undefined {
   return source ? [{ type: "artifact", source, mount_path: "", mode: "ro" }] : undefined
 }
 
-export function CreateJob({ group, onCreated, initial, binding, onBindingClose }: {
+export function CreateJob({ group, onCreated, initial, binding, onBindingClose, renderTrigger }: {
   group?: string; onCreated: (job: JobInfo) => void
   initial?: CloneConfig & { flavor?: string; kind?: string }
   binding?: string; onBindingClose?: () => void
+  renderTrigger?: (trigger: React.ReactNode) => React.ReactNode
 }) {
   const [manualOpen, setOpen] = useState(false)
   const created = useRef(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const open = manualOpen || Boolean(binding)
   const images = useQuery<ImageInfo[]>("/api/v1/images", get, { enabled: open })
   const flavors = useQuery<FlavorInfo[]>("/api/v1/flavors", get, { enabled: open })
   const initialCommand = initial?.command?.join("\n")
+  const trigger = <Button ref={triggerRef} size="sm" onClick={(event) => {
+    opener.current = event.currentTarget
+    created.current = false
+    setOpen(true)
+  }}>{initial ? "Clone" : <><Plus />Create Job</>}</Button>
   return <>
-    <Button size="sm" onClick={() => { created.current = false; setOpen(true) }}>{initial ? "Clone" : <><Plus />Create Job</>}</Button>
+    {renderTrigger ? renderTrigger(trigger) : trigger}
     {open && <FormDialog key={binding ? `${group}:${binding}` : undefined} title="Create Job" submit="Create Job" onClose={() => {
       setOpen(false)
       if (binding && !created.current) onBindingClose?.()
+    }} onCloseAutoFocus={(event) => {
+      event.preventDefault()
+      if (!created.current) (opener.current?.isConnected ? opener.current : triggerRef.current)?.focus()
     }} onSubmit={async (form) => {
       const image = formText(form, "image")
       const flavor = formText(form, "flavor")

@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
-import { Choice, ErrorAlert, FormDialog, formText, GridTable, GroupName, QueryState, Status, TextField, numeric } from "@/components/dashboard"
+import { Choice, Combobox, ErrorAlert, FormDialog, formText, GridTable, GroupName, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -82,7 +82,7 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
   }}>
     <TextField label="Name" name="name" autoComplete="off" required maxLength={80} defaultValue={group.display_name} />
     <TextField label="Description" name="description" maxLength={500} defaultValue={group.description} />
-    <Choice label="Cluster queue" value={queue} onChange={pick} options={queueOptions} />
+    <Combobox label="Cluster queue" value={queue} onChange={pick} options={queueOptions} />
     <Choice label="Cohort" value={cohort} onChange={setCohort} options={cohortOptions} />
     {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={override} onChange={(event) => setOverride(event.target.checked)} />Override allowed datasets</label>

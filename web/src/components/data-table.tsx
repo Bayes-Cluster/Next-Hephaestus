@@ -36,6 +36,7 @@ type Props<T extends RowData> = {
   empty: string
   // Offered when no row exists and nothing is filtered.
   emptyAction?: ReactNode
+  enableSorting?: boolean
   // A search box over the text of each row.
   search?: { label: string }
   // Controls beside the search box. A column filter is `table.getColumn("status")?.setFilterValue(value)`.
@@ -49,7 +50,7 @@ type Props<T extends RowData> = {
 
 const noRows: never[] = []
 
-export function DataTable<T extends RowData>({ columns, data, rowId, empty, emptyAction, search, toolbar, pageSize, page, actions }: Props<T>) {
+export function DataTable<T extends RowData>({ columns, data, rowId, empty, emptyAction, search, toolbar, pageSize, page, enableSorting = !page, actions }: Props<T>) {
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: pageSize ?? Infinity })
   const allColumns: ColumnDef<typeof features, T>[] = actions
     ? [...columns, { id: "actions", header: "Actions", enableSorting: false, meta: { align: "right" } }] : columns
@@ -61,7 +62,7 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
       ? (change) => page.onChange((typeof change === "function" ? change({ pageIndex: page.index, pageSize: pageSize ?? Infinity }) : change).pageIndex)
       : setPagination,
     manualPagination: Boolean(page), rowCount: page?.total,
-    enableSorting: !page, enableColumnFilters: !page, enableGlobalFilter: !page,
+    enableSorting, enableColumnFilters: !page, enableGlobalFilter: !page,
   })
   const rows = table.getRowModel().rows
   const { pageIndex } = table.state.pagination
