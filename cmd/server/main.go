@@ -203,6 +203,8 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		return storage.CopyArtifact(args[1], args[2], args[3], args[4], true)
 	case len(args) == 4 && args[0] == "artifact-import-workspace":
 		return storage.CopyArtifact(args[1], args[2], args[3], "", false)
+	case len(args) == 3 && args[0] == "unpack":
+		return storage.Unpack(ctx, args[1], args[2])
 	case len(args) == 3 && args[0] == "prefetch":
 		return storage.Prefetch(ctx, args[1], args[2])
 	case len(args) == 3 && args[0] == "prefetch-external":
