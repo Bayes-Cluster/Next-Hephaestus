@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, useGroupQuery, useQuery } from "@/lib/api"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
-import { formatCredits, humanize, quantity } from "@/lib/format"
+import { formatCPU, formatCredits, formatMemory, humanize, number, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
 import { workloadTypes, type BillingSummary, type DevPodInfo, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
 import { workloadLink } from "@/lib/workload-links"
@@ -40,13 +40,18 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         const validUsage = Number.isFinite(usage) && usage >= 0
         const validCapacity = Boolean(limit.trim()) && Number.isFinite(capacity) && capacity >= 0
         const percent = validCapacity && capacity > 0 && validUsage ? 100 * usage / capacity : undefined
+        const formatResource = (value: string) => name === "cpu" ? formatCPU(value)
+          : name === "memory" || name === "ephemeral-storage" || name.startsWith("hugepages-") ? formatMemory(value)
+          : number(quantity(value))
+        const displayedUsage = validUsage && used != null ? formatResource(used) : "—"
+        const displayedLimit = validCapacity ? formatResource(limit) : "—"
         return <div className="grid min-w-0 gap-1.5" key={`${flavor}/${name}`}>
           <div className="flex min-w-0 flex-wrap justify-between gap-1 text-xs [overflow-wrap:anywhere]">
             <span className="min-w-0">{flavor} / {name}</span>
-            <span className={numeric}>{validUsage ? used : "—"} / {validCapacity ? limit : "—"}</span>
+            <span className={numeric}>{displayedUsage} / {displayedLimit}</span>
           </div>
           {percent != null
-            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} aria-valuetext={`${used} of ${limit} nominal quota`} className="h-1.5" />
+            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} aria-valuetext={`${displayedUsage} of ${displayedLimit} nominal quota`} className="h-1.5" />
             : <span className="text-xs text-muted-foreground">{validCapacity && capacity === 0 ? "Zero nominal quota" : "Usage ratio unavailable"}</span>}
         </div>
       })}

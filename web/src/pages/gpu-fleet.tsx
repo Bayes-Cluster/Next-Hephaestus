@@ -1,11 +1,12 @@
 import { Fragment } from "react"
 import { Status, numeric } from "@/components/dashboard"
+import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { number, quantity } from "@/lib/format"
+import { formatCPU, formatMemory, number, quantity } from "@/lib/format"
 import type { ClusterInfo, ClusterNode, HamiGPU } from "@/lib/types"
-import { cn, usageTone } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
 const GiB = 2 ** 30
 
@@ -143,15 +144,15 @@ function describe(device: FleetDevice) {
   ].filter(Boolean)
 }
 
-/** One GPU slot: hollow = free, filled by its reserved share = allocated, dashed = no telemetry. */
-function Slot({ state, reserved }: { state: DeviceState | "unreported"; reserved?: number }) {
-  return state === "allocated"
-    ? reserved != null && reserved > 0
-      ? <Progress aria-hidden="true" value={reserved * 100} tone={usageTone(reserved * 100)}
-        className="h-6 w-9 rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20" />
-      : <span aria-hidden="true" className="grid h-6 w-9 place-items-center rounded-md border border-primary/60 bg-primary/12 text-primary">•</span>
-    : <span aria-hidden="true" className={cn("grid h-6 w-9 place-items-center rounded-md border border-muted-foreground/70 text-[10px] leading-none text-muted-foreground",
-      state !== "free" && "border-dashed")}>{state === "free" ? "" : "?"}</span>
+function Slot({ state, utilization, index }: { state: DeviceState | "unreported"; utilization?: number; index: number }) {
+  const percent = utilization == null || !Number.isFinite(utilization) ? undefined : Math.max(0, Math.min(100, utilization * 100))
+  return <span aria-hidden="true" className={cn("grid w-full gap-1 rounded-md border bg-muted/50 px-1 py-1.5 text-center font-mono text-[10px] leading-none",
+    (state === "unknown" || state === "unreported") && "border-dashed")}>
+    <span className="text-muted-foreground">G{index}</span>
+    {percent == null ? <span className="h-1.5" /> : <Progress value={percent}
+      tone={percent > 95 ? "critical" : percent >= 80 ? "warning" : "default"} className="h-1.5" />}
+    <span>{percent == null ? "?" : `${number(percent)}%`}</span>
+  </span>
 }
 
 function GpuCell({ device, index, mixed }: { device: FleetDevice; index: number; mixed: boolean }) {
@@ -161,9 +162,8 @@ function GpuCell({ device, index, mixed }: { device: FleetDevice; index: number;
   return <Tooltip>
     <TooltipTrigger asChild>
       <span role="img" tabIndex={0} aria-label={`GPU ${index} ${device.gpu.device_uuid}: ${lines.join(", ")}`}
-        className="group grid cursor-default justify-items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <Slot state={device.state} reserved={device.reserved} />
-        <span aria-hidden="true" className="text-[10px] leading-none text-muted-foreground">{index}</span>
+        className="grid cursor-default rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Slot state={device.state} utilization={device.gpu.core_utilization_ratio} index={index} />
       </span>
     </TooltipTrigger>
     <TooltipContent className="max-w-[min(20rem,calc(100vw-2rem))] space-y-1 [overflow-wrap:anywhere]">
@@ -173,13 +173,11 @@ function GpuCell({ device, index, mixed }: { device: FleetDevice; index: number;
   </Tooltip>
 }
 
-function taintsOf(node: ClusterNode) {
-  return node.taints?.map((taint) => typeof taint === "string" ? taint : `${taint.key}${taint.value ? `=${taint.value}` : ""}${taint.effect ? `:${taint.effect}` : ""}`).join(", ")
-}
-
 function NodeCard({ entry }: { entry: FleetNode }) {
   const { node, devices, models, total } = entry
-  const taints = node && taintsOf(node)
+  const taints = node?.taints?.map((taint) => typeof taint === "string" ? taint : `${taint.key}${taint.value ? `=${taint.value}` : ""}${taint.effect ? `:${taint.effect}` : ""}`) ?? []
+  const resources = [node?.roles?.join(", "), node?.cpu_allocatable && formatCPU(node.cpu_allocatable),
+    node?.memory_allocatable && `${formatMemory(node.memory_allocatable)} RAM`].filter(Boolean).join(" · ")
   // GPUs without a model on record are counted in the totals but never given one.
   const inventory = models.length
     ? models.map(([model, count], index) => <Fragment key={model}>{index > 0 && " · "}<span className="inline-block max-w-full">{count} × {model}</span></Fragment>)
@@ -190,8 +188,11 @@ function NodeCard({ entry }: { entry: FleetNode }) {
     entry.utilization != null && `Util ${Math.round(entry.utilization * 100)}%`,
   ].filter(Boolean).join(" · ")
   return <Card className="h-full gap-3 rounded-lg p-4 shadow-xs">
-    <div className="flex min-w-0 items-center gap-2">
-      <span className="truncate font-medium" title={entry.name}>{entry.name}</span>
+    <div className="flex min-w-0 items-start justify-between gap-2">
+      <div className="min-w-0">
+        <p className="truncate font-mono font-medium" title={entry.name}>{entry.name}</p>
+        {resources && <p className="mt-1 wrap-anywhere font-mono text-xs text-muted-foreground">{resources}</p>}
+      </div>
       {node && <Status value={node.ready ? "Ready" : "Not ready"} />}
     </div>
     {total === 0 ? <p className="text-sm text-muted-foreground">CPU only</p> : <>
@@ -200,22 +201,24 @@ function NodeCard({ entry }: { entry: FleetNode }) {
         <span className={numeric}>{devices.length
           ? `${entry.free} of ${total} free${entry.unknown > 0 ? ` · ${entry.unknown} unknown` : ""}` : "Telemetry unavailable"}</span>
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-1.5">
         {devices.map((device, index) => <GpuCell key={device.gpu.device_uuid} device={device} index={index} mixed={mixed} />)}
         {Array.from({ length: entry.unreported }, (_, index) =>
-          <span key={index} aria-hidden="true" className="grid justify-items-center gap-1"><Slot state="unreported" /><span className="text-[10px] leading-none">&nbsp;</span></span>)}
+          <Slot key={index} state="unreported" index={devices.length + index} />)}
       </div>
       {capacity && <p className="text-xs text-muted-foreground">{capacity}</p>}
     </>}
-    {node && <p className="text-xs text-muted-foreground">{[node.roles?.join(", "), node.cpu_allocatable && `CPU ${node.cpu_allocatable}`, node.memory_allocatable && `RAM ${node.memory_allocatable}`].filter(Boolean).join(" · ")}</p>}
-    {taints && <p className="flex gap-2 text-xs"><span className="text-muted-foreground">Taints</span><span className="min-w-0 [overflow-wrap:anywhere]">{taints}</span></p>}
+    {taints.length > 0 && <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">Taints</span>
+      {taints.map((taint) => <Badge key={taint} variant="outline" className="max-w-full whitespace-normal wrap-anywhere">{taint}</Badge>)}
+    </div>}
   </Card>
 }
 
 export function GpuFleet({ fleet }: { fleet: Fleet }) {
   if (!fleet.nodes.length) return <Card className="items-center rounded-lg text-sm text-muted-foreground shadow-xs">No nodes</Card>
   return <TooltipProvider delayDuration={150}>
-    <ul aria-label="Nodes" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3">
+    <ul aria-label="Nodes" className="grid gap-3 md:grid-cols-2">
       {fleet.nodes.map((entry) => <li key={entry.name} className="min-w-0"><NodeCard entry={entry} /></li>)}
     </ul>
   </TooltipProvider>
