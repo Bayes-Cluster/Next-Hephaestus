@@ -80,6 +80,10 @@ export function Workloads({ group, scope }: PageProps) {
   // This render still carries a cursor that does not apply: one of the previous group, or one
   // whose group the URL does not name.
   const listParams = switched || strayCursor ? without(params, "after") : params
+  const binding = !name && !scope.pending && !strayCursor && !switched ? params.get("binding") ?? undefined : undefined
+  function clearBinding() {
+    navigate({ pathname, search: search(without(params, "binding")) }, { replace: true })
+  }
   function closeDetail() {
     if (state?.fromWorkloadList) navigate(-1)
     else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
@@ -96,8 +100,8 @@ export function Workloads({ group, scope }: PageProps) {
   }
 
   function openCreated(item: { name: string; uid: string }) {
-    navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, listParams),
-      { state: { workloadGroup: group }, replace: Boolean(name) })
+    navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, without(listParams, "binding")),
+      { state: { workloadGroup: group }, replace: Boolean(name || binding) })
   }
 
   return <>
@@ -106,8 +110,8 @@ export function Workloads({ group, scope }: PageProps) {
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
-        {collection.kind === "devpods" && <CreateDevPod group={group} onCreated={openCreated} />}
-        {collection.kind === "jobs" && <CreateJob group={group} onCreated={openCreated} />}
+        {collection.kind === "devpods" && <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} />}
+        {collection.kind === "jobs" && <CreateJob group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} />}
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&

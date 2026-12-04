@@ -11,11 +11,14 @@ import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtim
 import { number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { DetailField, WorkloadDetail } from "./workload-details"
-import { BindingFields, FlavorField, readBindings } from "./workload-create"
+import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
 
 const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
-export function CreateDevPod({ group, onCreated, initial }: { group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo }) {
+export function CreateDevPod({ group, onCreated, initial, binding, onBindingClose }: {
+  group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo
+  binding?: string; onBindingClose?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const created = useRef(false)
@@ -24,17 +27,20 @@ export function CreateDevPod({ group, onCreated, initial }: { group?: string; on
       created.current = false
       setOpen(true)
     }}>{initial ? "Clone" : <><Plus />Create DevPod</>}</Button>
-    {open && <CreateDevPodDialog group={group} initial={initial} onCreated={(pod) => {
+    {(open || binding) && <CreateDevPodDialog key={binding ? `${group}:${binding}` : undefined} group={group} initial={initial} binding={binding} onCreated={(pod) => {
       created.current = true
       onCreated(pod)
-    }} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
+    }} onClose={() => {
+      setOpen(false)
+      if (binding && !created.current) onBindingClose?.()
+    }} onCloseAutoFocus={(event) => {
       event.preventDefault()
       if (!created.current) button.current?.focus()
     }} />}
   </>
 }
 
-function CreateDevPodDialog({ group, initial, onCreated, onClose, onCloseAutoFocus }: { group?: string; initial?: DevPodInfo; onCreated: (pod: DevPodInfo) => void; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
+function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onCloseAutoFocus }: { group?: string; initial?: DevPodInfo; binding?: string; onCreated: (pod: DevPodInfo) => void; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
   const flavors = useDevPodFlavors()
@@ -53,6 +59,7 @@ function CreateDevPodDialog({ group, initial, onCreated, onClose, onCloseAutoFoc
       const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
       const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
       const bindings = readBindings(form)
+      await validateCatalogBinding(bindings, binding, group)
       const response = await mutate(devPodsPath, "POST", {
         ...(group && { group }), ...(name && { name }), image, flavor, ...(bindings.length > 0 && { bindings }), ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
@@ -70,7 +77,7 @@ function CreateDevPodDialog({ group, initial, onCreated, onClose, onCloseAutoFoc
       <FlavorField flavors={flavors.data ?? []} initial={initial?.flavor} />
     </QueryState>
     <TextField label="Ports" name="ports" defaultValue={initial?.ports?.join(", ")} placeholder="Image defaults, or e.g. 8888, 8080" />
-    <BindingFields group={group} initial={initial?.clone_config?.bindings} datasetNames={initial?.clone_config?.datasets} />
+    <BindingFields group={group} initial={initial?.clone_config?.bindings ?? initialBinding(binding)} datasetNames={initial?.clone_config?.datasets} />
     <PolicyFields policy={policy} onChange={setPolicy} />
   </FormDialog>
 }
