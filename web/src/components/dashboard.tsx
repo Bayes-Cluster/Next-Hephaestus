@@ -238,22 +238,25 @@ export function quantityText(form: FormData, name: string) {
 }
 
 // Combobox is a form select whose options narrow as the user types. The choice is submitted under `name`.
-export function Combobox({ name, label, options, defaultValue = "" }: {
-  name: string; label: string; options: { value: string; description?: string; keywords?: string[] }[]
+export function Combobox({ name, label, options, defaultValue = "", value: controlledValue, onChange }: {
+  name?: string; label: string; options: { value: string; label?: string; description?: string; keywords?: string[] }[]
   defaultValue?: string
+  value?: string
+  onChange?: (value: string) => void
 }) {
   const [open, setOpen] = useState(false)
-  const [value, setValue] = useState(defaultValue)
+  const [localValue, setValue] = useState(defaultValue)
+  const value = controlledValue ?? localValue
   const chosen = options.find((option) => option.value === value)
   const search = `Search ${label.toLowerCase()}`
   // The form gets what the button shows: nothing once the choice left the options.
   return <Field label={label}>{(id) => <>
-    <input type="hidden" name={name} value={chosen?.value ?? ""} />
+    {name && <input type="hidden" name={name} value={chosen?.value ?? ""} />}
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" id={id} variant="outline" role="combobox" aria-labelledby={`${id}-label`} aria-expanded={open}
           disabled={!options.length} className="w-full justify-between font-normal">
-          <span className="min-w-0 truncate">{chosen?.value ?? (options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`)}</span>
+          <span className="min-w-0 truncate">{chosen?.label ?? chosen?.value ?? (options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`)}</span>
           <ChevronsUpDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -264,11 +267,11 @@ export function Combobox({ name, label, options, defaultValue = "" }: {
           <CommandList label={`${label} options`}>
             <CommandEmpty>No {label.toLowerCase()} found.</CommandEmpty>
             <CommandGroup>
-              {options.map((option) => <CommandItem key={option.value} value={option.value} keywords={option.keywords}
+              {options.map((option, index) => <CommandItem key={option.value} value={`option-${index}`} keywords={[option.value, option.label, option.description, ...option.keywords ?? []].filter((keyword): keyword is string => Boolean(keyword))}
                 aria-label={name === "flavor" ? option.value : undefined}
-                onSelect={(current) => { setValue(current); setOpen(false) }}>
+                onSelect={() => { setValue(option.value); onChange?.(option.value); setOpen(false) }}>
                 <span className="min-w-0">
-                  <span className="block truncate">{option.value}</span>
+                  <span className="block truncate">{option.label ?? option.value}</span>
                   {option.description && <span className="block truncate text-xs text-muted-foreground">{option.description}</span>}
                 </span>
                 {value === option.value && <Check className="ml-auto" />}

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type ComponentType } from "react"
-import { BrowserRouter, Navigate, useRoutes } from "react-router"
+import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
 import { CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
@@ -8,6 +8,7 @@ import { SignIn } from "@/components/sign-in"
 import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -113,6 +114,19 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
   const [error, setError] = useState("")
   const isAdmin = me.role === "admin"
   const blockedAccount = blocked(me.status)
+  const navigate = useNavigate()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  useEffect(() => {
+    if (blockedAccount) return
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey ||
+          !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return
+      event.preventDefault()
+      setPaletteOpen((open) => !open)
+    }
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
+  }, [blockedAccount])
   const Page = page.Page
   const refresh = () => { void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && query.queryKey[1] !== "/api/v1/me" }) }
   const heading = blockedAccount ? "Account" : page.title
@@ -136,6 +150,7 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
       <header className="sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur-md md:rounded-t-xl">
         <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{heading}</h1>
+        {!blockedAccount && <Button size="sm" variant="ghost" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPaletteOpen(true)}>Search</Button>}
         <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
         <ThemeSwitcher dark={dark} onTheme={onTheme} />
       </header>
@@ -151,5 +166,23 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
           </>}
       </main>
     </SidebarInset>
+    {!blockedAccount && <CommandDialog title="Command palette" description="Navigate or switch group" open={paletteOpen} onOpenChange={setPaletteOpen}>
+      <CommandInput aria-label="Search commands" placeholder="Search commands…" />
+      <CommandList>
+        <CommandEmpty>No results</CommandEmpty>
+        {groups.map(({ label, items }) => <CommandGroup key={label} heading={label}>
+          {items.map(({ path, title, icon: Icon }) => <CommandItem key={path} value={path} keywords={[title]} onSelect={() => {
+            setPaletteOpen(false)
+            navigate(path)
+          }}><Icon />{title}</CommandItem>)}
+        </CommandGroup>)}
+        {!!scope.memberships.length && <CommandGroup heading="Switch group">
+          {scope.memberships.map(({ id, display_name }) => <CommandItem key={id} value={`group ${id}`} keywords={[display_name]} onSelect={() => {
+            setPaletteOpen(false)
+            scope.select(id)
+          }}><UsersRound />{display_name}{scope.group === id && <span className="ml-auto text-xs text-muted-foreground">Current</span>}</CommandItem>)}
+        </CommandGroup>}
+      </CommandList>
+    </CommandDialog>}
   </SidebarProvider>
 }
