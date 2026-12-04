@@ -4,12 +4,14 @@ import { useRef, useState, type ReactNode } from "react"
 import { copyWithToast, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
+import { JobMetrics } from "./job-metrics"
 import { CreateJob } from "./workload-create"
 
 type DetailProps = { path: string }
@@ -32,7 +34,8 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
     { enabled: gone && !pending })
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
-    return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) => <>
+    return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>
+      <JobTabs key={archived.uid} job={archived} group={archived.group || group}>
       {archived.clone_config
         ? <CreateJob group={group} initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />
         : <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
@@ -52,10 +55,11 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
         group={archived.group || group} label="Browse output" title="Job output" />}
       <WorkloadLogs endpoint={`${path}/logs?${new URLSearchParams({ uid: archived.uid, ...(archived.group && { group: archived.group }) })}`}
         missing="No archived logs" />
-    </>}</WorkloadDetail>
+    </JobTabs>}</WorkloadDetail>
   }
   return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
-    ? <p role="alert">Job instance changed</p> : <>
+    ? <p role="alert">Job instance changed</p> : <JobTabs key={job.uid} job={job} group={pending ? undefined : job.group || group}
+      podMetrics={<PodMetrics path={`${path}/metrics${suffix}`} />}>
     <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
     {job.clone_config && <CreateJob group={group} initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
     <dl className="grid gap-3 sm:grid-cols-2">
@@ -84,14 +88,29 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
-    <JobMetrics path={`${path}/metrics${suffix}`} />
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
     <WorkloadLogs endpoint={job.group && job.uid
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} missing="No archived logs" />
-  </>}</WorkloadDetail>
+  </JobTabs>}</WorkloadDetail>
+}
+
+function JobTabs({ job, group, children, podMetrics }: {
+  job: Pick<JobRecord, "uid" | "name" | "kind">; group?: string; children: ReactNode; podMetrics?: ReactNode
+}) {
+  return <Tabs defaultValue="overview">
+    <TabsList aria-label="Job details">
+      <TabsTrigger value="overview">Overview</TabsTrigger>
+      <TabsTrigger value="metrics" disabled={!job.uid || !group}>Metrics</TabsTrigger>
+    </TabsList>
+    <TabsContent value="overview" className="space-y-5">{children}</TabsContent>
+    <TabsContent value="metrics" className="min-w-0 space-y-5">
+      {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} />}
+      {podMetrics}
+    </TabsContent>
+  </Tabs>
 }
 
 type SavedVersion = {
@@ -235,11 +254,11 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
   }}</WorkloadDetail>
 }
 
-function JobMetrics({ path }: DetailProps) {
+function PodMetrics({ path }: DetailProps) {
   const query = useQuery<WorkloadMetrics>(path)
   const pods = query.data?.pods
   return <section aria-labelledby="job-metrics" className="space-y-2">
-    <h3 id="job-metrics" className="text-sm font-semibold">Metrics</h3>
+    <h3 id="job-metrics" className="text-sm font-semibold">Pod resource usage</h3>
     <QueryState query={query} loadingText="Loading metrics…">
       {pods?.length ? <ul className="divide-y rounded-md border">
         {pods.map(({ pod, sample, status }) => <li key={pod} className="space-y-2 px-3 py-2 text-sm wrap-anywhere">
