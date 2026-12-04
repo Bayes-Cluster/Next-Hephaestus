@@ -54,7 +54,7 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
       <DropdownMenuTrigger asChild>
         <Button ref={trigger} size="icon-sm" variant="outline" aria-label="Job actions" disabled={unavailable}><Ellipsis /></Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent align="end">
         <DropdownMenuItem variant="destructive" disabled={unavailable} onSelect={() => setAction(label)}>
           {terminal ? <Trash2 /> : <Square />}{label}
         </DropdownMenuItem>

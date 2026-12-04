@@ -44,10 +44,10 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>
-      <JobTabs key={archived.uid} job={archived} group={archived.group || group}>
-      {archived.clone_config
-        ? <CreateJob group={group} initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />
-        : <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
+      <JobTabs key={archived.uid} job={archived} group={archived.group || group}
+        actions={archived.clone_config && <CreateJob group={group}
+          initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />}>
+      {!archived.clone_config && <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
       <dl className="grid gap-3 sm:grid-cols-2">
         <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
         <DetailField label="Flavor">{archived.flavor}</DetailField>
@@ -68,9 +68,11 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   }
   return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
     ? <p role="alert">Job instance changed</p> : <JobTabs key={job.uid} job={job} group={pending ? undefined : job.group || group}
-      live={activeJob(job.status)} onMetricsOpen={setMetricsOpen}>
-    <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
-    {job.clone_config && <CreateJob group={group} initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
+      live={activeJob(job.status)} onMetricsOpen={setMetricsOpen} actions={<>
+        {job.clone_config && <CreateJob group={group}
+          initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
+        <JobAction path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
+      </>}>
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
       <DetailField label="Kueue admission">
@@ -107,15 +109,22 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   </JobTabs>}</WorkloadDetail>
 }
 
-function JobTabs({ job, group, children, live = false, onMetricsOpen }: {
+function JobTabs({ job, group, children, actions, live = false, onMetricsOpen }: {
   job: Pick<JobRecord, "uid" | "name" | "kind">; group?: string; children: ReactNode
-  live?: boolean; onMetricsOpen?: (open: boolean) => void
+  actions: ReactNode; live?: boolean; onMetricsOpen?: (open: boolean) => void
 }) {
-  return <Tabs defaultValue="overview" onValueChange={(value) => onMetricsOpen?.(value === "metrics")}>
-    <TabsList aria-label="Job details">
-      <TabsTrigger value="overview">Overview</TabsTrigger>
-      <TabsTrigger value="metrics" disabled={!job.uid || !group}>Metrics</TabsTrigger>
-    </TabsList>
+  const [tab, setTab] = useState("overview")
+  return <Tabs value={tab} onValueChange={(value) => {
+    setTab(value)
+    onMetricsOpen?.(value === "metrics")
+  }}>
+    <div className="flex items-center justify-between gap-2">
+      <TabsList aria-label="Job details" className="group-data-[orientation=horizontal]/tabs:h-8">
+        <TabsTrigger value="overview">Overview</TabsTrigger>
+        <TabsTrigger value="metrics" disabled={!job.uid || !group}>Metrics</TabsTrigger>
+      </TabsList>
+      {tab === "overview" && actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    </div>
     <TabsContent value="overview" className="space-y-5">{children}</TabsContent>
     <TabsContent value="metrics" className="min-w-0 space-y-5">
       {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} live={live} />}
