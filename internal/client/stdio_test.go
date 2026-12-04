@@ -125,7 +125,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		case "GET /api/v1/billing/summary":
 			io.WriteString(w, `{"mode":"showback","currency":"USD","balance_micros":50,"breakdown":[]}`)
 		case "GET /api/v1/groups":
-			io.WriteString(w, `[{"id":"lab","role":"member","default":true}]`)
+			io.WriteString(w, `[{"id":"lab","display_name":"Lab","role":"member","default":true}]`)
 		case "PUT /api/v1/groups/lab/default":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -201,7 +201,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_usage", "u-alice", nil},
 		{"get_billing_summary", `"balance_micros":50`, nil},
-		{"list_groups", `"id":"lab","role":"member","default":true`, nil},
+		{"list_groups", `"id":"lab","display_name":"Lab","role":"member","default":true`, nil},
 		{"set_default_group", `"group":"lab","status":"default"`, map[string]any{"group": "lab"}},
 	} {
 		result, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tc.name, Arguments: tc.args})

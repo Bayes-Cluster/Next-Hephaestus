@@ -39,7 +39,12 @@ func TestTerminalRendering(t *testing.T) {
 		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "Billing Mode", "showback", "└"}},
 		{"data", api.DataListing{Objects: []api.DataObject{{Path: "models/run.json", Size: 1229}}, Prefixes: []string{"models/archive/"}}, []string{"Type/Size", "models/run.json", "1.2 KiB", "models/archive/"}},
 		{"volume", api.VolumeInfo{Name: "workspace", Size: "20Gi", Phase: "Bound"}, []string{"Volume", "workspace", "20 GiB", "Bound", "Mounted By"}},
-		{"artifact", api.Artifact{Name: "training", Owner: "alice", Type: "dataset", Versions: []api.ArtifactVersion{{Version: 1, Status: "private"}}}, []string{"alice/training", "dataset", "v1", "private"}},
+		{"artifacts", api.ArtifactPage{Total: 3, Artifacts: []api.Artifact{
+			{Name: "training", Owner: "alice", Type: "dataset", Tags: []string{"nlp"}, Versions: []api.ArtifactVersion{{Version: 1, Status: "private"}, {Version: 2, Status: "approved"}}},
+			{Name: "weights", Owner: "bob", Type: "model"},
+		}}, []string{"3 total", "Artifact", "Type", "Versions", "Tags", "ID", "alice/training", "dataset", "v1 private, v2 approved", "nlp", "bob/weights", "model", "--"}},
+		{"artifacts empty", api.ArtifactPage{}, []string{"No artifacts yet."}},
+		{"artifact", api.Artifact{Name: "training", Owner: "alice", Type: "dataset", Description: "Payments", Tags: []string{"nlp", "finance"}, Versions: []api.ArtifactVersion{{Version: 1, Status: "private"}}}, []string{"alice/training", "dataset", "Payments", "nlp, finance", "v1", "private"}},
 		{"artifact version", api.ArtifactVersion{Name: "training", Owner: "alice", Type: "dataset", Version: 2, Status: "copying"}, []string{"alice/training", "v2", "copying"}},
 		{"artifact import", api.ArtifactImport{Job: "import-1", Version: api.ArtifactVersion{Name: "training", Owner: "alice", Version: 1}}, []string{"alice/training", "v1", "import-1"}},
 		{"workflow nodes", api.WorkflowInfo{Name: "pipeline", Status: "Succeeded", Nodes: []api.WorkflowNode{{Name: "training", Phase: "Succeeded"}}}, []string{"Workflow", "pipeline", "Nodes", "training", "Succeeded"}},

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,12 +21,13 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// groupStore opens SQLite, or PostgreSQL when HEPH_TEST_POSTGRES_DSN names a database whose
-// owner may create databases. Each test gets its own database with three active tenants.
-func groupStore(t *testing.T) *Store {
+// groupDatabase opens SQLite, or PostgreSQL when HEPH_TEST_POSTGRES_DSN names a database
+// whose owner may create databases, with three active tenants. It returns the DSN so that a
+// test can reopen the database.
+func groupDatabase(t *testing.T) (db *Store, driver, dsn string) {
 	t.Helper()
 	ctx := t.Context()
-	driver, dsn := "sqlite", filepath.Join(t.TempDir(), "groups.db")
+	driver, dsn = "sqlite", filepath.Join(t.TempDir(), "groups.db")
 	if admin := os.Getenv("HEPH_TEST_POSTGRES_DSN"); admin != "" {
 		driver, dsn = "postgres", postgresDatabase(t, admin)
 	}
@@ -40,6 +42,12 @@ func groupStore(t *testing.T) *Store {
 			t.Fatal(err)
 		}
 	}
+	return db, driver, dsn
+}
+
+// groupStore opens a database of its own for one test, with three active tenants.
+func groupStore(t *testing.T) *Store {
+	db, _, _ := groupDatabase(t)
 	return db
 }
 
@@ -74,8 +82,8 @@ func TestGroupMembershipSelection(t *testing.T) {
 	db := groupStore(t)
 	platform := api.UserInfo{Username: "admin", Role: "admin"}
 	alice := api.UserInfo{TenantID: "alice", Username: "alice"}
-	for _, id := range []string{"lab", "research", "private", strings.Repeat("a", 60)} {
-		if err := db.CreateGroup(ctx, id, "admin"); err != nil {
+	for _, name := range []string{"lab", "research", "private"} {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: name}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +97,7 @@ func TestGroupMembershipSelection(t *testing.T) {
 		t.Fatal("invalid role accepted")
 	}
 	memberships, err := db.GroupsForTenant(ctx, "alice")
-	want := []api.GroupMembership{{ID: "lab", Role: "admin"}, {ID: "research", Role: "member"}}
+	want := []api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "admin"}, {ID: "research", DisplayName: "research", Role: "member"}}
 	if err != nil || !reflect.DeepEqual(memberships, want) {
 		t.Fatalf("memberships = %+v, %v", memberships, err)
 	}
@@ -135,20 +143,17 @@ func TestGroupMembershipAdministration(t *testing.T) {
 	if groups, err := db.Groups(ctx); err != nil || !reflect.DeepEqual(groups, []api.Group{}) {
 		t.Fatalf("groups before creation = %+v, %v", groups, err)
 	}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"", "Bad", strings.Repeat("a", 61), "lab"} {
-		code := "INVALID_ARGUMENT"
-		if id == "lab" {
-			code = "ALREADY_EXISTS"
-		}
+	for _, req := range []api.CreateGroupRequest{{DisplayName: ""}, {DisplayName: " \t "}, {DisplayName: strings.Repeat("名", 81)},
+		{DisplayName: "lab", Description: strings.Repeat("a", 501)}} {
 		var detail api.Error
-		if err := db.CreateGroup(ctx, id, "admin"); !errors.As(err, &detail) || detail.Code != code {
-			t.Fatalf("create group %q = %v, want %s", id, err, code)
+		if _, err := db.CreateGroup(ctx, req, "admin"); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("create group %+v = %v, want INVALID_ARGUMENT", req, err)
 		}
 	}
-	if err := db.CreateGroup(ctx, "empty", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "empty"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	// Bob joined before Alice and must still be listed after her.
@@ -166,8 +171,8 @@ func TestGroupMembershipAdministration(t *testing.T) {
 	bobMember := api.GroupMember{TenantID: "bob", Username: "bob", Role: "member"}
 	// A new group starts unbound, without a dataset override and with an empty balance.
 	want := []api.Group{
-		{ID: "empty", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}},
-		{ID: "lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{aliceMember, bobMember}},
+		{ID: "empty", DisplayName: "empty", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}},
+		{ID: "lab", DisplayName: "lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{aliceMember, bobMember}},
 	}
 	if groups, err := db.Groups(ctx); err != nil || !reflect.DeepEqual(groups, want) {
 		t.Fatalf("groups = %+v, %v", groups, err)
@@ -221,12 +226,12 @@ func TestGroupMembershipAdministration(t *testing.T) {
 		audit[key{entry.Actor, entry.Action, entry.Target, entry.Detail}] = true
 	}
 	expected := map[key]bool{
-		{"alice", "group.member.remove", "lab", `{"tenant_id":"bob"}`}:               true,
-		{"alice", "group.member.set", "lab", `{"tenant_id":"bob","role":"admin"}`}:   true,
-		{"admin", "group.member.set", "lab", `{"tenant_id":"alice","role":"admin"}`}: true,
-		{"admin", "group.member.set", "lab", `{"tenant_id":"bob","role":"member"}`}:  true,
-		{"admin", "group.create", "empty", "{}"}:                                     true,
-		{"admin", "group.create", "lab", "{}"}:                                       true,
+		{"alice", "group.member.remove", "lab", `{"tenant_id":"bob"}`}:                  true,
+		{"alice", "group.member.set", "lab", `{"tenant_id":"bob","role":"admin"}`}:      true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"alice","role":"admin"}`}:    true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"bob","role":"member"}`}:     true,
+		{"admin", "group.create", "empty", `{"display_name":"empty","description":""}`}: true,
+		{"admin", "group.create", "lab", `{"display_name":"lab","description":""}`}:     true,
 	}
 	if total != len(expected) || !reflect.DeepEqual(audit, expected) {
 		t.Fatalf("audit = %v, total = %d", audit, total)
@@ -237,7 +242,7 @@ func TestGroupGovernanceUpdate(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
 	platform := api.UserInfo{Username: "admin", Role: "admin", TenantID: "carol"}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	update := func(p api.GroupPatch) api.Group {
@@ -289,6 +294,231 @@ func TestGroupGovernanceUpdate(t *testing.T) {
 	}
 }
 
+func TestGroupSlug(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"Vision Lab", "vision-lab"},
+		{"  NLP_Group\t", "nlp-group"},
+		{"AI & Robotics 3D Lab", "ai-robotics-3d-lab"},
+		{"3D Vision", "3d-vision"},
+		{"École Polytechnique", "ecole-polytechnique"},
+		// A long name is cut back to a word boundary once half of the limit fits.
+		{"Computer Vision and Robotics Lab", "computer-vision-and"},
+		{"Natural Language Processing", "natural-language"},
+		{"AI Research Laboratory for Robotics", "ai-research"},
+		{"The Computational Neuroscience Laboratory", "the-computational"},
+		{"InternationalResearchInstituteAndItsPartners", "internationalresearc"},
+		// A name without letters or digits spells none.
+		{"视觉实验室", ""},
+		{"!!!", ""},
+	} {
+		if got := groupSlug(c.name); got != c.want {
+			t.Errorf("groupSlug(%q) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+var randomID = regexp.MustCompile(`^[a-z2-9]{8}$`)
+
+func TestGroupIdentity(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	platform := api.UserInfo{Username: "admin", Role: "admin"}
+	create := func(req api.CreateGroupRequest) api.Group {
+		t.Helper()
+		group, err := db.CreateGroup(ctx, req, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return group
+	}
+	vision := create(api.CreateGroupRequest{DisplayName: " Vision Lab "})
+	want := api.Group{ID: "vision-lab", DisplayName: "Vision Lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
+	if !reflect.DeepEqual(vision, want) {
+		t.Fatalf("created = %+v, want %+v", vision, want)
+	}
+	// A group of the same name is told apart by the next number.
+	if group := create(api.CreateGroupRequest{DisplayName: "Vision Lab", Description: "Second one"}); group.ID != "vision-lab-2" || group.Description != "Second one" {
+		t.Fatalf("second Vision Lab = %+v", group)
+	}
+	// A name that spells no letters or digits gets a random ID and keeps its name.
+	unknown := create(api.CreateGroupRequest{DisplayName: "视觉实验室"})
+	if !randomID.MatchString(unknown.ID) || unknown.DisplayName != "视觉实验室" {
+		t.Fatalf("unnamed ID = %+v", unknown)
+	}
+	for _, p := range []api.GroupPatch{{DisplayName: ptr.To(" ")}, {DisplayName: ptr.To(strings.Repeat("名", 81))}, {Description: ptr.To(strings.Repeat("a", 501))}} {
+		var detail api.Error
+		if err := db.UpdateGroup(ctx, "vision-lab", p, "admin"); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("update %+v = %v, want INVALID_ARGUMENT", p, err)
+		}
+	}
+	// Renaming changes what a group is shown by, never how it is addressed.
+	if err := db.UpdateGroup(ctx, "vision-lab", api.GroupPatch{DisplayName: ptr.To("Robotics Lab"), Description: ptr.To(" Legged robots ")}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateGroup(ctx, "vision-lab", api.GroupPatch{Description: ptr.To("")}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if group, err := db.GroupByID(ctx, "vision-lab"); err != nil || group.ID != "vision-lab" || group.DisplayName != "Robotics Lab" || group.Description != "" {
+		t.Fatalf("renamed = %+v, %v", group, err)
+	}
+	if err := db.UpdateGroup(ctx, "ghost", api.GroupPatch{DisplayName: ptr.To("Ghost")}, "admin"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unknown group: %v", err)
+	}
+	// A renamed group is still addressed by the same ID.
+	if err := db.SetGroupMember(ctx, platform, "vision-lab", "alice", "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(ctx, "alice", "vision-lab"); err != nil {
+		t.Fatal(err)
+	}
+	if group, err := db.SelectGroup(ctx, "alice", ""); err != nil || group.DisplayName != "Robotics Lab" {
+		t.Fatalf("selection by ID = %+v, %v", group, err)
+	}
+	membership := []api.GroupMembership{{ID: "vision-lab", DisplayName: "Robotics Lab", Role: "member", Default: true}}
+	if memberships, err := db.GroupsForTenant(ctx, "alice"); err != nil || !reflect.DeepEqual(memberships, membership) {
+		t.Fatalf("memberships = %+v, %v", memberships, err)
+	}
+	// Lists follow the names, not the IDs they keep: Alpha, Robotics Lab, then Vision Lab.
+	create(api.CreateGroupRequest{DisplayName: "Alpha"})
+	groups, err := db.Groups(ctx)
+	if err != nil || len(groups) != 4 {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+	var ids []string
+	for _, group := range groups {
+		ids = append(ids, group.ID)
+	}
+	if !slices.Equal(ids[:3], []string{"alpha", "vision-lab", "vision-lab-2"}) {
+		t.Fatalf("groups are ordered %v", ids)
+	}
+}
+
+// TestGroupRejectsNUL covers the one character PostgreSQL cannot store in a text column. It is
+// refused like any other invalid input, before a group is written or changed.
+func TestGroupRejectsNUL(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	invalid := func(err error) bool {
+		var detail api.Error
+		return errors.As(err, &detail) && detail.Code == "INVALID_ARGUMENT"
+	}
+	for _, req := range []api.CreateGroupRequest{{DisplayName: "La\x00b"}, {DisplayName: "Lab", Description: "Le\x00ged"}} {
+		if _, err := db.CreateGroup(ctx, req, "admin"); !invalid(err) {
+			t.Errorf("create %+v = %v, want INVALID_ARGUMENT", req, err)
+		}
+	}
+	if groups, err := db.Groups(ctx); err != nil || len(groups) != 0 {
+		t.Fatalf("a refused request wrote a group: %+v, %v", groups, err)
+	}
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "Lab", Description: "Legged"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []api.GroupPatch{{DisplayName: ptr.To("La\x00b")}, {Description: ptr.To("Le\x00ged")}} {
+		if err := db.UpdateGroup(ctx, "lab", p, "admin"); !invalid(err) {
+			t.Errorf("update %+v = %v, want INVALID_ARGUMENT", p, err)
+		}
+	}
+	if group, err := db.GroupByID(ctx, "lab"); err != nil || group.DisplayName != "Lab" || group.Description != "Legged" {
+		t.Fatalf("group after a refused change = %+v, %v", group, err)
+	}
+}
+
+// TestConcurrentGroupsOfOneName creates one display name from several requests at once.
+func TestConcurrentGroupsOfOneName(t *testing.T) {
+	db := groupStore(t)
+	ctx := t.Context()
+	// Open the connections before the creations, so that they really overlap.
+	var ready sync.WaitGroup
+	for range 2 {
+		ready.Add(1)
+		go func() { defer ready.Done(); _ = db.db.PingContext(ctx) }()
+	}
+	ready.Wait()
+	const count = 8
+	ids := make([]string, count)
+	start := make(chan struct{})
+	var done sync.WaitGroup
+	for i := range count {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			<-start
+			group, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "Vision Lab"}, "admin")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ids[i] = group.ID
+		}()
+	}
+	close(start)
+	done.Wait()
+	want := []string{"vision-lab"}
+	for n := 2; n <= count; n++ {
+		want = append(want, fmt.Sprintf("vision-lab-%d", n))
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, want) {
+		t.Fatalf("IDs of %d groups of one name = %v, want %v", count, ids, want)
+	}
+}
+
+// TestUpgradeGroupNames opens a database written before groups had display names.
+func TestUpgradeGroupNames(t *testing.T) {
+	ctx := t.Context()
+	db, driver, dsn := groupDatabase(t)
+	var err error
+	platform := api.UserInfo{Role: "admin"}
+	for _, stmt := range []string{
+		`INSERT INTO groups (id) VALUES ('lab'),('legacy-7f0b1c2d')`,
+		`ALTER TABLE groups DROP COLUMN display_name`,
+		`ALTER TABLE groups DROP COLUMN description`,
+		`DELETE FROM schema_migrations WHERE name='group-names'`,
+	} {
+		if _, err := db.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.SetGroupMember(ctx, platform, "lab", "alice", "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(ctx, "alice", "lab"); err != nil {
+		t.Fatal(err)
+	}
+	names := [2]string{"lab", "Vision Lab"}
+	for iteration := range names {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if db, err = Open(ctx, driver, dsn); err != nil {
+			t.Fatal(err)
+		}
+		// An existing group keeps its ID and is shown by it until it is renamed.
+		want := api.GroupMembership{ID: "lab", DisplayName: names[iteration], Role: "member", Default: true}
+		if memberships, err := db.GroupsForTenant(ctx, "alice"); err != nil || !reflect.DeepEqual(memberships, []api.GroupMembership{want}) {
+			t.Fatalf("memberships = %+v, %v", memberships, err)
+		}
+		if group, err := db.SelectGroup(ctx, "alice", ""); err != nil || group.ID != "lab" || group.DisplayName != names[iteration] || group.Description != "" {
+			t.Fatalf("lab after upgrade = %+v, %v", group, err)
+		}
+		if group, err := db.GroupByID(ctx, "legacy-7f0b1c2d"); err != nil || group.DisplayName != "legacy-7f0b1c2d" {
+			t.Fatalf("legacy group after upgrade = %+v, %v", group, err)
+		}
+		// A group created after the upgrade does not take an existing ID.
+		if group, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "Lab"}, "admin"); err != nil || group.ID != "lab-2" {
+			t.Fatalf("Lab after upgrade = %+v, %v", group, err)
+		}
+		if _, err := db.db.ExecContext(ctx, "DELETE FROM groups WHERE id='lab-2'"); err != nil {
+			t.Fatal(err)
+		}
+		// A rename outlives the next start, and so does the ID.
+		if err := db.UpdateGroup(ctx, "lab", api.GroupPatch{DisplayName: ptr.To("Vision Lab")}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = db.Close() })
+}
+
 // concurrently runs two operations at the same time and returns their errors.
 func concurrently(f, g func() error) (errF, errG error) {
 	start := make(chan struct{})
@@ -326,7 +556,7 @@ func TestConcurrentGroupAdminRevocation(t *testing.T) {
 		}
 		return nil
 	}
-	if err := db.CreateGroup(t.Context(), "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(t.Context(), api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -365,7 +595,7 @@ func TestConcurrentGroupAdminRevocation(t *testing.T) {
 	}
 	revocations := []revocation{
 		{"demotion", false, func(ctx context.Context) error { return db.SetGroupMember(ctx, bob, "lab", "alice", "member") },
-			[]api.GroupMembership{{ID: "lab", Role: "member"}}},
+			[]api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "member"}}},
 		{"removal", true, func(ctx context.Context) error { return db.RemoveGroupMember(ctx, bob, "lab", "alice") }, []api.GroupMembership{}},
 	}
 	untilRevoked := func(t *testing.T, r revocation, operation func(ctx context.Context) error) {

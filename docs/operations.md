@@ -184,6 +184,18 @@ uses the existing short-lived Git Secret for eligible clones and mounts it in
 the clone init container.
 | No GPU usage or idle telemetry | Check DCGM/HAMi series labels and the Prometheus query endpoint. Allow a full metering minute with live Pods and compare the tenant billing breakdown. |
 | Control plane fails to roll out | Check Secret keys, PostgreSQL connectivity, migration logs, and OIDC discovery from the server Pod. |
+## Group display names
+
+Administrators create groups in the admin console by display name. The server derives the ID
+and never changes it, so `allowed_groups` in the server configuration, `heph --group`, artifact
+owners and `lq-<group>` LocalQueues keep addressing a group by its ID after a rename. Two
+groups may share a display name and are told apart by the ID shown under the name.
+
+On startup the server adds the display name and description to an existing database. Every
+group it already holds keeps its ID and is listed under that ID until an administrator renames
+it under **Groups**. Nothing needs to be migrated by hand and no workload, queue or ledger
+entry changes.
+
 ## Group billing schema and payment webhook replay
 
 Startup converts the tenant billing schema in one database transaction. It

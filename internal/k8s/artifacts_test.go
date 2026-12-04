@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,13 +28,16 @@ import (
 
 func TestGroupArtifactBinding(t *testing.T) {
 	ctx := t.Context()
-	db, err := store.Open(ctx, "sqlite", ":memory:")
+	dsn := filepath.Join(t.TempDir(), "artifacts.db")
+	db := reopenStore(t, dsn)
+	raw, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer raw.Close()
 	admin := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "-lab", "admin"); err != nil {
+	// A group from before generated IDs keeps the ID its administrator typed.
+	if _, err := raw.ExecContext(ctx, "INSERT INTO groups (id,display_name) VALUES ('-lab','-lab')"); err != nil {
 		t.Fatal(err)
 	}
 	var users []api.AdminTenantInfo
@@ -46,7 +52,7 @@ func TestGroupArtifactBinding(t *testing.T) {
 		users = append(users, u)
 	}
 	alice, bob := users[0], users[1]
-	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/-lab", "model", "weights")
+	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/-lab", "model", "weights", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +108,39 @@ func TestGroupArtifactBinding(t *testing.T) {
 	}
 }
 
+func TestArtifactMetadata(t *testing.T) {
+	tags, err := ArtifactTags([]string{" NLP ", "llm", "nlp"})
+	if err != nil || !slices.Equal(tags, []string{"llm", "nlp"}) {
+		t.Fatalf("tags = %q, %v", tags, err)
+	}
+	if tags, err := ArtifactTags(nil); err != nil || tags == nil || len(tags) != 0 {
+		t.Fatalf("no tags = %q, %v", tags, err)
+	}
+	var limit []string
+	for i := range MaxArtifactTags {
+		limit = append(limit, fmt.Sprintf("tag-%d", i))
+	}
+	if _, err := ArtifactTags(limit); err != nil {
+		t.Fatalf("%d tags = %v", len(limit), err)
+	}
+	for _, bad := range [][]string{{"computer vision"}, {"-lead"}, {"a_b"}, {""}, {"llm", ""}, append(slices.Clone(limit), "one-more")} {
+		if _, err := ArtifactTags(bad); err == nil {
+			t.Errorf("accepted tags %q", bad)
+		}
+	}
+	for description, want := range map[string]string{"": "", "  Payments\t2019–2024\r\nready ": "Payments\t2019–2024\nready"} {
+		got, err := ArtifactDescription(description)
+		if err != nil || got != want {
+			t.Errorf("description %q = %q, %v, want %q", description, got, err, want)
+		}
+	}
+	for _, bad := range []string{strings.Repeat("字", MaxArtifactDescription+1), "line\x00", "line\x1b[31m"} {
+		if _, err := ArtifactDescription(bad); err == nil {
+			t.Errorf("accepted description %q", bad)
+		}
+	}
+}
+
 func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 	ctx := t.Context()
 	cfg, err := config.Load("../../configs/server.example.yaml")
@@ -121,7 +160,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, group := range []string{"lab", "research"} {
-		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, group, alice.ID, "member"); err != nil {
@@ -254,7 +293,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
@@ -284,7 +323,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 		return v, store.ArtifactImport{}
 	}
 	importOf := func(id string) *api.ArtifactImportState {
-		items, err := db.Artifacts(ctx, alice.ID, "model")
+		items, _, err := db.Artifacts(ctx, alice.ID, "lab", api.ArtifactListOptions{Type: "model", Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}

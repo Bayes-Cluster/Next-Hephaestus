@@ -16,6 +16,8 @@ export interface GroupScope {
   select: (id: string) => void
   /** Selects the default group on the server. It applies here as well. */
   setDefault: (id: string) => Promise<void>
+  /** The display name of a group among the memberships, else its ID. */
+  name: (id: string) => string
 }
 
 export function clearGroupSelection() {
@@ -41,6 +43,9 @@ export function useGroupScope(enabled: boolean): GroupScope {
       clearGroupSelection()
       setSelected("")
       await client.invalidateQueries({ queryKey: ["api", groupsPath] })
+    },
+    name(id) {
+      return groups.find((membership) => membership.id === id)?.display_name ?? id
     },
   }
 }

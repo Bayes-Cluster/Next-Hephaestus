@@ -33,7 +33,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Usage is billed to the group named on the Pod, whoever created the workload.
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", u.ID, "member"); err != nil {

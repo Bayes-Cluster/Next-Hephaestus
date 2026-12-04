@@ -63,6 +63,13 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := s.upgradeGroupBilling(ctx, tx); err != nil {
 			return fmt.Errorf("upgrade group billing: %w", err)
 		}
+		if err := migrateColumns(ctx, tx, "group-names", "groups", "display_name TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		// A group from before display names is shown by the ID it keeps.
+		if _, err := tx.ExecContext(ctx, "UPDATE groups SET display_name=id WHERE display_name=''"); err != nil {
+			return err
+		}
 		if err := migrateTenantColumns(ctx, tx, "tenant-storage", "max_storage TEXT NOT NULL DEFAULT ''", "max_volumes BIGINT"); err != nil {
 			return err
 		}
@@ -74,6 +81,10 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 			return err
 		}
 		if err := migrateColumns(ctx, tx, "runtime-settings", "platform_settings", "value_json TEXT"); err != nil {
+			return err
+		}
+		if err := migrateColumns(ctx, tx, "artifact-metadata", "artifacts",
+			"description TEXT NOT NULL DEFAULT ''", "tags_json TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return err
 		}
 		return s.migrateEvents(ctx, tx)
@@ -313,6 +324,14 @@ func (s *Store) audit(ctx context.Context, tx *sql.Tx, actor, action, target, de
 	return err
 }
 
+// likeEscape makes text literal for LIKE, whose escape character is '!'.
+func likeEscape(text string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text)
+}
+
+// likeContains is the LIKE pattern for text that contains the given text.
+func likeContains(text string) string { return "%" + likeEscape(text) + "%" }
+
 func (s *Store) Audit(ctx context.Context, actor, action, target, detail string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error { return s.audit(ctx, tx, actor, action, target, detail) })
 }
@@ -335,8 +354,7 @@ func (s *Store) AuditPage(ctx context.Context, limit, offset int, search string)
 	where := ""
 	var args []any
 	if term := strings.TrimSpace(search); term != "" {
-		term = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(term)
-		pattern := "%" + term + "%"
+		pattern := likeContains(term)
 		where = " WHERE LOWER(actor) LIKE LOWER(?) ESCAPE '!' OR LOWER(action) LIKE LOWER(?) ESCAPE '!' OR LOWER(target) LIKE LOWER(?) ESCAPE '!' OR LOWER(detail_json) LIKE LOWER(?) ESCAPE '!'"
 		args = []any{pattern, pattern, pattern, pattern}
 	}

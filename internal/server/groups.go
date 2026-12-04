@@ -102,16 +102,14 @@ func (s server) adminGroups(w http.ResponseWriter, r *http.Request, _ api.UserIn
 	return storageResult(w, http.StatusOK, groups, err)
 }
 
+// createGroup adds a group under a display name and returns it with the ID the store derived.
 func (s server) createGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	var req api.CreateGroupRequest
 	if err := readRequest(w, r, 64<<10, &req); err != nil {
 		return err
 	}
-	if err := s.db.CreateGroup(r.Context(), req.ID, u.Username); err != nil {
-		return err
-	}
-	write(w, http.StatusCreated, api.Group{ID: req.ID, AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}})
-	return nil
+	group, err := s.db.CreateGroup(r.Context(), req, u.Username)
+	return storageResult(w, http.StatusCreated, group, err)
 }
 
 func (s server) validateGroupPatch(p api.GroupPatch) error {
@@ -133,8 +131,8 @@ func (s server) validateGroupPatch(p api.GroupPatch) error {
 	return nil
 }
 
-// updateGroup binds a group to another ClusterQueue, cohort or dataset allowlist. Members
-// pick the change up the next time their namespace is reconciled.
+// updateGroup renames a group or binds it to another ClusterQueue, cohort or dataset
+// allowlist. Members pick the change up the next time their namespace is reconciled.
 func (s server) updateGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	var patch api.GroupPatch
 	if err := readRequest(w, r, 64<<10, &patch); err != nil {

@@ -144,7 +144,7 @@ func TestGroupScopedReadsSelectTheGroup(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requested = append(requested, r.URL.RequestURI())
 		w.Header().Set("Content-Type", "application/json")
-		if strings.HasPrefix(r.URL.Path, "/api/v1/datasets") || strings.HasPrefix(r.URL.Path, "/api/v1/artifacts") {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/datasets") {
 			_, _ = io.WriteString(w, `[]`)
 			return
 		}
@@ -162,7 +162,10 @@ func TestGroupScopedReadsSelectTheGroup(t *testing.T) {
 		func(group string) error { _, err := client.Datasets(ctx, group); return err },
 		func(group string) error { _, err := client.BillingSummary(ctx, group); return err },
 		func(group string) error { _, err := client.Usage(ctx, group); return err },
-		func(group string) error { _, err := client.ListArtifacts(ctx, "model", group); return err },
+		func(group string) error {
+			_, err := client.ListArtifacts(ctx, api.ArtifactListOptions{Type: "model"}, group)
+			return err
+		},
 		func(group string) error { _, err := client.BillingLedger(ctx, group, 10, 0); return err },
 		func(group string) error { _, err := client.BillingUsage(ctx, group, "", ""); return err },
 	} {

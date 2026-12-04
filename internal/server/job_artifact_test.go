@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -94,30 +95,46 @@ func TestSaveJobArtifact(t *testing.T) {
 	// versions lists the versions of the artifact named weights that a caller can write to.
 	versions := func(who, at string) []api.ArtifactVersion {
 		t.Helper()
-		r := httptest.NewRequest("GET", "/api/v1/artifacts?type=model&group="+at, nil)
+		r := httptest.NewRequest("GET", "/api/v1/artifacts?type=model&q=weights&group="+at, nil)
 		r.Header.Set("Authorization", "Bearer "+who+"-token")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		var items []api.Artifact
-		if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil || w.Code != http.StatusOK {
+		var page api.ArtifactPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("listing = %d %s, %v", w.Code, w.Body, err)
 		}
-		for _, item := range items {
+		for _, item := range page.Artifacts {
 			if item.Name == "weights" && item.Owned {
 				return item.Versions
 			}
 		}
 		return nil
 	}
+	artifact := func(id string) api.Artifact {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1/artifacts/"+id, nil)
+		r.Header.Set("Authorization", "Bearer alice-token")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var a api.Artifact
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("artifact = %d %s, %v", w.Code, w.Body, err)
+		}
+		return a
+	}
 
-	// The run directory of a finished run becomes version 1 of a new artifact.
-	w := post("alice", "finished", group, weights+`first"}`)
+	// The run directory of a finished run becomes version 1 of a new artifact, created with the
+	// description and tags of the save.
+	w := post("alice", "finished", group, `{"name":"weights","type":"model","idempotency_key":"first","description":"Run 3f1c9a","tags":["LLM","llm"]}`)
 	if out := saved(w); w.Code != http.StatusAccepted || out.Version.Version != 1 || out.Version.Status != "private" ||
 		out.Version.Owner != "alice" || out.Version.Name != "weights" || out.Job != "artifact-import-"+out.Version.ID ||
 		out.Version.Import == nil || *out.Version.Import != (api.ArtifactImportState{Status: "importing", JobUID: "finished"}) {
 		t.Fatalf("save = %d %s", w.Code, w.Body)
 	}
 	first := saved(w).Version
+	if a := artifact(first.ArtifactID); a.Description != "Run 3f1c9a" || !slices.Equal(a.Tags, []string{"llm"}) {
+		t.Fatalf("artifact the save created = %+v", a)
+	}
 	if listed := versions("alice", group); len(listed) != 1 || listed[0].ID != first.ID || listed[0].Import == nil || listed[0].Import.Status != "importing" {
 		t.Fatalf("listing after the first save = %+v", listed)
 	}
@@ -153,9 +170,14 @@ func TestSaveJobArtifact(t *testing.T) {
 			t.Fatalf("concurrent retries stored %+v, want one new version", results)
 		}
 	}
-	// Another run of the same job name is another source and another version.
-	if rerun := saved(post("alice", "rerun", group, weights+`rerun"}`)); rerun.Version.Version != 3 || rerun.Version.Import.JobUID != "rerun" {
+	// Another run of the same job name is another source and another version. A save into an
+	// existing artifact leaves its description and tags as they are.
+	rerunBody := `{"name":"weights","type":"model","idempotency_key":"rerun","description":"changed","tags":["changed"]}`
+	if rerun := saved(post("alice", "rerun", group, rerunBody)); rerun.Version.Version != 3 || rerun.Version.Import.JobUID != "rerun" {
 		t.Fatalf("save of the rerun = %+v", rerun)
+	}
+	if a := artifact(first.ArtifactID); a.Description != "Run 3f1c9a" || !slices.Equal(a.Tags, []string{"llm"}) {
+		t.Fatalf("artifact after a save into it = %+v", a)
 	}
 	if listed := versions("alice", group); len(listed) != 3 {
 		t.Fatalf("listing after the retries = %+v", listed)
@@ -195,6 +217,7 @@ func TestSaveJobArtifact(t *testing.T) {
 		`{"name":"weights","type":"model","idempotency_key":"a b"}`:                              "idempotency_key",
 		`{"name":"weights","type":"model","idempotency_key":"` + strings.Repeat("k", 129) + `"}`: "idempotency_key",
 		`{"name":"weights","type":"model","group_id":"third","idempotency_key":"x"}`:             "job's group",
+		`{"name":"weights","type":"model","idempotency_key":"x","tags":["Not a label"]}`:         "RFC 1123 labels",
 	} {
 		expect("alice", "finished", group, body, http.StatusBadRequest, message)
 	}
