@@ -48,7 +48,7 @@ type ArtifactDialog = { action: "create"; group?: string }
 
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
-type ArtifactRow = Artifact & { open: () => void }
+type ArtifactRow = Artifact & { open: (trigger: HTMLButtonElement) => void }
 function visibility(item: Artifact) {
   if (item.owner.startsWith("group/")) return "Group"
   return item.versions.some((version) => version.status === "approved") ? "Public" : "Private"
@@ -66,7 +66,7 @@ function Tags({ tags }: { tags?: string[] }) {
 
 const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["columns"] = [
   { accessorKey: "name", header: "Name", cell: ({ row }) => <div>
-    <Button variant="link" className="h-auto p-0" onClick={row.original.open}>{row.original.name}</Button>
+    <Button variant="link" className="h-auto p-0" onClick={(event) => row.original.open(event.currentTarget)}>{row.original.name}</Button>
     <div className="font-mono text-xs text-muted-foreground">{row.original.owner}</div>
   </div> },
   { id: "visibility", header: "Visibility", cell: ({ row }) => <Badge variant="outline">{visibility(row.original)}</Badge> },
@@ -267,8 +267,8 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0 space-y-3">
         {kind === value && <QueryState query={items}>
           <DataTable columns={artifactColumns} rowId={(item) => item.id}
-            data={items.data?.artifacts.map((item) => ({ ...item, open: () => {
-              detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            data={items.data?.artifacts.map((item): ArtifactRow => ({ ...item, open: (trigger) => {
+              detailTrigger.current = trigger
               select(item.id)
             } }))}
             empty={filtered ? "No matching artifacts" : kind === "dataset" ? "No datasets" : "No models"}
