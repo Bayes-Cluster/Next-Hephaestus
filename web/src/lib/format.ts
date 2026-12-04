@@ -4,13 +4,14 @@ export function number(value?: number | null) {
   return value == null || !Number.isFinite(value) ? "—" : numberFormat.format(value)
 }
 
-export function formatCredits(micros?: number, currency = "credits") {
+export function formatCredits(micros?: number | null, currency = "credits", { compact = false } = {}) {
   if (micros == null || !Number.isFinite(micros)) return "—"
   const value = micros / 1_000_000
+  const maximumFractionDigits = compact && Math.abs(value) >= 1 ? 2 : 6
   if (/^[A-Z]{3}$/.test(currency)) {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 6 }).format(value)
+    return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits }).format(value)
   }
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value)} ${currency}`
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value)} ${currency === "credits" && Math.abs(value) === 1 ? "credit" : currency}`
 }
 
 export function parseCredits(input: string) {
@@ -39,13 +40,16 @@ export function amountInput(micros: number) {
   return `${micros < 0 ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`
 }
 
-const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" })
-
-export function date(value?: string) {
+export function formatDate(value?: string | null, { seconds = false } = {}) {
   if (!value || value.startsWith("0001-01-01")) return "—"
   const time = new Date(value)
-  return Number.isNaN(time.getTime()) ? "—" : dateFormat.format(time)
+  return Number.isNaN(time.getTime()) ? "—" : new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    second: seconds ? "2-digit" : undefined, hourCycle: "h23",
+  }).format(time)
 }
+
+export const date = formatDate
 
 export function humanize(value: string) {
   return value.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase())
@@ -56,17 +60,42 @@ const units: Record<string, number> = {
   Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60,
 }
 
-export function quantity(value: string) {
+export function quantity(value?: string | null) {
+  value = value?.trim()
+  if (!value) return NaN
   if (Number.isFinite(Number(value))) return Number(value)
   const parts = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-zA-Z]+)$/.exec(value)
   return parts ? Number(parts[1]) * (units[parts[2]] ?? NaN) : NaN
 }
 
-export function duration(ms: number) {
-  if (!Number.isFinite(ms)) return "—"
-  const minutes = Math.max(0, Math.floor(ms / 60_000))
+export function formatDuration(ms?: number | null) {
+  if (ms == null || !Number.isFinite(ms)) return "—"
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(seconds / 60)
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor((minutes % 1440) / 60)
   if (days) return `${days}d ${hours}h`
-  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+  if (hours) return `${hours}h ${minutes % 60}m`
+  return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`
+}
+
+export const duration = formatDuration
+
+const byteUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+
+export function formatBytes(bytes?: number | null) {
+  if (bytes == null || !Number.isFinite(bytes)) return "—"
+  const magnitude = Math.abs(bytes)
+  const unit = Math.min(byteUnits.length - 1, magnitude < 1024 ? 0 : Math.floor(Math.log2(magnitude) / 10))
+  const scaled = bytes / 1024 ** unit
+  return `${scaled.toFixed(unit >= 3 ? 2 : unit ? 1 : 0).replace(/\.0+$/, "")} ${byteUnits[unit]}`
+}
+
+export function formatMemory(value?: string | number | null) {
+  return formatBytes(typeof value === "string" ? quantity(value) : value)
+}
+
+export function formatCPU(value?: string | number | null) {
+  const cores = typeof value === "string" ? quantity(value) : value == null ? NaN : value / 1000
+  return Number.isFinite(cores) ? `${number(cores)} cores` : "—"
 }

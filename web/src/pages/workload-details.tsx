@@ -1,14 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Copy, FileText, Save, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
-import { copyWithToast, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
+import { copyWithToast, DetailField, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
-import { date, number } from "@/lib/format"
+import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
 import { JobMetrics, jobMetricsRefreshInterval } from "./job-metrics"
@@ -275,8 +275,8 @@ function PodMetrics({ path }: DetailProps) {
             {sample && <time className="text-xs text-muted-foreground" dateTime={sample.sampled_at}>{date(sample.sampled_at)}</time>}
           </div>
           {sample ? <dl className="grid grid-cols-3 gap-2">
-            <DetailField label="CPU">{number(sample.cpu_millicores)} mCPU</DetailField>
-            <DetailField label="Memory">{number(sample.memory_bytes / 2 ** 20)} MiB</DetailField>
+            <DetailField label="CPU">{formatCPU(sample.cpu_millicores)}</DetailField>
+            <DetailField label="Memory">{formatMemory(sample.memory_bytes)}</DetailField>
             <DetailField label="GPU">
               {sample.gpu_utilization_percent == null ? "No sample" : <>
                 <span>{number(sample.gpu_utilization_percent)}%</span>
@@ -292,12 +292,6 @@ function PodMetrics({ path }: DetailProps) {
   </section>
 }
 
-export function DetailField({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="min-w-0 space-y-1 text-sm">
-    <dt className="text-muted-foreground">{label}</dt>
-    <dd className="wrap-anywhere">{children || "—"}</dd>
-  </div>
-}
 
 export function WorkloadDetail<T extends Workload>({ path, query, children, showLogs = true, statusDetail }: DetailProps & {
   query: ReturnType<typeof useQuery<T | null>>; children: (detail: T) => ReactNode; showLogs?: boolean

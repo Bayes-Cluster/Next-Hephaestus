@@ -4,8 +4,8 @@ import {
   FlexRender, globalFilteringFeature, rowPaginationFeature, rowSortingFeature, sortFn_alphanumeric, sortFn_text, tableFeatures, useTable,
   type ColumnDef, type PaginationState, type ReactTable, type RowData,
 } from "@tanstack/react-table"
-import { ArrowDown, ArrowUp, ChevronsUpDown, Inbox, SearchX } from "lucide-react"
-import { Pagination } from "@/components/dashboard"
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
+import { EmptyState, PageToolbar, Pagination } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -68,11 +68,11 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
   const { pageIndex } = table.state.pagination
   const filtered = Boolean(table.state.globalFilter) || table.state.columnFilters.length > 0
   return <div className="grid min-w-0 gap-4">
-    {(search || toolbar) && <div className="flex flex-wrap items-center gap-2">
+    {(search || toolbar) && <PageToolbar filters={<>
       {search && <Input type="search" aria-label={search.label} placeholder={`${search.label}…`} value={table.state.globalFilter ?? ""}
-        onChange={(event) => table.setGlobalFilter(event.target.value)} className="h-8 w-full sm:w-56" />}
+        onChange={(event) => table.setGlobalFilter(event.target.value)} className="h-8 w-full sm:w-60" />}
       {toolbar?.(table)}
-    </div>}
+    </>} />}
     <Card className="min-w-0 overflow-hidden rounded-lg py-0 shadow-xs">
       <Table>
         <TableHeader className="bg-muted/45"><TableRow>
@@ -85,9 +85,10 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
             const sortable = typeof label === "string" && column.getCanSort()
             return <TableHead key={header.id}
               aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
-              className={cn(align === "right" && "text-right", sortable && "p-0")}>
+              className={cn("text-xs text-muted-foreground", align === "right" && "text-right",
+                sortable ? "p-0 first:[&>button]:pl-4 last:[&>button]:pr-4" : "first:pl-4 last:pr-4")}>
               {sortable ? <Button type="button" variant="ghost" onClick={column.getToggleSortingHandler()}
-                className={cn("h-10 w-full justify-start gap-1.5 rounded-none px-2 has-[>svg]:px-2 font-medium hover:bg-muted/70", align === "right" && "justify-end")}>
+                className={cn("h-10 w-full justify-start gap-1.5 rounded-none px-2 text-xs has-[>svg]:px-2 font-medium hover:bg-muted/70", align === "right" && "justify-end")}>
                 {label}
                 {sorted === "asc" ? <ArrowUp /> : sorted === "desc" ? <ArrowDown /> : <ChevronsUpDown className="text-muted-foreground/50" />}
               </Button>
@@ -98,19 +99,14 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
         <TableBody>
           {rows.length ? rows.map((row) => <TableRow key={row.id}>
             {row.getAllCells().map((cell) => <TableCell key={cell.id}
-              className={cn(cell.column.columnDef.meta?.align === "right" && "text-right", cell.column.columnDef.meta?.className)}>
+              className={cn("py-2.5 text-[13px] first:pl-4 last:pr-4", cell.column.columnDef.meta?.align === "right" && "text-right", cell.column.columnDef.meta?.className)}>
               {cell.column.id === "actions" && actions ? actions.render(row.original) : <FlexRender cell={cell} />}
             </TableCell>)}
           </TableRow>) : <TableRow><TableCell colSpan={table.getFlatHeaders().length} className="h-48">
-            <div className="flex flex-col items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-lg border bg-muted text-muted-foreground [&>svg]:size-5">
-                {filtered ? <SearchX /> : <Inbox />}
-              </span>
-              <p className="text-sm text-muted-foreground">{empty}</p>
-              {filtered
-                ? <Button variant="outline" size="sm" onClick={() => { table.setGlobalFilter(""); table.resetColumnFilters() }}>Clear filters</Button>
-                : emptyAction}
-            </div>
+            <EmptyState title={empty} action={emptyAction} onClearFilters={filtered ? () => {
+              table.setGlobalFilter("")
+              table.resetColumnFilters(true)
+            } : undefined} />
           </TableCell></TableRow>}
         </TableBody>
       </Table>

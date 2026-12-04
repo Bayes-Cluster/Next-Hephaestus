@@ -47,8 +47,8 @@ export function Billing({ group }: PageProps) {
   return <>
     <QueryState query={summary}>
       <MetricCards metrics={[
-        { label: "Credit Balance", value: credits(data?.balance_micros), icon: <Wallet /> },
-        { label: "Monthly Spend", value: credits(data?.month_spend_micros), icon: <Coins /> },
+        { label: "Credit Balance", value: formatCredits(data?.balance_micros, data?.currency, { compact: true }), icon: <Wallet /> },
+        { label: "Monthly Spend", value: formatCredits(data?.month_spend_micros, data?.currency, { compact: true }), icon: <Coins /> },
       ]} />
       <Alert>
         <Gauge />
@@ -179,9 +179,9 @@ export function BillingAdmin({ refresh }: PageProps) {
     </div>
     <QueryState query={summary}>
       <MetricCards metrics={[
-        { label: "Total balance", value: credits(data?.total_balance_micros), icon: <Wallet /> },
-        { label: "Monthly spend", value: credits(data?.month_spend_micros), icon: <Coins /> },
-        { label: "Total spend", value: credits(data?.total_spend_micros), icon: <CircleDollarSign /> },
+        { label: "Total balance", value: formatCredits(data?.total_balance_micros, data?.currency, { compact: true }), icon: <Wallet /> },
+        { label: "Monthly spend", value: formatCredits(data?.month_spend_micros, data?.currency, { compact: true }), icon: <Coins /> },
+        { label: "Total spend", value: formatCredits(data?.total_spend_micros, data?.currency, { compact: true }), icon: <CircleDollarSign /> },
         { label: "Mode", value: data?.mode ? humanize(data.mode) : "—", icon: <Gauge /> },
       ]} />
       <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}

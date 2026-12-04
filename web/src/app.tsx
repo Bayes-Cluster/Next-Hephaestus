@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type ComponentType } from "react"
 import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
-import { CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
+import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
 import { SignIn } from "@/components/sign-in"
@@ -39,11 +39,11 @@ const administration: Page[] = [
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
   { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound, Page: Users },
   { path: "/admin/groups", title: "Groups", icon: Network, Page: Groups },
-  { path: "/admin/catalog", title: "Catalog", icon: Package, Page: Catalog },
-  { path: "/admin/settings", title: "Platform settings", icon: Settings, Page: PlatformSettings },
+  { path: "/admin/catalog", title: "Catalog", icon: BookOpen, Page: Catalog },
+  { path: "/admin/settings", title: "Platform Settings", icon: Settings, Page: PlatformSettings },
   { path: "/admin/artifacts", title: "Artifact Approvals", icon: ClipboardList, Page: ArtifactApprovals },
   { path: "/admin/billing", title: "Billing Admin", icon: Coins, Page: BillingAdmin },
-  { path: "/admin/audit", title: "Audit", icon: ClipboardList, Page: Audit },
+  { path: "/admin/audit", title: "Audit", icon: ScrollText, Page: Audit },
 ]
 const workspace: Page[] = [
   { path: "/overview", title: "Overview", icon: LayoutDashboard, Page: Overview },
@@ -64,22 +64,28 @@ function Session() {
   const client = useQueryClient()
   const session = useQuery<MeResponse>("/api/v1/me")
   const [signedOut, setSignedOut] = useState(false)
-  const [dark, setDark] = useState(() => window.localStorage.getItem("heph-theme") === "dark")
+  const [dark, setDark] = useState(() => {
+    const saved = window.localStorage.getItem("heph-theme")
+    return saved === "dark" || (saved !== "light" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches))
+  })
+  function toggleTheme() {
+    const next = !dark
+    window.localStorage.setItem("heph-theme", next ? "dark" : "light")
+    setDark(next)
+  }
   const me = session.data
   useDashboardEvents(!signedOut && me && me.status !== "suspended"
     ? JSON.stringify([me.namespace, me.id || me.username])
     : undefined)
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
-    window.localStorage.setItem("heph-theme", dark ? "dark" : "light")
   }, [dark])
 
   return <>
     <Toaster theme={dark ? "dark" : "light"} position="bottom-center" />
-    {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={() => setDark(!dark)} />
-      : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState>
-        {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
-      : <Dashboard me={me} dark={dark} onTheme={() => setDark(!dark)}
+    {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={toggleTheme} />
+      : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState></main>
+      : <Dashboard me={me} dark={dark} onTheme={toggleTheme}
         onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
         onRefresh={() => void session.refetch()} />}
   </>
@@ -146,15 +152,18 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
   return <SidebarProvider>
     <AppSidebar groups={groups} me={me} scope={blockedAccount ? undefined : scope}
       onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }} />
-    <SidebarInset>
-      <header className="sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur-md md:rounded-t-xl">
+    <SidebarInset className="md:m-0 md:rounded-none md:border-0 md:shadow-none">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur-md">
         <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{heading}</h1>
-        {!blockedAccount && <Button size="sm" variant="ghost" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPaletteOpen(true)}>Search</Button>}
+        {!blockedAccount && <Button size="sm" variant="outline" aria-label="Search" aria-keyshortcuts="Control+K Meta+K"
+          className="size-8 px-0 text-muted-foreground sm:w-52 sm:justify-start sm:px-2" onClick={() => setPaletteOpen(true)}>
+          <Search /><span className="hidden sm:inline">Search</span><kbd className="ml-auto hidden rounded border px-1 font-mono text-xs sm:inline">⌘K</kbd>
+        </Button>}
         <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
         <ThemeSwitcher dark={dark} onTheme={onTheme} />
       </header>
-      <main className="grid w-full min-w-0 content-start gap-4 p-4 sm:p-6">
+      <main className="mx-auto grid w-full min-w-0 max-w-7xl content-start gap-5 px-4 py-5 sm:px-6">
         {error && <ErrorAlert>{error}</ErrorAlert>}
         {blockedAccount ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert>
           : groupPage && !scope.group && scope.pending ? <QueryState query={{ loading: true }}>{null}</QueryState> : <>

@@ -1017,7 +1017,7 @@ test.each([
   })
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
-  expect(await drawer.findByText(action === "Stop" ? "250 mCPU" : "No metrics sample yet")).toBeVisible()
+  expect(await drawer.findByText(action === "Stop" ? "0.25 cores" : "No metrics sample yet")).toBeVisible()
   fireEvent.click(await drawer.findByRole("button", { name: action }))
   const form = within(screen.getByRole("dialog", { name: `${action} studio${action === "Delete" ? "?" : ""}` }))
   if (action === "Resize") await chooseCombobox("Flavor", /^gpu-large/)
@@ -1139,12 +1139,12 @@ test("DevPod metrics preserve zero GPU utilization and port links follow the sel
   render(<App />)
   fireEvent.click(await screen.findByRole("link", { name: "studio" }))
   const detail = within(await screen.findByRole("dialog", { name: "studio" }))
-  for (const metric of ["250 mCPU", "512 MiB", "0%"]) expect(await detail.findByText(metric)).toBeVisible()
+  for (const metric of ["0.25 cores", "512 MiB", "0%"]) expect(await detail.findByText(metric)).toBeVisible()
   expect(detail.getByRole("link", { name: "Open port 8888" })).toHaveAttribute("href", "/auth/app-redirect?devpod=studio&port=8888")
   cpu = 500
   gpu = undefined
   fireEvent.click(detail.getByRole("button", { name: "Refresh DevPod" }))
-  expect(await detail.findByText("500 mCPU")).toBeVisible()
+  expect(await detail.findByText("0.5 cores")).toBeVisible()
   expect(detail.getByText("Not sampled")).toBeVisible()
   fireEvent.click(detail.getByRole("button", { name: "Close" }))
   fireEvent.click(await screen.findByRole("link", { name: "lab" }))
@@ -1247,7 +1247,7 @@ test("DevPod list and drawer show lifecycle countdowns and stop reasons", async 
   render(<App />)
   const row = async (name: string) => (await screen.findByRole("link", { name })).closest("tr")!
   const active = await row("studio")
-  expect(within(active).getByText("4m")).toBeVisible()
+  expect(within(active).getByText(/^4m \d+s$/)).toBeVisible()
   expect(within(active).getByText("2h 5m")).toBeVisible()
   const lab = await row("lab")
   expect(within(lab).getByText("Max runtime")).toBeVisible()
@@ -1280,7 +1280,7 @@ test("Job drawer shows Pod usage and keeps a zero GPU sample visible", async () 
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "train" }))
   const metrics = within(await drawer.findByRole("region", { name: "Pod resource usage" }))
-  for (const value of ["train-pod", "250 mCPU", "512 MiB", "0%"]) {
+  for (const value of ["train-pod", "0.25 cores", "512 MiB", "0%"]) {
     expect(await metrics.findByText(value)).toBeVisible()
   }
   for (const value of ["gpu", "Kueue admission", "Admitted", "research"]) {
@@ -2017,7 +2017,7 @@ test("Workloads shows cleaned jobs alongside a live job with the same name", asy
   expect(await screen.findAllByRole("link", { name: "train" })).toHaveLength(2)
   const completed = within(screen.getByRole("row", { name: /train.*Succeeded/ }))
   expect(completed.getByRole("cell", { name: /train.*Lab/ })).toBeVisible()
-  for (const value of ["0", "5m", "Complete"]) {
+  for (const value of ["0", "5m 0s", "Complete"]) {
     expect(completed.getByRole("cell", { name: value })).toBeVisible()
   }
   expect(within(screen.getByRole("row", { name: /failed.*Failed/i })).queryByRole("cell", { name: "0" })).toBeNull()
@@ -3154,7 +3154,7 @@ test("tenant search and the account status filter list matching users", async ()
   fireEvent.keyDown(status, { key: "Enter" })
   fireEvent.click(await screen.findByRole("option", { name: "Suspended" }))
   // Nothing matches both: the empty state offers the way back instead of a primary action.
-  expect(screen.getByText("No tenants")).toBeVisible()
+  expect(screen.getByText("No matching filters")).toBeVisible()
   expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
   expect(screen.getByRole("row", { name: /^riley / })).toBeVisible()
@@ -3618,9 +3618,9 @@ test("admin rate history shows each version's date and rates in its own currency
   }
   mockAPI(admin, { "/api/v1/admin/billing/rates": { current: currentRates, history: [currentRates, previous] } })
   render(<App />)
-  const latest = within(await screen.findByRole("row", { name: /^2 Jul 1[89], 2026/ }))
+  const latest = within(await screen.findByRole("row", { name: /^2 Jul 1[89],/ }))
   expect(latest.getAllByRole("cell").slice(2, 6).map((cell) => cell.textContent)).toEqual(["$0.025", "$0.0125", "$2.00", "$0.00"])
-  const older = within(screen.getByRole("row", { name: /^1 Jun 1[56], 2026/ }))
+  const older = within(screen.getByRole("row", { name: /^1 Jun 1[56],/ }))
   expect(older.getByRole("cell", { name: "€1.75" })).toBeVisible()
   expect(older.getByRole("cell", { name: "a100 €3.25 free €0.00" })).toBeVisible()
   expect(screen.getByRole("button", { name: "Edit rates" })).toBeEnabled()

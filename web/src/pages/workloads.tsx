@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
-import { QueryState, Status, numeric } from "@/components/dashboard"
+import { DetailSheet, QueryState, Status, numeric } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
@@ -148,7 +148,7 @@ export function Workloads({ group, scope }: PageProps) {
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
-      {name && !staleDetail && <SheetContent
+      {name && !staleDetail && <DetailSheet title={name}
         className="w-full min-w-0 gap-0 sm:max-w-xl"
         aria-describedby={undefined}
         onInteractOutside={(event) => {
@@ -164,15 +164,10 @@ export function Workloads({ group, scope }: PageProps) {
           focusTarget?.focus()
         }}
       >
-        <SheetHeader className="shrink-0 border-b pr-12">
-          <SheetTitle className="wrap-anywhere">{name}</SheetTitle>
-        </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
             pending={scope.pending} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
-        </div>
-      </SheetContent>}
+      </DetailSheet>}
     </Sheet>
   </>
 }

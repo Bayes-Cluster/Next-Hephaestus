@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, useGroupQuery, useQuery } from "@/lib/api"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
-import { formatCredits, quantity } from "@/lib/format"
+import { formatCredits, humanize, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
 import { workloadTypes, type BillingSummary, type DevPodInfo, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
 import { workloadLink } from "@/lib/workload-links"
@@ -110,7 +110,7 @@ function Memberships({ scope }: { scope: GroupScope }) {
     <GridTable columns={["Group", "Role", "Default", "Actions"]} empty={scope.pending ? "Loading…" : "No groups"}>
       {scope.memberships.map((membership) => <TableRow key={membership.id}>
         <TableCell className="font-medium"><GroupName name={membership.display_name} id={membership.id} /></TableCell>
-        <TableCell><Status value={membership.role} /></TableCell>
+        <TableCell><Badge variant="secondary">{humanize(membership.role)}</Badge></TableCell>
         <TableCell>{membership.default ? <Badge variant="secondary">Default</Badge> : "—"}</TableCell>
         <TableCell className="text-right"><Button size="sm" variant="outline" disabled={membership.default || busy !== ""}
           onClick={() => void setDefault(membership.id)}>Set default</Button></TableCell>

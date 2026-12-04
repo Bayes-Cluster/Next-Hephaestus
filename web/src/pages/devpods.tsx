@@ -2,15 +2,15 @@ import { useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRight, Copy, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
 import { Navigate } from "react-router"
-import { Combobox, copyWithToast, ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
+import { DetailField, Combobox, copyWithToast, ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
-import { number } from "@/lib/format"
+import { formatCPU, formatMemory, number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
-import { DetailField, WorkloadDetail } from "./workload-details"
+import { WorkloadDetail } from "./workload-details"
 import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
 
 const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -249,8 +249,8 @@ function DevPodMetrics({ path }: { path: string }) {
     <QueryState query={query}>
       {sample ? <>
         <dl className="grid grid-cols-3 gap-3">
-          <DetailField label="CPU">{`${number(sample.cpu_millicores)} mCPU`}</DetailField>
-          <DetailField label="Memory">{`${number(sample.memory_bytes / 2 ** 20)} MiB`}</DetailField>
+          <DetailField label="CPU">{formatCPU(sample.cpu_millicores)}</DetailField>
+          <DetailField label="Memory">{formatMemory(sample.memory_bytes)}</DetailField>
           <DetailField label="GPU utilization">{sample.gpu_utilization_percent == null ? "Not sampled" : `${number(sample.gpu_utilization_percent)}%`}</DetailField>
         </dl>
         <time className="block text-xs text-muted-foreground" dateTime={sample.sampled_at}>{new Date(sample.sampled_at).toLocaleString()}</time>
