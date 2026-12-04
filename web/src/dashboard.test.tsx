@@ -1348,7 +1348,11 @@ test.each([
   expect(await drawer.findAllByText(status)).not.toHaveLength(0)
   for (const value of details) expect(drawer.getByText(value)).toBeVisible()
   expect(await drawer.findByText(sampling)).toBeVisible()
-  expect(drawer.getByRole("button", { name: action })).toBeEnabled()
+  const actions = drawer.getByRole("button", { name: "Job actions" })
+  expect(actions).toBeEnabled()
+  fireEvent.keyDown(actions, { key: "Enter" })
+  const menu = await screen.findByRole("menu")
+  expect(within(menu).getByRole("menuitem", { name: action })).not.toHaveAttribute("aria-disabled", "true")
 })
 
 test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the removed UID with created_at %s", async (created_at) => {
