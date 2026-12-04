@@ -74,15 +74,15 @@ export function AppSidebar({ groups, me, scope, onLogout }: UserMenuProps & {
   scope?: GroupScope
 }) {
   const { setMobileOpen } = useSidebar()
-  return <Sidebar variant="inset" collapsible="icon">
-    <SidebarHeader className="flex h-14 items-center px-4 group-data-[state=collapsed]/sidebar:px-3.5"><Brand compact /></SidebarHeader>
+  return <Sidebar collapsible="icon">
+    <SidebarHeader className="flex h-14 shrink-0 justify-center border-b px-4 group-data-[state=collapsed]/sidebar:px-3.5"><Brand compact /></SidebarHeader>
     <SidebarContent>
       {scope && <div className="px-2"><GroupSwitcher scope={scope} /></div>}
       {groups.map(({ label, items }) => <SidebarGroup key={label} as="nav" aria-label={label}>
         <SidebarGroupLabel>{label}</SidebarGroupLabel>
         <SidebarMenu>
           {items.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
-            <SidebarMenuButton asChild tooltip={title} className="aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground">
+            <SidebarMenuButton asChild tooltip={title} className="aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-accent-brand">
               <NavLink to={path} onClick={(event) => {
                 if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setMobileOpen(false)
               }}>

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
-import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Choice, ConfirmDialog, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
@@ -106,7 +106,7 @@ const tenantColumns = tenantColumn.columns([
     id: "source", header: "Source", enableGlobalFilter: false,
     cell: ({ getValue }) => <Badge variant={getValue() === "External SSO" ? "secondary" : "outline"}>{getValue()}</Badge>,
   }),
-  tenantColumn.accessor("role", { header: "Role", enableGlobalFilter: false, cell: ({ getValue }) => <Status value={getValue()} /> }),
+  tenantColumn.accessor("role", { header: "Role", enableGlobalFilter: false, cell: ({ getValue }) => <Badge variant="secondary" className="capitalize">{getValue()}</Badge> }),
   tenantColumn.accessor("status", {
     header: "Status", enableGlobalFilter: false,
     cell: ({ row }) => <><Status value={row.original.status} />{!row.original.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</>,
@@ -181,8 +181,8 @@ export function Users({ me, refresh }: PageProps) {
     </QueryState>
     {dialog?.type === "create" && <CreateUser onClose={() => setDialog(undefined)} refresh={refresh} />}
     {dialog?.type === "edit" && <EditTenant tenant={dialog.tenant} onClose={() => setDialog(undefined)} refresh={refresh} />}
-    {dialog?.type === "delete" && <FormDialog title="Delete user" description={dialog.tenant.username} submit="Delete user" destructive onClose={() => setDialog(undefined)}
-      onSubmit={async () => { await mutate(resource("admin/users", dialog.tenant.username), "DELETE"); refresh() }} />}
+    {dialog?.type === "delete" && <ConfirmDialog title="Delete user" description={dialog.tenant.username} submit="Delete user" onClose={() => setDialog(undefined)}
+      onConfirm={async () => { await mutate(resource("admin/users", dialog.tenant.username), "DELETE"); refresh() }} />}
   </>
 }
 

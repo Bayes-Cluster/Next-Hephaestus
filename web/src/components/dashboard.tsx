@@ -1,8 +1,8 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
-import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, LoaderCircle } from "lucide-react"
+import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Copy, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
-import { Alert, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { messageOf } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
@@ -22,14 +23,18 @@ import { cn } from "@/lib/utils"
 export const numeric = "font-mono tabular-nums"
 export const pageSize = 50
 
-export function ErrorAlert({ children }: { children: ReactNode }) {
-  return <Alert variant="destructive"><AlertCircle /><AlertTitle className="whitespace-normal">{children}</AlertTitle></Alert>
+export function ErrorAlert({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+  return <Alert variant="destructive">
+    <AlertCircle />
+    <AlertTitle className="line-clamp-none min-w-0 whitespace-normal wrap-break-word">{children}</AlertTitle>
+    {onRetry && <AlertDescription><Button type="button" variant="outline" size="sm" onClick={onRetry}>Retry</Button></AlertDescription>}
+  </Alert>
 }
 
 export function QueryState({ query, children, loadingText = "Loading…" }: {
-  query: { error?: string; loading: boolean; data?: unknown }; children: ReactNode; loadingText?: string
+  query: { error?: string; loading: boolean; data?: unknown; refetch?: () => unknown }; children: ReactNode; loadingText?: string
 }) {
-  if (query.error) return <><ErrorAlert>{query.error}</ErrorAlert>{query.data !== undefined && children}</>
+  if (query.error) return <><ErrorAlert onRetry={query.refetch}>{query.error}</ErrorAlert>{query.data !== undefined && children}</>
   if (query.loading && query.data === undefined) return <div role="status" aria-busy="true" className="grid gap-3">
     <span className="sr-only">{loadingText}</span>
     <Skeleton className="h-3 w-32" />
@@ -51,26 +56,76 @@ export async function copyWithToast(value: string, message = "Copied", container
   }
 }
 
-const statusColors: Record<string, string> = {
-  active: "positive", running: "positive", ready: "positive", admitted: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive",
-  warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning",
-  copying: "info",
-  stopped: "neutral", private: "neutral",
-  suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger",
+const statusStyles = {
+  positive: "border-status-positive/25 bg-status-positive/10 text-status-positive",
+  warning: "border-status-warning/25 bg-status-warning/10 text-status-warning",
+  danger: "border-status-danger/25 bg-status-danger/10 text-status-danger",
+  info: "border-status-info/25 bg-status-info/10 text-status-info",
+  neutral: "border-status-neutral/25 bg-status-neutral/10 text-status-neutral",
+}
+
+const statusColors: Record<string, keyof typeof statusStyles> = {
+  active: "positive", running: "positive", ready: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive", bound: "positive",
+  warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning", copying: "warning", importing: "warning", stopping: "warning",
+  admitted: "info",
+  stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral",
+  suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger", lost: "danger", oom_killed: "danger",
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
 
 // The dot repeats the tone for a scan across rows; the label alone carries the meaning.
 export function Status({ value, title }: { value?: string; title?: string }) {
-  const color = value && statusColors[value.toLowerCase().replaceAll(" ", "_")]
-  return value ? <Badge title={title} variant="outline" className={cn(
-    "rounded-md",
-    color === "positive" && "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
-    color === "warning" && "border-amber-600/25 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-    color === "info" && "border-sky-600/25 bg-sky-500/10 text-sky-800 dark:text-sky-300",
-    color === "neutral" && "border-slate-600/25 bg-slate-500/10 text-slate-800 dark:text-slate-300",
-    color === "danger" && "border-red-600/25 bg-red-500/10 text-red-800 dark:text-red-300",
-  )}><span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />{humanize(value)}</Badge> : <span className="text-muted-foreground">—</span>
+  const key = value?.trim().toLowerCase().replace(/[ -]/g, "_") ?? ""
+  return key && value ? <Badge title={title} variant="outline" className={cn("rounded-full", statusStyles[statusColors[key] ?? "neutral"])}>
+    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full bg-current",
+      ["running", "copying", "importing"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
+  </Badge> : <span className="text-muted-foreground">—</span>
+}
+
+export function EmptyState({ title, action, onClearFilters }: { title: string; action?: ReactNode; onClearFilters?: () => void }) {
+  const Icon = onClearFilters ? SearchX : Inbox
+  return <div className="flex flex-col items-center gap-3 whitespace-normal text-center">
+    <span className="grid size-10 place-items-center rounded-lg border bg-muted text-muted-foreground"><Icon className="size-5" aria-hidden="true" /></span>
+    <p className="text-sm text-muted-foreground">{onClearFilters ? "No matching filters" : title}</p>
+    {onClearFilters ? <Button type="button" variant="outline" size="sm" onClick={onClearFilters}>Clear filters</Button> : action}
+  </div>
+}
+
+export function PageToolbar({ primary, actions, filters }: { primary?: ReactNode; actions?: ReactNode; filters?: ReactNode }) {
+  return <div className="grid min-w-0 gap-2">
+    {(primary || actions) && <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">{primary}{actions}</div>}
+    {filters && <div className="flex flex-wrap items-center gap-2">{filters}</div>}
+  </div>
+}
+
+export function DetailSheet({ title, description, wide, children, className, ...props }: Omit<React.ComponentProps<typeof SheetContent>, "side" | "title"> & {
+  title: ReactNode; description?: string; wide?: boolean
+}) {
+  return <SheetContent side="right" className={cn("w-full min-w-0 gap-0 bg-card", wide ? "sm:max-w-2xl" : "sm:max-w-xl", className)}
+    {...(!description && { "aria-describedby": undefined })} {...props}>
+    <SheetHeader className="shrink-0 border-b pr-12">
+      <SheetTitle className="wrap-anywhere">{title}</SheetTitle>
+      {description && <SheetDescription>{description}</SheetDescription>}
+    </SheetHeader>
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+  </SheetContent>
+}
+
+export function DetailField({ label, children }: { label: ReactNode; children?: ReactNode }) {
+  return <div className="grid min-w-0 gap-1">
+    <dt className="text-xs text-muted-foreground">{label}</dt>
+    <dd className="wrap-anywhere text-sm">{children == null || children === "" ? <span className="text-muted-foreground">—</span> : children}</dd>
+  </div>
+}
+
+export function CopyableCode({ value, label = "Copy" }: { value: string; label?: string }) {
+  return <div className="flex min-w-0 items-center gap-2 rounded-md border bg-muted/50 px-2 py-1">
+    <code className={cn(numeric, "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-xs")}>{value}</code>
+    <Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={async (event) => {
+      const container = event.currentTarget.closest<HTMLElement>('[role="dialog"]') ?? undefined
+      if (!await copyWithToast(value, "Copied", container)) toast.error("Unable to copy")
+    }}><Copy /></Button>
+  </div>
 }
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
@@ -326,4 +381,11 @@ export function FormDialog({ title, description, submit, destructive, submitDisa
 
 export function formText(form: FormData, field: string) {
   return String(form.get(field) ?? "").trim()
+}
+
+export function ConfirmDialog({ onConfirm, ...props }: Pick<React.ComponentProps<typeof FormDialog>,
+  "title" | "description" | "submit" | "submitDisabled" | "onClose" | "onCloseAutoFocus"> & {
+  onConfirm: () => Promise<void | false>
+}) {
+  return <FormDialog {...props} destructive onSubmit={onConfirm} />
 }

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, resource, useQuery } from "@/lib/api"
-import { formatCredits } from "@/lib/format"
+import { formatCredits, humanize } from "@/lib/format"
 import { useAdminOptions } from "@/lib/options"
 import type { AdminBilling, AdminTenants, DatasetInfo, Group } from "@/lib/types"
 import { roles } from "./admin"
@@ -125,7 +125,7 @@ function Members({ group, onClose, refresh }: { group: Group; onClose: () => voi
       <GridTable columns={["User", "Role", "Actions"]} empty="No members">
         {members.map((member) => <TableRow key={member.tenant_id}>
           <TableCell className="font-medium">{member.username}</TableCell>
-          <TableCell><Status value={member.role} /></TableCell>
+          <TableCell><Badge variant="secondary">{humanize(member.role)}</Badge></TableCell>
           <TableCell className="text-right"><div className="flex justify-end gap-1">
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void change(() =>
               mutate(memberPath(member.tenant_id), "PUT", { role: member.role === "admin" ? "member" : "admin" }))}>

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { Pencil, Plus, Trash2, X } from "lucide-react"
-import { Choice, FormDialog, formText, GridTable, QuantityField, QueryState, Section, TextField, cpuUnits, memoryUnits, quantityText } from "@/components/dashboard"
+import { Choice, ConfirmDialog, FormDialog, formText, GridTable, QuantityField, QueryState, Section, TextField, cpuUnits, memoryUnits, quantityText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -248,8 +248,8 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
         </TableCell>
       </TableRow>) : null}
     </GridTable>
-    {editor?.remove ? <FormDialog title={`Delete ${entry?.name}?`} description="Remove this entry from the catalog." submit="Delete" destructive onClose={close}
-      onSubmit={async () => { await mutate(path, "DELETE"); refresh() }} />
+    {editor?.remove ? <ConfirmDialog title={`Delete ${entry?.name}?`} description="Remove this entry from the catalog." submit="Delete" onClose={close}
+      onConfirm={async () => { await mutate(path, "DELETE"); refresh() }} />
       : editor && <FormDialog title={entry ? `Edit ${entry.name}` : `Add ${label}`} description={title} submit={`Save ${label}`} wide={wide} onClose={close}
         onSubmit={async (form) => {
           setError(undefined)
