@@ -3,6 +3,7 @@ import { Plus } from "lucide-react"
 import { Combobox, FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
+import { formatCPU, formatCredits, formatMemory, number } from "@/lib/format"
 import type { CloneConfig, DatasetInfo, FlavorInfo, ImageInfo, JobInfo } from "@/lib/types"
 
 export function FlavorField({ flavors, initial }: { flavors: FlavorInfo[]; initial?: string }) {
@@ -10,10 +11,10 @@ export function FlavorField({ flavors, initial }: { flavors: FlavorInfo[]; initi
     const rate = flavor.estimated_hourly_rate_micros ?? flavor.hourly_rate_micros
     const vram = flavor.gpu_mem_mib ?? (flavor.gpu ?? 0) * (flavor.card_memory_mib ?? 0)
     return {
-    value: flavor.name,
-    description: [`${flavor.cpu} CPU`, flavor.memory, flavor.gpu ? `${flavor.gpu} GPU` : "",
-      vram ? `${vram} MiB VRAM` : "",
-      rate == null ? "Rate unavailable" : `${rate / 1e6} ${flavor.rate_currency || "credits"}/hr`].filter(Boolean).join(" / "),
+      value: flavor.name,
+      description: [formatCPU(flavor.cpu), formatMemory(flavor.memory), flavor.gpu ? `${number(flavor.gpu)} GPU` : "",
+        vram ? `${formatMemory(vram * 1024 ** 2)} VRAM` : "",
+        rate == null ? "Rate unavailable" : `${formatCredits(rate, flavor.rate_currency || "credits")}/hr`].filter(Boolean).join(" / "),
     }
   })} />
 }
@@ -97,7 +98,7 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
   const images = useQuery<ImageInfo[]>("/api/v1/images", get, { enabled: open })
   const flavors = useQuery<FlavorInfo[]>("/api/v1/flavors", get, { enabled: open })
   const initialCommand = initial?.command?.join("\n")
-  const trigger = <Button ref={triggerRef} size="sm" onClick={(event) => {
+  const trigger = <Button ref={triggerRef} size="sm" variant={initial ? "outline" : "default"} onClick={(event) => {
     opener.current = event.currentTarget
     created.current = false
     setOpen(true)

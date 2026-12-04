@@ -1,6 +1,6 @@
 import ansiRegex from "ansi-regex"
 import { useState } from "react"
-import { Copy, FileText, RefreshCw } from "lucide-react"
+import { Copy, FileText, RefreshCw, WrapText } from "lucide-react"
 import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,6 +35,7 @@ export function WorkloadLogs({ endpoint, defaultOpen = false, missing }: LogProp
 function LogTail({ endpoint, missing }: LogProps) {
   const [tailLines, setTailLines] = useState(tailOptions[0])
   const [filter, setFilter] = useState("")
+  const [wrap, setWrap] = useState(false)
   // A failure stays tied to the output it concerns, so a new tail clears it.
   const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
@@ -73,6 +74,8 @@ function LogTail({ endpoint, missing }: LogProps) {
         onClick={(event) => void copyLogs(event.currentTarget.parentElement ?? undefined)}>
         <Copy />Copy
       </Button>
+      <Button size="icon-sm" variant={wrap ? "secondary" : "outline"} aria-label="Wrap lines" aria-pressed={wrap}
+        onClick={() => setWrap(!wrap)}><WrapText /></Button>
       </div>
     </div>
     {failed && failed === output && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
@@ -80,7 +83,8 @@ function LogTail({ endpoint, missing }: LogProps) {
       {absent ? <p className="p-3 text-sm text-muted-foreground">{missing}</p> : <>
         {output?.snapshotTruncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Archived log snapshot truncated at {formatBytes(logLimitBytes)} per container.</p>}
         {output?.truncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Log output truncated at {formatBytes(logLimitBytes)}.</p>}
-        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto bg-background p-3 text-xs leading-5">
+        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0}
+          className={`max-h-80 overflow-auto bg-background p-3 text-xs leading-5 ${wrap ? "whitespace-pre-wrap wrap-anywhere" : ""}`}>
           {visible || (filter && output?.text ? "No matching lines" : "No log output")}
         </pre>
       </>}

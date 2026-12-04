@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Square, Trash2 } from "lucide-react"
-import { FormDialog } from "@/components/dashboard"
+import { Ellipsis, Square, Trash2 } from "lucide-react"
+import { ConfirmDialog } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { mutate } from "@/lib/api"
 import type { JobInfo } from "@/lib/types"
 
@@ -49,18 +50,24 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
   })
 
   return <>
-    <Button ref={trigger} size="sm" variant="outline" disabled={unavailable} onClick={() => setAction(label)}>
-      {terminal ? <Trash2 /> : <Square />}{label}
-    </Button>
-    {action && <FormDialog
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button ref={trigger} size="icon-sm" variant="outline" aria-label="Job actions" disabled={unavailable}><Ellipsis /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem variant="destructive" disabled={unavailable} onSelect={() => setAction(label)}>
+          {terminal ? <Trash2 /> : <Square />}{label}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    {action && <ConfirmDialog
       title={`${action}?`}
       description={action === "Cancel job" ? `This also deletes ${job.name}.` : `Delete ${job.name} and its Pods?`}
       submit={action}
       submitDisabled={unavailable}
-      destructive
       onClose={() => setAction(undefined)}
       onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus() }}
-      onSubmit={async () => { await removal.mutateAsync(action) }}
+      onConfirm={async () => { await removal.mutateAsync(action) }}
     />}
   </>
 }

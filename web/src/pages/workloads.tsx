@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
@@ -105,6 +106,7 @@ export function Workloads({ group, scope }: PageProps) {
     }
   }, [at, group, kind, navigate, params, pathname, staleDetail, strayCursor, switched])
   const tabs = useRef<HTMLDivElement>(null)
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
   const collection = collections.find((item) => item.kind === (kind ?? "jobs"))
   // Workload names are Kubernetes resource names.
@@ -146,10 +148,11 @@ export function Workloads({ group, scope }: PageProps) {
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
+        <div ref={setToolbar} />
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
-          <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
+          <WorkloadList key={kind === "jobs" ? group : kind} toolbar={toolbar} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
             selected={name} removed={kind === "jobs" ? removedJobs : undefined}
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
@@ -182,7 +185,8 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
+function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
+  toolbar: HTMLDivElement | null
   params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
   removed?: ReadonlySet<string>
   createDevPod?: React.ReactNode
@@ -237,8 +241,8 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
   const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status && !jobKind
   const renderList = (jobTrigger?: React.ReactNode) => <>
-    {createDevPod && <div ref={createTrigger} className={empty ? "[&>button]:hidden" : "mb-2 flex justify-end"}>{createDevPod}</div>}
-    {!empty && jobTrigger && <div className="mb-2 flex justify-end">{jobTrigger}</div>}
+    {toolbar && createDevPod && createPortal(<div ref={createTrigger} className={empty ? "[&>button]:hidden" : undefined}>{createDevPod}</div>, toolbar)}
+    {toolbar && !empty && jobTrigger && createPortal(jobTrigger, toolbar)}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
       <Select value={status || "all"} onValueChange={(value) => setFilter("status", value === "all" ? "" : value)}>
         <SelectTrigger aria-label="Job status" size="sm"><SelectValue /></SelectTrigger>
