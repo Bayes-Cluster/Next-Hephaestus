@@ -376,7 +376,7 @@ func ValidateFlavor(f api.FlavorInfo) error {
 	if !validOptionalStorageSize(f.MaxSHMSize) || !validOptionalStorageSize(f.MaxScratchSize) {
 		return fmt.Errorf("invalid max_shm_size or max_scratch_size for flavor %q", f.Name)
 	}
-	if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && (*f.HourlyRateMicros < 0 || *f.HourlyRateMicros > api.MaxRateMicros) {
+	if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
 		return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
 	}
 	if !IsLabel(f.Name) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||

@@ -99,7 +99,7 @@ function nodeSelector(form: FormData) {
   const column = (name: string) => form.getAll(name).map(String).map((value) => value.trim())
   const keys = column("selector_key")
   const values = column("selector_value")
-  const labels: Record<string, string> = {}
+  const labels: Record<string, string> = Object.create(null)
   keys.forEach((key, index) => {
     if (!key) return
     if (Object.hasOwn(labels, key)) throw new CatalogFieldError("node_selector", `Enter the label ${key} once.`)

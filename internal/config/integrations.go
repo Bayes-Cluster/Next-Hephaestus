@@ -30,7 +30,8 @@ func (c *Config) validateIntegrations() error {
 	b := c.Billing
 	r := b.RateCard
 	if (b.Mode != "" && b.Mode != "showback" && b.Mode != "prepaid") || b.GracePeriodMinutes < 0 || b.GracePeriodMinutes > 525600 ||
-		b.CardMemoryMiB < 0 || !r.WithinRange() {
+		b.CardMemoryMiB < 0 || r.CPUCoreHourMicros < 0 || r.MemoryGiBHourMicros < 0 ||
+		r.GPUHourMicros < 0 || r.StorageGiBDayMicros < 0 {
 		return errors.New("invalid billing mode, grace period, card memory or rates")
 	}
 	for _, value := range []string{c.Web.PublicURL, c.Directory.Gitea.URL, c.Web.HAMiSchedulerMetricsURL, c.Web.HAMiDeviceMetricsURL} {

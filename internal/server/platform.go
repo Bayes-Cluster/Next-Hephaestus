@@ -126,6 +126,9 @@ func (s server) mutateFlavor(w http.ResponseWriter, r *http.Request, u api.UserI
 	}
 	flavor.Name = name
 	if r.Method != http.MethodDelete {
+		if flavor.HourlyRateMicros != nil && *flavor.HourlyRateMicros > api.MaxRateMicros {
+			return invalid(fmt.Sprintf("hourly_rate_micros must be at most %d", api.MaxRateMicros))
+		}
 		if err := config.ValidateFlavor(flavor); err != nil {
 			return invalid(err.Error())
 		}

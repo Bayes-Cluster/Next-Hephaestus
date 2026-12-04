@@ -2954,7 +2954,7 @@ test("removing a scheduling row drops that row alone, and a label may have an em
         { key: "nvidia.com/gpu.pool", operator: "Equal", value: "shared", effect: "NoSchedule" },
         { key: "dedicated", operator: "Equal", value: "training", effect: "NoExecute", toleration_seconds: 600 },
       ] },
-      { ...gpuFlavor, name: "pooled", node_selector: { pool: "" }, tolerations: [] },
+      { ...gpuFlavor, name: "pooled", node_selector: { ["__proto__"]: "" }, tolerations: [] },
     ], puts),
     "/api/v1/admin/billing/summary": { currency: "USD" },
   })
@@ -2991,12 +2991,13 @@ test("removing a scheduling row drops that row alone, and a label may have an em
 
   // A saved empty value does not keep another field from being saved.
   const pooled = await edit("pooled")
-  expect(pooled.getByLabelText("Label key")).toHaveValue("pool")
+  expect(pooled.getByLabelText("Label key")).toHaveValue("__proto__")
   expect(pooled.getByLabelText("Label value")).toHaveValue("")
   fireEvent.change(pooled.getByLabelText("Description"), { target: { value: "No pool" } })
   fireEvent.click(pooled.getByRole("button", { name: "Save flavor" }))
   await waitFor(() => expect(puts.pooled).toHaveLength(1))
-  expect(puts.pooled[0]).toMatchObject({ description: "No pool", node_selector: { pool: "" } })
+  expect(puts.pooled[0]).toMatchObject({ description: "No pool" })
+  expect(Object.entries((puts.pooled[0] as { node_selector: object }).node_selector)).toEqual([["__proto__", ""]])
 })
 
 test("a saved quantity is sent as it was saved until it is edited, however it was spelled", async () => {
