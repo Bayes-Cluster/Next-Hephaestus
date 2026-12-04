@@ -71,7 +71,7 @@ func validGroupName(name string) (string, error) {
 	if name == "" || utf8.RuneCountInString(name) > maxGroupDisplayName {
 		return "", api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("display name must have 1 to %d characters", maxGroupDisplayName)}
 	}
-	return name, nil
+	return withoutNUL(name, "display name")
 }
 
 func validGroupDescription(description string) (string, error) {
@@ -79,7 +79,16 @@ func validGroupDescription(description string) (string, error) {
 	if utf8.RuneCountInString(description) > maxGroupDescription {
 		return "", api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("description must have at most %d characters", maxGroupDescription)}
 	}
-	return description, nil
+	return withoutNUL(description, "description")
+}
+
+// withoutNUL refuses the one character PostgreSQL cannot store in a text column, so that a
+// request carrying one fails like any other invalid input instead of at the write.
+func withoutNUL(value, field string) (string, error) {
+	if strings.ContainsRune(value, 0) {
+		return "", api.Error{Code: "INVALID_ARGUMENT", Message: field + " must not contain NUL characters"}
+	}
+	return value, nil
 }
 
 // groupSlug spells a display name as an RFC 1123 label: its letters and digits in lower case,

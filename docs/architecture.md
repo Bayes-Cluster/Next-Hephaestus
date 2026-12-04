@@ -236,7 +236,7 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 
 Tenants belong to groups through `group_members` rows with the role `admin` or `member`, and each tenant can select one of its memberships as the default group. Removing a membership also clears a default selection that used it.
 
-A group has a `display_name` of up to 80 characters, an optional `description` of up to 500 characters, and an `id` that never changes. An administrator creates a group by display name alone and the server derives its ID, so that each group can name a `lq-<group>` queue:
+A group has a `display_name` of up to 80 characters, an optional `description` of up to 500 characters, and an `id` that never changes. Neither text field accepts a NUL character: such a request is refused with `400 INVALID_ARGUMENT` on creation and on update. An administrator creates a group by display name alone and the server derives its ID, so that each group can name a `lq-<group>` queue:
 
 - The ID is the name spelled as a DNS-1123 label: its letters and digits in lower case, joined by hyphens, at most 20 characters. `Vision Lab` becomes `vision-lab`.
 - While another group already has that ID, the next number is appended: `vision-lab-2`. Groups may therefore share a display name, and requests that arrive at the same time never share an ID.

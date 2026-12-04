@@ -62,6 +62,10 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("lead", http.MethodGet, all, "", forbidden, "administrator role required")
 	call("admin", http.MethodPost, all, `{"display_name":" "}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	// A NUL is refused like any other invalid input, in either field: PostgreSQL cannot
+	// store it in text.
+	call("admin", http.MethodPost, all, `{"display_name":"La\u0000b"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPost, all, `{"display_name":"lab","description":"Le\u0000ged"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	const (
 		unboundGroup = `"cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
 		boundGroup   = `"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
@@ -77,6 +81,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPatch, all+"/lab", `{"cohort":"Bad Name"}`, http.StatusBadRequest, "invalid queue or cohort name")
 	call("admin", http.MethodPatch, all+"/lab", `{"allowed_datasets":["unknown"]}`, http.StatusBadRequest, "unknown dataset")
 	call("admin", http.MethodPatch, all+"/lab", `{"display_name":" "}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPatch, all+"/lab", `{"display_name":"La\u0000b"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("admin", http.MethodPatch, all+"/lab", `{"description":"Le\u0000ged"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	call("admin", http.MethodPatch, all+"/lab", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[]}`, noContent, "")
 	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
 		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")

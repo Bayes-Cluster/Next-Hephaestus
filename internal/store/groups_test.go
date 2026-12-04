@@ -393,6 +393,36 @@ func TestGroupIdentity(t *testing.T) {
 	}
 }
 
+// TestGroupRejectsNUL covers the one character PostgreSQL cannot store in a text column. It is
+// refused like any other invalid input, before a group is written or changed.
+func TestGroupRejectsNUL(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	invalid := func(err error) bool {
+		var detail api.Error
+		return errors.As(err, &detail) && detail.Code == "INVALID_ARGUMENT"
+	}
+	for _, req := range []api.CreateGroupRequest{{DisplayName: "La\x00b"}, {DisplayName: "Lab", Description: "Le\x00ged"}} {
+		if _, err := db.CreateGroup(ctx, req, "admin"); !invalid(err) {
+			t.Errorf("create %+v = %v, want INVALID_ARGUMENT", req, err)
+		}
+	}
+	if groups, err := db.Groups(ctx); err != nil || len(groups) != 0 {
+		t.Fatalf("a refused request wrote a group: %+v, %v", groups, err)
+	}
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "Lab", Description: "Legged"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []api.GroupPatch{{DisplayName: ptr.To("La\x00b")}, {Description: ptr.To("Le\x00ged")}} {
+		if err := db.UpdateGroup(ctx, "lab", p, "admin"); !invalid(err) {
+			t.Errorf("update %+v = %v, want INVALID_ARGUMENT", p, err)
+		}
+	}
+	if group, err := db.GroupByID(ctx, "lab"); err != nil || group.DisplayName != "Lab" || group.Description != "Legged" {
+		t.Fatalf("group after a refused change = %+v, %v", group, err)
+	}
+}
+
 // TestConcurrentGroupsOfOneName creates one display name from several requests at once.
 func TestConcurrentGroupsOfOneName(t *testing.T) {
 	db := groupStore(t)
