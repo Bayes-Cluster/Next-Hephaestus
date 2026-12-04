@@ -1,14 +1,12 @@
 import { useRef, useState } from "react"
 import { Plus, Trash2, X } from "lucide-react"
-import { FormDialog, GridTable, QueryState, TextField, formText } from "@/components/dashboard"
+import { FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
-import { TableCell, TableRow } from "@/components/ui/table"
-import { ApiError, get, mutate, resource, useQuery } from "@/lib/api"
+import { ApiError, get, mutate, resource } from "@/lib/api"
 
-type SecretMetadata = { name: string; keys: string[] }
-type SecretDialog = { action: "set" } | { action: "delete"; name: string }
+export type SecretMetadata = { name: string; keys: string[] }
 
-async function readSecrets(path: string, signal: AbortSignal): Promise<SecretMetadata[]> {
+export async function readSecrets(path: string, signal: AbortSignal): Promise<SecretMetadata[]> {
   try {
     const secrets = await get<SecretMetadata[]>(path, signal)
     return secrets.map(({ name, keys }) => ({ name, keys }))
@@ -18,64 +16,7 @@ async function readSecrets(path: string, signal: AbortSignal): Promise<SecretMet
   }
 }
 
-export function Secrets() {
-  const query = useQuery("/api/v1/secrets", readSecrets)
-  const [dialog, setDialog] = useState<SecretDialog>()
-  const setButton = useRef<HTMLButtonElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-
-  function openDialog(next: SecretDialog, button: HTMLButtonElement) {
-    trigger.current = button
-    setDialog(next)
-  }
-
-  const dialogControls = {
-    onClose: () => setDialog(undefined),
-    onCloseAutoFocus: (event: Event) => {
-      event.preventDefault()
-      const button = trigger.current
-      if (button?.isConnected && !button.disabled) button.focus()
-      else setButton.current?.focus()
-    },
-  }
-
-  return <div className="space-y-2">
-    <div className="flex items-center justify-end gap-3">
-      <span role="status" className="text-sm text-muted-foreground">{query.data && query.loading && "Refreshing…"}</span>
-      <Button ref={setButton} size="sm" disabled={query.loading && !query.data}
-        onClick={(event) => openDialog({ action: "set" }, event.currentTarget)}><Plus />Set secret</Button>
-    </div>
-    <QueryState query={query}>
-      <GridTable columns={["Name", "Keys", "Actions"]} empty="No secrets">
-        {query.data?.length ? query.data.map(({ name, keys }) => <TableRow key={name}>
-          <TableCell className="font-medium">{name}</TableCell>
-          <TableCell className="whitespace-normal">
-            {keys.length ? <ul aria-label={`Keys for ${name}`} className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
-              {keys.map((key) => <li key={key} className="[overflow-wrap:anywhere]">{key}</li>)}
-            </ul> : <span className="text-muted-foreground">—</span>}
-          </TableCell>
-          <TableCell className="text-right">
-            <Button size="sm" variant="outline" aria-label={`Delete ${name}`} disabled={query.loading}
-              onClick={(event) => openDialog({ action: "delete", name }, event.currentTarget)}>Delete</Button>
-          </TableCell>
-        </TableRow>) : null}
-      </GridTable>
-    </QueryState>
-    {dialog?.action === "set" && <SetSecretDialog {...dialogControls} onSaved={() => void query.refetch()} />}
-    {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.name}?`} submit="Delete secret" destructive {...dialogControls}
-      onSubmit={async () => {
-        try {
-          await mutate(resource("secrets", dialog.name), "DELETE")
-        } catch {
-          throw new Error("Could not delete secret.")
-        }
-        trigger.current = null
-        void query.refetch()
-      }} />}
-  </div>
-}
-
-function SetSecretDialog({ onSaved, ...dialogControls }: {
+export function SetSecretDialog({ onSaved, ...dialogControls }: {
   onSaved: () => void
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void

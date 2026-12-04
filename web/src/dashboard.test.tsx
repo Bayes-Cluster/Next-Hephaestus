@@ -485,6 +485,12 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
 })
 
 const volumePath = "/api/v1/volumes"
+async function openStorageActions(name: string) {
+  const trigger = await screen.findByRole("button", { name: `Actions for ${name}` })
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  return screen.findByRole("menuitem", { name: "Delete" })
+}
+
 const cacheVolume = {
   name: "cache", size: "1Gi", storage_class: "local-path", access_mode: "ReadWriteOnce",
   phase: "Bound", created_at: "2026-04-01T00:00:00Z", mounted_by: [] as { kind: string; name: string }[],
@@ -548,9 +554,12 @@ test.each([
   expect(create.getByLabelText("Size")).toHaveValue("1")
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
 
-  const row = within(await screen.findByRole("row", { name: /cache.*1Gi/ }))
-  expect(row.getByText("job/training")).toBeVisible()
-  expect(row.getByRole("button", { name: "Delete cache" })).toBeDisabled()
+  const row = within(await screen.findByRole("row", { name: /cache.*1 GiB/ }))
+  expect(row.getByRole("link", { name: "job/training" })).toHaveAttribute("href", "/workloads/jobs/training")
+  expect(row.getByText("ReadWriteOnce")).toBeVisible()
+  await openStorageActions("cache")
+  expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveAttribute("aria-disabled", "true")
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
   expect(fetch).toHaveBeenCalledWith(volumePath, expect.objectContaining({
     method: "POST", body: JSON.stringify({ name: "cache", size: "1Gi" }),
   }))
@@ -566,13 +575,12 @@ test.each([
   fireEvent.change(expand.getByLabelText("New size"), { target: { value: "2" } })
   await choose(expand.getByRole("combobox", { name: "New size unit" }), "GiB")
   fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
-  expect(await row.findByText("2Gi")).toBeVisible()
+  expect(await row.findByText("2 GiB")).toBeVisible()
 
   volumes = [{ ...volumes[0], mounted_by: [] }]
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  const remove = row.getByRole("button", { name: "Delete cache" })
-  await waitFor(() => expect(remove).toBeEnabled())
-  fireEvent.click(remove)
+  await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement())
+  fireEvent.click(await openStorageActions("cache"))
   const confirm = within(screen.getByRole("dialog", { name: "Delete cache?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete volume" }))
   expect(await screen.findByText("No volumes")).toBeVisible()
@@ -596,12 +604,12 @@ test("volumes show list errors and a delete conflict after a workload mounts the
   expect(screen.queryByText("No volumes")).toBeNull()
   unavailable = false
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Delete cache" }))
+  fireEvent.click(await openStorageActions("cache"))
   const dialog = within(screen.getByRole("dialog", { name: "Delete cache?" }))
   fireEvent.click(dialog.getByRole("button", { name: "Delete volume" }))
   expect(await dialog.findByRole("alert")).toHaveTextContent('volume "cache" is still referenced by pod "training"')
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
-  expect(screen.getByRole("row", { name: /cache.*1Gi/ })).toBeVisible()
+  expect(screen.getByRole("row", { name: /cache.*1 GiB/ })).toBeVisible()
 })
 
 test("volumes close the create form while the list refreshes", async () => {
@@ -729,10 +737,10 @@ test("secrets show key names and refresh metadata after setting and deleting", a
     },
   })
   const panel = within(await openSecrets())
-  expect(await panel.findByText("OLD_KEY")).toBeVisible()
+  expect(await panel.findByText("OLD_KEY")).toHaveAttribute("data-slot", "badge")
   expect(panel.getByRole("table")).not.toHaveTextContent(demoValue.trim())
 
-  fireEvent.click(panel.getByRole("button", { name: "Set secret" }))
+  fireEvent.click(screen.getByRole("button", { name: "Set secret" }))
   const form = within(screen.getByRole("dialog", { name: "Set secret" }))
   fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
   fireEvent.change(form.getByLabelText("Key 1"), { target: { value: "FIRST" } })
@@ -757,13 +765,13 @@ test("secrets show key names and refresh metadata after setting and deleting", a
     method: "PUT", body: JSON.stringify({ FIRST: demoValue, SECOND: multilineValue }),
   }))
 
-  fireEvent.click(panel.getByRole("button", { name: "Delete demo" }))
+  fireEvent.click(await openStorageActions("demo"))
   const confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
   expect(await panel.findByText("No secrets")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(`${secretsPath}/demo`, expect.objectContaining({ method: "DELETE" }))
   expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(3)
-  expect(panel.getByRole("button", { name: "Set secret" })).toHaveFocus()
+  expect(screen.getByRole("button", { name: "Set secret" })).toHaveFocus()
 })
 
 test("secrets keep failures free of values and cancel without changing the list", async () => {
@@ -779,7 +787,7 @@ test("secrets keep failures free of values and cancel without changing the list"
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
   expect(await panel.findByText("OLD_KEY")).toBeVisible()
 
-  const setButton = panel.getByRole("button", { name: "Set secret" })
+  const setButton = screen.getByRole("button", { name: "Set secret" })
   fireEvent.click(setButton)
   const form = within(screen.getByRole("dialog", { name: "Set secret" }))
   fireEvent.change(form.getByLabelText("Name"), { target: { value: "demo" } })
@@ -806,11 +814,10 @@ test("secrets keep failures free of values and cancel without changing the list"
   expect(reopened).toHaveFocus()
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }))
 
-  const deleteButton = panel.getByRole("button", { name: "Delete demo" })
-  fireEvent.click(deleteButton)
+  fireEvent.click(await openStorageActions("demo"))
   let confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Cancel" }))
-  fireEvent.click(deleteButton)
+  fireEvent.click(await openStorageActions("demo"))
   confirm = within(screen.getByRole("dialog", { name: "Delete demo?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete secret" }))
   expect(await confirm.findByRole("alert")).toHaveTextContent("Could not delete secret.")
