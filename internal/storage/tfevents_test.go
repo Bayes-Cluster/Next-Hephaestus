@@ -110,6 +110,9 @@ func TestReadTFEventsTensorEncoding(t *testing.T) {
 		{"unpacked", protowire.AppendFixed32([]byte{45}, math.Float32bits(3.25)), 1},
 		{"multiple values", append(bytes.Clone(packed), packed...), 0},
 		{"unknown rank", append([]byte{18, 2, 24, 1}, packed...), 0},
+		{"empty vector", []byte{18, 2, 18, 0}, 0},
+		{"wrong value field", protowire.AppendFixed64([]byte{49}, math.Float64bits(3.25)), 0},
+		{"malformed packed float", eventField(5, []byte{1}), 0},
 		{"wrong content size", eventField(4, []byte{1}), 0},
 		{"nonfinite", protowire.AppendFixed32([]byte{45}, math.Float32bits(float32(math.Inf(1)))), 0},
 	} {

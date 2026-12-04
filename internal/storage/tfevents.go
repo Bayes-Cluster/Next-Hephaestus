@@ -250,9 +250,12 @@ func decodeTFTensor(data []byte) (float64, bool) {
 			raw |= uint64(b) << (8 * i)
 		}
 	} else {
-		found, valid := false, true
+		found, valid, otherValues := false, true, false
 		err = walkTFFields(data, func(f tfField) error {
 			if f.number != field {
+				if f.number >= 5 && f.number <= 18 {
+					otherValues = true
+				}
 				return nil
 			}
 			if f.kind == protowire.BytesType && len(f.data) == 0 {
@@ -284,8 +287,12 @@ func decodeTFTensor(data []byte) (float64, bool) {
 			}
 			return nil
 		})
-		if err != nil || !valid || !found {
+		if err != nil || !valid {
 			return 0, false
+		}
+		if !found {
+			// TensorFlow zero-fills an empty float_val.
+			return 0, dtype == 1 && !otherValues
 		}
 	}
 	switch dtype {
