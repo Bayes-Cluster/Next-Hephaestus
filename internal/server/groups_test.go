@@ -1,9 +1,12 @@
 package server
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +18,8 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -44,7 +49,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "ClusterQueue",
 		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
 	}})
-	h := New(cfg, v, nil, k8s.New(fake.NewSimpleClientset(), dyn, cfg), nil, nil, Options{Store: db})
+	kube := fake.NewSimpleClientset()
+	h := New(cfg, v, nil, k8s.New(kube, dyn, cfg), nil, nil, Options{Store: db})
 	call := func(who, method, path, body string, status int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -123,11 +129,39 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("alice", http.MethodGet, history+"lab", "", missing, "job not found")
 	call("lead", http.MethodGet, history+"research", "", missing, "job not found")
 	call("alice", http.MethodGet, history+"research", "", missing, "group not found")
-	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, storage.MetricBatch{Points: []storage.TFScalar{{Tag: "loss", Step: 7, Value: 0.5}, {Tag: "loss", Step: 8}}}); err != nil {
+	// Two TensorBoard Event records with masked CRC32C, for loss at steps 7 and 8.
+	events, err := hex.DecodeString("11000000000000009d6db52e10072a0d0a0b0a046c6f7373150000003f704ded7c" +
+		"11000000000000009d6db52e10082a0d0a0b0a046c6f7373150000000023f2c099")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pods := kube.CoreV1().Pods(owner.Namespace)
+	if _, err := pods.Create(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "training"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mount := t.TempDir()
+	if err := os.Mkdir(filepath.Join(mount, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mount, "run", "events.out.tfevents.fixture"), events, 0600); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := storage.ScanJobMetrics(t.Context(), mount, "run", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, batch); err != nil {
 		t.Fatal(err)
 	}
 	const metrics = "/api/v1/job-history/history-uid/metrics?group="
-	call("lead", http.MethodGet, metrics+"lab", "", http.StatusOK, `"tag":"loss","step":7,"wall_time":0,"value":0.5`)
+	before := call("lead", http.MethodGet, metrics+"lab", "", http.StatusOK, `"tag":"loss","step":7,"wall_time":0,"value":0.5`).Body.String()
+	if err := pods.Delete(t.Context(), "training", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	after := call("lead", http.MethodGet, metrics+"lab", "", http.StatusOK, "").Body.String()
+	if before != after {
+		t.Fatalf("metrics changed after Pod deletion: %s != %s", before, after)
+	}
 	var metricsPage struct {
 		Points []storage.TFScalar `json:"points"`
 		Next   string             `json:"next"`
