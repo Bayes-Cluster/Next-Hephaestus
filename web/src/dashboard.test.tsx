@@ -160,6 +160,7 @@ test("members cannot open platform settings", async () => {
 })
 
 test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and reset %s", async (key) => {
+  const label = key === "git.allowed_hosts" ? "Allowed Git Hosts" : "Git Credential Hosts"
   history.replaceState({}, "", "/admin/settings")
   const base = "/api/v1/admin/settings"
   const initial = { key, default: ["default.example"], effective: ["default.example"], override: null }
@@ -179,18 +180,22 @@ test.each(["git.allowed_hosts", "git.credential_hosts"])("admins can edit and re
   })
   vi.stubGlobal("fetch", fetch)
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${label}` }))
   fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "invalid" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
   expect(await screen.findByText("Invalid host")).toBeInTheDocument()
   fireEvent.change(screen.getByLabelText("Hosts (one per line)"), { target: { value: "one.example\ntwo.example" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-  expect(await screen.findByText("two.example")).toBeInTheDocument()
-  fireEvent.click(screen.getByRole("button", { name: `Reset ${key}` }))
+  expect(await screen.findByText("one.example, two.example")).toBeInTheDocument()
+  expect(screen.getByText("Overridden")).toBeVisible()
+  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${label}` }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Reset" }))
+  expect(screen.getByRole("dialog", { name: `Reset ${label}?` })).toBeVisible()
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
   fireEvent.click(screen.getByRole("button", { name: "Reset to YAML default" }))
   await waitFor(() => {
-    expect(screen.queryByText("two.example")).toBeNull()
-    expect(screen.getByRole("button", { name: `Reset ${key}` })).toBeDisabled()
+    expect(screen.queryByText("one.example, two.example")).toBeNull()
+    expect(screen.queryByRole("button", { name: `Actions for ${label}` })).toBeNull()
   })
 })
 
@@ -209,10 +214,10 @@ test("admins can set the DevPod maximum runtime", async () => {
     return Response.json(String(input) === base ? [setting] : String(input) === "/api/v1/groups" ? [] : admin)
   }))
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: `Edit ${key}` }))
-  fireEvent.change(screen.getByLabelText("Maximum runtime (minutes)"), { target: { value: "480" } })
+  fireEvent.click(await screen.findByRole("button", { name: "Edit DevPod Runtime" }))
+  fireEvent.change(screen.getByLabelText("DevPod Runtime (minutes)"), { target: { value: "480" } })
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-  expect(await screen.findByText("480")).toBeVisible()
+  expect(await screen.findByText(/8h 0m/)).toBeVisible()
   expect(setting.effective).toBe(480)
 })
 
@@ -3242,9 +3247,11 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   })
   render(<App />)
   for (const name of ["fixed", "unit"]) {
-    const row = within(await screen.findByRole("row", { name: new RegExp(name) }))
-    expect(await row.findByText("$0.25")).toBeVisible()
-    expect(row.getByText("$182.50")).toBeVisible()
+    await waitFor(() => {
+      const row = within(screen.getByRole("row", { name: new RegExp(name) }))
+      expect(row.getByText("$0.25")).toBeVisible()
+      expect(row.getByText("$182.50")).toBeVisible()
+    })
   }
   fireEvent.click(screen.getByRole("button", { name: "Add flavor" }))
   expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
@@ -3284,7 +3291,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
   const dialog = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
-  dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
   // Every field shows the saved value: quantities with the unit they were saved in, the rate as
   // an amount, and the node selector and tolerations as rows instead of JSON.
   expect(dialog.getByLabelText("CPU")).toHaveValue("4")
@@ -3319,7 +3326,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   const edit = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
     const opened = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
-    opened.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(opened.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return opened
   }
   const changed = await edit()
@@ -3359,7 +3366,7 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   // A profile the server no longer offers stays selectable and is marked once its list arrived.
   fireEvent.click(await screen.findByRole("button", { name: "Edit legacy" }))
   const legacy = within(await screen.findByRole("dialog", { name: "Edit legacy" }))
-  legacy.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  fireEvent.click(legacy.getByRole("button", { name: "GPU, scheduling, and storage" }))
   const profile = legacy.getByRole("combobox", { name: "Isolation profile" })
   await waitFor(() => expect(profile).toHaveTextContent("passthrough (unknown)"))
   fireEvent.keyDown(profile, { key: "Enter" })
@@ -3401,7 +3408,7 @@ test("removing a scheduling row drops that row alone, and a label may have an em
   const edit = async (name: string) => {
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
     const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
-    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return dialog
   }
   // Each row keeps its own inputs: removing the first label and the first toleration leaves
@@ -3454,7 +3461,7 @@ test("a saved quantity is sent as it was saved until it is edited, however it wa
   const edit = async (name: string) => {
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
     const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
-    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    fireEvent.click(dialog.getByRole("button", { name: "GPU, scheduling, and storage" }))
     return dialog
   }
   // Each is shown as a plain number with a unit that holds it exactly.

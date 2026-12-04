@@ -1,11 +1,14 @@
-import { useState, type ReactNode } from "react"
-import { Pencil, Plus, Trash2, X } from "lucide-react"
-import { Choice, ConfirmDialog, FormDialog, formText, GridTable, QuantityField, QueryState, Section, TextField, cpuUnits, memoryUnits, quantityText } from "@/components/dashboard"
+import { useRef, useState, type ReactNode } from "react"
+import { MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react"
+import { Choice, ConfirmDialog, DetailField, DetailSheet, FormDialog, formText, numeric, QuantityField, QueryState, Section, TextField, cpuUnits, memoryUnits, quantityText } from "@/components/dashboard"
+import { DataTable, dataTableColumns } from "@/components/data-table"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Sheet } from "@/components/ui/sheet"
+import { useSearchParams } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { mutate, resource, useQuery } from "@/lib/api"
-import { amountInput, formatCredits, maxMicros, parseAmount, quantity } from "@/lib/format"
+import { amountInput, formatCPU, formatCredits, formatMemory, maxMicros, parseAmount, quantity } from "@/lib/format"
 import { candidateOptions, useAdminOptions } from "@/lib/options"
 import type { AdminBilling, FlavorInfo, ImageInfo } from "@/lib/types"
 import type { PageProps } from "./overview"
@@ -171,17 +174,17 @@ function TolerationRow({ initial, onRemove }: { initial: Toleration; onRemove: (
   const [operator, setOperator] = useState(pick(operatorChoices, initial.operator, "Equal"))
   const [effect, setEffect] = useState(initial.effect ?? "")
   return <div className="grid grid-cols-[minmax(0,1fr)_11rem_auto] items-center gap-2">
-    <input type="hidden" name="toleration_operator" value={operator} />
-    <input type="hidden" name="toleration_effect" value={effect} />
+    <Input type="hidden" name="toleration_operator" value={operator} />
+    <Input type="hidden" name="toleration_effect" value={effect} />
     <Input name="toleration_key" aria-label="Toleration key" placeholder={operator === "Exists" ? "Any key" : "Key"} defaultValue={initial.key} />
     <Choice label="Operator" value={operator} options={candidateOptions(operatorChoices, operator, "unknown")} onChange={setOperator} />
     <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove toleration" className="col-start-3 row-span-2 self-center" onClick={onRemove}><X /></Button>
     {operator === "Equal" ? <Input name="toleration_value" aria-label="Toleration value" placeholder="Value" className="col-start-1 row-start-2" defaultValue={initial.value} />
-      : <><input type="hidden" name="toleration_value" value="" /><span className="col-start-1 row-start-2" /></>}
+      : <><Input type="hidden" name="toleration_value" value="" /><span className="col-start-1 row-start-2" /></>}
     <Choice label="Effect" value={effect} options={[{ value: "", label: "Any" }, ...candidateOptions(effectChoices, effect, "unknown")]} onChange={setEffect} />
     {effect === "NoExecute" ? <div className="col-span-2 row-start-3">
       <TextField label="Toleration seconds" name="toleration_seconds" type="number" min="0" step="1" placeholder="Seconds" defaultValue={initial.toleration_seconds ?? ""} />
-    </div> : <input type="hidden" name="toleration_seconds" value="" />}
+    </div> : <Input type="hidden" name="toleration_seconds" value="" />}
   </div>
 }
 
@@ -190,6 +193,8 @@ function FlavorFields({ flavor, currency, fieldError }: {
 }) {
   const options = useAdminOptions()
   const [profile, setProfile] = useState(flavor?.isolation_profile ?? "")
+  const [advanced, setAdvanced] = useState(false)
+  const expanded = advanced || Boolean(fieldError("node_selector") || fieldError("tolerations"))
   return <>
     <div className="grid grid-cols-2 gap-3">
       <QuantityField label="CPU" name="cpu" units={cpuUnits} defaultValue={flavor?.cpu} required />
@@ -198,9 +203,14 @@ function FlavorFields({ flavor, currency, fieldError }: {
     <TextField label="Supported kinds" name="supported_kinds" required placeholder={supportedKinds} defaultValue={flavor ? flavor.supported_kinds?.join(", ") : supportedKinds} />
     <TextField label={`Hourly rate (${currency || "credits"}/h)`} name="hourly_rate" inputMode="decimal" placeholder="Use unit rates"
       error={fieldError("hourly_rate")} defaultValue={flavor?.hourly_rate_micros == null ? "" : amountInput(flavor.hourly_rate_micros)} />
-    <details className="text-sm" open={fieldError("node_selector") || fieldError("tolerations") ? true : undefined}>
-      <summary className="cursor-pointer font-medium">GPU, scheduling, and storage</summary>
-      <div className="mt-3 grid gap-3">
+    <Button type="button" variant="outline" aria-expanded={expanded} onClick={() => setAdvanced(!advanced)}>GPU, scheduling, and storage</Button>
+    <div hidden={!expanded} onInvalidCapture={(event) => {
+      if (expanded) return
+      const target = event.target as HTMLElement
+      setAdvanced(true)
+      requestAnimationFrame(() => target.focus())
+    }}>
+      <div className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">
           <TextField label="GPU count" name="gpu" type="number" min="0" defaultValue={flavor?.gpu} />
           <TextField label="GPU cores (%)" name="gpu_cores" type="number" min="0" max="100" defaultValue={flavor?.gpu_cores} />
@@ -216,20 +226,31 @@ function FlavorFields({ flavor, currency, fieldError }: {
         <TextField label="Runtime class" name="runtime_class" defaultValue={flavor?.runtime_class} />
         <Scheduling flavor={flavor} fieldError={fieldError} />
       </div>
-    </details>
+    </div>
   </>
 }
 
 interface CatalogEntry { name: string; description?: string }
 
-function Entries<T extends CatalogEntry>({ collection, title, label, entries, details, columns = [], fields, values, refresh, wide }: {
+function Entries<T extends CatalogEntry>({ collection, title, label, entries, details, columns, fields, values, refresh, wide }: {
   collection: string; title: string; label: string; entries: T[]
-  details: (entry: T) => string; columns?: { label: string; value: (entry: T) => ReactNode }[]
+  details: (entry: T) => ReactNode; columns: React.ComponentProps<typeof DataTable<T>>["columns"]
   fields: (entry: T | undefined, fieldError: (name: string) => string | undefined) => ReactNode
   values: (form: FormData, entry: T | undefined) => object; refresh: () => void; wide?: boolean
 }) {
   const [editor, setEditor] = useState<{ entry?: T; remove?: boolean }>()
   const [error, setError] = useState<CatalogFieldError>()
+  const [params, setParams] = useSearchParams()
+  const detailOpener = useRef<HTMLButtonElement | null>(null)
+  const selected = entries.find((item) => params.get("selected") === `${label}:${item.name}`)
+  function select(item?: T) {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (item) next.set("selected", `${label}:${item.name}`)
+      else next.delete("selected")
+      return next
+    }, { replace: true })
+  }
   const entry = editor?.entry
   const path = entry ? resource(collection, entry.name) : `/api/v1/${collection}`
   const close = () => {
@@ -237,17 +258,29 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
     setError(undefined)
   }
   return <Section title={title} actions={<Button size="sm" onClick={() => setEditor({})}><Plus />Add {label}</Button>}>
-    <GridTable columns={["Name", "Details", ...columns.map((column) => column.label), "Actions"]} empty={`No ${title.toLowerCase()}`}>
-      {entries.length ? entries.map((item) => <TableRow key={item.name}>
-        <TableCell className="font-medium">{item.name}</TableCell>
-        <TableCell className="whitespace-normal break-all">{details(item)}{item.description && <p className="text-muted-foreground">{item.description}</p>}</TableCell>
-        {columns.map((column) => <TableCell className="tabular-nums" key={column.label}>{column.value(item)}</TableCell>)}
-        <TableCell className="space-x-1 text-right">
-          <Button variant="ghost" size="icon-sm" aria-label={`Edit ${item.name}`} title={`Edit ${item.name}`} onClick={() => setEditor({ entry: item })}><Pencil /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Delete ${item.name}`} title={`Delete ${item.name}`} onClick={() => setEditor({ entry: item, remove: true })}><Trash2 /></Button>
-        </TableCell>
-      </TableRow>) : null}
-    </GridTable>
+    <DataTable data={entries} columns={columns} rowId={(item) => item.name} empty={`No ${title.toLowerCase()}`}
+      actions={{ render: (item) => <div className="flex justify-end gap-1">
+        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${item.name}`} onClick={() => setEditor({ entry: item })}><Pencil /></Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`Actions for ${item.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={(event) => {
+              const menu = (event.target as HTMLElement).closest("[aria-labelledby]")
+              const trigger = document.getElementById(menu?.getAttribute("aria-labelledby") ?? "")
+              detailOpener.current = trigger instanceof HTMLButtonElement ? trigger : null
+              select(item)
+            }}>View details</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onSelect={() => setEditor({ entry: item, remove: true })}><Trash2 />Delete</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div> }} />
+    <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
+      {selected && <DetailSheet title={selected.name} description={selected.description} onCloseAutoFocus={(event) => {
+        if (!detailOpener.current?.isConnected) return
+        event.preventDefault()
+        detailOpener.current.focus()
+      }}>{details(selected)}</DetailSheet>}
+    </Sheet>
     {editor?.remove ? <ConfirmDialog title={`Delete ${entry?.name}?`} description="Remove this entry from the catalog." submit="Delete" onClose={close}
       onConfirm={async () => { await mutate(path, "DELETE"); refresh() }} />
       : editor && <FormDialog title={entry ? `Edit ${entry.name}` : `Add ${label}`} description={title} submit={`Save ${label}`} wide={wide} onClose={close}
@@ -271,6 +304,21 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
   </Section>
 }
 
+const imageColumn = dataTableColumns<CatalogImage>()
+const imageColumns = imageColumn.columns([
+  imageColumn.accessor("name", { header: "Name", cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> }),
+  imageColumn.accessor("image", { header: "Container image", cell: ({ getValue }) => <code>{getValue()}</code>, meta: { className: "max-w-96 whitespace-normal wrap-anywhere" } }),
+  imageColumn.accessor("default_ports", { header: "Default ports", cell: ({ getValue }) => <span className={numeric}>{getValue()?.join(", ") || "—"}</span> }),
+])
+
+const flavorColumn = dataTableColumns<CatalogFlavor>()
+const flavorSpecs = flavorColumn.columns([
+  flavorColumn.accessor("name", { header: "Name", cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> }),
+  flavorColumn.accessor((flavor) => quantity(flavor.cpu), { id: "cpu", header: "CPU", cell: ({ row }) => <span className={numeric}>{formatCPU(row.original.cpu)}</span> }),
+  flavorColumn.accessor((flavor) => quantity(flavor.memory), { id: "memory", header: "Memory", cell: ({ row }) => <span className={numeric}>{formatMemory(row.original.memory)}</span> }),
+  flavorColumn.accessor((flavor) => flavor.gpu ?? 0, { id: "gpu", header: "GPUs", cell: ({ getValue }) => <span className={numeric}>{getValue()}</span> }),
+])
+
 export function Catalog({ refresh }: PageProps) {
   const query = useQuery<{ images: CatalogImage[]; flavors: CatalogFlavor[] }>("/api/v1/admin/catalog")
   const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
@@ -279,9 +327,19 @@ export function Catalog({ refresh }: PageProps) {
     const hourly = hourlyPrice(flavor, billing.data?.rate_card)
     return formatCredits(hourly == null ? undefined : hourly * hours, currency)
   }
+  const flavorColumns = [
+    ...flavorSpecs,
+    flavorColumn.display({ id: "hourly", header: "Hourly", cell: ({ row }) => <span className={numeric}>{price(row.original, 1)}</span> }),
+    flavorColumn.display({ id: "monthly", header: "Monthly estimate", cell: ({ row }) => <span className={numeric}>{price(row.original, 730)}</span> }),
+  ]
   return <QueryState query={query}>
     <Entries collection="admin/images" title="Images" label="image" entries={query.data?.images ?? []} refresh={refresh}
-      details={(image) => image.image}
+      columns={imageColumns}
+      details={(image) => <dl className="grid gap-4">
+        <DetailField label="Container image"><code>{image.image}</code></DetailField>
+        <DetailField label="Default ports"><span className={numeric}>{image.default_ports?.join(", ")}</span></DetailField>
+        <DetailField label="DevPod command"><code>{image.devpod_command?.length ? JSON.stringify(image.devpod_command) : "—"}</code></DetailField>
+      </dl>}
       fields={(image, fieldError) => <>
         <TextField label="Container image" name="image" required defaultValue={image?.image} />
         <TextField label="Default ports (comma-separated)" name="default_ports" error={fieldError("default_ports")} defaultValue={image?.default_ports?.join(", ")} />
@@ -295,11 +353,19 @@ export function Catalog({ refresh }: PageProps) {
           "Enter a JSON array of strings."),
       })} />
     <Entries collection="admin/flavors" title="Flavors" label="flavor" entries={query.data?.flavors ?? []} refresh={refresh} wide
-      details={(flavor) => `${flavor.cpu} CPU / ${flavor.memory} / ${flavor.gpu ?? 0} GPU`}
-      columns={[
-        { label: currency && currency !== "USD" ? `${currency}/hr` : "$/hr", value: (flavor) => price(flavor, 1) },
-        { label: currency && currency !== "USD" ? `~${currency}/mo` : "~$/mo", value: (flavor) => price(flavor, 730) },
-      ]}
+      columns={flavorColumns}
+      details={(flavor) => <dl className="grid grid-cols-2 gap-4">
+        <DetailField label="CPU"><span className={numeric}>{formatCPU(flavor.cpu)}</span></DetailField>
+        <DetailField label="Memory"><span className={numeric}>{formatMemory(flavor.memory)}</span></DetailField>
+        <DetailField label="GPUs"><span className={numeric}>{flavor.gpu ?? 0}</span></DetailField>
+        <DetailField label="GPU memory per device"><span className={numeric}>{formatMemory(flavor.gpu_mem_mib == null ? undefined : flavor.gpu_mem_mib * 2 ** 20)}</span></DetailField>
+        <DetailField label="Maximum shared memory"><span className={numeric}>{formatMemory(flavor.max_shm_size)}</span></DetailField>
+        <DetailField label="Maximum scratch storage"><span className={numeric}>{formatMemory(flavor.max_scratch_size)}</span></DetailField>
+        <DetailField label="Supported kinds">{flavor.supported_kinds?.join(", ")}</DetailField>
+        <DetailField label="Isolation profile">{flavor.isolation_profile}</DetailField>
+        <DetailField label="Hourly"><span className={numeric}>{price(flavor, 1)}</span></DetailField>
+        <DetailField label="Monthly estimate"><span className={numeric}>{price(flavor, 730)}</span></DetailField>
+      </dl>}
       fields={(flavor, fieldError) => <FlavorFields flavor={flavor} currency={currency} fieldError={fieldError} />}
       values={(form, flavor) => {
         const rate = formText(form, "hourly_rate")
