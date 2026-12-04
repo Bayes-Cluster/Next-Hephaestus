@@ -72,6 +72,12 @@ func unpackSource(ctx context.Context, source, target string, limits UnpackLimit
 	if err := resetWork(work, target); err != nil {
 		return err
 	}
+	if read != nil {
+		published, err := ArchivePublished(ctx, target, read.Publication)
+		if err != nil || published {
+			return err
+		}
+	}
 	if err := vacant(target); err != nil {
 		return err
 	}
@@ -86,6 +92,16 @@ func unpackSource(ctx context.Context, source, target string, limits UnpackLimit
 	}
 	if err := extract(ctx, archive, staging, limits); err != nil {
 		return err
+	}
+	if read != nil {
+		receipt, err := os.OpenFile(filepath.Join(staging, archivePublicationFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0444)
+		if err != nil {
+			return err
+		}
+		_, writeErr := receipt.WriteString(read.Publication)
+		if err := errors.Join(writeErr, receipt.Close()); err != nil {
+			return err
+		}
 	}
 	if err := os.Chmod(staging, 0755); err != nil {
 		return err

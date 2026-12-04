@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -65,9 +67,24 @@ func (s *S3) DeleteArtifactUpload(ctx context.Context, tenant, id string) error 
 }
 
 type ArchiveRead struct {
-	URL, ETag string
-	Size      int64
-	Deadline  time.Time
+	URL, ETag   string
+	Size        int64
+	Deadline    time.Time
+	Publication string
+}
+
+const archivePublicationFile = ".heph-archive-publication"
+
+// ArchivePublished reads the receipt installed by the same rename as the data.
+func ArchivePublished(ctx context.Context, target, publication string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(filepath.Join(target, archivePublicationFile))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return string(data) == publication, err
 }
 
 func UnpackArchiveObject(ctx context.Context, spec, target string) error {
@@ -75,10 +92,13 @@ func UnpackArchiveObject(ctx context.Context, spec, target string) error {
 	if err := json.Unmarshal([]byte(spec), &read); err != nil {
 		return err
 	}
-	if read.ETag == "" || read.Size <= 0 || read.Size > MaxArchiveBytes {
+	if read.ETag == "" || read.Publication == "" || read.Size <= 0 || read.Size > MaxArchiveBytes {
 		return api.Error{Code: "INVALID_ARGUMENT", Message: "invalid archive identity"}
 	}
 	ctx, cancel := context.WithDeadline(ctx, read.Deadline)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return unpackSource(ctx, read.URL, target, UnpackLimits{MaxArchiveBytes, MaxUnpackedBytes, MaxUnpackedEntries}, &read)
 }

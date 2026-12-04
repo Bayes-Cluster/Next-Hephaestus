@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -216,6 +217,12 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		return storage.Unpack(ctx, args[1], args[2])
 	case len(args) == 3 && args[0] == "unpack-archive-object":
 		return storage.UnpackArchiveObject(ctx, args[1], args[2])
+	case len(args) == 3 && args[0] == "check-archive-publication":
+		published, err := storage.ArchivePublished(ctx, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		return os.WriteFile("/dev/termination-log", []byte(strconv.FormatBool(published)), 0644)
 	default:
 		return errors.New("invalid storage helper arguments")
 	}

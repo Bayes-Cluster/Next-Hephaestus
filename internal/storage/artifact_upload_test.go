@@ -30,7 +30,7 @@ func TestUnpackArchiveObject(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "v1")
-			spec, err := json.Marshal(ArchiveRead{URL: server.URL, ETag: tc.etag, Size: tc.size, Deadline: time.Now().Add(time.Minute)})
+			spec, err := json.Marshal(ArchiveRead{URL: server.URL, ETag: tc.etag, Size: tc.size, Deadline: time.Now().Add(time.Minute), Publication: "attempt"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,6 +47,9 @@ func TestUnpackArchiveObject(t *testing.T) {
 			body, readErr := os.ReadFile(filepath.Join(target, "model"))
 			if err != nil || readErr != nil || string(body) != "weights" {
 				t.Fatalf("unpack: %v, read: %v, file: %q", err, readErr, body)
+			}
+			if published, err := ArchivePublished(t.Context(), target, "attempt"); err != nil || !published {
+				t.Fatalf("publication after helper exit: %v, %v", published, err)
 			}
 		})
 	}

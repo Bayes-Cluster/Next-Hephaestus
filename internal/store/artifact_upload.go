@@ -12,6 +12,7 @@ type ArtifactUpload struct {
 	ID, VersionID, TenantID, Group string
 	Size, Expires                  int64
 	Confirmed                      bool
+	Namespace                      string
 }
 
 func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u ArtifactUpload) error {
@@ -94,7 +95,7 @@ func (s *Store) ExpiredArtifactUploads(ctx context.Context) ([]ArtifactUpload, e
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT u.id,u.tenant_id FROM artifact_uploads u
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT u.id,u.tenant_id,t.namespace FROM artifact_uploads u JOIN tenants t ON t.id=u.tenant_id
 		WHERE NOT u.cleaned AND u.expires<=? AND NOT EXISTS
 		(SELECT 1 FROM artifact_imports i WHERE i.version_id=u.version_id AND i.idempotency_key='upload:' || u.id AND i.status='importing')`),
 		now-60)
@@ -105,7 +106,7 @@ func (s *Store) ExpiredArtifactUploads(ctx context.Context) ([]ArtifactUpload, e
 	var uploads []ArtifactUpload
 	for rows.Next() {
 		var u ArtifactUpload
-		if err := rows.Scan(&u.ID, &u.TenantID); err != nil {
+		if err := rows.Scan(&u.ID, &u.TenantID, &u.Namespace); err != nil {
 			return nil, err
 		}
 		uploads = append(uploads, u)

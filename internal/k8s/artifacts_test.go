@@ -305,8 +305,8 @@ func TestArtifactImportReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := client.BatchV1().Jobs(alice.Namespace)
-	for _, queued := range []bool{false, true} {
-		name := fmt.Sprintf("timeout-%t", queued)
+	for _, outcome := range []string{"missing", "false", "true"} {
+		name := "timeout-" + outcome
 		_, v, err := db.CreateArtifact(ctx, alice.ID, "alice", "model", name, "", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -324,28 +324,66 @@ func TestArtifactImportReconcile(t *testing.T) {
 			t.Fatalf("imports: %v, %v", imports, err)
 		}
 		imp := imports[0]
-		if !queued {
+		if outcome == "missing" {
 			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err == nil {
 				t.Fatal("expected create failure with object storage disabled")
 			}
 		} else {
+			stopped := meta.Now()
 			_, err := jobs.Create(ctx, &batch.Job{ObjectMeta: meta.ObjectMeta{
 				Name: ArchiveImportJob(name), Labels: map[string]string{groupLabel: "lab"},
-				Annotations: map[string]string{importSourceAnnotation: sourceDigest(source)},
+				Annotations:       map[string]string{importSourceAnnotation: sourceDigest(source)},
+				DeletionTimestamp: &stopped, Finalizers: []string{archiveWriterFinalizer},
 			}}, meta.CreateOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		imp.CreatedAt = time.Now().Add(-2 * archiveImportLifetime)
+		if outcome != "missing" {
+			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+				t.Fatal(err)
+			}
+			probe, err := jobs.Get(ctx, ArchiveImportJob(name)+"-check", meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe.UID = types.UID(name)
+			probe.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+			if _, err := jobs.Update(ctx, probe, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.CoreV1().Pods(alice.Namespace).Create(ctx, &core.Pod{
+				ObjectMeta: meta.ObjectMeta{Name: probe.Name, OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(probe, batch.SchemeGroupVersion.WithKind("Job"))},
+					Labels: map[string]string{"batch.kubernetes.io/job-name": probe.Name}},
+				Status: core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "transfer",
+					State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: outcome}}}}},
+			}, meta.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		for range 2 {
 			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
 				t.Fatal(err)
 			}
 		}
 		got, err := db.PrivateArtifactVersion(ctx, alice.ID, v.ArtifactID, v.Version)
-		if err != nil || got.Import == nil || got.Import.Status != "failed" {
+		want := "failed"
+		if outcome == "true" {
+			want = "imported"
+		}
+		if err != nil || got.Import == nil || got.Import.Status != want {
 			t.Fatalf("timed out version: %+v, %v", got, err)
+		}
+		if want == "failed" {
+			u.ID += "-retry"
+			if err := db.StartArtifactUpload(ctx, v.ArtifactID, u); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			if err := db.FinishArtifactImport(ctx, v.ID, false, "test cleanup"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	save := func(key, owner, name string) (api.ArtifactVersion, store.ArtifactImport) {

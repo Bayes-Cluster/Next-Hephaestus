@@ -23,6 +23,7 @@ import (
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 )
 
@@ -71,7 +72,10 @@ func (m *Transfers) cleanArtifactUploads(ctx context.Context) error {
 		return err
 	}
 	for _, upload := range uploads {
-		err := m.objectStorage.DeleteArtifactUpload(ctx, upload.TenantID, upload.ID)
+		err := m.releaseArchiveWriter(ctx, upload.Namespace, ArchiveImportJob(upload.ID))
+		if err == nil {
+			err = m.objectStorage.DeleteArtifactUpload(ctx, upload.TenantID, upload.ID)
+		}
 		if err == nil {
 			err = m.dataStore.CleanArtifactUpload(ctx, upload.ID)
 		}
@@ -85,6 +89,25 @@ func (m *Transfers) cleanArtifactUploads(ctx context.Context) error {
 func ArchiveImportJob(uploadID string) string { return ArtifactImportJob(uploadID) }
 
 const archiveImportLifetime = time.Hour
+const archiveWriterFinalizer = "next-hephaestus.io/archive-publication"
+
+func (m *Transfers) releaseArchiveWriter(ctx context.Context, namespace, name string) error {
+	jobs := m.client.BatchV1().Jobs(namespace)
+	job, err := jobs.Get(ctx, name, meta.GetOptions{})
+	if apie.IsNotFound(err) {
+		return nil
+	}
+	if err != nil || !slices.Contains(job.Finalizers, archiveWriterFinalizer) {
+		return err
+	}
+	finalizers := slices.DeleteFunc(job.Finalizers, func(value string) bool { return value == archiveWriterFinalizer })
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": job.ResourceVersion, "finalizers": finalizers}})
+	if err != nil {
+		return err
+	}
+	_, err = jobs.Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	return err
+}
 
 // reconcileArtifactImport queues the import Job of a version that is still importing whenever the
 // Job is missing, so a save needs no memory of the request, and records the Job's outcome.
@@ -125,12 +148,21 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		// Another import holds the Job name of this version, so the Job's outcome is not this import's.
 		return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, "another import supplies this version's transfer Job")
 	}
+	if !deadline.IsZero() && job.DeletionTimestamp != nil {
+		if slices.Contains(job.Finalizers, meta.FinalizerDeleteDependents) {
+			return nil
+		}
+		return m.reconcileArchivePublication(ctx, imp, job, timeoutMessage)
+	}
 	for _, c := range job.Status.Conditions {
 		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
 			var failure string
 			if c.Type == batch.JobFailed {
 				if failure, err = m.importFailure(ctx, imp.Namespace, job.Name, c); err != nil {
 					failure = c.Reason
+				}
+				if !deadline.IsZero() {
+					return m.reconcileArchivePublication(ctx, imp, job, failure)
 				}
 			}
 			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, c.Type == batch.JobComplete, failure)
@@ -144,6 +176,59 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		})
 		if err != nil && !apie.IsNotFound(err) {
 			return err
+		}
+	}
+	return nil
+}
+
+func (m *Transfers) reconcileArchivePublication(ctx context.Context, imp store.ArtifactImport, writer *batch.Job, failure string) error {
+	name := writer.Name + "-check"
+	jobs := m.client.BatchV1().Jobs(imp.Namespace)
+	probe, err := jobs.Get(ctx, name, meta.GetOptions{})
+	if apie.IsNotFound(err) {
+		target := path.Join("/private", privateArtifactPath(imp.ArtifactVersion))
+		job := m.artifactJob(imp.Namespace, name, []string{"check-archive-publication", target, sourceDigest(imp.Source)},
+			artifactClaim{"output", tenant.PrivateArtifacts, "/private", "", true})
+		job.Spec.ActiveDeadlineSeconds = ptr.To(int64(60))
+		_, err := jobs.Create(ctx, job, meta.CreateOptions{})
+		if apie.IsAlreadyExists(err) {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	for _, condition := range probe.Status.Conditions {
+		if condition.Status != core.ConditionTrue {
+			continue
+		}
+		switch condition.Type {
+		case batch.JobFailed:
+			return jobs.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &probe.UID}})
+		case batch.JobComplete:
+			pods, err := m.client.CoreV1().Pods(imp.Namespace).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+			if err != nil {
+				return err
+			}
+			for _, pod := range pods.Items {
+				if !meta.IsControlledBy(&pod, probe) {
+					continue
+				}
+				for _, container := range pod.Status.ContainerStatuses {
+					state := container.State.Terminated
+					if container.Name == "transfer" && state != nil && state.ExitCode == 0 {
+						switch state.Message {
+						case "true":
+							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, true, "")
+						case "false":
+							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, failure)
+						}
+					}
+				}
+			}
+			// A completed probe without its Pod result can be repeated safely.
+			return jobs.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &probe.UID}})
 		}
 	}
 	return nil
@@ -285,12 +370,13 @@ func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source str
 		if err != nil {
 			return "", err
 		}
-		spec, err := json.Marshal(storage.ArchiveRead{URL: read.URL, ETag: object.ETag, Size: object.Size, Deadline: deadline})
+		spec, err := json.Marshal(storage.ArchiveRead{URL: read.URL, ETag: object.ETag, Size: object.Size, Deadline: deadline, Publication: sourceDigest(source)})
 		if err != nil {
 			return "", err
 		}
 		output.subPath = ""
 		job = m.artifactJob(ns, name, []string{"unpack-archive-object", string(spec), path.Join("/private", target)}, output)
+		job.Finalizers = []string{archiveWriterFinalizer}
 	case strings.HasPrefix(source, "ext-s3://"):
 		spec, env, err := m.externalTransfer(ctx, tenantID, ns, strings.TrimPrefix(source, "ext-s3://"))
 		if err != nil {
