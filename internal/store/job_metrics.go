@@ -68,8 +68,15 @@ func (s *Store) SaveJobMetrics(ctx context.Context, uid string, revision int64, 
 	})
 }
 
-func (s *Store) JobMetrics(ctx context.Context, uid string) ([]storage.TFScalar, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT tag,step,wall_time,value FROM job_metrics WHERE job_uid=? ORDER BY tag,step"), uid)
+func (s *Store) JobMetrics(ctx context.Context, uid string, after *storage.TFScalar, limit int) ([]storage.TFScalar, error) {
+	query := "SELECT tag,step,wall_time,value FROM job_metrics WHERE job_uid=?"
+	args := []any{uid}
+	if after != nil {
+		query += " AND (tag,step)>(?,?)"
+		args = append(args, after.Tag, after.Step)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, s.bind(query+" ORDER BY tag,step LIMIT ?"), args...)
 	if err != nil {
 		return nil, err
 	}

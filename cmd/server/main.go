@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -193,9 +194,13 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
-	case len(args) == 4 && args[0] == "scan-job-metrics":
+	case len(args) >= 4 && args[0] == "scan-job-metrics":
 		var cursors map[string]storage.MetricCursor
-		if err := json.Unmarshal([]byte(args[3]), &cursors); err != nil {
+		raw, err := base64.RawStdEncoding.DecodeString(strings.Join(args[3:], ""))
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &cursors); err != nil {
 			return err
 		}
 		batch, err := storage.ScanJobMetrics(ctx, args[1], args[2], cursors)

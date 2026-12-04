@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"strconv"
@@ -65,8 +66,14 @@ func (m *Transfers) CollectJobMetrics(ctx context.Context, ns, dir string, curso
 	if err != nil {
 		return out, err
 	}
-	err = m.readWorkspaceOutput(ctx, ns, m.cfg.Tenant.Workspace.Name,
-		[]string{"scan-job-metrics", "/source", strings.TrimPrefix(source, "workspace:"), string(raw)}, storage.MetricOutputLimit, &out)
+	args := []string{"scan-job-metrics", "/source", strings.TrimPrefix(source, "workspace:")}
+	encoded := base64.RawStdEncoding.EncodeToString(raw)
+	for len(encoded) > 0 {
+		n := min(len(encoded), 32<<10)
+		args = append(args, encoded[:n])
+		encoded = encoded[n:]
+	}
+	err = m.readWorkspaceOutput(ctx, ns, m.cfg.Tenant.Workspace.Name, args, storage.MetricOutputLimit, &out)
 	return out, err
 }
 

@@ -123,11 +123,22 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("alice", http.MethodGet, history+"lab", "", missing, "job not found")
 	call("lead", http.MethodGet, history+"research", "", missing, "job not found")
 	call("alice", http.MethodGet, history+"research", "", missing, "group not found")
-	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, storage.MetricBatch{Points: []storage.TFScalar{{Tag: "loss", Step: 7, Value: 0.5}}}); err != nil {
+	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, storage.MetricBatch{Points: []storage.TFScalar{{Tag: "loss", Step: 7, Value: 0.5}, {Tag: "loss", Step: 8}}}); err != nil {
 		t.Fatal(err)
 	}
 	const metrics = "/api/v1/job-history/history-uid/metrics?group="
 	call("lead", http.MethodGet, metrics+"lab", "", http.StatusOK, `"tag":"loss","step":7,"wall_time":0,"value":0.5`)
+	var metricsPage struct {
+		Points []storage.TFScalar `json:"points"`
+		Next   string             `json:"next"`
+	}
+	first := call("lead", http.MethodGet, metrics+"lab&limit=1", "", http.StatusOK, `"step":7`)
+	if err := json.Unmarshal(first.Body.Bytes(), &metricsPage); err != nil || len(metricsPage.Points) != 1 || metricsPage.Next == "" {
+		t.Fatalf("first metrics page: %s", first.Body)
+	}
+	call("lead", http.MethodGet, metrics+"lab&limit=1&after="+metricsPage.Next, "", http.StatusOK, `"points":[{"tag":"loss","step":8,"wall_time":0,"value":0}]`)
+	call("alice", http.MethodGet, metrics+"lab&after="+metricsPage.Next, "", missing, "job not found")
+	call("lead", http.MethodGet, metrics+"lab&limit=501", "", http.StatusBadRequest, "INVALID_ARGUMENT")
 	call("alice", http.MethodGet, metrics+"lab", "", missing, "job not found")
 	call("lead", http.MethodGet, metrics+"research", "", missing, "job not found")
 

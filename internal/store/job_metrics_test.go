@@ -44,7 +44,7 @@ func TestJobMetricsConcurrentReplayAndReopen(t *testing.T) {
 	if err := db.SaveJobMetrics(ctx, "uid", rev, batch); err != nil {
 		t.Fatal(err)
 	}
-	points, err := db.JobMetrics(ctx, "uid")
+	points, err := db.JobMetrics(ctx, "uid", nil, 2)
 	if err != nil || len(points) != 1 || points[0].Value != 1 {
 		t.Fatalf("points = %v, err = %v", points, err)
 	}
@@ -63,7 +63,7 @@ func TestJobMetricsLimit(t *testing.T) {
 	if err := db.SaveJobMetrics(t.Context(), "uid", 0, batch); err != nil {
 		t.Fatal(err)
 	}
-	points, err := db.JobMetrics(t.Context(), "uid")
+	points, err := db.JobMetrics(t.Context(), "uid", nil, jobMetricLimit+1)
 	if err != nil || len(points) != jobMetricLimit {
 		t.Fatalf("points = %d, err = %v", len(points), err)
 	}
