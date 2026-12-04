@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/prometheus/common/expfmt"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,11 +90,12 @@ func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 		sort.Strings(node.Roles)
 		out.Nodes = append(out.Nodes, node)
 	}
-	queues, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "clusterqueues")).List(ctx, meta.ListOptions{})
+	queues, err := m.clusterQueues(ctx)
 	if err != nil {
 		return out, err
 	}
-	for _, q := range queues.Items {
+	for i := range queues {
+		q := &queues[i]
 		pending, _, _ := unstructured.NestedInt64(q.Object, "status", "pendingWorkloads")
 		admitted, _, _ := unstructured.NestedInt64(q.Object, "status", "admittedWorkloads")
 		groups, _, _ := unstructured.NestedSlice(q.Object, "spec", "resourceGroups")
@@ -104,9 +107,32 @@ func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 		}
 		usage := map[string]map[string]string{}
 		collectResources(usage, q.Object, "status.flavorsUsage", "total")
-		out.Queues = append(out.Queues, ClusterQueue{Name: q.GetName(), Cohort: tenant.Cohort(&q), Pending: pending, Admitted: admitted, NominalQuota: quota, Usage: usage})
+		out.Queues = append(out.Queues, ClusterQueue{Name: q.GetName(), Cohort: tenant.Cohort(q), Pending: pending, Admitted: admitted, NominalQuota: quota, Usage: usage})
 	}
 	out.HAMi = readHAMi(ctx, m.cfg.Web.HAMiSchedulerMetricsURL, m.cfg.Web.HAMiDeviceMetricsURL)
+	return out, nil
+}
+
+// clusterQueues lists the Kueue ClusterQueues of the cluster.
+func (m *Observer) clusterQueues(ctx context.Context) ([]unstructured.Unstructured, error) {
+	list, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "clusterqueues")).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return list.Items, nil
+}
+
+// ClusterQueues lists every Kueue ClusterQueue with its cohort, ordered by name.
+func (m *Observer) ClusterQueues(ctx context.Context) ([]api.ClusterQueueOption, error) {
+	queues, err := m.clusterQueues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.ClusterQueueOption, 0, len(queues))
+	for i := range queues {
+		out = append(out, api.ClusterQueueOption{Name: queues[i].GetName(), Cohort: tenant.Cohort(&queues[i])})
+	}
+	slices.SortFunc(out, func(a, b api.ClusterQueueOption) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 

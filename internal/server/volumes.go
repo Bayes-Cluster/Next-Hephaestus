@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -18,6 +19,16 @@ func mutateTenantStorage[T any](ctx context.Context, s server, namespace string,
 		return err
 	})
 	return out, err
+}
+
+// storageClasses lists the StorageClasses a tenant may create a volume in.
+func (s server) storageClasses(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, _ string) error {
+	classes := s.cfg.Tenant.StorageClasses
+	if classes == nil {
+		classes = []config.StorageClass{}
+	}
+	write(w, http.StatusOK, classes)
+	return nil
 }
 
 func (s server) listVolumes(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

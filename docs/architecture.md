@@ -211,6 +211,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `GET` | `/api/v1/workflows/{name}/logs` | Fetch or stream logs by node ID, name, or display name (`node`, `follow`, `tail_lines`) |
 | `POST` | `/api/v1/workflows/{name}/terminate` | Request Argo termination and retain the workflow record |
 | `GET` | `/api/v1/usage` | Report tenant active workload counts, default queue quota, cohort, and configured isolation profiles |
+| `GET` | `/api/v1/storage-classes` | List the StorageClass profiles a tenant may create a volume in (`name`, `access_modes`, `allow_expansion`, `default`, `description`) |
 
 ### 7.1 Interactive DevPods
 
@@ -253,9 +254,12 @@ Renaming a group changes what it is shown by and never how it is addressed: subm
 | `DELETE` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Remove the tenant from the group |
 | `GET` | `/api/v1/admin/groups` | Admin | Every group with its members, ordered by display name |
 | `POST` | `/api/v1/admin/groups` | Admin | Create a group. The body is `{"display_name":"Vision Lab","description":"Legged robots"}`; the response is the group with the ID the server derived |
-| `PATCH` | `/api/v1/admin/groups/{id}` | Admin | Rename a group or change its description, ClusterQueue, cohort or dataset allowlist. The ID never changes |
+| `PATCH` | `/api/v1/admin/groups/{id}` | Admin | Rename a group or change its description, ClusterQueue, cohort or dataset allowlist. The ID never changes, and the queue and cohort are checked against the cluster |
+| `GET` | `/api/v1/admin/options` | Admin | The ClusterQueues of the cluster with their cohorts, the default queue an unbound group routes to, and the isolation profiles a tenant or a flavor can be restricted to |
 
 Members are addressed by tenant ID, the `id` returned by `/api/v1/me` and `/api/v1/admin/tenants`.
+
+A group's binding is checked when it is saved. A named `cluster_queue` must be a ClusterQueue of the cluster and a `cohort` must be the cohort of the queue the group is left on, including the default queue or the queue it already had; otherwise the request fails with `400 INVALID_ARGUMENT` and nothing is saved. A patch that sets neither field, such as a rename, needs no cluster access. The reconciler makes the same check each time it uses a binding, so a queue that moves to another cohort afterwards still fails closed. A binding saved earlier is kept as it is when its queue leaves the cluster or its cohort: the console shows it marked as no longer available until an administrator rebinds the group. `cluster_queues` arrives as name and cohort pairs because a cohort is only valid together with the queue it belongs to.
 
 A database written before display names is upgraded on startup: every group it holds keeps its ID and is shown by that ID until an administrator renames it.
 
@@ -392,6 +396,11 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
     - *Cluster & GPUs*: node readiness/taints/allocatable resources, HAMi vGPU allocation vs. real utilization (when metrics configured), Kueue `ClusterQueue` / `LocalQueue` pending & admitted workloads.
     - *Billing & Rate Card*: active billing mode (`showback`/`prepaid`), rate card overview, grant/top-up tenant credits, global usage & revenue summary, CSV export.
     - *Audit Log*: filterable admin and tenant mutation history.
+- **Natural Units in Forms**: The API keeps its exact values and the forms speak in units people read.
+  - A rate is typed as a decimal amount per hour with at most six decimal places and sent as integer `micros`. The stored `micros` come back as the same amount.
+  - A CPU size, a memory size and a volume size are a number with a unit (cores or millicores; MiB, GiB or TiB) and are sent as a Kubernetes quantity. A saved quantity is shown with the unit it was saved in.
+  - A flavor's `node_selector` and `tolerations` are edited as label and toleration rows instead of JSON, in the same advanced section.
+  - A ClusterQueue, a cohort, an isolation profile or a StorageClass is picked from what the server lists (`/api/v1/admin/options`, `/api/v1/storage-classes`), and the server checks the submitted value again. A saved value the server no longer lists stays selectable and is marked, so an existing binding or profile still reads as it was saved.
 
 ### 9.6 Phase 4 Control Plane API Additions
 
@@ -407,7 +416,7 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 | `POST` | `/api/v1/billing/webhooks/{provider}` | Signed | Idempotent external payment settlement callback |
 | `GET` | `/api/v1/admin/tenants` | Admin | Merged list of platform tenants + Gitea directory (`Local` / `External SSO`) |
 | `POST` | `/api/v1/admin/users` | Admin | Create local Gitea user + pre-provision tenant |
-| `PATCH` | `/api/v1/admin/tenants/{id}` | Admin | Approve/suspend tenant, update role, queue/cohort, dataset overrides |
+| `PATCH` | `/api/v1/admin/tenants/{id}` | Admin | Approve/suspend tenant, update role, storage limits, or restrict the tenant to an isolation profile listed by `/api/v1/admin/options` |
 | `DELETE` | `/api/v1/admin/users/{username}` | Admin | Delete local Gitea user (`source_id == 0` only) |
 | `GET` | `/api/v1/admin/cluster` | Admin | Node resources, taints, HAMi vGPU metrics, Kueue queues |
 | `GET` | `/api/v1/admin/billing/summary` | Admin | Cluster-wide billing totals, per-tenant breakdown, CSV export |

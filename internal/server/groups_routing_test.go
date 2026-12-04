@@ -59,8 +59,9 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
 	}}
 	client := fake.NewSimpleClientset()
+	clusterQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "clusterqueues")
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", clusterQueues: "ClusterQueueList",
 	}, bound)
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
 	bear := func(method, path, who, body string) *http.Request {
@@ -97,11 +98,25 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 
 	// Datasets follow the group a request acts under, including the default group.
 	checkRequest(t, h, bear("GET", "/api/v1/datasets", "alice", ""), 200, `[{"name":"open","mount_path":"/data/open"},{"name":"lab-only","mount_path":"/data/lab-only"}]`)
-	// Only platform admins bind a queue, a cohort and a dataset allowlist.
+	// Only platform admins bind a queue, a cohort and a dataset allowlist. The server lists the
+	// ClusterQueues to pick from and refuses a binding that does not match one of them.
+	checkRequest(t, h, bear("GET", "/api/v1/admin/options", "alice", ""), 403, "administrator role required")
+	w := checkRequest(t, h, bear("GET", "/api/v1/admin/options", "admin", ""), 200, "")
+	if want := `{"cluster_queues":[{"name":"research-cq","cohort":"research-pool"}],"default_cluster_queue":"default-cq",` +
+		`"isolation_profiles":["shared-vgpu","exclusive-gpu","mig"]}` + "\n"; w.Body.String() != want {
+		t.Fatalf("options = %s, want %s", w.Body, want)
+	}
 	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "alice", `{"cluster_queue":"research-cq"}`), 403, "administrator role required")
+	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cluster_queue":"missing-cq"}`), 400, `ClusterQueue \"missing-cq\" is not in the cluster`)
+	// A cohort is checked against the queue the patch leaves the group on, here the default.
+	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cohort":"research-pool"}`), 400, `ClusterQueue \"default-cq\" is not in cohort \"research-pool\"`)
+	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cluster_queue":"research-cq","cohort":"missing-cohort"}`), 400, `ClusterQueue \"research-cq\" is not in cohort \"missing-cohort\"`)
+	if g, err := db.GroupByID(ctx, "research"); err != nil || g.ClusterQueue != "" || g.Cohort != "" {
+		t.Fatalf("a refused binding was saved: %+v, %v", g, err)
+	}
 	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":["open"]}`), 204, "")
 	checkRequest(t, h, bear("GET", "/api/v1/datasets?group=research", "alice", ""), 200, `[{"name":"open","mount_path":"/data/open"}]`)
-	w := checkRequest(t, h, bear("GET", "/api/v1/artifacts?group=research", "alice", ""), 200, `"static-open"`)
+	w = checkRequest(t, h, bear("GET", "/api/v1/artifacts?group=research", "alice", ""), 200, `"static-open"`)
 	if strings.Contains(w.Body.String(), "static-lab-only") {
 		t.Fatalf("research artifacts include a dataset outside its allowlist: %s", w.Body)
 	}
@@ -121,7 +136,21 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 		}
 	}
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "denied", "research", `"lab-only"`)), 403, "FORBIDDEN")
-	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cohort":"missing-cohort"}`), 204, "")
+	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cohort":"missing-cohort"}`), 400, `ClusterQueue \"research-cq\" is not in cohort \"missing-cohort\"`)
+	// A binding saved earlier stays as it was when its queue leaves the cohort. The reconciler
+	// still refuses to use it, so the group's workloads fail closed until it is rebound.
+	moved, err := dyn.Resource(clusterQueues).Get(ctx, "research-cq", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.Object["spec"] = map[string]any{"cohortName": "moved-pool"}
+	if _, err := dyn.Resource(clusterQueues).Update(ctx, moved, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := db.GroupByID(ctx, "research"); err != nil || g.Cohort != "research-pool" {
+		t.Fatalf("saved cohort = %q, %v", g.Cohort, err)
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/admin/options", "admin", ""), 200, `{"name":"research-cq","cohort":"moved-pool"}`)
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "queue-unavailable", "research", `"open"`)), 503, "group queue is unavailable")
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "allowed", "lab", `"lab-only"`)), 201, "")
 	w = checkRequest(t, h, bear("GET", "/api/v1/groups", "alice", ""), 200, "")

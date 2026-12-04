@@ -20,6 +20,20 @@ export function parseCredits(input: string) {
   return Number.isSafeInteger(amount) ? (parts[1] ? -amount : amount) : null
 }
 
+// parseAmount reads a rate as integer micros. The text is a decimal amount of at most six
+// places without a sign, an exponent or digit grouping, so that what is typed is what is kept.
+export function parseAmount(input: string) {
+  return input.trim().startsWith("-") ? null : parseCredits(input)
+}
+
+// amountInput spells integer micros as a plain decimal amount for an input field, without a
+// currency symbol or digit grouping. It is the exact counterpart of parseAmount.
+export function amountInput(micros: number) {
+  const whole = Math.floor(Math.abs(micros) / 1_000_000)
+  const fraction = String(Math.abs(micros) % 1_000_000).padStart(6, "0").replace(/0+$/, "")
+  return `${micros < 0 ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`
+}
+
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" })
 
 export function date(value?: string) {

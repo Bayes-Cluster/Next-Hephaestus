@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { formatCredits } from "@/lib/format"
+import { useAdminOptions } from "@/lib/options"
 import type { AdminBilling, AdminTenants, DatasetInfo, Group } from "@/lib/types"
 import { roles } from "./admin"
 import type { PageProps } from "./overview"
@@ -29,19 +30,44 @@ function CreateGroup({ onClose, refresh }: { onClose: () => void; refresh: () =>
 }
 
 // EditGroup renames a group and binds it to a ClusterQueue and a cohort and sets the datasets
-// it may mount. An empty queue is the configured default queue, and a group without an
-// override mounts the datasets configured for it.
+// it may mount. The queue is picked from the ClusterQueues of the cluster and an empty queue is
+// the configured default. A cohort confines the group to its queue only while that queue stays
+// in the cohort.
 function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => void; refresh: () => void }) {
   const datasets = useQuery<DatasetInfo[]>("/api/v1/admin/datasets")
+  const options = useAdminOptions()
   const [override, setOverride] = useState(group.datasets_overridden)
+  const [queue, setQueue] = useState(group.cluster_queue)
+  const [cohort, setCohort] = useState(group.cohort)
+  const known = (name: string) => options.data?.cluster_queues.find((item) => item.name === name)
+  const defaultLabel = `Default${options.data ? ` (${options.data.default_cluster_queue})` : ""}`
+  // A queue carries its cohort. Picking another queue keeps a cohort that was set, with the
+  // cohort of that queue, and otherwise leaves the cohort empty.
+  const pick = (next: string) => {
+    setQueue(next)
+    setCohort(cohort ? known(next)?.cohort ?? "" : "")
+  }
+  const target = queue || options.data?.default_cluster_queue || ""
+  const targetCohort = known(target)?.cohort ?? ""
+  // A saved queue or cohort is always selectable, so that the form shows the binding as saved
+  // while the list loads and after it failed. Once the list arrived without it, it is marked.
+  const listed = (name: string) => options.data?.cluster_queues.some((item) => item.name === name) ?? false
+  const queueOptions = [
+    { value: "", label: defaultLabel },
+    ...(options.data?.cluster_queues ?? []).map((item) => ({ value: item.name, label: item.cohort ? `${item.name} (${item.cohort})` : item.name })),
+    ...(group.cluster_queue && !listed(group.cluster_queue) ? [{ value: group.cluster_queue, label: options.data ? `${group.cluster_queue} (not in cluster)` : group.cluster_queue }] : []),
+  ]
+  const cohortOptions = [
+    { value: "", label: "None" },
+    ...(targetCohort ? [{ value: targetCohort, label: targetCohort }] : []),
+    ...(cohort && cohort !== targetCohort ? [{ value: cohort, label: options.data ? `${cohort} (not the cohort of ${target})` : cohort }] : []),
+  ]
   return <FormDialog title="Edit group" description={group.id} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
     const name = formText(form, "name")
     const description = formText(form, "description")
     if (name !== group.display_name) patch.display_name = name
     if (description !== group.description) patch.description = description
-    const queue = formText(form, "cluster_queue")
-    const cohort = formText(form, "cohort")
     if (queue !== group.cluster_queue) patch.cluster_queue = queue
     if (cohort !== group.cohort) patch.cohort = cohort
     const allowed = form.getAll("datasets").map(String)
@@ -56,8 +82,9 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
   }}>
     <TextField label="Name" name="name" autoComplete="off" required maxLength={80} defaultValue={group.display_name} />
     <TextField label="Description" name="description" maxLength={500} defaultValue={group.description} />
-    <TextField label="Cluster queue" name="cluster_queue" defaultValue={group.cluster_queue} placeholder="Default" />
-    <TextField label="Cohort" name="cohort" defaultValue={group.cohort} />
+    <Choice label="Cluster queue" value={queue} onChange={pick} options={queueOptions} />
+    <Choice label="Cohort" value={cohort} onChange={setCohort} options={cohortOptions} />
+    {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={override} onChange={(event) => setOverride(event.target.checked)} />Override allowed datasets</label>
     {override && <div role="group" aria-label="Allowed datasets" className="grid gap-2 rounded-md border p-3">
       {datasets.data?.length ? datasets.data.map((dataset) => <label key={dataset.name} className="flex items-center gap-2 text-sm">

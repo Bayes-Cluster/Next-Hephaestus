@@ -1,14 +1,17 @@
 import { useState, type ReactNode } from "react"
-import { Pencil, Plus, Trash2 } from "lucide-react"
-import { FormDialog, formText, GridTable, QueryState, Section, TextField } from "@/components/dashboard"
+import { Pencil, Plus, Trash2, X } from "lucide-react"
+import { Choice, FormDialog, formText, GridTable, QuantityField, QueryState, Section, TextField, cpuUnits, memoryUnits, quantityText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { mutate, resource, useQuery } from "@/lib/api"
-import { formatCredits, quantity } from "@/lib/format"
+import { amountInput, formatCredits, parseAmount, quantity } from "@/lib/format"
+import { candidateOptions, useAdminOptions } from "@/lib/options"
 import type { AdminBilling, FlavorInfo, ImageInfo } from "@/lib/types"
 import type { PageProps } from "./overview"
 
 type CatalogImage = ImageInfo & { devpod_command?: string[] }
+type Toleration = { key: string; operator?: string; value?: string; effect?: string; toleration_seconds?: number | null }
 type CatalogFlavor = FlavorInfo & {
   hourly_rate_micros?: number
   card_memory_mib?: number
@@ -17,11 +20,17 @@ type CatalogFlavor = FlavorInfo & {
   mig_resource?: string
   runtime_class?: string
   node_selector?: Record<string, string>
-  tolerations?: object[]
+  tolerations?: Toleration[]
 }
 
 const splitList = (value: string) => value.split(",").map((part) => part.trim()).filter(Boolean)
 const supportedKinds = "job, jobset, devpod, workflow"
+const operatorChoices = ["Equal", "Exists"]
+const effectChoices = ["NoSchedule", "PreferNoSchedule", "NoExecute"]
+// pick keeps a saved choice that the form still offers and falls back for any other.
+function pick<T>(choices: readonly T[], value: T | undefined, fallback: T): T {
+  return value !== undefined && choices.includes(value) ? value : fallback
+}
 
 class CatalogFieldError extends Error {
   constructor(readonly field: string, message: string) {
@@ -57,11 +66,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-function isToleration(value: unknown) {
-  return isRecord(value) && Object.entries(value).every(([key, entry]) => {
-    if (key === "toleration_seconds") return entry === null || Number.isSafeInteger(entry)
-    return ["key", "operator", "value", "effect"].includes(key) && typeof entry === "string"
-  })
+function isToleration(value: unknown): value is Toleration {
+  return isRecord(value) && typeof value.key === "string"
 }
 
 function hourlyPrice(flavor: CatalogFlavor, rates?: AdminBilling["rate_card"]) {
@@ -79,12 +85,138 @@ function hourlyPrice(flavor: CatalogFlavor, rates?: AdminBilling["rate_card"]) {
     + quantity(flavor.memory) / 2 ** 30 * rates.memory_gib_hour_micros
     + fraction * rates.gpu_hour_micros)
 }
-export function optionalInteger(form: FormData, key: string) {
+function optionalInteger(form: FormData, key: string) {
   const value = formText(form, key)
   if (value === "") return undefined
   const number = Number(value)
   if (!Number.isSafeInteger(number) || number < 0) throw new Error("Enter a non-negative integer within the supported range.")
   return number
+}
+
+// nodeSelector reads the label rows. A row left empty is skipped, and a row with only one of
+// the two is refused: a node selector label needs a key as much as a value.
+function nodeSelector(form: FormData) {
+  const column = (name: string) => form.getAll(name).map(String).map((value) => value.trim())
+  const keys = column("selector_key")
+  const values = column("selector_value")
+  const labels: Record<string, string> = {}
+  keys.forEach((key, index) => {
+    if (!key && !values[index]) return
+    if (!key || !values[index]) throw new CatalogFieldError("node_selector", "Enter both a key and a value.")
+    if (Object.hasOwn(labels, key)) throw new CatalogFieldError("node_selector", `Enter the label ${key} once.`)
+    labels[key] = values[index]
+  })
+  return labels
+}
+
+// tolerationRows reads the toleration rows and leaves out the ones that were left empty.
+function tolerationRows(form: FormData) {
+  const column = (name: string) => form.getAll(`toleration_${name}`).map(String).map((value) => value.trim())
+  const [keys, values, operatorOf, effectOf, secondCounts] = ["key", "value", "operator", "effect", "seconds"].map(column)
+  return keys.flatMap((key, index): Toleration[] => {
+    const operator = pick(operatorChoices, operatorOf[index], "Equal")
+    const effect = pick(effectChoices, effectOf[index], "")
+    const value = values[index]
+    if (!key && operator === "Equal" && !value && !effect && !secondCounts[index]) return []
+    // Only the Exists operator tolerates every taint, with no key to match.
+    if (!key && operator !== "Exists") throw new CatalogFieldError("tolerations", "Enter a key, or use the Exists operator.")
+    const row: Toleration = { key, operator }
+    if (value) row.value = value
+    if (effect) row.effect = effect
+    if (effect === "NoExecute" && secondCounts[index]) {
+      const seconds = Number(secondCounts[index])
+      if (!Number.isSafeInteger(seconds) || seconds < 0) throw new CatalogFieldError("tolerations", "Enter a whole number of seconds.")
+      row.toleration_seconds = seconds
+    }
+    return [row]
+  })
+}
+
+// Scheduling edits the node selector labels and the tolerations of a flavor as rows instead of
+// the JSON objects the API takes.
+function Scheduling({ flavor, fieldError }: { flavor?: CatalogFlavor; fieldError: (name: string) => string | undefined }) {
+  const saved = (flavor?.tolerations ?? []).filter(isToleration)
+  const [labels, setLabels] = useState(() => Object.entries(flavor?.node_selector ?? {}).map(([key, value]) => ({ key, value })))
+  const [tolerations, setTolerations] = useState<Toleration[]>(saved)
+  const problem = (name: string) => fieldError(name) && <p role="alert" className="text-sm text-destructive">{fieldError(name)}</p>
+  return <div className="grid gap-3">
+    <div className="grid gap-2">
+      <span className="text-sm font-medium">Node selector</span>
+      {labels.map((label, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <Input name="selector_key" aria-label="Label key" placeholder="Key" defaultValue={label.key} />
+          <Input name="selector_value" aria-label="Label value" placeholder="Value" defaultValue={label.value} />
+        </div>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove label" onClick={() => setLabels(labels.filter((_, i) => i !== index))}><X /></Button>
+      </div>)}
+      <div><Button type="button" size="sm" variant="outline" onClick={() => setLabels([...labels, { key: "", value: "" }])}><Plus />Add label</Button></div>
+      {problem("node_selector")}
+    </div>
+    <div className="grid gap-2">
+      <span className="text-sm font-medium">Tolerations</span>
+      {tolerations.map((toleration, index) => <TolerationRow key={index} initial={toleration}
+        onRemove={() => setTolerations(tolerations.filter((_, i) => i !== index))} />)}
+      <div><Button type="button" size="sm" variant="outline" onClick={() => setTolerations([...tolerations, { key: "" }])}><Plus />Add toleration</Button></div>
+      {problem("tolerations")}
+    </div>
+  </div>
+}
+
+// TolerationRow is one toleration on two lines: the key with its operator, then the value with
+// the effect, and the seconds an eviction may be delayed by. Each column submits one control for
+// every row, so that the columns can be read back together by row. A column that does not apply
+// to the row sends an empty value from a hidden input and keeps its place with an empty cell.
+function TolerationRow({ initial, onRemove }: { initial: Toleration; onRemove: () => void }) {
+  const [operator, setOperator] = useState(pick(operatorChoices, initial.operator, "Equal"))
+  const [effect, setEffect] = useState(initial.effect ?? "")
+  return <div className="grid grid-cols-[minmax(0,1fr)_11rem_auto] items-center gap-2">
+    <input type="hidden" name="toleration_operator" value={operator} />
+    <input type="hidden" name="toleration_effect" value={effect} />
+    <Input name="toleration_key" aria-label="Toleration key" placeholder={operator === "Exists" ? "Any key" : "Key"} defaultValue={initial.key} />
+    <Choice label="Operator" value={operator} options={candidateOptions(operatorChoices, operator, "unknown")} onChange={setOperator} />
+    <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove toleration" className="col-start-3 row-span-2 self-center" onClick={onRemove}><X /></Button>
+    {operator === "Equal" ? <Input name="toleration_value" aria-label="Toleration value" placeholder="Value" className="col-start-1 row-start-2" defaultValue={initial.value} />
+      : <><input type="hidden" name="toleration_value" value="" /><span className="col-start-1 row-start-2" /></>}
+    <Choice label="Effect" value={effect} options={[{ value: "", label: "Any" }, ...candidateOptions(effectChoices, effect, "unknown")]} onChange={setEffect} />
+    {effect === "NoExecute" ? <div className="col-span-2 row-start-3">
+      <TextField label="Toleration seconds" name="toleration_seconds" type="number" min="0" step="1" placeholder="Seconds" defaultValue={initial.toleration_seconds ?? ""} />
+    </div> : <input type="hidden" name="toleration_seconds" value="" />}
+  </div>
+}
+
+function FlavorFields({ flavor, currency, fieldError }: {
+  flavor?: CatalogFlavor; currency?: string; fieldError: (name: string) => string | undefined
+}) {
+  const options = useAdminOptions()
+  const [profile, setProfile] = useState(flavor?.isolation_profile ?? "")
+  return <>
+    <div className="grid grid-cols-2 gap-3">
+      <QuantityField label="CPU" name="cpu" units={cpuUnits} defaultValue={flavor?.cpu} required />
+      <QuantityField label="Memory" name="memory" units={memoryUnits} defaultValue={flavor?.memory} required />
+    </div>
+    <TextField label="Supported kinds" name="supported_kinds" required placeholder={supportedKinds} defaultValue={flavor ? flavor.supported_kinds?.join(", ") : supportedKinds} />
+    <TextField label={`Hourly rate (${currency || "credits"}/h)`} name="hourly_rate" inputMode="decimal" placeholder="Use unit rates"
+      error={fieldError("hourly_rate")} defaultValue={flavor?.hourly_rate_micros == null ? "" : amountInput(flavor.hourly_rate_micros)} />
+    <details className="text-sm" open={fieldError("node_selector") || fieldError("tolerations") ? true : undefined}>
+      <summary className="cursor-pointer font-medium">GPU, scheduling, and storage</summary>
+      <div className="mt-3 grid gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <TextField label="GPU count" name="gpu" type="number" min="0" defaultValue={flavor?.gpu} />
+          <TextField label="GPU cores (%)" name="gpu_cores" type="number" min="0" max="100" defaultValue={flavor?.gpu_cores} />
+          <TextField label="GPU memory (MiB)" name="gpu_mem_mib" type="number" min="0" defaultValue={flavor?.gpu_mem_mib} />
+          <TextField label="Card memory (MiB)" name="card_memory_mib" type="number" min="0" defaultValue={flavor?.card_memory_mib} />
+          <QuantityField label="Maximum shared memory" name="max_shm_size" units={memoryUnits} defaultValue={flavor?.max_shm_size} />
+          <QuantityField label="Maximum scratch space" name="max_scratch_size" units={memoryUnits} defaultValue={flavor?.max_scratch_size} />
+        </div>
+        <Choice label="Isolation profile" name="isolation_profile" value={profile} onChange={setProfile}
+          options={[{ value: "", label: "Default" }, ...candidateOptions(options.data?.isolation_profiles, profile, "unknown")]} />
+        {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
+        <TextField label="MIG resource" name="mig_resource" defaultValue={flavor?.mig_resource} />
+        <TextField label="Runtime class" name="runtime_class" defaultValue={flavor?.runtime_class} />
+        <Scheduling flavor={flavor} fieldError={fieldError} />
+      </div>
+    </details>
+  </>
 }
 
 interface CatalogEntry { name: string; description?: string }
@@ -167,42 +299,21 @@ export function Catalog({ refresh }: PageProps) {
         { label: currency && currency !== "USD" ? `${currency}/hr` : "$/hr", value: (flavor) => price(flavor, 1) },
         { label: currency && currency !== "USD" ? `~${currency}/mo` : "~$/mo", value: (flavor) => price(flavor, 730) },
       ]}
-      fields={(flavor, fieldError) => <>
-        <div className="grid grid-cols-2 gap-3">
-          <TextField label="CPU" name="cpu" required defaultValue={flavor?.cpu} />
-          <TextField label="Memory" name="memory" required defaultValue={flavor?.memory} />
-        </div>
-        <TextField label="Supported kinds" name="supported_kinds" required placeholder={supportedKinds} defaultValue={flavor ? flavor.supported_kinds?.join(", ") : supportedKinds} />
-        <TextField label="Hourly rate (micros)" name="hourly_rate_micros" type="number" min="0" placeholder="Use unit rates" defaultValue={flavor?.hourly_rate_micros} />
-        <details className="text-sm" open={fieldError("node_selector") || fieldError("tolerations") ? true : undefined}>
-          <summary className="cursor-pointer font-medium">GPU, scheduling, and storage</summary>
-          <div className="mt-3 grid gap-3">
-            <div className="grid grid-cols-2 gap-3">
-              <TextField label="GPU count" name="gpu" type="number" min="0" defaultValue={flavor?.gpu} />
-              <TextField label="GPU cores (%)" name="gpu_cores" type="number" min="0" max="100" defaultValue={flavor?.gpu_cores} />
-              <TextField label="GPU memory (MiB)" name="gpu_mem_mib" type="number" min="0" defaultValue={flavor?.gpu_mem_mib} />
-              <TextField label="Card memory (MiB)" name="card_memory_mib" type="number" min="0" defaultValue={flavor?.card_memory_mib} />
-              <TextField label="Maximum shared memory" name="max_shm_size" defaultValue={flavor?.max_shm_size} />
-              <TextField label="Maximum scratch space" name="max_scratch_size" defaultValue={flavor?.max_scratch_size} />
-            </div>
-            <TextField label="Isolation profile" name="isolation_profile" defaultValue={flavor?.isolation_profile} />
-            <TextField label="MIG resource" name="mig_resource" defaultValue={flavor?.mig_resource} />
-            <TextField label="Runtime class" name="runtime_class" defaultValue={flavor?.runtime_class} />
-            <TextField label="Node selector (JSON object)" name="node_selector" error={fieldError("node_selector")} defaultValue={flavor?.node_selector && JSON.stringify(flavor.node_selector)} />
-            <TextField label="Tolerations (JSON array)" name="tolerations" error={fieldError("tolerations")} defaultValue={flavor?.tolerations && JSON.stringify(flavor.tolerations)} />
-          </div>
-        </details>
-      </>}
-      values={(form) => ({
-        ...Object.fromEntries(["cpu", "memory", "max_shm_size", "max_scratch_size", "isolation_profile", "mig_resource", "runtime_class"].map((key) => [key, formText(form, key)])),
-        ...Object.fromEntries(["gpu", "gpu_mem_mib", "gpu_cores", "card_memory_mib", "hourly_rate_micros"].map((key) => [key, optionalInteger(form, key)])),
-        supported_kinds: splitList(formText(form, "supported_kinds")),
-        node_selector: jsonField(form, "node_selector", "{}",
-          (value) => isRecord(value) && Object.values(value).every((item) => typeof item === "string"),
-          "Enter a JSON object with string values."),
-        tolerations: jsonField(form, "tolerations", "[]",
-          (value) => Array.isArray(value) && value.every(isToleration),
-          "Enter a JSON array of toleration objects with string fields and optional integer toleration_seconds."),
-      })} />
+      fields={(flavor, fieldError) => <FlavorFields flavor={flavor} currency={currency} fieldError={fieldError} />}
+      values={(form) => {
+        const rate = formText(form, "hourly_rate")
+        const micros = rate === "" ? undefined : parseAmount(rate)
+        if (rate !== "" && micros === null) throw new CatalogFieldError("hourly_rate", "Enter a rate of at most six decimal places.")
+        return {
+          ...Object.fromEntries(["mig_resource", "runtime_class"].map((key) => [key, formText(form, key)])),
+          ...Object.fromEntries(["cpu", "memory", "max_shm_size", "max_scratch_size"].map((key) => [key, quantityText(form, key)])),
+          ...Object.fromEntries(["gpu", "gpu_mem_mib", "gpu_cores", "card_memory_mib"].map((key) => [key, optionalInteger(form, key)])),
+          hourly_rate_micros: micros,
+          supported_kinds: splitList(formText(form, "supported_kinds")),
+          isolation_profile: formText(form, "isolation_profile"),
+          node_selector: nodeSelector(form),
+          tolerations: tolerationRows(form),
+        }
+      }} />
   </QueryState>
 }

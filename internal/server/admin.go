@@ -110,7 +110,7 @@ func (s server) validateTenantPatch(p api.TenantPatch) error {
 	if p.Role != nil && !slices.Contains([]string{"admin", "member"}, *p.Role) {
 		return invalid("invalid tenant role")
 	}
-	if p.IsolationProfile != nil && !slices.Contains([]string{"", "shared-vgpu", "exclusive-gpu", "mig"}, *p.IsolationProfile) {
+	if p.IsolationProfile != nil && *p.IsolationProfile != "" && !slices.Contains(api.IsolationProfiles, *p.IsolationProfile) {
 		return invalid("invalid isolation profile")
 	}
 	return nil

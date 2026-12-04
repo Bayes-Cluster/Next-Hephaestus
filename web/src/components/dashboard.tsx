@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { messageOf } from "@/lib/api"
-import { humanize } from "@/lib/format"
+import { humanize, quantity } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 export const numeric = "font-mono tabular-nums"
@@ -123,13 +123,71 @@ export function TextField({ label, error, ...props }: React.ComponentProps<typeo
   </>}</Field>
 }
 
-export function Choice({ label, options, value, onChange }: {
+// An empty value stands for "none of these" inside a Choice. Radix Select reserves it for an
+// unset selection, so it crosses the component as this marker, which no listed value spells.
+const none = "(none)"
+
+export function Choice({ label, options, value, onChange, name }: {
   label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void
+  name?: string
 }) {
-  return <Field label={label}>{(id) => <Select value={value} onValueChange={onChange}>
-    <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Select…" /></SelectTrigger>
-    <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-  </Select>}</Field>
+  return <Field label={label}>{(id) => <>
+    {name && <input type="hidden" name={name} value={value} />}
+    <Select value={value || (options.some((option) => option.value === "") ? none : "")} onValueChange={(next) => onChange(next === none ? "" : next)}>
+      <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Select…" /></SelectTrigger>
+      <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value || none}>{option.label}</SelectItem>)}</SelectContent>
+    </Select>
+  </>}</Field>
+}
+
+// A unit spells a Kubernetes quantity suffix together with the size of one of it.
+export type Unit = { value: string; label: string; scale: number; integer?: boolean }
+export const cpuUnits: Unit[] = [{ value: "", label: "Cores", scale: 1 }, { value: "m", label: "Millicores", scale: 1e-3, integer: true }]
+export const memoryUnits: Unit[] = [
+  { value: "Gi", label: "GiB", scale: 2 ** 30 }, { value: "Mi", label: "MiB", scale: 2 ** 20 }, { value: "Ti", label: "TiB", scale: 2 ** 40 },
+]
+const decimal = /^\d+(\.\d+)?$/
+
+// splitQuantity spells a stored quantity as a number and one of the units. A value that already
+// uses a unit keeps its digits. Any other is converted to the largest unit that holds it whole,
+// or else to the smallest one.
+function splitQuantity(value: string | undefined, units: readonly Unit[]): [string, Unit] {
+  const plain = units.find((unit) => unit.value === "")
+  if (value && plain && decimal.test(value)) return [value, plain]
+  for (const unit of units) {
+    const number = value?.slice(0, -unit.value.length) ?? ""
+    if (unit.value && value?.endsWith(unit.value) && decimal.test(number)) return [number, unit]
+  }
+  const total = value ? quantity(value) : NaN
+  if (!Number.isFinite(total) || total <= 0) return ["", units[0]]
+  const bySize = [...units].sort((a, b) => b.scale - a.scale)
+  const unit = bySize.find((unit) => Number.isInteger(total / unit.scale)) ?? bySize[bySize.length - 1]
+  return [String(Number((total / unit.scale).toPrecision(15))), unit]
+}
+
+// QuantityField edits a Kubernetes quantity as a number and a unit, such as 10 GiB or 500
+// millicores. Changing the unit changes only the unit; the number stays as typed.
+export function QuantityField({ label, name, units, defaultValue, required }: {
+  label: string; name: string; units: readonly Unit[]; defaultValue?: string; required?: boolean
+}) {
+  const [initial] = useState(() => splitQuantity(defaultValue, units))
+  const [selected, setUnit] = useState(initial[1])
+  return <Field label={label}>{(id) => <div className="flex gap-2">
+    <input type="hidden" name={`${name}_unit`} value={selected.value} />
+    <Input id={id} name={name} type="number" inputMode="decimal" step={selected.integer ? 1 : "any"} min={0} required={required}
+      defaultValue={initial[0]} className="min-w-0 flex-1" />
+    <Select value={selected.label} onValueChange={(label) => setUnit(units.find((unit) => unit.label === label) ?? selected)}>
+      <SelectTrigger aria-label={`${label} unit`} className="w-32"><SelectValue /></SelectTrigger>
+      <SelectContent>{units.map((unit) => <SelectItem key={unit.label} value={unit.label}>{unit.label}</SelectItem>)}</SelectContent>
+    </Select>
+  </div>}</Field>
+}
+
+// quantityText reads a QuantityField as the quantity string the API takes, or "" when the
+// number was left out.
+export function quantityText(form: FormData, name: string) {
+  const number = formText(form, name)
+  return number ? number + String(form.get(`${name}_unit`) ?? "") : ""
 }
 
 export function FormDialog({ title, description, submit, destructive, submitDisabled, onClose, onCloseAutoFocus, onSubmit, children }: {

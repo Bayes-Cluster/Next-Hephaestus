@@ -256,3 +256,15 @@ export interface AuditEntry {
   detail?: string
   created_at: string
 }
+export interface StorageClass {
+  name: string
+  access_modes: string[]
+  allow_expansion: boolean
+  default: boolean
+  description?: string
+}
+export interface AdminOptions {
+  cluster_queues: { name: string; cohort: string }[]
+  default_cluster_queue: string
+  isolation_profiles: string[]
+}

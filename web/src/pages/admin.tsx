@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
+import { candidateOptions, useAdminOptions } from "@/lib/options"
 import { date, number } from "@/lib/format"
 import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, Page, Role } from "@/lib/types"
 import { GpuFleet, gpuFleet, gpuMetric } from "./gpu-fleet"
@@ -46,12 +47,14 @@ function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => 
 
 function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onClose: () => void; refresh: () => void }) {
   const client = useQueryClient()
+  const options = useAdminOptions()
   const [role, setRole] = useState<Role>(tenant.role)
+  const [profile, setProfile] = useState(tenant.isolation_profile ?? "")
   const [savedExemption, setSavedExemption] = useState(tenant.public_approval_exempt)
   const [exempt, setExempt] = useState(savedExemption)
   return <FormDialog title="Edit Governance" description={tenant.username} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
-    const fields = { role, isolation_profile: formText(form, "isolation") }
+    const fields = { role, isolation_profile: profile }
     for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
       if (fields[key] !== (tenant[key] ?? "")) patch[key] = fields[key]
     }
@@ -81,7 +84,9 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
     }
   }}>
     <Choice label="Role" value={role} options={roles} onChange={(value) => setRole(value as Role)} />
-    <TextField label="Isolation profile" name="isolation" defaultValue={tenant.isolation_profile} />
+    <Choice label="Isolation profile" value={profile} onChange={setProfile}
+      options={[{ value: "", label: "Any" }, ...candidateOptions(options.data?.isolation_profiles, profile, "unknown")]} />
+    {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
     <label className="flex items-center gap-2 text-sm"><Switch checked={exempt} onCheckedChange={setExempt} />Exempt from public artifact approval</label>
   </FormDialog>
 }

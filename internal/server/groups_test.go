@@ -11,7 +11,14 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestGroupAuthorizationAndMembership(t *testing.T) {
@@ -26,8 +33,17 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Group routes never reconcile cluster resources, so no cluster client is wired.
-	h := New(cfg, v, nil, nil, nil, nil, Options{Store: db})
+	// Group routes never reconcile cluster resources. They read the cluster only to check a
+	// queue binding against its ClusterQueues.
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	clusterQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "clusterqueues")
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		clusterQueues: "ClusterQueueList",
+	}, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "ClusterQueue",
+		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
+	}})
+	h := New(cfg, v, nil, k8s.New(fake.NewSimpleClientset(), dyn, cfg), nil, nil, Options{Store: db})
 	call := func(who, method, path, body string, status int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

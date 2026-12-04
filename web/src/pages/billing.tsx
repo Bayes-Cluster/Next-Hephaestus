@@ -5,10 +5,9 @@ import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
-import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
+import { amountInput, date, formatCredits, humanize, number, parseAmount, parseCredits } from "@/lib/format"
 import type { AdminBilling, BillingSummary, DailyBillingUsage, LedgerEntry, Page } from "@/lib/types"
 import type { PageProps } from "./overview"
-import { optionalInteger } from "./catalog"
 import type { DailyUsage } from "./billing-usage-chart"
 
 function ExportCSV({ href }: { href: string }) {
@@ -107,12 +106,18 @@ const rateFields = Object.keys(rateLabels) as RateField[]
 function EditRates({ current, onClose, refresh }: { current: RateVersion; onClose: () => void; refresh: () => void }) {
   return <FormDialog title="Update rate card" description="Save a new rate version." submit="Publish rates" onClose={onClose}
     onSubmit={async (form) => {
-      const rates = Object.fromEntries(rateFields.map((key) => [key, optionalInteger(form, key)]))
+      // A rate is typed as a decimal amount and sent as integer micros, exactly as it is kept.
+      const rates = Object.fromEntries(rateFields.map((key) => {
+        const micros = parseAmount(formText(form, key))
+        if (micros === null) throw new Error("Enter each rate as a non-negative amount with at most six decimal places.")
+        return [key, micros]
+      }))
       await mutate("/api/v1/admin/billing/rates", "PUT", { ...rates, currency: formText(form, "currency") })
       refresh()
     }}>
     <TextField label="Currency" name="currency" required pattern="[A-Z]{3}" defaultValue={current.currency} />
-    {rateFields.map((key) => <TextField key={key} label={`${rateLabels[key]} (micros)`} name={key} type="number" min="0" step="1" required defaultValue={current[key]} />)}
+    {rateFields.map((key) => <TextField key={key} label={`${rateLabels[key]} (${current.currency}/h)`} name={key} inputMode="decimal" required
+      defaultValue={amountInput(current[key])} />)}
   </FormDialog>
 }
 

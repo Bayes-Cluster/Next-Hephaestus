@@ -14,11 +14,11 @@ import (
 )
 
 type StorageClass struct {
-	Name           string   `yaml:"name"`
-	AccessModes    []string `yaml:"access_modes"`
-	AllowExpansion bool     `yaml:"allow_expansion"`
-	Default        bool     `yaml:"default"`
-	Description    string   `yaml:"description"`
+	Name           string   `yaml:"name" json:"name"`
+	AccessModes    []string `yaml:"access_modes" json:"access_modes"`
+	AllowExpansion bool     `yaml:"allow_expansion" json:"allow_expansion"`
+	Default        bool     `yaml:"default" json:"default"`
+	Description    string   `yaml:"description" json:"description"`
 }
 
 type StoragePool struct {

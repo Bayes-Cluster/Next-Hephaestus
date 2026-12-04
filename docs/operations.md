@@ -194,6 +194,19 @@ group it already holds keeps its ID and is listed under that ID until an adminis
 it under **Groups**. Nothing needs to be migrated by hand and no workload, queue or ledger
 entry changes.
 
+## Queue bindings and natural units
+
+Under **Groups**, an administrator picks a group's ClusterQueue from the queues of the cluster
+and, to confine the group to a pool, the cohort of that queue. The server refuses a queue that
+is not in the cluster and a cohort that is not the cohort of the queue, so a binding cannot be
+saved in a state that keeps the group's workloads from being submitted. A binding whose queue
+has since been removed, or has moved to another cohort, stays saved and is shown marked under
+**Groups** until the group is bound again.
+
+Rates, volumes and flavors are edited in the units they are read in: an amount per hour, a
+number with a unit, and label and toleration rows. The values these forms offer come from the
+server, which checks each one again when it is saved.
+
 ## Group billing schema and payment webhook replay
 
 Startup converts the tenant billing schema in one database transaction. It

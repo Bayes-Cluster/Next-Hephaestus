@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -29,6 +31,7 @@ func (s server) registerGroups(mux *routes) {
 	mux.HandleFunc("PUT /api/v1/groups/{id}/members/{tenant}", protect(s.setGroupMember))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{tenant}", protect(s.removeGroupMember))
 	mux.HandleFunc("GET /api/v1/admin/groups", protect(s.adminGroups))
+	mux.HandleFunc("GET /api/v1/admin/options", protect(s.adminOptions))
 	mux.HandleFunc("POST /api/v1/admin/groups", protect(s.createGroup))
 	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(s.updateGroup))
 	mux.HandleFunc("GET /api/v1/admin/datasets", protect(s.adminDatasets))
@@ -141,5 +144,71 @@ func (s server) updateGroup(w http.ResponseWriter, r *http.Request, u api.UserIn
 	if err := s.validateGroupPatch(patch); err != nil {
 		return err
 	}
+	if err := s.validateGroupBinding(r.Context(), r.PathValue("id"), patch); err != nil {
+		return err
+	}
 	return storageResult(w, http.StatusNoContent, nil, s.db.UpdateGroup(r.Context(), r.PathValue("id"), patch, u.Username))
+}
+
+// adminOptions lists what an administrator picks from when binding a group to a queue or
+// restricting an isolation profile.
+func (s server) adminOptions(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	queues, err := s.clusterQueues(r.Context())
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, api.AdminOptions{ClusterQueues: queues, DefaultClusterQueue: s.cfg.Tenant.DefaultClusterQueue,
+		IsolationProfiles: api.IsolationProfiles})
+	return nil
+}
+
+// clusterQueues lists the ClusterQueues of the cluster. Kueue being unreachable is reported as
+// such, not as an empty list that would make every queue look unknown.
+func (s server) clusterQueues(ctx context.Context) ([]api.ClusterQueueOption, error) {
+	queues, err := s.jobs.Observer.ClusterQueues(ctx)
+	if err != nil {
+		return nil, api.Error{Code: "UNAVAILABLE", Message: "ClusterQueues are unavailable: " + err.Error()}
+	}
+	return queues, nil
+}
+
+// validateGroupBinding checks the queue and cohort a patch leaves a group bound to against the
+// cluster, so that a binding is refused when it is saved instead of by every workload the
+// group submits later. The reconciler makes the same check each time it uses a binding, which
+// covers a queue that moves to another cohort afterwards. A patch that touches neither the
+// queue nor the cohort needs no cluster access.
+func (s server) validateGroupBinding(ctx context.Context, id string, p api.GroupPatch) error {
+	if p.ClusterQueue == nil && p.Cohort == nil {
+		return nil
+	}
+	group, err := s.db.GroupByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	queue, cohort := group.ClusterQueue, group.Cohort
+	if p.ClusterQueue != nil {
+		queue = *p.ClusterQueue
+	}
+	if p.Cohort != nil {
+		cohort = *p.Cohort
+	}
+	queues, err := s.clusterQueues(ctx)
+	if err != nil {
+		return err
+	}
+	// An unbound group follows the configured default queue, which may not exist yet.
+	name := s.cfg.Tenant.ClusterQueue(queue)
+	var bound *api.ClusterQueueOption
+	for i := range queues {
+		if queues[i].Name == name {
+			bound = &queues[i]
+		}
+	}
+	if queue != "" && bound == nil {
+		return invalid(fmt.Sprintf("ClusterQueue %q is not in the cluster", queue))
+	}
+	if cohort != "" && (bound == nil || bound.Cohort != cohort) {
+		return invalid(fmt.Sprintf("ClusterQueue %q is not in cohort %q", name, cohort))
+	}
+	return nil
 }

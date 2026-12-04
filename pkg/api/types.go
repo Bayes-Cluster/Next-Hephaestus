@@ -81,6 +81,10 @@ type FlavorInfo struct {
 	MIGResource      string            `json:"mig_resource,omitempty" yaml:"mig_resource"`
 }
 
+// IsolationProfiles are the GPU isolation profiles a flavor can be restricted to. A tenant
+// restricted to one of them can run only the flavors of that profile.
+var IsolationProfiles = []string{"shared-vgpu", "exclusive-gpu", "mig"}
+
 type Toleration struct {
 	Key               string `json:"key" yaml:"key"`
 	Operator          string `json:"operator,omitempty" yaml:"operator"`

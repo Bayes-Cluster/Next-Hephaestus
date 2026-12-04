@@ -51,3 +51,18 @@ type GroupPatch struct {
 type SetGroupMemberRequest struct {
 	Role string `json:"role"`
 }
+
+// AdminOptions lists what an administrator picks from when binding a group: every ClusterQueue
+// in the cluster with its cohort, the queue an unbound group routes to, and the isolation
+// profiles a tenant or a flavor can be restricted to.
+type AdminOptions struct {
+	ClusterQueues       []ClusterQueueOption `json:"cluster_queues"`
+	DefaultClusterQueue string               `json:"default_cluster_queue"`
+	IsolationProfiles   []string             `json:"isolation_profiles"`
+}
+
+// ClusterQueueOption names a ClusterQueue in the cluster and the cohort it belongs to.
+type ClusterQueueOption struct {
+	Name   string `json:"name"`
+	Cohort string `json:"cohort"`
+}

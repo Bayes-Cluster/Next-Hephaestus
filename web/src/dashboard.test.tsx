@@ -8,7 +8,7 @@ import { QueryState } from "./components/dashboard"
 import { WorkloadLogs } from "./components/workload-logs"
 import { useQuery } from "./lib/api"
 import { useDashboardEvents } from "./lib/dashboard-events"
-import { formatCredits } from "./lib/format"
+import { amountInput, formatCredits, parseAmount } from "./lib/format"
 import { useGroupScope } from "./lib/groups"
 import { Artifacts } from "./pages/artifacts"
 
@@ -27,6 +27,23 @@ const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: 
 const scoped = (path: string) => `${path}${path.includes("?") ? "&" : "?"}group=lab`
 // The artifact listing is one server-paginated page of a Dataset or Model tab.
 const artifactPage = (type: string, filter = "") => scoped(`/api/v1/artifacts?type=${type}&limit=50&offset=0${filter ? `&visibility=${filter}` : ""}`)
+// What the server lets a form pick from.
+const adminOptions = {
+  cluster_queues: [{ name: "cpu-cq", cohort: "" }, { name: "research-cq", cohort: "pool" }, { name: "vision-cq", cohort: "vision-pool" }],
+  default_cluster_queue: "default-cq",
+  isolation_profiles: ["shared-vgpu", "exclusive-gpu", "mig"],
+}
+const storageClasses = [
+  { name: "local-path", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: true, description: "Node-local" },
+  { name: "shared", access_modes: ["ReadWriteMany", "ReadOnlyMany"], allow_expansion: true, default: false, description: "Shared file storage" },
+]
+// Routes every mock answers unless a test overrides them.
+const candidates: Record<string, unknown> = { "/api/v1/admin/options": adminOptions, "/api/v1/storage-classes": storageClasses }
+// choose picks an option of a select. The option list opens from the keyboard.
+async function choose(combobox: HTMLElement, name: string) {
+  fireEvent.keyDown(combobox, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name }))
+}
 
 class SyntheticEventSource extends EventTarget {
   close = vi.fn()
@@ -45,7 +62,7 @@ function mockAPI(me: object | null, routes: Record<string, unknown> = {}) {
     const url = new URL(path, location.origin)
     const scopedJobRead = init?.method !== "DELETE" && url.pathname.startsWith("/api/v1/jobs/") && url.searchParams.has("uid")
     if (scopedJobRead) url.searchParams.delete("uid")
-    const route = routes[`${init?.method ?? "GET"} ${path}`] ?? routes[url.pathname + url.search] ??
+    const route = routes[`${init?.method ?? "GET"} ${path}`] ?? routes[url.pathname + url.search] ?? candidates[url.pathname] ??
       (path.startsWith("/api/v1/jobs?history=true&") ? routes["/api/v1/jobs?history=true"] ?? routes["/api/v1/jobs"] : undefined)
     if (typeof route === "function") return route(init)
     if (init?.method && init.method !== "GET") return new Response(null, { status: 204 })
@@ -395,11 +412,15 @@ test.each([
 ])("$me.role can manage namespace volumes", async ({ me, path }) => {
   history.replaceState({}, "", path)
   let volumes: typeof cacheVolume[] = []
+  let refuseFirstSize = true
   const fetch = mockAPI(me, {
     [volumePath]: (init: RequestInit) => {
       if (init.method === "POST") {
         const body = JSON.parse(String(init.body))
-        if (body.size === "invalid") return Response.json({ error: { message: "Invalid volume size" } }, { status: 400 })
+        if (refuseFirstSize) {
+          refuseFirstSize = false
+          return Response.json({ error: { message: "Invalid volume size" } }, { status: 400 })
+        }
         volumes = [{
           ...cacheVolume, ...body, mounted_by: [{ kind: "job", name: "training" }],
         }]
@@ -429,14 +450,18 @@ test.each([
   expect(storage).toHaveAttribute("aria-current", "page")
   expect(await screen.findByText("No volumes")).toBeVisible()
 
+  // A size is a number and a unit. Leaving the class and the mode at their default sends neither.
   fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
   const create = within(screen.getByRole("dialog", { name: "Create volume" }))
+  expect(create.getByRole("combobox", { name: "Storage class" })).toHaveTextContent("Default (local-path)")
+  expect(create.getByRole("combobox", { name: "Access mode" })).toHaveTextContent("Default (ReadWriteOnce)")
   fireEvent.change(create.getByLabelText("Name"), { target: { value: "cache" } })
-  fireEvent.change(create.getByLabelText("Size"), { target: { value: "invalid" } })
+  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1" } })
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
   expect(await create.findByRole("alert")).toHaveTextContent("Invalid volume size")
+  // A refused request leaves what was typed in place.
   expect(create.getByLabelText("Name")).toHaveValue("cache")
-  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1Gi" } })
+  expect(create.getByLabelText("Size")).toHaveValue(1)
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
 
   const row = within(await screen.findByRole("row", { name: /cache.*1Gi/ }))
@@ -447,10 +472,15 @@ test.each([
   }))
   fireEvent.click(row.getByRole("button", { name: "Expand cache" }))
   const expand = within(screen.getByRole("dialog", { name: "Expand cache" }))
-  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "512Mi" } })
+  // The current size comes back as it was saved.
+  expect(expand.getByLabelText("New size")).toHaveValue(1)
+  expect(expand.getByRole("combobox", { name: "New size unit" })).toHaveTextContent("GiB")
+  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "512" } })
+  await choose(expand.getByRole("combobox", { name: "New size unit" }), "MiB")
   fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
   expect(await expand.findByRole("alert")).toHaveTextContent("Volume size cannot decrease")
-  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "2Gi" } })
+  fireEvent.change(expand.getByLabelText("New size"), { target: { value: "2" } })
+  await choose(expand.getByRole("combobox", { name: "New size unit" }), "GiB")
   fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
   expect(await row.findByText("2Gi")).toBeVisible()
 
@@ -509,10 +539,13 @@ test("volumes close the create form while the list refreshes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
   const create = within(screen.getByRole("dialog", { name: "Create volume" }))
   fireEvent.change(create.getByLabelText("Name"), { target: { value: "cache" } })
-  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1Gi" } })
-  fireEvent.change(create.getByLabelText("Storage class"), { target: { value: "shared" } })
+  fireEvent.change(create.getByLabelText("Size"), { target: { value: "1" } })
+  // The classes come from the server, and the access modes from the class that was picked.
+  await choose(create.getByRole("combobox", { name: "Storage class" }), "shared — Shared file storage")
   fireEvent.keyDown(create.getByRole("combobox", { name: "Access mode" }), { key: "Enter" })
-  fireEvent.click(await screen.findByRole("option", { name: "ReadWriteMany" }))
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent))
+    .toEqual(["Default (ReadWriteMany)", "ReadWriteMany", "ReadOnlyMany"])
+  fireEvent.click(screen.getByRole("option", { name: "ReadWriteMany" }))
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(screen.getByRole("status")).toHaveTextContent("Refreshing")
@@ -521,6 +554,42 @@ test("volumes close the create form while the list refreshes", async () => {
   }))
   finishRefresh(Response.json([{ ...cacheVolume, storage_class: "shared", access_mode: "ReadWriteMany" }]))
   expect(await screen.findByRole("row", { name: /cache.*shared.*ReadWriteMany/ })).toBeVisible()
+})
+
+test("a volume size is sent as the number and unit that were typed, and a failed class listing is reported", async () => {
+  history.replaceState({}, "", "/storage")
+  let created: object | undefined
+  let unavailable = false
+  mockAPI(member, {
+    "/api/v1/storage-classes": () => unavailable
+      ? Response.json({ error: { message: "Storage classes unavailable" } }, { status: 500 })
+      : Response.json(storageClasses),
+    [volumePath]: (init: RequestInit) => {
+      if (init.method === "POST") {
+        created = JSON.parse(String(init.body))
+        return Response.json({ ...cacheVolume, ...created }, { status: 201 })
+      }
+      return Response.json([])
+    },
+  })
+  render(<App />)
+  await screen.findByText("No volumes")
+  fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Create volume" }))
+  fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "cache" } })
+  fireEvent.change(dialog.getByLabelText("Size"), { target: { value: "0.5" } })
+  await choose(dialog.getByRole("combobox", { name: "Size unit" }), "TiB")
+  fireEvent.click(dialog.getByRole("button", { name: "Create volume" }))
+  await waitFor(() => expect(created).toEqual({ name: "cache", size: "0.5Ti" }))
+
+  // Without the classes the form still opens and says so.
+  unavailable = true
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
+  const failed = within(screen.getByRole("dialog", { name: "Create volume" }))
+  expect(await failed.findByRole("alert")).toHaveTextContent("Storage classes unavailable")
+  expect(failed.getByRole("combobox", { name: "Storage class" })).toHaveTextContent("Default")
+  expect(failed.getByRole("combobox", { name: "Access mode" })).toHaveTextContent("Default (ReadWriteOnce)")
 })
 
 const secretsPath = "/api/v1/secrets"
@@ -2165,6 +2234,124 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
   // A flavor no longer selects a queue: every flavor of a group shares its ClusterQueue.
   expect(screen.queryByLabelText("Local queue")).toBeNull()
+  // Resources are a number and a unit, and the rate an amount per hour in the rate card's currency.
+  const dialog = within(screen.getByRole("dialog", { name: "Add flavor" }))
+  expect(dialog.getByLabelText("CPU")).toHaveValue(null)
+  expect(dialog.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Cores")
+  expect(dialog.getByLabelText("Memory")).toHaveValue(null)
+  expect(dialog.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("GiB")
+  expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveAttribute("placeholder", "Use unit rates")
+  expect(dialog.queryByLabelText(/JSON/)).toBeNull()
+})
+
+const gpuFlavor = {
+  name: "vgpu-8g-25c", description: "HAMi vGPU slice", cpu: "4", memory: "16384Mi", gpu: 1, gpu_cores: 25, gpu_mem_mib: 8192, card_memory_mib: 24576,
+  hourly_rate_micros: 600_000, max_shm_size: "1Gi", max_scratch_size: "100Gi", isolation_profile: "shared-vgpu", supported_kinds: ["job"],
+  node_selector: { "nvidia.com/gpu.pool": "shared" },
+  tolerations: [
+    { key: "nvidia.com/gpu.pool", operator: "Equal", value: "shared", effect: "NoSchedule" },
+    { key: "", operator: "Exists", effect: "NoExecute", toleration_seconds: 300 },
+  ],
+}
+
+test("a flavor comes back as it was saved and is sent back with a number and a unit, an amount and scheduling rows", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  const puts: object[] = []
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [gpuFlavor, { ...gpuFlavor, name: "legacy", isolation_profile: "passthrough", node_selector: {}, tolerations: [] }] },
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+    [`/api/v1/admin/flavors/${gpuFlavor.name}`]: (init: RequestInit) => {
+      if (init.method === "PUT") puts.push(JSON.parse(String(init.body)))
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
+  dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  // Every field shows the saved value: quantities with the unit they were saved in, the rate as
+  // an amount, and the node selector and tolerations as rows instead of JSON.
+  expect(dialog.getByLabelText("CPU")).toHaveValue(4)
+  expect(dialog.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Cores")
+  expect(dialog.getByLabelText("Memory")).toHaveValue(16384)
+  expect(dialog.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("MiB")
+  expect(dialog.getByLabelText("Maximum shared memory")).toHaveValue(1)
+  expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveValue("0.6")
+  expect(dialog.getByRole("combobox", { name: "Isolation profile" })).toHaveTextContent("shared-vgpu")
+  expect(dialog.getByLabelText("Label key")).toHaveValue("nvidia.com/gpu.pool")
+  expect(dialog.getByLabelText("Label value")).toHaveValue("shared")
+  const keys = () => dialog.queryAllByLabelText("Toleration key").map((input) => (input as HTMLInputElement).value)
+  const texts = (name: string) => dialog.queryAllByRole("combobox", { name }).map((combobox) => combobox.textContent)
+  expect(keys()).toEqual(["nvidia.com/gpu.pool", ""])
+  expect(texts("Operator")).toEqual(["Equal", "Exists"])
+  expect(texts("Effect")).toEqual(["NoSchedule", "NoExecute"])
+  expect(dialog.getByLabelText("Toleration value")).toHaveValue("shared")
+  expect(dialog.getByLabelText("Toleration seconds")).toHaveValue(300)
+  // Saving without a change sends the flavor back as it was saved.
+  fireEvent.click(dialog.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(puts[0]).toEqual({
+    name: "vgpu-8g-25c", description: "HAMi vGPU slice", cpu: "4", memory: "16384Mi", gpu: 1, gpu_cores: 25, gpu_mem_mib: 8192, card_memory_mib: 24576,
+    hourly_rate_micros: 600_000, supported_kinds: ["job"], isolation_profile: "shared-vgpu", mig_resource: "", runtime_class: "",
+    max_shm_size: "1Gi", max_scratch_size: "100Gi", node_selector: { "nvidia.com/gpu.pool": "shared" },
+    tolerations: [
+      { key: "nvidia.com/gpu.pool", operator: "Equal", value: "shared", effect: "NoSchedule" },
+      { key: "", operator: "Exists", effect: "NoExecute", toleration_seconds: 300 },
+    ],
+  })
+
+  const edit = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
+    const opened = within(await screen.findByRole("dialog", { name: "Edit vgpu-8g-25c" }))
+    opened.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    return opened
+  }
+  const changed = await edit()
+  fireEvent.change(changed.getByLabelText("Memory"), { target: { value: "16" } })
+  await choose(changed.getByRole("combobox", { name: "Memory unit" }), "GiB")
+  fireEvent.change(changed.getByLabelText("CPU"), { target: { value: "4000" } })
+  await choose(changed.getByRole("combobox", { name: "CPU unit" }), "Millicores")
+  await choose(changed.getByRole("combobox", { name: "Isolation profile" }), "mig")
+  // A rate is exact to the micro unit and no finer.
+  fireEvent.change(changed.getByLabelText("Hourly rate (USD/h)"), { target: { value: "0.0000001" } })
+  fireEvent.click(changed.getByRole("button", { name: "Save flavor" }))
+  expect(await changed.findByText("Enter a rate of at most six decimal places.")).toBeVisible()
+  expect(changed.getByLabelText("Hourly rate (USD/h)")).toHaveAccessibleDescription("Enter a rate of at most six decimal places.")
+  fireEvent.change(changed.getByLabelText("Hourly rate (USD/h)"), { target: { value: "0.000001" } })
+  // A label needs a key as much as a value.
+  fireEvent.click(changed.getByRole("button", { name: "Add label" }))
+  fireEvent.change(changed.getAllByLabelText("Label key")[1], { target: { value: "nvidia.com/gpu.count" } })
+  fireEvent.click(changed.getByRole("button", { name: "Save flavor" }))
+  expect(await changed.findByText("Enter both a key and a value.")).toBeVisible()
+  fireEvent.change(changed.getAllByLabelText("Label value")[1], { target: { value: "2" } })
+  // A toleration without a key only matches every taint under the Exists operator.
+  fireEvent.click(changed.getByRole("button", { name: "Add toleration" }))
+  await choose(changed.getAllByRole("combobox", { name: "Effect" })[2], "NoExecute")
+  fireEvent.change(changed.getAllByLabelText("Toleration seconds")[1], { target: { value: "60" } })
+  fireEvent.click(changed.getByRole("button", { name: "Save flavor" }))
+  expect(await changed.findByText("Enter a key, or use the Exists operator.")).toBeVisible()
+  await choose(changed.getAllByRole("combobox", { name: "Operator" })[2], "Exists")
+  fireEvent.click(changed.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts).toHaveLength(2))
+  expect(puts[1]).toMatchObject({
+    cpu: "4000m", memory: "16Gi", hourly_rate_micros: 1, isolation_profile: "mig",
+    node_selector: { "nvidia.com/gpu.pool": "shared", "nvidia.com/gpu.count": "2" },
+    tolerations: [
+      { key: "nvidia.com/gpu.pool", operator: "Equal", value: "shared", effect: "NoSchedule" },
+      { key: "", operator: "Exists", effect: "NoExecute", toleration_seconds: 300 },
+      { key: "", operator: "Exists", effect: "NoExecute", toleration_seconds: 60 },
+    ],
+  })
+
+  // A profile the server no longer offers stays selectable and is marked once its list arrived.
+  fireEvent.click(await screen.findByRole("button", { name: "Edit legacy" }))
+  const legacy = within(await screen.findByRole("dialog", { name: "Edit legacy" }))
+  legacy.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+  const profile = legacy.getByRole("combobox", { name: "Isolation profile" })
+  await waitFor(() => expect(profile).toHaveTextContent("passthrough (unknown)"))
+  fireEvent.keyDown(profile, { key: "Enter" })
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent))
+    .toEqual(["Default", "shared-vgpu", "exclusive-gpu", "mig", "passthrough (unknown)"])
 })
 
 test("audit search resets pagination and displays matches from the server", async () => {
@@ -2230,7 +2417,7 @@ test("tenant action menus preserve account status changes, governance editing, a
   fireEvent.keyDown(local, { key: "Enter" })
   fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
   const governance = within(await screen.findByRole("dialog", { name: "Edit Governance" }))
-  fireEvent.change(governance.getByLabelText("Isolation profile"), { target: { value: "shared-vgpu" } })
+  await choose(governance.getByRole("combobox", { name: "Isolation profile" }), "shared-vgpu")
   fireEvent.click(governance.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(fetch).toHaveBeenCalledWith("/api/v1/admin/tenants/local", expect.objectContaining({
@@ -2300,6 +2487,31 @@ test("admin rate history reports an API failure", async () => {
   expect(screen.queryByText("No rate history")).toBeNull()
 })
 
+test("rate editing echoes each rate as an amount and sends integer micros", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  const fetch = mockAPI(admin, { "/api/v1/admin/billing/rates": { current: currentRates, history: null } })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit rates" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Update rate card" }))
+  // The saved rates come back as they were typed, down to the micro unit.
+  expect(dialog.getByLabelText("CPU core-hour (USD/h)")).toHaveValue("0.025")
+  expect(dialog.getByLabelText("Memory GiB-hour (USD/h)")).toHaveValue("0.0125")
+  expect(dialog.getByLabelText("GPU-hour (USD/h)")).toHaveValue("2")
+  expect(dialog.getByLabelText("Storage GiB-day (USD/h)")).toHaveValue("0")
+  fireEvent.change(dialog.getByLabelText("GPU-hour (USD/h)"), { target: { value: "0.0000001" } })
+  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/h)"), { target: { value: "-1" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Enter each rate as a non-negative amount with at most six decimal places.")
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
+  fireEvent.change(dialog.getByLabelText("GPU-hour (USD/h)"), { target: { value: "1.750001" } })
+  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/h)"), { target: { value: "0.000001" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/rates", expect.objectContaining({
+    method: "PUT",
+    body: JSON.stringify({ cpu_core_hour_micros: 25_000, memory_gib_hour_micros: 12_500, gpu_hour_micros: 1_750_001, storage_gib_day_micros: 1, currency: "USD" }),
+  })))
+})
+
 test("members cannot access tenant governance", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(member)
@@ -2335,7 +2547,7 @@ test("tenant public approval exemption persists on reload and rolls back on fail
       }
       return Response.json({ tenants: [{ ...tenants[1], public_approval_exempt: exempt }] })
     }
-    return Response.json(path === "/api/v1/me" ? admin : [])
+    return Response.json(path === "/api/v1/me" ? admin : path === "/api/v1/admin/options" ? adminOptions : [])
   })
   vi.stubGlobal("fetch", fetch)
 
@@ -2375,16 +2587,85 @@ test("tenant public approval exemption persists on reload and rolls back on fail
 
   rejectUpdate = false
   fireEvent.click(disabled)
-  fireEvent.change(screen.getByLabelText("Isolation profile"), { target: { value: "invalid profile" } })
+  // A profile is picked from what the server lists; the server still gets the last word.
+  await choose(screen.getByRole("combobox", { name: "Isolation profile" }), "mig")
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("Public approval exemption saved. Invalid isolation profile")
   expect(disabled).toBeChecked()
-  fireEvent.change(screen.getByLabelText("Isolation profile"), { target: { value: "" } })
+  await choose(screen.getByRole("combobox", { name: "Isolation profile" }), "Any")
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(await openEditor()).toBeChecked()
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([path]) => path))
     .toEqual([settings, settings, settings, governance])
+})
+
+test("tenant governance offers the server's isolation profiles and keeps a saved unknown one selectable", async () => {
+  history.replaceState({}, "", "/admin/tenants")
+  let list = false
+  const patches: object[] = []
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    if (path === "/api/v1/admin/options") {
+      return list ? Response.json(adminOptions) : Response.json({ error: { message: "ClusterQueues are unavailable" } }, { status: 503 })
+    }
+    if (init?.method === "PATCH") {
+      patches.push(JSON.parse(String(init.body)))
+      return new Response(null, { status: 204 })
+    }
+    return Response.json(path === "/api/v1/me" ? admin
+      : path === "/api/v1/admin/tenants" ? { tenants: [tenants[0], { ...tenants[1], isolation_profile: "legacy-vgpu" }], directory_enabled: true } : [])
+  })
+  vi.stubGlobal("fetch", fetch)
+  render(<App />)
+  const openEditor = async () => {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for lee" }), { key: "Enter" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }))
+    return within(await screen.findByRole("dialog", { name: "Edit Governance" }))
+  }
+  const profile = (dialog: ReturnType<typeof within>) => dialog.getByRole("combobox", { name: "Isolation profile" })
+
+  // Without the list, the saved profile is shown as saved and nothing is called unknown.
+  let dialog = await openEditor()
+  expect(await dialog.findByRole("alert")).toHaveTextContent("ClusterQueues are unavailable")
+  expect(profile(dialog)).toHaveTextContent("legacy-vgpu")
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+
+  list = true
+  dialog = await openEditor()
+  await waitFor(() => expect(profile(dialog)).toHaveTextContent("legacy-vgpu (unknown)"))
+  fireEvent.keyDown(profile(dialog), { key: "Enter" })
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent))
+    .toEqual(["Any", "shared-vgpu", "exclusive-gpu", "mig", "legacy-vgpu (unknown)"])
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
+  // Saving with the saved profile left in place sends nothing for it.
+  fireEvent.click(dialog.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(patches).toEqual([])
+
+  dialog = await openEditor()
+  await choose(profile(dialog), "exclusive-gpu")
+  fireEvent.click(dialog.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(patches).toEqual([{ isolation_profile: "exclusive-gpu" }])
+  expect(fetch).toHaveBeenCalledWith("/api/v1/admin/tenants/external", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ isolation_profile: "exclusive-gpu" }) }))
+})
+
+test("amounts round-trip between integer micros and the text of an input", () => {
+  expect([0, 1, 9, 999_999, 1_000_000, 2_030_001, 12_500, -250_000, Number.MAX_SAFE_INTEGER].map(amountInput))
+    .toEqual(["0", "0.000001", "0.000009", "0.999999", "1", "2.030001", "0.0125", "-0.25", "9007199254.740991"])
+  for (const micros of [0, 1, 999_999, 1_000_000, 2_030_001, 123_456_789_012_345, Number.MAX_SAFE_INTEGER]) {
+    expect(parseAmount(amountInput(micros))).toBe(micros)
+  }
+  // Six decimal places are read exactly, where a floating-point product would fall short.
+  expect(parseAmount("1.750001")).toBe(1_750_001)
+  expect(parseAmount(" 12.5 ")).toBe(12_500_000)
+  // Beyond the precision, the range or the fixed-point form, nothing is read.
+  for (const text of ["0.0000001", "9007199254.740992", "-1", "1e6", "1,000", ".5", "1.", "+1", "", "1 000"]) {
+    expect(parseAmount(text)).toBeNull()
+  }
 })
 
 test("micro-credit formatting preserves fractional amounts", () => {
@@ -2572,11 +2853,12 @@ const groupFixtures = [
 ]
 
 // mockGroups answers the admin group routes from a copy of the fixtures that the test can inspect.
-function mockGroups() {
+function mockGroups(routes: Record<string, unknown> = {}) {
   const groups = structuredClone(groupFixtures)
   const read = mockAPI(admin, {
     "/api/v1/admin/tenants": { tenants },
     "/api/v1/admin/datasets": [{ name: "open", mount_path: "/data/open" }, { name: "closed", mount_path: "/data/closed" }],
+    ...routes,
   }).getMockImplementation()!
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
@@ -2665,16 +2947,22 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   // Renaming sends the new name to the same ID. An unchanged field is left out.
   const edit = await openGroupAction("Research Group", "Edit")
   expect(edit.getByText("research")).toBeVisible()
+  // The saved binding is shown as saved, with each queue naming its cohort.
+  await waitFor(() => expect(edit.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("research-cq (pool)"))
+  expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("pool")
   fireEvent.change(edit.getByLabelText("Name"), { target: { value: "Robotics Lab" } })
-  fireEvent.change(edit.getByLabelText("Cluster queue"), { target: { value: "vision-cq" } })
+  // A queue carries its cohort, so a confined group follows the next queue into its cohort.
+  await choose(edit.getByRole("combobox", { name: "Cluster queue" }), "vision-cq (vision-pool)")
+  expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("vision-pool")
   fireEvent.click(await edit.findByLabelText("closed"))
   fireEvent.click(edit.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
-    method: "PATCH", body: JSON.stringify({ display_name: "Robotics Lab", cluster_queue: "vision-cq", allowed_datasets: ["open", "closed"] }),
+    method: "PATCH", body: JSON.stringify({ display_name: "Robotics Lab", cluster_queue: "vision-cq", cohort: "vision-pool", allowed_datasets: ["open", "closed"] }),
   }))
   const rebound = within(await screen.findByRole("row", { name: /^Robotics Lab research/ }))
   expect(rebound.getByText("vision-cq")).toBeVisible()
+  expect(rebound.getByText("vision-pool")).toBeVisible()
   expect(rebound.getByText("open, closed")).toBeVisible()
 
   // Returning to the configured datasets sends a reset, never an empty allowlist.
@@ -2685,7 +2973,74 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ reset_allowed_datasets: true }),
   }))
-  expect(groups.find((group) => group.id === "research")).toMatchObject({ display_name: "Robotics Lab", cluster_queue: "vision-cq", cohort: "pool", datasets_overridden: false })
+  expect(groups.find((group) => group.id === "research")).toMatchObject({ display_name: "Robotics Lab", cluster_queue: "vision-cq", cohort: "vision-pool", datasets_overridden: false })
+})
+
+test("a saved queue the cluster no longer has stays visible and is replaced from the server's list", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { groups, fetch } = mockGroups()
+  Object.assign(groups[1], { display_name: "Legacy Team", cluster_queue: "old-cq", cohort: "old-pool" })
+  // The server refuses a queue that left the cluster after its list was read.
+  const read = fetch.getMockImplementation()!
+  fetch.mockImplementation(async (input, init) => {
+    const body = init?.method === "PATCH" ? JSON.parse(String(init.body)) : undefined
+    if (body?.cluster_queue === "vision-cq") return Response.json({ error: { message: 'ClusterQueue "vision-cq" is not in the cluster' } }, { status: 400 })
+    return read(input, init)
+  })
+  render(<App />)
+  const edit = await openGroupAction("Legacy Team", "Edit")
+  await waitFor(() => expect(edit.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("old-cq (not in cluster)"))
+  expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("old-pool (not the cohort of old-cq)")
+  fireEvent.keyDown(edit.getByRole("combobox", { name: "Cluster queue" }), { key: "Enter" })
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+    "Default (default-cq)", "cpu-cq", "research-cq (pool)", "vision-cq (vision-pool)", "old-cq (not in cluster)",
+  ])
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
+  // A rename leaves the saved binding as it is.
+  fireEvent.change(edit.getByLabelText("Name"), { target: { value: "Platform Team" } })
+  fireEvent.click(edit.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ display_name: "Platform Team" }),
+  }))
+
+  // A binding the server refuses is reported, and what was picked stays picked.
+  const rebind = await openGroupAction("Platform Team", "Edit")
+  await choose(rebind.getByRole("combobox", { name: "Cluster queue" }), "vision-cq (vision-pool)")
+  fireEvent.click(rebind.getByRole("button", { name: "Save changes" }))
+  expect(await rebind.findByRole("alert")).toHaveTextContent('ClusterQueue "vision-cq" is not in the cluster')
+  expect(rebind.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("vision-cq (vision-pool)")
+
+  // Returning to the default queue leaves no cohort to confine the group to.
+  await choose(rebind.getByRole("combobox", { name: "Cluster queue" }), "Default (default-cq)")
+  expect(rebind.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("None")
+  fireEvent.click(rebind.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ cluster_queue: "", cohort: "" }),
+  }))
+  const row = within(await screen.findByRole("row", { name: /^Platform Team research/ }))
+  const [queueCell, cohortCell] = row.getAllByRole("cell").slice(1, 3)
+  expect(queueCell).toHaveTextContent("default")
+  expect(cohortCell).toHaveTextContent("—")
+})
+
+test("a group edit reports an unavailable queue list and still saves what it can", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { fetch } = mockGroups({ "/api/v1/admin/options": Response.json({ error: { message: "ClusterQueues are unavailable" } }, { status: 503 }) })
+  render(<App />)
+  const edit = await openGroupAction("Research Group", "Edit")
+  expect(await edit.findByRole("alert")).toHaveTextContent("ClusterQueues are unavailable")
+  // Without the list, the saved binding is shown unmarked: nothing is known to be missing.
+  expect(edit.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("research-cq")
+  expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("pool")
+  fireEvent.change(edit.getByLabelText("Name"), { target: { value: "Robotics Lab" } })
+  fireEvent.click(edit.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ display_name: "Robotics Lab" }),
+  }))
 })
 
 test("admins add, promote and remove the members of a group", async () => {
