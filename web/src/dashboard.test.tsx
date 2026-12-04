@@ -25,6 +25,8 @@ const tenants = [
 // The default fixture account belongs to one group, which the dashboard acts under.
 const memberships = [{ id: "lab", role: "member", default: true }]
 const scoped = (path: string) => `${path}${path.includes("?") ? "&" : "?"}group=lab`
+// The artifact listing is one server-paginated page of a Dataset or Model tab.
+const artifactPage = (type: string, filter = "") => scoped(`/api/v1/artifacts?type=${type}&limit=50&offset=0${filter ? `&visibility=${filter}` : ""}`)
 
 class SyntheticEventSource extends EventTarget {
   close = vi.fn()
@@ -1820,9 +1822,11 @@ test.each([
 
 test("Artifacts tabs switch from datasets to models", async () => {
   history.replaceState({}, "", "/artifacts")
+  const training = [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }]
   mockAPI(member, {
-    [scoped("/api/v1/artifacts?type=dataset")]: [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }],
-    [scoped("/api/v1/artifacts?type=model")]: [{ id: "2", name: "weights", owner: "riley", versions: [{ id: "v2", version: 1, status: "approved" }] }],
+    [artifactPage("dataset")]: { artifacts: training, total: 1 },
+    [artifactPage("dataset", "group")]: { artifacts: [], total: 0 },
+    [artifactPage("model")]: { artifacts: [{ id: "2", name: "weights", owner: "riley", versions: [{ id: "v2", version: 1, status: "approved" }] }], total: 1 },
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
@@ -1835,13 +1839,34 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
+test("Artifacts listing pages on the server and sends its visibility filter", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const row = (id: string) => ({ id, name: id, owner: "riley", versions: [{ id: `${id}-v1`, version: 1, status: "private" }] })
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [row("first")], total: 51 },
+    [scoped("/api/v1/artifacts?type=dataset&limit=50&offset=50")]: { artifacts: [row("second")], total: 51 },
+    [artifactPage("dataset", "public")]: { artifacts: [row("released")], total: 1 },
+  })
+  render(<App />)
+  expect(await screen.findByText("first")).toBeVisible()
+  expect(screen.getByText("1–50 / 51")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByText("second")).toBeVisible()
+  expect(screen.queryByText("first")).toBeNull()
+  // A filter starts again at the first page of the artifacts the server selects.
+  fireEvent.click(screen.getByRole("button", { name: "Public" }))
+  expect(await screen.findByText("released")).toBeVisible()
+  expect(screen.queryByText("second")).toBeNull()
+  expect(screen.getByText("1–1 / 1")).toBeVisible()
+})
+
 test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts"
   const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
   const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
   const items = [training, copying]
-  const fetch = mockAPI(member, { [scoped(`${base}?type=dataset`)]: items })
+  const fetch = mockAPI(member, { [artifactPage("dataset")]: () => Response.json({ artifacts: items, total: items.length }) })
   const read = fetch.getMockImplementation()!
   let failImport = true
   let failVersion = true
@@ -1920,11 +1945,11 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
 
 test("Artifacts import retains its original group when the selected group changes", async () => {
   history.replaceState({}, "", "/artifacts")
-  const path = "/api/v1/artifacts?type=dataset"
+  const path = "/api/v1/artifacts?type=dataset&limit=50&offset=0"
   const fetch = mockAPI(member, {
     "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
-    [scoped(path)]: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }],
-    [path + "&group=research"]: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }],
+    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
     "/api/v1/artifacts/a/import": {},
   })
   const client = new QueryClient()

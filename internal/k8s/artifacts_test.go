@@ -3,6 +3,9 @@ package k8s
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +44,7 @@ func TestGroupArtifactBinding(t *testing.T) {
 		users = append(users, u)
 	}
 	alice, bob := users[0], users[1]
-	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/-lab", "model", "weights")
+	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/-lab", "model", "weights", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +97,39 @@ func TestGroupArtifactBinding(t *testing.T) {
 	}
 	if _, err := db.ArtifactBinding(ctx, bob.Namespace, "group/-lab", "weights", 1, false); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("former member lookup = %v", err)
+	}
+}
+
+func TestArtifactMetadata(t *testing.T) {
+	tags, err := ArtifactTags([]string{" NLP ", "llm", "nlp"})
+	if err != nil || !slices.Equal(tags, []string{"llm", "nlp"}) {
+		t.Fatalf("tags = %q, %v", tags, err)
+	}
+	if tags, err := ArtifactTags(nil); err != nil || tags == nil || len(tags) != 0 {
+		t.Fatalf("no tags = %q, %v", tags, err)
+	}
+	var limit []string
+	for i := range MaxArtifactTags {
+		limit = append(limit, fmt.Sprintf("tag-%d", i))
+	}
+	if _, err := ArtifactTags(limit); err != nil {
+		t.Fatalf("%d tags = %v", len(limit), err)
+	}
+	for _, bad := range [][]string{{"computer vision"}, {"-lead"}, {"a_b"}, {""}, {"llm", ""}, append(slices.Clone(limit), "one-more")} {
+		if _, err := ArtifactTags(bad); err == nil {
+			t.Errorf("accepted tags %q", bad)
+		}
+	}
+	for description, want := range map[string]string{"": "", "  Payments\t2019–2024\r\nready ": "Payments\t2019–2024\nready"} {
+		got, err := ArtifactDescription(description)
+		if err != nil || got != want {
+			t.Errorf("description %q = %q, %v, want %q", description, got, err, want)
+		}
+	}
+	for _, bad := range []string{strings.Repeat("字", MaxArtifactDescription+1), "line\x00", "line\x1b[31m"} {
+		if _, err := ArtifactDescription(bad); err == nil {
+			t.Errorf("accepted description %q", bad)
+		}
 	}
 }
 

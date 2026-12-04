@@ -243,10 +243,6 @@ func TestReadsSelectTheGroup(t *testing.T) {
 	queries := make(chan string, 16)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries <- r.URL.Path + "?" + r.URL.RawQuery
-		if r.URL.Path == "/api/v1/artifacts" {
-			_, _ = w.Write([]byte(`[]`))
-			return
-		}
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
@@ -273,7 +269,7 @@ func TestReadsSelectTheGroup(t *testing.T) {
 		{name: "empty flag returns to the server default", config: "default_group: lab\n", args: []string{"quota", "--group", ""}, want: "/api/v1/quota?"},
 		{name: "billing", config: "default_group: lab\n", args: []string{"billing"}, want: "/api/v1/billing/summary?group=lab"},
 		{name: "billing ledger", config: "default_group: lab\n", args: []string{"billing", "ledger"}, want: "/api/v1/billing/ledger?group=lab&limit=50&offset=0"},
-		{name: "artifacts", args: []string{"artifact", "ls", "--group", "research"}, want: "/api/v1/artifacts?group=research"},
+		{name: "artifacts", args: []string{"artifact", "ls", "--group", "research"}, want: "/api/v1/artifacts?group=research&limit=50"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setLocalDefaults(t, tc.config)

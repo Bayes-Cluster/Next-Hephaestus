@@ -116,7 +116,7 @@ func TestGroupArtifactAPI(t *testing.T) {
 	}
 	checkListing := func(id string, want int) {
 		t.Helper()
-		items, err := db.Artifacts(ctx, id, "dataset")
+		items, _, err := db.Artifacts(ctx, id, "-lab", api.ArtifactListOptions{Type: "dataset", Limit: 50})
 		if err != nil || len(items) != want {
 			t.Fatalf("listing for %s = %+v, %v, want %d", id, items, err, want)
 		}
@@ -157,7 +157,7 @@ func TestArtifactImportGroup(t *testing.T) {
 	s := server{cfg: cfg, db: db, tenants: tenant.New(client, dyn, cfg), jobs: k8s.New(client, dyn, cfg)}
 	user := api.UserInfo{TenantID: alice.ID, Namespace: alice.Namespace}
 	for _, group := range []string{"", "research", "other"} {
-		artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data"+group)
+		artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data"+group, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

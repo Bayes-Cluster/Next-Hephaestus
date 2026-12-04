@@ -8,6 +8,7 @@ import (
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/spf13/cobra"
+	"k8s.io/utils/ptr"
 )
 
 func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
@@ -23,9 +24,17 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(groupCommand(client, "ls", "List private, group, and public artifacts", func(c *heph.Client, ctx context.Context, group string) ([]api.Artifact, error) {
-		return c.ListArtifacts(ctx, kind, group)
-	}))
+	var list api.ArtifactListOptions
+	ls := groupCommand(client, "ls", "List private, group, and public artifacts", func(c *heph.Client, ctx context.Context, group string) (api.ArtifactPage, error) {
+		list.Type = kind
+		return c.ListArtifacts(ctx, list, group)
+	})
+	ls.Flags().StringVar(&list.Query, "q", "", "Match artifacts whose name contains this text")
+	ls.Flags().StringVar(&list.Tag, "tag", "", "Match artifacts carrying this tag")
+	ls.Flags().StringVar(&list.Visibility, "visibility", "", "private, group, or public")
+	ls.Flags().IntVar(&list.Limit, "limit", 50, "Maximum artifacts to return")
+	ls.Flags().IntVar(&list.Offset, "offset", 0, "Artifacts to skip")
+	root.AddCommand(ls)
 	root.AddCommand(clientCommand(client, "get <id>", "Show an artifact by ID", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 		item, err := c.GetArtifact(cmd.Context(), args[0])
 		if err != nil {
@@ -34,6 +43,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		return printOutput(cmd, item)
 	}))
 
+	var description, tags string
 	var nextVersion bool
 	var createGroup string
 	create := namedCommand(client, "create", "Register an artifact or allocate its next version", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
@@ -52,7 +62,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if t == "" {
 			t = "dataset"
 		}
-		a, err := c.CreateArtifact(ctx, api.CreateArtifactRequest{Name: name, Type: t, GroupID: createGroup})
+		a, err := c.CreateArtifact(ctx, api.CreateArtifactRequest{Name: name, Type: t, GroupID: createGroup, Description: description, Tags: splitTags(tags)})
 		if err != nil {
 			return err
 		}
@@ -60,6 +70,33 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	})
 	create.Flags().BoolVar(&nextVersion, "new-version", false, "allocate the next version of an existing artifact")
 	create.Flags().StringVar(&createGroup, "group", "", "group ID for a group-owned artifact")
+	create.Flags().StringVar(&description, "description", "", "Description of the artifact")
+	create.Flags().StringVar(&tags, "tags", "", "Comma-separated tags of the artifact")
+	var updateGroup string
+	update := namedCommand(client, "update", "Change the description or tags of an artifact", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		var patch api.ArtifactPatch
+		if cmd.Flags().Changed("description") {
+			patch.Description = ptr.To(description)
+		}
+		if cmd.Flags().Changed("tags") {
+			patch.Tags = splitTags(tags)
+		}
+		if patch.Description == nil && patch.Tags == nil {
+			return fmt.Errorf("pass --description or --tags")
+		}
+		a, err := resolveArtifact(ctx, c, kind, name, updateGroup)
+		if err != nil {
+			return err
+		}
+		updated, err := c.UpdateArtifact(ctx, a.ID, patch)
+		if err != nil {
+			return err
+		}
+		return printOutput(cmd, updated)
+	})
+	update.Flags().StringVar(&updateGroup, "group", "", "group ID of the artifact")
+	update.Flags().StringVar(&description, "description", "", "New description of the artifact")
+	update.Flags().StringVar(&tags, "tags", "", "Comma-separated tags to set. An empty value removes every tag")
 	var publishVersion int
 	var publishGroup string
 	publish := namedCommand(client, "publish", "Publish a version to its group or request public publication", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
@@ -98,15 +135,23 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		return printDeletion(cmd, "name", name, c.DeleteArtifact(ctx, a.ID))
 	})
-	root.AddCommand(create, publish, load, remove)
+	root.AddCommand(create, update, publish, load, remove)
 	for _, cmd := range root.Commands() {
 		cmd.PreRunE = validateFlags
 	}
 	return root
 }
 
+// splitTags reads a comma-separated tag list. An empty list removes every tag.
+func splitTags(value string) []string {
+	if value == "" {
+		return []string{}
+	}
+	return strings.Split(value, ",")
+}
+
 func resolveArtifact(ctx context.Context, c *heph.Client, kind, name, group string) (api.Artifact, error) {
-	list, err := c.ListArtifacts(ctx, kind, group)
+	list, err := c.AllArtifacts(ctx, api.ArtifactListOptions{Type: kind}, group)
 	if err != nil {
 		return api.Artifact{}, err
 	}
@@ -132,6 +177,11 @@ func resolveArtifact(ctx context.Context, c *heph.Client, kind, name, group stri
 		if a.Name == name && a.Owner != "public" && user.Namespace == "u-"+a.Owner {
 			return a, nil
 		}
+	}
+	// An ID also names an artifact the listing of this group leaves out, such as one owned by
+	// another group of the caller.
+	if a, err := c.GetArtifact(ctx, name); err == nil {
+		return a, nil
 	}
 	return api.Artifact{}, fmt.Errorf("artifact %q is unavailable", name)
 }

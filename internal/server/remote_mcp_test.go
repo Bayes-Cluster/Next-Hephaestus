@@ -281,6 +281,10 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	if err := db.UpdateGroup(ctx, "research", api.GroupPatch{AllowedDatasets: ptr.To([]string{})}, "admin"); err != nil {
 		t.Fatal(err)
 	}
+	artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	client := fake.NewSimpleClientset()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
@@ -328,6 +332,23 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 		if got, failed := call(tool, map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {
 			t.Errorf("%s for a group outside the caller's memberships = %q (error %v)", tool, got, failed)
 		}
+	}
+
+	// The artifact listing is one page of rows with the number of matches, filtered and
+	// validated like it is over HTTP. Only the creator changes an artifact's metadata.
+	if got, failed := call("list_artifacts", map[string]any{"visibility": "public", "limit": 1}); failed ||
+		!strings.Contains(got, `"artifacts":[{"id":"static-open"`) || !strings.Contains(got, `"total":1`) {
+		t.Errorf("list_artifacts = %q (error %v)", got, failed)
+	}
+	if got, failed := call("list_artifacts", map[string]any{"q": "data"}); failed || !strings.Contains(got, artifact.ID) {
+		t.Errorf("list_artifacts by name = %q (error %v)", got, failed)
+	}
+	if got, failed := call("list_artifacts", map[string]any{"visibility": "hidden"}); !failed || !strings.Contains(got, "visibility must be") {
+		t.Errorf("list_artifacts with an unknown visibility = %q (error %v)", got, failed)
+	}
+	if got, failed := call("update_artifact", map[string]any{"id": artifact.ID, "tags": []any{"NLP"}}); failed ||
+		!strings.Contains(got, `"tags":["nlp"]`) {
+		t.Errorf("update_artifact = %q (error %v)", got, failed)
 	}
 
 	// The default group is the caller's on the server, so every client of the caller shares it.

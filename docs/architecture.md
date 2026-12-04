@@ -700,6 +700,7 @@ Next-Hephaestus decouples platform storage concepts from underlying cluster stor
   - **Default policy (`storage_pool.require_public_approval: true`)**: enters `pending_approval`; an admin approves or rejects it in Admin Console or via `/api/v1/admin/artifacts/{id}/approve|reject` (recorded in `audit_logs`).
   - **Admin toggle**: admins can toggle global `require_public_approval` (persisted in `platform_settings`) or exempt specific tenants so publishing takes effect immediately.
   - Once approved, the control plane runs a short-lived Copy Job in `hephaestus-system` to copy the version from the owner's `private-artifacts-pvc` into `public-artifacts-pvc`. Only the publisher (or an admin) can publish new versions or delete/unpublish the public artifact through control-plane APIs.
+- An artifact carries a `description` and up to 20 `tags` (`PATCH /api/v1/artifacts/{id}`), set by its creator. `GET /api/v1/artifacts` returns one page of one row per artifact with the versions the caller may act on. The listing acts under one group and holds the caller's personal artifacts, that group's artifacts and public artifacts; the server narrows the rows to what the caller may see under the group before it filters by `type`, `q` (name), `tag` and `visibility`, counts and pages (`limit`, `offset`), so a hidden artifact matches no search and moves no page. See `docs/artifact-api.md`.
 
 ### 16.3 Strict Data Binding Rules (`--bind`)
 
