@@ -299,6 +299,25 @@ test("first stream open refreshes only active event-related queries", async () =
   expect(client.getQueryState(["api", "/api/v1/devpods"])?.isInvalidated).toBe(false)
 })
 
+test("Overview quota distinguishes zero, unavailable, and borrowed capacity", async () => {
+  history.replaceState({}, "", "/")
+  mockAPI(member, { [scoped("/api/v1/quota")]: {
+    local_queue: { name: "local" },
+    cluster_queue: {
+      name: "shared",
+      nominal_quota: { gpu: { cpu: "8", memory: "0", "nvidia.com/gpu": "4", storage: "1Gi" } },
+      usage: { gpu: { cpu: "0", memory: "0", "nvidia.com/gpu": "6" } },
+    },
+  } })
+  render(<App />)
+  expect(await screen.findByRole("progressbar", { name: "shared gpu cpu usage" })).toHaveAttribute("aria-valuenow", "0")
+  const gpuQuota = screen.getByRole("progressbar", { name: "shared gpu nvidia.com/gpu usage" })
+  expect(gpuQuota).toHaveAttribute("aria-valuenow", "100")
+  expect(gpuQuota).toHaveAttribute("aria-valuetext", "6 of 4 nominal quota")
+  expect(screen.getByText("Zero nominal quota")).toBeVisible()
+  expect(screen.getByText("Usage ratio unavailable")).toBeVisible()
+})
+
 test("Overview refreshes quota and usage for a workload event", async () => {
   history.replaceState({}, "", "/overview")
   const quota = { local_queue: { name: "before-event" } }
@@ -757,6 +776,22 @@ test("secrets keep failures free of values and cancel without changing the list"
   expect(panel.getByText("OLD_KEY")).toBeVisible()
   expect(fetch.mock.calls.filter(([path]) => path === `${secretsPath}/demo`).map(([, init]) => init?.method)).toEqual(["PUT", "DELETE"])
   expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(2)
+})
+
+test("billing ranks usage costs and scales each bar to the largest charge", async () => {
+  history.replaceState({}, "", "/billing")
+  mockAPI(member, {
+    [scoped("/api/v1/billing/summary")]: { currency: "USD", breakdown: [
+      { flavor: "cpu", kind: "job", cost_micros: 0 },
+      { flavor: "a100", kind: "job", cost_micros: 2_000_000 },
+      { flavor: "h100", kind: "job", cost_micros: 8_000_000 },
+    ] },
+  })
+  render(<App />)
+  const costs = await screen.findByRole("list", { name: "Cost by flavor and kind" })
+  const rows = within(costs).getAllByRole("listitem")
+  expect(rows.map((row) => row.querySelector("[data-slot=progress]")?.getAttribute("data-value"))).toEqual(["100", "25", "0"])
+  expect(rows[0]).toHaveTextContent("h100")
 })
 
 test("billing trends request daily usage and display GPU-hours from the API", async () => {
