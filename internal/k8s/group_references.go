@@ -29,49 +29,62 @@ func (m *Observer) CheckGroupReferences(ctx context.Context, id string) error {
 	if m.client == nil || m.dynamic == nil {
 		return api.Error{Code: "UNAVAILABLE", Message: "group workloads cannot be checked"}
 	}
-	options := meta.ListOptions{LabelSelector: labels.Set{groupLabel: id}.String()}
-	jobs, err := m.client.BatchV1().Jobs("").List(ctx, options)
-	if err != nil {
-		return check("Job", 0, err)
-	}
-	if err := check("Job", len(jobs.Items), nil); err != nil {
-		return err
-	}
-	deployments, err := m.client.AppsV1().Deployments("").List(ctx, options)
-	if err != nil {
-		return check("DevPod", 0, err)
-	}
-	if err := check("DevPod", len(deployments.Items), nil); err != nil {
-		return err
-	}
-	pods, err := m.client.CoreV1().Pods("").List(ctx, options)
-	if err != nil {
-		return check("Pod", 0, err)
-	}
-	if err := check("Pod", len(pods.Items), nil); err != nil {
-		return err
-	}
-	for _, resource := range []struct {
-		kind string
-		gvr  schema.GroupVersionResource
-	}{{"JobSet", JobSets}, {"Workflow", Workflows}} {
-		list, err := m.dynamic.Resource(resource.gvr).List(ctx, options)
+	queue := config.QueueName(id)
+	// Older workloads may carry only the Kueue queue label.
+	for _, selector := range []labels.Set{{groupLabel: id}, {queueLabel: queue}} {
+		options := meta.ListOptions{LabelSelector: selector.String()}
+		jobs, err := m.client.BatchV1().Jobs("").List(ctx, options)
 		if err != nil {
-			return check(resource.kind, 0, err)
+			return check("Job", 0, err)
 		}
-		if err := check(resource.kind, len(list.Items), nil); err != nil {
+		if err := check("Job", len(jobs.Items), nil); err != nil {
 			return err
 		}
+		deployments, err := m.client.AppsV1().Deployments("").List(ctx, options)
+		if err != nil {
+			return check("DevPod", 0, err)
+		}
+		if err := check("DevPod", len(deployments.Items), nil); err != nil {
+			return err
+		}
+		pods, err := m.client.CoreV1().Pods("").List(ctx, options)
+		if err != nil {
+			return check("Pod", 0, err)
+		}
+		if err := check("Pod", len(pods.Items), nil); err != nil {
+			return err
+		}
+		for _, resource := range []struct {
+			kind string
+			gvr  schema.GroupVersionResource
+		}{{"JobSet", JobSets}, {"Workflow", Workflows}} {
+			list, err := m.dynamic.Resource(resource.gvr).List(ctx, options)
+			if err != nil {
+				return check(resource.kind, 0, err)
+			}
+			if err := check(resource.kind, len(list.Items), nil); err != nil {
+				return err
+			}
+		}
 	}
-	queue := config.QueueName(id)
 	queues, err := m.dynamic.Resource(tenant.KueueResource(m.cfg.Tenant.KueueAPIVersion, "localqueues")).List(ctx,
 		meta.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.name", queue).String()})
 	if err != nil {
 		return check("LocalQueue", 0, err)
 	}
 	for _, item := range queues.Items {
-		if item.GetName() == queue {
-			return check("LocalQueue", 1, nil)
+		if item.GetName() != queue {
+			continue
+		}
+		// Idle queues can stay in place because deleted group IDs are retired.
+		for _, field := range []string{"pendingWorkloads", "reservingWorkloads", "admittedWorkloads"} {
+			count, _, err := unstructured.NestedInt64(item.Object, "status", field)
+			if err != nil || count < 0 {
+				return check("LocalQueue", 0, fmt.Errorf("%s/%s has invalid %s", item.GetNamespace(), queue, field))
+			}
+			if count > 0 {
+				return api.Error{Code: "CONFLICT", Message: fmt.Sprintf("LocalQueue %s/%s has %s=%d", item.GetNamespace(), queue, field, count)}
+			}
 		}
 	}
 	workloads, err := m.dynamic.Resource(m.workloadResource()).List(ctx, meta.ListOptions{})

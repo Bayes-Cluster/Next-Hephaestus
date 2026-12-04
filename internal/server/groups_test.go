@@ -18,6 +18,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,6 +45,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	// queue binding against its ClusterQueues.
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	clusterQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "clusterqueues")
+	localQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")
+	workloads := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads")
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		clusterQueues: "ClusterQueueList", k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
 		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues"): "LocalQueueList",
@@ -101,10 +104,71 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("bob", http.MethodDelete, all+"/research", "", forbidden, "administrator role required")
 	call("admin", http.MethodDelete, all+"/missing", "", missing, "NOT_FOUND")
 	call("admin", http.MethodPost, all, `{"display_name":"disposable"}`, http.StatusCreated, "")
+	idle := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "LocalQueue",
+		"metadata": map[string]any{"name": "lq-disposable", "namespace": "fixture"},
+		"status":   map[string]any{"pendingWorkloads": int64(0), "reservingWorkloads": int64(0), "admittedWorkloads": int64(0)},
+	}}
+	queues := dyn.Resource(localQueues).Namespace("fixture")
+	if _, err := queues.Create(t.Context(), idle, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"pendingWorkloads", "reservingWorkloads", "admittedWorkloads"} {
+		active := idle.DeepCopy()
+		if err := unstructured.SetNestedField(active.Object, int64(1), "status", field); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := queues.Update(t.Context(), active, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, field)
+	}
+	if _, err := queues.Update(t.Context(), idle, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	legacyLabels := map[string]string{"kueue.x-k8s.io/queue-name": idle.GetName()}
+	deployments := kube.AppsV1().Deployments("fixture")
+	if _, err := deployments.Create(t.Context(), &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy", Labels: legacyLabels},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, "DevPod references")
+	if err := deployments.Delete(t.Context(), "legacy", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, gvr := range map[string]schema.GroupVersionResource{
+		"JobSet":   k8s.JobSets,
+		"Workflow": k8s.Workflows,
+		"Workload": workloads,
+	} {
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(gvr.GroupVersion().WithKind(kind))
+		obj.SetName("legacy")
+		obj.SetNamespace("fixture")
+		if kind == "Workload" {
+			if err := unstructured.SetNestedField(obj.Object, idle.GetName(), "spec", "queueName"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			obj.SetLabels(legacyLabels)
+		}
+		resource := dyn.Resource(gvr).Namespace("fixture")
+		if _, err := resource.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		call("admin", http.MethodDelete, all+"/disposable", "", http.StatusConflict, kind+" references")
+		if err := resource.Delete(t.Context(), obj.GetName(), metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	call("admin", http.MethodDelete, all+"/disposable", "", noContent, "")
+	if _, err := queues.Get(t.Context(), idle.GetName(), metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	call("admin", http.MethodDelete, all+"/disposable", "", missing, "NOT_FOUND")
 	_, err = kube.BatchV1().Jobs("fixture").Create(t.Context(), &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "active", Labels: map[string]string{"next-hephaestus.io/group": "research"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "active", Labels: map[string]string{"kueue.x-k8s.io/queue-name": "lq-research"}},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
