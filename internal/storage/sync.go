@@ -167,16 +167,8 @@ func writeDownload(root *os.Root, name string, input io.Reader) error {
 	if err != nil || normalized == "" || normalized != name {
 		return errors.New("invalid download path")
 	}
-	// os.Root in Go 1.24 provides Mkdir, but not MkdirAll.
-	dir := ""
-	for _, component := range strings.Split(path.Dir(name), "/") {
-		if component == "." {
-			continue
-		}
-		dir = path.Join(dir, component)
-		if err := root.Mkdir(dir, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
+	if err := mkdirParents(root, name, nil); err != nil {
+		return err
 	}
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
@@ -184,6 +176,34 @@ func writeDownload(root *os.Root, name string, input io.Reader) error {
 	}
 	_, err = io.Copy(file, input)
 	return errors.Join(err, file.Close())
+}
+
+// mkdirParents creates the directories above name and reports each new one to
+// created. os.Root in Go 1.24 provides Mkdir, but not MkdirAll.
+func mkdirParents(root *os.Root, name string, created func(string) error) error {
+	dir := ""
+	for _, component := range strings.Split(path.Dir(name), "/") {
+		if component == "." {
+			continue
+		}
+		dir = path.Join(dir, component)
+		err := root.Mkdir(dir, 0755)
+		if errors.Is(err, fs.ErrExist) {
+			if info, stat := root.Lstat(dir); stat != nil || !info.IsDir() {
+				return fmt.Errorf("%s is not a directory", dir)
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if created != nil {
+			if err := created(dir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func external(input string) (ExternalTransfer, *minio.Client, error) {
