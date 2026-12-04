@@ -416,7 +416,17 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		checkRequest(t, h, pay(body, sign(body)), 204, "")
 	}
 	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"group_id":"lab","display_name":"lab","mode":"prepaid","currency":"USD","billing_state":"normal","balance_micros":25`)
-	w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, `"total":2`)
+	w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, "")
+	var ledger struct {
+		Total   int `json:"total"`
+		Entries []struct {
+			api.LedgerEntry
+			Username json.RawMessage `json:"username"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 2 || len(ledger.Entries) != 2 {
+		t.Fatalf("ledger = %s, want two entries, decode error: %v", w.Body, err)
+	}
 	buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
 	if err != nil || len(buckets) != 2 {
 		t.Fatalf("group usage = %+v, %v", buckets, err)
@@ -428,9 +438,26 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 			charged = b.ID
 		}
 	}
-	charge := `"group_id":"lab","tenant_id":"` + id + `","entry_type":"charge","amount_micros":-100,"balance_after_micros":-100,"reference_id":"` + charged + `","note":"","created_by":"system"`
-	if body := w.Body.String(); !strings.Contains(body, charge) || !strings.Contains(body, `"group_id":"lab","entry_type":"topup","amount_micros":125,"balance_after_micros":25,"reference_id":"`) {
-		t.Fatalf("ledger = %s, want %s", body, charge)
+	entries := make(map[string]int)
+	for _, entry := range ledger.Entries {
+		entries[entry.EntryType]++
+		switch entry.EntryType {
+		case "charge":
+			var username string
+			if err := json.Unmarshal(entry.Username, &username); err != nil || username != "alice" ||
+				entry.GroupID != group || entry.TenantID != id || entry.AmountMicros != -100 ||
+				entry.BalanceAfterMicros != -100 || entry.ReferenceID != charged || entry.Note != "" || entry.CreatedBy != "system" {
+				t.Fatalf("unexpected charge: %+v, username = %s", entry.LedgerEntry, entry.Username)
+			}
+		case "topup":
+			if entry.GroupID != group || entry.TenantID != "" || entry.Username != nil || entry.AmountMicros != 125 ||
+				entry.BalanceAfterMicros != 25 || entry.ReferenceID == "" {
+				t.Fatalf("unexpected topup: %+v, username = %s", entry.LedgerEntry, entry.Username)
+			}
+		}
+	}
+	if entries["charge"] != 1 || entries["topup"] != 1 {
+		t.Fatalf("ledger entry counts = %v, want one charge and one topup", entries)
 	}
 	w = checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
 	if want := `"groups":[{"group_id":"lab","display_name":"lab","billing_state":"normal","balance_micros":25,"topup_micros":125,"month_spend_micros":0,"total_spend_micros":2234866,"gpu_hours":0.0375}]`; !strings.Contains(w.Body.String(), want) {
