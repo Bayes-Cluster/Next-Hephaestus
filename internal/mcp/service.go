@@ -10,13 +10,13 @@ const WorkflowDescription = "Submit an Argo container workflow with sequential s
 
 // Service supplies the operations exposed by MCP tools.
 type Service interface {
-	BillingSummary(ctx context.Context) (out api.BillingSummary, err error)
+	BillingSummary(ctx context.Context, group string) (out api.BillingSummary, err error)
 	Cancel(ctx context.Context, name string) error
 	CancelWorkflow(ctx context.Context, name string) error
 	CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error)
 	CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error)
 	CreateVolume(ctx context.Context, req api.CreateVolumeRequest) (out api.VolumeInfo, err error)
-	Datasets(ctx context.Context) (out []api.DatasetInfo, err error)
+	Datasets(ctx context.Context, group string) (out []api.DatasetInfo, err error)
 	DeleteArtifact(ctx context.Context, id string) error
 	DeleteData(ctx context.Context, path string, recursive bool) error
 	DeleteDevPod(ctx context.Context, name string) error
@@ -32,11 +32,12 @@ type Service interface {
 	WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error)
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
 	WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error)
+	Groups(ctx context.Context) (out []api.GroupMembership, err error)
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
 	Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error)
-	ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error)
+	ListArtifacts(ctx context.Context, kind, group string) (out []api.Artifact, err error)
 	ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error)
 	ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error)
 	ListExports(ctx context.Context) (out []api.DataExport, err error)
@@ -47,15 +48,16 @@ type Service interface {
 	Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error
 	NewArtifactVersion(ctx context.Context, id string) (api.ArtifactVersion, error)
 	PublishArtifact(ctx context.Context, id string, req api.PublishArtifactRequest) (out api.ArtifactVersion, err error)
-	Quota(ctx context.Context) (out api.QuotaResponse, err error)
+	Quota(ctx context.Context, group string) (out api.QuotaResponse, err error)
 	ResizeVolume(ctx context.Context, name string, req api.ResizeVolumeRequest) (out api.VolumeInfo, err error)
 	RetryExport(ctx context.Context, id string) (api.DataExport, error)
+	SetDefaultGroup(ctx context.Context, group string) error
 	StartDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
 	StopDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
 	Submit(ctx context.Context, req api.SubmitJobRequest) (out api.JobInfo, err error)
 	SubmitWorkflow(ctx context.Context, req api.SubmitWorkflowRequest) (out api.WorkflowInfo, err error)
 	UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error)
-	Usage(ctx context.Context) (out api.UsageSummary, err error)
+	Usage(ctx context.Context, group string) (out api.UsageSummary, err error)
 	WhoAmI(ctx context.Context) (api.UserInfo, error)
 	DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error
 	WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error

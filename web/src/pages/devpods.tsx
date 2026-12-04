@@ -15,19 +15,19 @@ import { DetailField, WorkloadDetail } from "./workload-details"
 
 const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
-export function CreateDevPod() {
+export function CreateDevPod({ group }: { group?: string }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   return <>
     <Button ref={button} size="sm" onClick={() => setOpen(true)}><Plus />Create DevPod</Button>
-    {open && <CreateDevPodDialog onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
+    {open && <CreateDevPodDialog group={group} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
       event.preventDefault()
       button.current?.focus()
     }} />}
   </>
 }
 
-function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
+function CreateDevPodDialog({ group, onClose, onCloseAutoFocus }: { group?: string; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
   const flavors = useDevPodFlavors()
@@ -46,7 +46,7 @@ function CreateDevPodDialog({ onClose, onCloseAutoFocus }: { onClose: () => void
       const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
       const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
       const response = await mutate(devPodsPath, "POST", {
-        ...(name && { name }), image, flavor, ...(ports.length > 0 && { ports }),
+        ...(group && { group }), ...(name && { name }), image, flavor, ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
         ...(maxRuntime && { max_runtime_minutes: maxRuntime }),
       })

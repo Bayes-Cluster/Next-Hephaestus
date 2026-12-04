@@ -8,8 +8,15 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (c *Client) ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error) {
-	err = c.json(ctx, http.MethodGet, "/artifacts?type="+url.QueryEscape(kind), nil, &out)
+func (c *Client) ListArtifacts(ctx context.Context, kind, group string) (out []api.Artifact, err error) {
+	query := url.Values{}
+	if kind != "" {
+		query.Set("type", kind)
+	}
+	if group != "" {
+		query.Set("group", group)
+	}
+	err = c.json(ctx, http.MethodGet, "/artifacts?"+query.Encode(), nil, &out)
 	return
 }
 

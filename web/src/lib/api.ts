@@ -29,12 +29,18 @@ export function resource(collection: string, name: string) {
   return `/api/v1/${collection}/${encodeURIComponent(name)}`
 }
 
+// withGroup scopes a request to a group. Without a group the server reads the caller's default group.
+export function withGroup(path: string, group?: string) {
+  return group ? `${path}${path.includes("?") ? "&" : "?"}group=${encodeURIComponent(group)}` : path
+}
+
 export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Request failed."
 }
 
-export function useQuery<T>(path: string, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>,
-  options?: Pick<UseQueryOptions<T>, "refetchInterval">) {
+type QueryOptions<T> = Pick<UseQueryOptions<T>, "refetchInterval" | "enabled">
+
+export function useQuery<T>(path: string, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>, options?: QueryOptions<T>) {
   const query = useCachedQuery({ queryKey: ["api", path], queryFn: ({ signal }) => read(path, signal), ...options })
   const status = query.error instanceof ApiError ? query.error.status : undefined
   return {
@@ -44,4 +50,10 @@ export function useQuery<T>(path: string, read: (path: string, signal: AbortSign
     status,
     refetch: query.refetch,
   }
+}
+
+// useGroupQuery reads a resource that belongs to a group. It waits until a group is selected.
+export function useGroupQuery<T>(path: string, group: string | undefined, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>, options?: QueryOptions<T>) {
+  const query = useQuery<T>(withGroup(path, group), read, { ...options, enabled: Boolean(group) && options?.enabled !== false })
+  return group ? query : { ...query, loading: false }
 }

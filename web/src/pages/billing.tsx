@@ -4,9 +4,9 @@ import { Choice, FormDialog, formText, GridTable, MetricCards, numeric, pageSize
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { get, mutate, useQuery } from "@/lib/api"
+import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { date, formatCredits, humanize, number, parseCredits } from "@/lib/format"
-import type { AdminBilling, AdminTenants, BillingSummary, DailyBillingUsage, LedgerEntry, Page, TenantBilling } from "@/lib/types"
+import type { AdminBilling, BillingSummary, DailyBillingUsage, LedgerEntry, Page } from "@/lib/types"
 import type { PageProps } from "./overview"
 import { optionalInteger } from "./catalog"
 import type { DailyUsage } from "./billing-usage-chart"
@@ -33,11 +33,11 @@ async function getDailyUsage(path: string, signal: AbortSignal) {
   return dailyUsage
 }
 
-export function Billing() {
-  const summary = useQuery<BillingSummary>("/api/v1/billing/summary")
-  const usage = useQuery(`${usagePath}?aggregate=daily`, getDailyUsage)
+export function Billing({ group }: PageProps) {
+  const summary = useGroupQuery<BillingSummary>("/api/v1/billing/summary", group)
+  const usage = useGroupQuery(`${usagePath}?aggregate=daily`, group, getDailyUsage)
   const [offset, setOffset] = useState(0)
-  const ledger = useQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`)
+  const ledger = useGroupQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`, group)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
   return <>
@@ -48,7 +48,9 @@ export function Billing() {
       ]} />
       <Alert>
         <Gauge />
-        <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} /></AlertTitle>
+        <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} />
+          {data?.group_id && <span className="ml-auto font-mono text-xs text-muted-foreground">{data.group_id}</span>}
+        </AlertTitle>
       </Alert>
     </QueryState>
     <Section title="Usage this month (UTC)">
@@ -63,7 +65,7 @@ export function Billing() {
         </Suspense> : <p className="rounded-lg border px-4 py-5 text-sm text-muted-foreground">No daily usage this month.</p>}
       </QueryState>
     </Section>
-    <Section title="Usage breakdown" actions={<ExportCSV href={`${usagePath}?format=csv`} />}>
+    <Section title="Usage breakdown" actions={<ExportCSV href={withGroup(`${usagePath}?format=csv`, group)} />}>
       {data && <GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
           {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
             <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
@@ -73,10 +75,10 @@ export function Billing() {
         </GridTable>}
     </Section>
     <Section title="Ledger">
-        <QueryState query={ledger}><GridTable columns={["Date", "Type", "Amount", "Balance after", "Note"]} empty="No ledger entries">
+        <QueryState query={ledger}><GridTable columns={["Date", "Type", "Member", "Amount", "Balance after", "Note"]} empty="No ledger entries">
           {ledger.data?.entries?.length ? ledger.data.entries.map((entry, index) => <TableRow key={entry.id ?? index}>
-            <TableCell>{date(entry.created_at)}</TableCell><TableCell>{humanize(entry.entry_type)}</TableCell>
-            <TableCell className={numeric}>{credits(entry.amount_micros)}</TableCell><TableCell className={numeric}>{credits(entry.balance_after_micros ?? entry.balance_micros)}</TableCell>
+            <TableCell>{date(entry.created_at)}</TableCell><TableCell>{humanize(entry.entry_type)}</TableCell><TableCell>{entry.tenant_id || "—"}</TableCell>
+            <TableCell className={numeric}>{credits(entry.amount_micros)}</TableCell><TableCell className={numeric}>{credits(entry.balance_after_micros)}</TableCell>
             <TableCell className="max-w-96 whitespace-normal">{entry.note || "—"}</TableCell>
           </TableRow>) : null}
         </GridTable><Pagination offset={offset} total={ledger.data?.total ?? 0} onChange={setOffset} /></QueryState>
@@ -112,20 +114,20 @@ function EditRates({ current, onClose, refresh }: { current: RateVersion; onClos
   </FormDialog>
 }
 
-function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
-  selected: string; tenants: { value: string; label: string }[]; currency?: string; onClose: () => void; refresh: () => void
+function CreditDialog({ selected, groups, currency, onClose, refresh }: {
+  selected: string; groups: { value: string; label: string }[]; currency?: string; onClose: () => void; refresh: () => void
 }) {
-  const [tenant, setTenant] = useState(selected)
+  const [group, setGroup] = useState(selected)
   const [type, setType] = useState("grant")
-  return <FormDialog title="Grant / Top Up Credits" description="Record a tenant ledger entry." submit="Apply credits" onClose={onClose}
+  return <FormDialog title="Grant / Top Up Credits" description="Record a group ledger entry." submit="Apply credits" onClose={onClose}
     onSubmit={async (form) => {
       const amount = parseCredits(formText(form, "amount"))
-      if (!tenant) throw new Error("Select a tenant.")
+      if (!group) throw new Error("Select a group.")
       if (amount === null || amount === 0 || (amount < 0 && type !== "adjustment")) throw new Error("Enter a valid amount with up to six decimal places. Only adjustments can be negative.")
-      await mutate("/api/v1/admin/billing/credits", "POST", { tenant_id: tenant, entry_type: type, amount_micros: amount, note: formText(form, "note") })
+      await mutate("/api/v1/admin/billing/credits", "POST", { group_id: group, entry_type: type, amount_micros: amount, note: formText(form, "note") })
       refresh()
     }}>
-    <Choice label="Tenant" value={tenant} options={tenants} onChange={setTenant} />
+    <Choice label="Group" value={group} options={groups} onChange={setGroup} />
     <Choice label="Entry type" value={type} options={entryTypes.map((item) => ({ value: item, label: item === "topup" ? "Top up" : humanize(item) }))} onChange={setType} />
     <TextField label={`Amount (${currency || "credits"})`} name="amount" inputMode="decimal" required />
     <TextField label="Note" name="note" />
@@ -134,24 +136,19 @@ function CreditDialog({ selected, tenants, currency, onClose, refresh }: {
 
 export function BillingAdmin({ refresh }: PageProps) {
   const summary = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
-  const directory = useQuery<AdminTenants>("/api/v1/admin/tenants")
   const rates = useQuery<{ current: RateVersion; history: RateVersion[] | null }>("/api/v1/admin/billing/rates")
   const [selected, setSelected] = useState<string>()
   const [editingRates, setEditingRates] = useState(false)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
-  const names = new Map((directory.data?.tenants ?? []).filter((tenant) => tenant.id).map((tenant) => [tenant.id, tenant.username]))
-  function tenantName(tenant: TenantBilling) {
-    return tenant.username || names.get(tenant.tenant_id) || tenant.namespace || tenant.tenant_id
-  }
-  const options = new Map(names)
-  for (const tenant of data?.tenants ?? []) options.set(tenant.tenant_id, tenantName(tenant))
+  const groups = data?.groups ?? []
+  const options = groups.map((group) => ({ value: group.group_id, label: group.group_id }))
   const rateCard = rates.data?.current
   const rateHistory = rates.data?.history ?? []
   return <>
     <div className="flex flex-wrap justify-end gap-2">
         <ExportCSV href="/api/v1/admin/billing/summary?format=csv" />
-        <Button size="sm" disabled={!options.size} onClick={() => setSelected("")}><Coins />Grant / Top Up Credits</Button>
+        <Button size="sm" disabled={!options.length} onClick={() => setSelected("")}><Coins />Grant / Top Up Credits</Button>
     </div>
     <QueryState query={summary}>
       <MetricCards metrics={[
@@ -183,15 +180,16 @@ export function BillingAdmin({ refresh }: PageProps) {
           </Section>
         </QueryState>
       </Section>
-      <Section title="Tenant balances"><GridTable columns={["Tenant", "Billing state", "Balance", "Monthly spend", "Total spend", "Actions"]} empty="No tenant balances">
-        {data?.tenants?.length ? data.tenants.map((tenant) => <TableRow key={tenant.tenant_id}>
-          <TableCell className="font-medium">{tenantName(tenant)}</TableCell><TableCell><Status value={tenant.billing_state} /></TableCell>
-          <TableCell className={numeric}>{credits(tenant.balance_micros)}</TableCell><TableCell className={numeric}>{credits(tenant.month_spend_micros)}</TableCell><TableCell className={numeric}>{credits(tenant.total_spend_micros)}</TableCell>
-          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${tenantName(tenant)}`} onClick={() => setSelected(tenant.tenant_id)}>Grant credits</Button></TableCell>
+      <Section title="Group balances"><GridTable columns={["Group", "Billing state", "Balance", "Top-ups", "Monthly spend", "Total spend", "Actions"]} empty="No group balances">
+        {groups.length ? groups.map((group) => <TableRow key={group.group_id}>
+          <TableCell className="font-medium">{group.group_id}</TableCell><TableCell><Status value={group.billing_state} /></TableCell>
+          <TableCell className={numeric}>{credits(group.balance_micros)}</TableCell><TableCell className={numeric}>{credits(group.topup_micros)}</TableCell>
+          <TableCell className={numeric}>{credits(group.month_spend_micros)}</TableCell><TableCell className={numeric}>{credits(group.total_spend_micros)}</TableCell>
+          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${group.group_id}`} onClick={() => setSelected(group.group_id)}>Grant credits</Button></TableCell>
         </TableRow>) : null}
       </GridTable></Section>
     </QueryState>
-    {selected !== undefined && <CreditDialog selected={selected} tenants={[...options].map(([value, label]) => ({ value, label }))} currency={data?.currency} onClose={() => setSelected(undefined)} refresh={refresh} />}
+    {selected !== undefined && <CreditDialog selected={selected} groups={options} currency={data?.currency} onClose={() => setSelected(undefined)} refresh={refresh} />}
     {editingRates && rateCard && <EditRates current={rateCard} onClose={() => setEditingRates(false)} refresh={refresh} />}
   </>
 }

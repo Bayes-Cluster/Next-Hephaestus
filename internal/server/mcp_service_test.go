@@ -16,8 +16,10 @@ func TestMCPReadWithoutStore(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"BillingSummary", func() error { _, err := s.BillingSummary(ctx); return err }},
+		{"BillingSummary", func() error { _, err := s.BillingSummary(ctx, ""); return err }},
 		{"Events", func() error { _, err := s.Events(ctx, 0, 0); return err }},
+		{"Groups", func() error { _, err := s.Groups(ctx); return err }},
+		{"SetDefaultGroup", func() error { return s.SetDefaultGroup(ctx, "lab") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var apiErr api.Error

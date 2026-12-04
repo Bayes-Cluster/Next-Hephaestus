@@ -3,13 +3,91 @@ package k8s
 import (
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
+
+func TestArtifactImportMetersSelectedGroup(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Billing.Mode = "prepaid"
+	cfg.Billing.RateCard.CPUCoreHourMicros = 240000
+	cfg.Billing.RateCard.MemoryGiBHourMicros = 240000
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	alice, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []string{"lab", "research"} {
+		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, group, alice.ID, "member"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SetDefaultGroup(ctx, alice.ID, "lab"); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	services := New(client, nil, cfg)
+	ns := alice.Namespace
+	importCtx := config.WithGroup(ctx, api.Group{ID: "research"})
+	name, err := services.Transfers.ImportArtifact(importCtx, alice.ID, ns, "workspace:incoming",
+		api.ArtifactVersion{ID: "fixture", Type: "dataset", Name: "training", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	internal := services.Transfers.artifactJob(ns, "publish-copy", []string{"artifact-copy"})
+	for _, j := range []*core.PodTemplateSpec{&job.Spec.Template, &internal.Spec.Template} {
+		pod := &core.Pod{ObjectMeta: *j.ObjectMeta.DeepCopy(), Spec: *j.Spec.DeepCopy(), Status: core.PodStatus{Phase: core.PodRunning}}
+		pod.Name, pod.Namespace = name, ns
+		if j == &internal.Spec.Template {
+			pod.Name = internal.Name
+		}
+		pod.UID = types.UID(pod.Name)
+		if _, err := client.CoreV1().Pods(ns).Create(ctx, pod, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Minute)
+	engine := billing.Engine{Store: db, Source: services.Observer, Config: cfg}
+	if err := engine.Tick(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	research, err := db.Usage(ctx, "research", now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(research) != 1 || research[0].TenantID != alice.ID || research[0].WorkloadName != name ||
+		research[0].CPUMillis != 250 || research[0].MemoryMiB != 256 || research[0].CostMicros != 2000 {
+		t.Fatalf("research usage = %+v", research)
+	}
+	lab, err := db.Usage(ctx, "lab", now, now.Add(time.Minute))
+	if err != nil || len(lab) != 0 {
+		t.Fatalf("lab usage = %+v, %v", lab, err)
+	}
+}
 
 func TestImportReusesInternalJobForSameSource(t *testing.T) {
 	ctx := t.Context()

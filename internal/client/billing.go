@@ -9,14 +9,20 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-func (c *Client) BillingLedger(ctx context.Context, limit, offset int) (out api.BillingLedger, err error) {
+func (c *Client) BillingLedger(ctx context.Context, group string, limit, offset int) (out api.BillingLedger, err error) {
 	q := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	if group != "" {
+		q.Set("group", group)
+	}
 	err = c.json(ctx, http.MethodGet, "/billing/ledger?"+q.Encode(), nil, &out)
 	return
 }
 
-func (c *Client) BillingUsage(ctx context.Context, from, to string) (out api.BillingUsage, err error) {
+func (c *Client) BillingUsage(ctx context.Context, group, from, to string) (out api.BillingUsage, err error) {
 	q := url.Values{"from": {from}, "to": {to}}
+	if group != "" {
+		q.Set("group", group)
+	}
 	err = c.json(ctx, http.MethodGet, "/billing/usage?"+q.Encode(), nil, &out)
 	return
 }

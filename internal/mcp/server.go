@@ -29,17 +29,34 @@ type logsInput struct {
 	Pod       string `json:"pod,omitempty"`
 	TailLines *int   `json:"tail_lines,omitempty"`
 }
+type groupInput struct {
+	Group string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
+}
+type defaultGroupInput struct {
+	Group string `json:"group" jsonschema:"Group to use. Run list_groups to see your groups"`
+}
 
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, nil)
-	AddTool(server, "get_quota", "Read the default group's Kueue quota and usage", func(ctx context.Context, _ empty) (api.QuotaResponse, error) { return c.Quota(ctx) })
-	AddTool(server, "get_billing_summary", "Read the default group's billing balance and usage costs", func(ctx context.Context, _ empty) (api.BillingSummary, error) { return c.BillingSummary(ctx) })
+	AddTool(server, "list_groups", "List the groups you belong to, each with your role and whether it is your default group", func(ctx context.Context, _ empty) ([]api.GroupMembership, error) {
+		return c.Groups(ctx)
+	})
+	AddTool(server, "set_default_group", "Select one of your groups as the default group for workloads submitted without a group", func(ctx context.Context, in defaultGroupInput) (map[string]string, error) {
+		if err := c.SetDefaultGroup(ctx, in.Group); err != nil {
+			return nil, err
+		}
+		return map[string]string{"group": in.Group, "status": "default"}, nil
+	})
+	AddTool(server, "get_quota", "Read a group's Kueue quota and usage", func(ctx context.Context, in groupInput) (api.QuotaResponse, error) { return c.Quota(ctx, in.Group) })
+	AddTool(server, "get_billing_summary", "Read a group's billing balance and usage costs", func(ctx context.Context, in groupInput) (api.BillingSummary, error) {
+		return c.BillingSummary(ctx, in.Group)
+	})
 	AddTool(server, "list_events", "List tenant platform events in cursor order", func(ctx context.Context, in eventsInput) ([]api.PlatformEvent, error) {
 		return c.Events(ctx, in.After, in.Limit)
 	})
 	AddTool(server, "list_flavors", "List compute flavors and supported workload kinds", func(ctx context.Context, _ empty) ([]api.FlavorInfo, error) { return c.Flavors(ctx) })
 	AddTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
-	AddTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, _ empty) ([]api.DatasetInfo, error) { return c.Datasets(ctx) })
+	AddTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, in groupInput) ([]api.DatasetInfo, error) { return c.Datasets(ctx, in.Group) })
 	if registerSubmissions == nil {
 		AddTool(server, "submit_job", "Submit a Job or Indexed JobSet with explicit Git repository, commit, and optional patch", c.Submit)
 		AddTool(server, "submit_workflow", WorkflowDescription, c.SubmitWorkflow)

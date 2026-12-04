@@ -54,10 +54,13 @@ func TestHTTPAndMCPTools(t *testing.T) {
 				t.Error("Job submission omitted local helper credential")
 			}
 			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), `"group-flavor"`) && !strings.Contains(string(body), `"group":"lab"`) {
+				t.Error("Job submission omitted the group")
+			}
 			if !strings.Contains(string(body), `"repo_url":"https://github.com/example/project.git"`) {
 				t.Error("missing Git context")
 			}
-			if !strings.Contains(string(body), `"kind":"jobset"`) || !strings.Contains(string(body), `"replicas":2`) {
+			if !strings.Contains(string(body), `"group-flavor"`) && (!strings.Contains(string(body), `"kind":"jobset"`) || !strings.Contains(string(body), `"replicas":2`)) {
 				t.Error("missing JobSet kind or replica count")
 			}
 			w.WriteHeader(201)
@@ -112,6 +115,10 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v1/billing/summary":
 			io.WriteString(w, `{"mode":"showback","currency":"USD","balance_micros":50,"breakdown":[]}`)
+		case "GET /api/v1/groups":
+			io.WriteString(w, `[{"id":"lab","role":"member","default":true}]`)
+		case "PUT /api/v1/groups/lab/default":
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(404)
 			io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"missing job"}}`)
@@ -167,6 +174,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
+		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "group-flavor", "image": "python", "kind": "job", "group": "lab", "command": []string{"true"}}},
 		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "kind": "jobset"}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8}},
@@ -184,6 +192,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_usage", "u-alice", nil},
 		{"get_billing_summary", `"balance_micros":50`, nil},
+		{"list_groups", `"id":"lab","role":"member","default":true`, nil},
+		{"set_default_group", `"group":"lab","status":"default"`, map[string]any{"group": "lab"}},
 	} {
 		result, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tc.name, Arguments: tc.args})
 		if err != nil || result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, tc.want) {

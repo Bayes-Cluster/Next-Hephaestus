@@ -12,27 +12,24 @@ import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
-import { date, formatCredits, number, parseCredits } from "@/lib/format"
-import type { AccountStatus, AdminBilling, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, DatasetInfo, MeResponse, Page, Role } from "@/lib/types"
+import { date, number } from "@/lib/format"
+import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, Page, Role } from "@/lib/types"
 import { GpuFleet, gpuFleet, gpuMetric } from "./gpu-fleet"
 import { type PageProps, QueueBars } from "./overview"
 
-const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
+export const roles = [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }]
 const tenantsPath = "/api/v1/admin/tenants"
 type TenantDialog = { type: "edit" | "delete"; tenant: AdminTenantInfo } | { type: "create" }
 
 function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {
   const [role, setRole] = useState("member")
   return <FormDialog title="Create Local User" description="Local account" submit="Create user" onClose={onClose} onSubmit={async (form) => {
-    const initial = formText(form, "credit")
-    const credit = initial ? parseCredits(initial) : 0
-    if (credit === null || credit < 0) throw new Error("Enter a non-negative credit amount with up to six decimal places.")
     const response = await request("/api/v1/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         username: formText(form, "username"), email: formText(form, "email"), password: String(form.get("password") ?? ""),
-        role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), initial_credit_micros: credit,
+        role,
       }),
     })
     refresh()
@@ -44,9 +41,6 @@ function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => 
     <TextField label="Email" name="email" type="email" autoComplete="off" required />
     <TextField label="Password" name="password" type="password" autoComplete="new-password" required />
     <Choice label="Role" value={role} options={roles} onChange={setRole} />
-    <TextField label="Cluster queue" name="queue" />
-    <TextField label="Cohort" name="cohort" />
-    <TextField label="Initial credit" name="credit" inputMode="decimal" />
   </FormDialog>
 }
 
@@ -55,20 +49,11 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
   const [role, setRole] = useState<Role>(tenant.role)
   const [savedExemption, setSavedExemption] = useState(tenant.public_approval_exempt)
   const [exempt, setExempt] = useState(savedExemption)
-  const datasets = useQuery<DatasetInfo[] | null>("/api/v1/datasets")
-  const assigned = tenant.allowed_datasets?.join(", ") ?? ""
-  const [allowed, setAllowed] = useState(assigned)
-  const [restrict, setRestrict] = useState(tenant.datasets_overridden)
   return <FormDialog title="Edit Governance" description={tenant.username} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
-    const fields = { role, cluster_queue: formText(form, "queue"), cohort: formText(form, "cohort"), isolation_profile: formText(form, "isolation") }
+    const fields = { role, isolation_profile: formText(form, "isolation") }
     for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
       if (fields[key] !== (tenant[key] ?? "")) patch[key] = fields[key]
-    }
-    if (!restrict && tenant.datasets_overridden) {
-      patch.reset_allowed_datasets = true
-    } else if (restrict && (allowed !== assigned || !tenant.datasets_overridden)) {
-      patch.allowed_datasets = [...new Set(allowed.split(",").map((item) => item.trim()).filter(Boolean))]
     }
     const exemptionChanged = exempt !== savedExemption
     if (exemptionChanged) {
@@ -96,22 +81,13 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
     }
   }}>
     <Choice label="Role" value={role} options={roles} onChange={(value) => setRole(value as Role)} />
-    <TextField label="Cluster queue" name="queue" defaultValue={tenant.cluster_queue} />
-    <TextField label="Cohort" name="cohort" defaultValue={tenant.cohort} />
     <TextField label="Isolation profile" name="isolation" defaultValue={tenant.isolation_profile} />
     <label className="flex items-center gap-2 text-sm"><Switch checked={exempt} onCheckedChange={setExempt} />Exempt from public artifact approval</label>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restrict} onChange={(event) => setRestrict(event.target.checked)} />Override allowed datasets</label>
-    {restrict && <div className="grid gap-2">
-      <TextField label="Allowed datasets (comma-separated)" value={allowed} onChange={(event) => setAllowed(event.target.value)} />
-      {!!datasets.data?.length && <div className="flex flex-wrap gap-1">{datasets.data.filter((dataset) => !allowed.split(",").map((name) => name.trim()).includes(dataset.name)).map((dataset) =>
-        <Button key={dataset.name} type="button" size="xs" variant="outline" onClick={() => setAllowed((value) => [value.trim(), dataset.name].filter(Boolean).join(", "))}><Plus />{dataset.name}</Button>)}</div>}
-    </div>}
   </FormDialog>
 }
 
-export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
+export function Users({ me, refresh }: PageProps) {
   const data = useQuery<AdminTenants>(tenantsPath)
-  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("all")
   const [dialog, setDialog] = useState<TenantDialog>()
@@ -123,7 +99,6 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
   const tenants = (data.data?.tenants ?? []).filter((tenant) =>
     (status === "all" || tenant.status === status) && [tenant.username, tenant.email, tenant.namespace].some((value) => value?.toLowerCase().includes(term)),
   )
-  const tenantBilling = new Map((billing.data?.tenants ?? []).map((tenant) => [tenant.tenant_id, tenant]))
 
   async function updateStatus(tenant: AdminTenantInfo, status: AccountStatus) {
     if (pending.current.has(tenant.id)) return
@@ -158,7 +133,7 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
       {data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>}
     </div>
     {error && <ErrorAlert>{error}</ErrorAlert>}
-    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Queue", "Cohort", "Balance", "Billing", "Actions"]}
+    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Actions"]}
       empty={term || status !== "all" ? "No matching tenants" : "No tenants"}>
       {tenants.length ? tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
         <TableCell><div className="flex items-center gap-2"><UserAvatar account={tenant} /><div>
@@ -166,9 +141,6 @@ export function Users({ me, refresh }: PageProps & { me: MeResponse }) {
         </div></div></TableCell>
         <TableCell><Badge variant={tenant.auth_source === "external_sso" ? "secondary" : "outline"}>{tenant.auth_source === "external_sso" ? "External SSO" : "Local"}</Badge></TableCell>
         <TableCell><Status value={tenant.role} /></TableCell><TableCell><Status value={tenant.status} />{!tenant.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</TableCell>
-        <TableCell className={numeric}>{tenant.cluster_queue || "—"}</TableCell><TableCell>{tenant.cohort || "—"}</TableCell>
-        <TableCell className={numeric}>{formatCredits(tenantBilling.get(tenant.id)?.balance_micros, billing.data?.currency)}</TableCell>
-        <TableCell><Status value={tenantBilling.get(tenant.id)?.billing_state} /></TableCell>
         <TableCell className="text-right"><DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${tenant.username}`} title={`Actions for ${tenant.username}`}

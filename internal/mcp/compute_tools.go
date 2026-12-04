@@ -70,7 +70,9 @@ func addComputeTools(s *sdk.Server, c Service) {
 		return map[string]string{"name": in.Name, "status": "termination_requested"}, nil
 	})
 	AddTool(s, "delete_workflow", "Delete an Argo workflow and its pods", deleteTool(c.DeleteWorkflow))
-	AddTool(s, "get_usage", "Read active workload counts, quotas, and isolation profiles", func(ctx context.Context, _ empty) (api.UsageSummary, error) { return c.Usage(ctx) })
+	AddTool(s, "get_usage", "Read a group's active workload counts, quotas, and isolation profiles", func(ctx context.Context, in groupInput) (api.UsageSummary, error) {
+		return c.Usage(ctx, in.Group)
+	})
 	sdk.AddTool(s, &sdk.Tool{Name: "get_workflow_logs", Description: "Read recent logs from Argo workflow nodes"}, func(ctx context.Context, _ *sdk.CallToolRequest, in workflowLogsInput) (*sdk.CallToolResult, any, error) {
 		tail := api.DefaultTailLines
 		if in.TailLines != nil {

@@ -20,6 +20,7 @@ type launchProfile struct {
 	BackoffLimit          *int32            `yaml:"backoff_limit"`
 	Flavor                string            `yaml:"flavor"`
 	Image                 string            `yaml:"image"`
+	Group                 string            `yaml:"group"`
 	Mounts                []profileMount    `yaml:"mounts"`
 	EnvSecrets            []string          `yaml:"env_secrets"`
 	Env                   map[string]string `yaml:"env"`
@@ -40,6 +41,24 @@ func (p launchProfile) runCommand(args []string) ([]string, error) {
 		return nil, errors.New("specify a command after -- or set run in the launch profile")
 	}
 	return []string{"/bin/sh", "-c", p.Run}, nil
+}
+
+// resolveGroup returns the group a command acts under. --group wins, then the fallback (the group
+// of a launch profile), then default_group from heph config. Empty leaves the choice to the
+// server, which uses the default group selected there.
+func resolveGroup(cmd *cobra.Command, fallback string) (string, error) {
+	flags := cmd.Flags()
+	if flags.Changed("group") {
+		return flags.Lookup("group").Value.String(), nil
+	}
+	if fallback != "" {
+		return fallback, nil
+	}
+	cfg, err := loadUserConfig()
+	if err != nil {
+		return "", err
+	}
+	return cfg["default_group"], nil
 }
 
 func applyUserDefaults(cmd *cobra.Command, flavor, image *string) error {
@@ -127,13 +146,16 @@ func loadProfile(filename, name string) (launchProfile, error) {
 	return profile, nil
 }
 
-func (p launchProfile) apply(cmd *cobra.Command, flavor, image *string, env *map[string]string, opts *api.WorkloadStorage) {
+func (p launchProfile) apply(cmd *cobra.Command, flavor, image, group *string, env *map[string]string, opts *api.WorkloadStorage) {
 	flags := cmd.Flags()
 	if !flags.Changed("flavor") {
 		*flavor = p.Flavor
 	}
 	if !flags.Changed("image") {
 		*image = p.Image
+	}
+	if !flags.Changed("group") {
+		*group = p.Group
 	}
 	if len(p.Env) > 0 {
 		merged := maps.Clone(p.Env)

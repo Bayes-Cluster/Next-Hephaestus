@@ -39,8 +39,11 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		profile.apply(cmd, &input.Flavor, &input.Image, &input.Env, &input.WorkloadStorage)
+		profile.apply(cmd, &input.Flavor, &input.Image, &input.Group, &input.Env, &input.WorkloadStorage)
 		if err := applyUserDefaults(cmd, &input.Flavor, &input.Image); err != nil {
+			return err
+		}
+		if input.Group, err = resolveGroup(cmd, input.Group); err != nil {
 			return err
 		}
 		if !cmd.Flags().Changed("port") {
@@ -76,6 +79,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringVar(&req.Name, "name", "", "DevPod name")
 	flags.StringVar(&req.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&req.Image, "image", "", "workload image")
+	flags.StringVar(&req.Group, "group", "", "group to charge and queue under (default: heph.yaml, default_group, then your default group on the server)")
 	flags.StringArrayVar(&req.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.IntSliceVar(&req.Ports, "port", nil, "container ports to expose")

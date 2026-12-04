@@ -65,6 +65,9 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if flags.Changed("dataset") {
 			input.Datasets = req.Datasets
 		}
+		if flags.Changed("group") {
+			input.Group = req.Group
+		}
 		profile, err := readProfile()
 		if err != nil {
 			return err
@@ -74,6 +77,9 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		if input.Image != "" {
 			profile.Image = input.Image
+		}
+		if input.Group != "" {
+			profile.Group = input.Group
 		}
 		if input.SHMSize != "" {
 			profile.SHMSize = input.SHMSize
@@ -90,7 +96,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if input.EnvSecrets != nil && !flags.Changed("env-secret") {
 			profile.EnvSecrets = input.EnvSecrets
 		}
-		profile.apply(cmd, &input.Flavor, &input.Image, &input.Env, &input.WorkloadStorage)
+		profile.apply(cmd, &input.Flavor, &input.Image, &input.Group, &input.Env, &input.WorkloadStorage)
 		if flags.Changed("env") {
 			if input.Env == nil {
 				input.Env = make(map[string]string)
@@ -100,6 +106,9 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 		}
 		if err := applyUserDefaults(cmd, &input.Flavor, &input.Image); err != nil {
+			return err
+		}
+		if input.Group, err = resolveGroup(cmd, input.Group); err != nil {
 			return err
 		}
 		if dirty && workdir == "" {
@@ -140,6 +149,7 @@ func workflowCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringVar(&req.Name, "name", "", "workflow name")
 	flags.StringVar(&req.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&req.Image, "image", "", "default workload image")
+	flags.StringVar(&req.Group, "group", "", "group to charge and queue under (default: the spec, heph.yaml, default_group, then your default group on the server)")
 	flags.StringArrayVar(&req.Datasets, "dataset", nil, "dataset to mount (repeatable)")
 	flags.StringToStringVar(&req.Env, "env", nil, "environment variables as KEY=VALUE")
 	flags.StringVar(&workdir, "working-dir", "", "local Git working directory")

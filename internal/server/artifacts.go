@@ -158,12 +158,12 @@ func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
-// doImportArtifact queues the import Job under the caller's default group.
+// doImportArtifact queues the import Job under the selected billing group.
 func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error) {
 	if err := s.requireStoragePool(); err != nil {
 		return api.ArtifactImport{}, err
 	}
-	ctx, err := s.submitGroup(ctx, u, "")
+	ctx, err := s.submitGroup(ctx, u, req.Group)
 	if err != nil {
 		return api.ArtifactImport{}, err
 	}

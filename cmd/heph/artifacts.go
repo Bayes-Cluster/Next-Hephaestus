@@ -19,8 +19,8 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(jsonCommand(client, "ls", "List private and public artifacts", func(c *heph.Client, ctx context.Context) ([]api.Artifact, error) {
-		return c.ListArtifacts(ctx, kind)
+	root.AddCommand(groupCommand(client, "ls", "List private and public artifacts", func(c *heph.Client, ctx context.Context, group string) ([]api.Artifact, error) {
+		return c.ListArtifacts(ctx, kind, group)
 	}))
 	root.AddCommand(clientCommand(client, "get <id>", "Show an artifact by ID", cobra.ExactArgs(1), func(cmd *cobra.Command, c *heph.Client, args []string) error {
 		item, err := c.GetArtifact(cmd.Context(), args[0])
@@ -97,7 +97,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 }
 
 func resolveArtifact(ctx context.Context, c *heph.Client, kind, name string) (api.Artifact, error) {
-	list, err := c.ListArtifacts(ctx, kind)
+	list, err := c.ListArtifacts(ctx, kind, "")
 	if err != nil {
 		return api.Artifact{}, err
 	}

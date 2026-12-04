@@ -113,3 +113,86 @@ func TestGitCredentialSubmissionRequiresHTTPS(t *testing.T) {
 		t.Errorf("Workflow submission returned %v, want an HTTPS requirement", err)
 	}
 }
+
+func TestGroupScopedReadsSelectTheGroup(t *testing.T) {
+	var requested []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = append(requested, r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/api/v1/datasets") || strings.HasPrefix(r.URL.Path, "/api/v1/artifacts") {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	// An empty group leaves the choice to the server, which reads the caller's default group.
+	for _, read := range []func(string) error{
+		func(group string) error { _, err := client.Quota(ctx, group); return err },
+		func(group string) error { _, err := client.Datasets(ctx, group); return err },
+		func(group string) error { _, err := client.BillingSummary(ctx, group); return err },
+		func(group string) error { _, err := client.Usage(ctx, group); return err },
+		func(group string) error { _, err := client.ListArtifacts(ctx, "model", group); return err },
+		func(group string) error { _, err := client.BillingLedger(ctx, group, 10, 0); return err },
+		func(group string) error { _, err := client.BillingUsage(ctx, group, "", ""); return err },
+	} {
+		for _, group := range []string{"", "research"} {
+			if err := read(group); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := []string{
+		"/api/v1/quota", "/api/v1/quota?group=research",
+		"/api/v1/datasets", "/api/v1/datasets?group=research",
+		"/api/v1/billing/summary", "/api/v1/billing/summary?group=research",
+		"/api/v1/usage", "/api/v1/usage?group=research",
+		"/api/v1/artifacts?type=model", "/api/v1/artifacts?group=research&type=model",
+		"/api/v1/billing/ledger?limit=10&offset=0", "/api/v1/billing/ledger?group=research&limit=10&offset=0",
+		"/api/v1/billing/usage?from=&to=", "/api/v1/billing/usage?from=&group=research&to=",
+	}
+	if !slices.Equal(requested, want) {
+		t.Fatalf("requested %q, want %q", requested, want)
+	}
+}
+
+func TestGroupSelection(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `[{"id":"lab","role":"member","default":true}]`)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := client.Groups(t.Context())
+	if err != nil || !slices.Equal(groups, []api.GroupMembership{{ID: "lab", Role: "member", Default: true}}) {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+	if err := client.SetDefaultGroup(t.Context(), "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetDefaultGroup(t.Context(), "../lab"); err == nil {
+		t.Fatal("setting a group that is not a resource name succeeded")
+	}
+	if want := []string{"GET /api/v1/groups", "PUT /api/v1/groups/lab/default"}; !slices.Equal(requests, want) {
+		t.Fatalf("requested %q, want %q", requests, want)
+	}
+}
+
+func TestSubmitInputCarriesTheGroup(t *testing.T) {
+	req, err := (SubmitInput{WorkingDir: MakeTestRepo(t), Command: []string{"true"}, Group: "lab"}).Request(t.Context())
+	if err != nil || req.Group != "lab" {
+		t.Fatalf("submission group = %q, %v, want lab", req.Group, err)
+	}
+}

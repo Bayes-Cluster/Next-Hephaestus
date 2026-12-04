@@ -9,9 +9,10 @@ import (
 func addArtifactTools(s *sdk.Server, c Service) {
 	type listInput struct {
 		Type string `json:"type,omitempty" jsonschema:"dataset or model, omit for both"`
+		groupInput
 	}
-	AddTool(s, "list_artifacts", "List private and approved public artifacts", func(ctx context.Context, in listInput) ([]api.Artifact, error) {
-		return c.ListArtifacts(ctx, in.Type)
+	AddTool(s, "list_artifacts", "List private and approved public artifacts and the datasets a group may mount", func(ctx context.Context, in listInput) ([]api.Artifact, error) {
+		return c.ListArtifacts(ctx, in.Type, in.Group)
 	})
 	AddTool(s, "create_artifact", "Register a private dataset or model with an initial version", c.CreateArtifact)
 	type artifactID struct {

@@ -1,15 +1,24 @@
 import { useState } from "react"
 import { Activity, Check, ChevronDown, Coins, Copy, Layers3, Terminal, Wallet } from "lucide-react"
-import { ErrorAlert, MetricCards, numeric, QueryState, Section } from "@/components/dashboard"
+import { ErrorAlert, GridTable, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
-import { useQuery } from "@/lib/api"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { messageOf, useGroupQuery } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
 import { formatCredits, quantity } from "@/lib/format"
+import type { GroupScope } from "@/lib/groups"
 import type { BillingSummary, MeResponse, QueueInfo, Quota } from "@/lib/types"
 
-export interface PageProps { refresh: () => void }
+export interface PageProps {
+  me: MeResponse
+  refresh: () => void
+  /** The group the dashboard acts under. A user without a group gets none. */
+  group?: string
+  scope: GroupScope
+}
 
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
@@ -77,27 +86,60 @@ function Connect() {
   </details>
 }
 
-export function Overview({ me }: PageProps & { me: MeResponse }) {
-  const quota = useQuery<Quota>("/api/v1/quota")
-  const billing = useQuery<BillingSummary>("/api/v1/billing/summary")
-  const usage = useQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage")
+// Memberships lists the caller's groups. The default group is selected on the server, so it
+// applies to the CLI and MCP as well.
+function Memberships({ scope }: { scope: GroupScope }) {
+  const [busy, setBusy] = useState("")
+  const [error, setError] = useState("")
+
+  async function setDefault(id: string) {
+    setBusy(id)
+    setError("")
+    try {
+      await scope.setDefault(id)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  return <Section title="Groups">
+    {error && <ErrorAlert>{error}</ErrorAlert>}
+    <GridTable columns={["Group", "Role", "Default", "Actions"]} empty={scope.pending ? "Loading…" : "No groups"}>
+      {scope.memberships.map((membership) => <TableRow key={membership.id}>
+        <TableCell className="font-medium">{membership.id}</TableCell>
+        <TableCell><Status value={membership.role} /></TableCell>
+        <TableCell>{membership.default ? <Badge variant="secondary">Default</Badge> : "—"}</TableCell>
+        <TableCell className="text-right"><Button size="sm" variant="outline" disabled={membership.default || busy !== ""}
+          onClick={() => void setDefault(membership.id)}>Set default</Button></TableCell>
+      </TableRow>)}
+    </GridTable>
+  </Section>
+}
+
+export function Overview({ me, group, scope }: PageProps) {
+  const quota = useGroupQuery<Quota>("/api/v1/quota", group)
+  const billing = useGroupQuery<BillingSummary>("/api/v1/billing/summary", group)
+  const usage = useGroupQuery<{ active_jobs: number; active_devpods: number; active_workflows: number }>("/api/v1/usage", group)
   const active = usage.data ? usage.data.active_jobs + usage.data.active_devpods + usage.data.active_workflows : "—"
 
   return <>
     <MetricCards metrics={[
       { label: "Namespace", value: me.namespace || "—", icon: <Layers3 /> },
-      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros ?? me.balance_micros, billing.data?.currency), icon: <Wallet /> },
+      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency), icon: <Wallet /> },
       { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
       { label: "Active Workloads", value: active, icon: <Activity />, to: "/workloads" },
     ]} />
     {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}
-    <Section title="Kueue Quota">
+    <Memberships scope={scope} />
+    {group && <Section title="Kueue Quota">
       <QueryState query={quota}>{quota.data && <div className="grid gap-3">
         {quota.data.local_queue && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="text-muted-foreground">Local queue</span><span className={numeric}>{quota.data.local_queue.name}</span></div>}
         {quota.data.cluster_queue && <QueueBars queue={quota.data.cluster_queue} />}
       </div>}</QueryState>
-    </Section>
+    </Section>}
     <Connect />
   </>
 }

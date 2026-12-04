@@ -20,6 +20,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		"fixture-admin": "admin", "fixture-lead": "lead", "fixture-alice": "alice", "fixture-bob": "bob", "fixture-carol": "carol",
 	}}}
 	cfg.Tenant.AutoApprove = true
+	cfg.Datasets = []config.Dataset{{DatasetInfo: api.DatasetInfo{Name: "open", MountPath: "/data/open"},
+		PVCName: "dataset-open", StorageClass: "shared-readonly", AllowedGroups: []string{"*"}}}
 	v, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +68,9 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusConflict, "ALREADY_EXISTS")
 	call("admin", http.MethodPost, all, `{"id":"research"}`, http.StatusCreated, "")
 
-	// Only platform admins bind a queue or set the dataset allowlist.
+	// Only platform admins bind a queue or set the dataset allowlist, so only they list every dataset.
+	call("lead", http.MethodGet, "/api/v1/admin/datasets", "", forbidden, "administrator role required")
+	call("admin", http.MethodGet, "/api/v1/admin/datasets", "", http.StatusOK, `[{"name":"open","mount_path":"/data/open"}]`)
 	call("lead", http.MethodPatch, all+"/lab", `{"cluster_queue":"research-cq"}`, forbidden, "administrator role required")
 	call("admin", http.MethodPatch, all+"/ghost", `{"cluster_queue":"research-cq"}`, missing, "NOT_FOUND")
 	call("admin", http.MethodPatch, all+"/lab", `{"cohort":"Bad Name"}`, http.StatusBadRequest, "invalid queue or cohort name")

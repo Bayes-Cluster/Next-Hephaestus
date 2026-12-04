@@ -135,7 +135,7 @@ func newRoot() *cobra.Command {
 		}
 		return clientFor(base)
 	}
-	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand())
+	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand(), groupsCommand(client))
 	var jobOptions api.JobListOptions
 	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {
 		if jobOptions.Limit < 0 {
@@ -166,9 +166,9 @@ func newRoot() *cobra.Command {
 		jsonCommand(client, "whoami", "Show the current user and tenant", (*heph.Client).WhoAmI),
 		jsonCommand(client, "flavors", "List compute flavors", (*heph.Client).Flavors),
 		jsonCommand(client, "images", "List allowed container images", (*heph.Client).Images),
-		jsonCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
-		jsonCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
-		jsonCommand(client, "usage", "Show active workloads and tenant quota", (*heph.Client).Usage),
+		groupCommand(client, "datasets", "List available datasets", (*heph.Client).Datasets),
+		groupCommand(client, "quota", "Show queue quota and usage", (*heph.Client).Quota),
+		groupCommand(client, "usage", "Show active workloads and group quota", (*heph.Client).Usage),
 		billingCommand(client),
 		eventsCommand(client),
 		devCommand(client),
@@ -217,8 +217,11 @@ func newRoot() *cobra.Command {
 		if devPod != "" {
 			return runInDevPod(cmd, c, devPod, reqInput.Command)
 		}
-		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Env, &reqInput.WorkloadStorage)
+		profile.apply(cmd, &reqInput.Flavor, &reqInput.Image, &reqInput.Group, &reqInput.Env, &reqInput.WorkloadStorage)
 		if err := applyUserDefaults(cmd, &reqInput.Flavor, &reqInput.Image); err != nil {
+			return err
+		}
+		if reqInput.Group, err = resolveGroup(cmd, reqInput.Group); err != nil {
 			return err
 		}
 		if cmd.CalledAs() == "jobset" && !cmd.Flags().Changed("kind") {
@@ -285,6 +288,7 @@ func newRoot() *cobra.Command {
 	flags.StringVar(&input.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&input.Image, "image", "", "workload image")
 	flags.StringVar(&input.Kind, "kind", api.KindJob, "workload kind (job or jobset)")
+	flags.StringVar(&input.Group, "group", "", "group to charge and queue under (default: heph.yaml, default_group, then your default group on the server)")
 	flags.Int32Var(&replicas, "replicas", 1, "number of indexed JobSet pods")
 	flags.Int64Var(&timeout, "timeout", 0, "Job runtime limit in seconds after admission")
 	flags.Int32Var(&retries, "retries", 0, "Job retry limit (0 to 5)")
@@ -345,7 +349,7 @@ func groupCommands(root *cobra.Command) {
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},
-		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout billing quota usage events"},
+		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout group billing quota usage events"},
 		{"config", "CONFIGURATION", "config"},
 	} {
 		root.AddGroup(&cobra.Group{ID: group.id, Title: group.title})

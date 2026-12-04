@@ -11,6 +11,7 @@ import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib
 import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
 import type { DevPodInfo, JobInfo } from "@/lib/types"
 import { CreateDevPod, DevPodDetail } from "./devpods"
+import { type PageProps } from "./overview"
 import { JobDetail, WorkflowDetail } from "./workload-details"
 
 const collections = [
@@ -19,7 +20,7 @@ const collections = [
   { kind: "workflows", label: "Workflows", Detail: WorkflowDetail },
 ] as const
 
-export function Workloads() {
+export function Workloads({ group }: PageProps) {
   const { kind, name } = useParams()
   const { state } = useLocation()
   const navigate = useNavigate()
@@ -53,7 +54,7 @@ export function Workloads() {
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
-        {collection.kind === "devpods" && <CreateDevPod />}
+        {collection.kind === "devpods" && <CreateDevPod group={group} />}
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && <>

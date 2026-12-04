@@ -31,6 +31,17 @@ func (s server) registerGroups(mux *routes) {
 	mux.HandleFunc("GET /api/v1/admin/groups", protect(s.adminGroups))
 	mux.HandleFunc("POST /api/v1/admin/groups", protect(s.createGroup))
 	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(s.updateGroup))
+	mux.HandleFunc("GET /api/v1/admin/datasets", protect(s.adminDatasets))
+}
+
+// adminDatasets lists every configured dataset. A group allowlist can only name these.
+func (s server) adminDatasets(w http.ResponseWriter, _ *http.Request, _ api.UserInfo, _ string) error {
+	datasets := []api.DatasetInfo{}
+	for _, d := range s.cfg.Datasets {
+		datasets = append(datasets, d.DatasetInfo)
+	}
+	write(w, http.StatusOK, datasets)
+	return nil
 }
 
 func (s server) listGroups(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

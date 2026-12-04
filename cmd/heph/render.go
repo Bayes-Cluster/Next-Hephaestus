@@ -77,6 +77,13 @@ func (r terminalRenderer) write(value any) error {
 		output = r.list([]string{"Name", "Mount Path", "Description"}, "datasets", -1, rowsFor(v, func(d api.DatasetInfo) []string {
 			return []string{d.Name, d.MountPath, d.Description}
 		}))
+	case []api.GroupMembership:
+		output = r.list([]string{"Name", "Role", "Default"}, "groups", -1, rowsFor(v, func(g api.GroupMembership) []string {
+			if g.Default {
+				return []string{g.ID, g.Role, "default"}
+			}
+			return []string{g.ID, g.Role, ""}
+		}))
 	case []api.JobInfo:
 		output = r.list([]string{"Name", "Kind", "Flavor", "Status", "Pods", "Age"}, "jobs", 3, rowsFor(v, func(j api.JobInfo) []string {
 			return []string{j.Name, j.Kind, j.Flavor, j.Status, strconv.Itoa(len(j.Pods)), r.optionalAge(j.CreatedAt)}
@@ -141,9 +148,9 @@ func (r terminalRenderer) write(value any) error {
 		output = r.billing(v)
 	case api.BillingLedger:
 		rows := rowsFor(v.Entries, func(e api.LedgerEntry) []string {
-			return []string{e.CreatedAt.Format(time.RFC3339), e.EntryType, strconv.FormatInt(e.AmountMicros, 10), strconv.FormatInt(e.BalanceAfterMicros, 10), e.Note}
+			return []string{e.CreatedAt.Format(time.RFC3339), e.EntryType, e.TenantID, strconv.FormatInt(e.AmountMicros, 10), strconv.FormatInt(e.BalanceAfterMicros, 10), e.Note}
 		})
-		output = fmt.Sprintf("Ledger entries (%d total)\n", v.Total) + r.list([]string{"Time", "Type", "Amount (micros)", "Balance (micros)", "Note"}, "ledger entries", -1, rows)
+		output = fmt.Sprintf("Ledger entries (%d total)\n", v.Total) + r.list([]string{"Time", "Type", "Member", "Amount (micros)", "Balance (micros)", "Note"}, "ledger entries", -1, rows)
 	case api.BillingUsage:
 		output = r.list([]string{"Time", "Kind", "Workload", "Flavor", "Cost (micros)"}, "usage buckets", -1, rowsFor(v.Buckets, func(b api.UsageBucket) []string {
 			return []string{b.BucketStart.Format(time.RFC3339), b.WorkloadKind, b.WorkloadName, b.Flavor, strconv.FormatInt(b.CostMicros, 10)}
@@ -252,7 +259,7 @@ func (r terminalRenderer) metricsRow(pod api.PodMetrics) []string {
 }
 
 func (r terminalRenderer) billing(v api.BillingSummary) string {
-	return r.card("Billing", "Mode", v.Mode, "State", v.BillingState, "Balance", currency(v.BalanceMicros, v.Currency),
+	return r.card("Billing", "Group", v.GroupID, "Mode", v.Mode, "State", v.BillingState, "Balance", currency(v.BalanceMicros, v.Currency),
 		"Month Spend", currency(v.MonthSpendMicros, v.Currency), "Total Spend", currency(v.TotalSpendMicros, v.Currency)) +
 		"\n\n" + r.heading("Breakdown") + "\n" + r.list([]string{"Flavor", "Kind", "CPU (core-h)", "Memory (GiB-h)", "GPU (h)", "Cost"},
 		"billing entries", -1, rowsFor(v.Breakdown, func(b api.BillingBreakdown) []string {
@@ -340,6 +347,7 @@ func (r terminalRenderer) list(headers []string, items string, statusColumn int,
 			"volumes":   "Create one with 'heph volume create <name> --size 10Gi'.",
 			"secrets":   "Add one with 'heph secret set <name> KEY=VALUE'.",
 			"workflows": "Submit one with 'heph workflow submit --manifest <file>'.",
+			"groups":    "Ask a platform administrator to add you to one.",
 		}
 		if hint := hints[items]; hint != "" {
 			msg += " " + hint

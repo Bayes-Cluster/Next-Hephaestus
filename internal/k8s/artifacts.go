@@ -137,6 +137,10 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	const sourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
 	job.Annotations = map[string]string{sourceAnnotation: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
 	job.Labels = map[string]string{queueLabel: config.QueueName(config.Group(ctx).ID), groupLabel: config.Group(ctx).ID}
+	// Imports use unit rates for their fixed resource requests.
+	job.Spec.Template.Labels = map[string]string{
+		managedLabel: managedValue, kindLabel: api.KindJob, meterNameLabel: name, groupLabel: job.Labels[groupLabel],
+	}
 	job.Spec.Suspend = ptr.To(true)
 	jobs := m.client.BatchV1().Jobs(ns)
 	_, err := jobs.Create(ctx, job, meta.CreateOptions{})
@@ -144,6 +148,9 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 		existing, err := jobs.Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			return "", err
+		}
+		if existing.Labels[groupLabel] != job.Labels[groupLabel] {
+			return "", api.Error{Code: "CONFLICT", Message: "this version already has an import under another group"}
 		}
 		if existing.Annotations[sourceAnnotation] == job.Annotations[sourceAnnotation] {
 			return name, nil

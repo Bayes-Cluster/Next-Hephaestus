@@ -77,6 +77,62 @@ func localQueue(version, namespace, group, clusterQueue string) *unstructured.Un
 	}}
 }
 
+func TestArtifactImportGroup(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StoragePool.SharedStorageClass = "shared"
+	db := phase4Store(t)
+	alice := joinGroup(t, db, "alice", "lab")
+	joinGroup(t, db, "bob", "other")
+	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "research", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	s := server{cfg: cfg, db: db, tenants: tenant.New(client, dyn, cfg), jobs: k8s.New(client, dyn, cfg)}
+	user := api.UserInfo{TenantID: alice.ID, Namespace: alice.Namespace}
+	for _, group := range []string{"", "research", "other"} {
+		artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data"+group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/import", strings.NewReader(`{"version":1,"source":"workspace:data","group":"`+group+`"}`))
+		r.SetPathValue("id", artifact.ID)
+		w := httptest.NewRecorder()
+		err = s.importArtifact(w, r, user, "")
+		if group == "other" {
+			if err == nil || !strings.Contains(err.Error(), "group not found") {
+				t.Fatalf("nonmember import returned %v", err)
+			}
+			continue
+		}
+		if err != nil || w.Code != http.StatusAccepted {
+			t.Fatalf("import group %q returned %d, %v", group, w.Code, err)
+		}
+		var out api.ArtifactImport
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		job, err := client.BatchV1().Jobs(alice.Namespace).Get(ctx, out.Job, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := group
+		if want == "" {
+			want = "lab"
+		}
+		if job.Labels["kueue.x-k8s.io/queue-name"] != config.QueueName(want) || job.Labels["next-hephaestus.io/group"] != want || out.Version.Owner != "alice" {
+			t.Fatalf("group %q: labels %v, owner %q", group, job.Labels, out.Version.Owner)
+		}
+	}
+}
+
 func TestWildcardAppGrant(t *testing.T) {
 	for _, scheme := range []string{"https", "http"} {
 		t.Run(scheme, func(t *testing.T) { testWildcardAppGrant(t, scheme) })

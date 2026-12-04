@@ -17,9 +17,12 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 )
 
 func TestRemoteMCP(t *testing.T) {
@@ -250,4 +253,101 @@ func (t remoteFixtureTransport) RoundTrip(r *http.Request) (*http.Response, erro
 	w := httptest.NewRecorder()
 	t.handler.ServeHTTP(w, r)
 	return w.Result(), nil
+}
+
+func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = []config.Dataset{{DatasetInfo: api.DatasetInfo{Name: "open", MountPath: "/data/open"},
+		PVCName: "dataset-open", StorageClass: "shared-readonly", AllowedGroups: []string{"*"}}}
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := phase4Store(t)
+	ctx := t.Context()
+	alice := joinGroup(t, db, "alice", "lab")
+	platform := api.UserInfo{Role: "admin"}
+	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, platform, "research", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	// Research may mount no dataset, so what a read returns tells the groups apart.
+	if err := db.UpdateGroup(ctx, "research", api.GroupPatch{AllowedDatasets: ptr.To([]string{})}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+		{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "clusterqueues"}: "ClusterQueueList",
+	}, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "kueue.x-k8s.io/v1beta1", "kind": "ClusterQueue", "metadata": map[string]any{"name": cfg.Tenant.DefaultClusterQueue},
+	}})
+	handler := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	// The development tokens and the example queue are fixed, so one session reaches every group of Alice.
+	session := sdk.NewClient(&sdk.Implementation{Name: "test"}, nil)
+	connected, err := session.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: "http://test/mcp", HTTPClient: &http.Client{
+		Transport: remoteFixtureTransport{handler: handler, token: "alice-token"},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connected.Close() })
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		result, err := connected.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || len(result.Content) != 1 {
+			t.Fatalf("%s %v: %+v, %v", tool, args, result, err)
+		}
+		return result.Content[0].(*sdk.TextContent).Text, result.IsError
+	}
+	for tool, want := range map[string]map[string]string{
+		"get_billing_summary": {"": `"group_id":"lab"`, `{"group":"research"}`: `"group_id":"research"`},
+		"list_datasets":       {"": `[{"name":"open","mount_path":"/data/open"}]`, `{"group":"research"}`: `[]`},
+		"list_artifacts":      {"": `"id":"static-open"`, `{"group":"research"}`: `[]`},
+		"get_usage":           {"": `"local_queue":{"name":"lq-lab"`, `{"group":"research"}`: `"local_queue":{"name":"lq-research"`},
+		"get_quota":           {"": `"local_queue":{"name":"lq-lab"`, `{"group":"research"}`: `"local_queue":{"name":"lq-research"`},
+	} {
+		for raw, expected := range want {
+			args := map[string]any{}
+			if raw != "" {
+				if err := json.Unmarshal([]byte(raw), &args); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, failed := call(tool, args); failed || !strings.Contains(got, expected) {
+				t.Errorf("%s %s = %q (error %v), want %q", tool, raw, got, failed, expected)
+			}
+		}
+		// A group the caller does not belong to reads as missing, the same as over HTTP.
+		if got, failed := call(tool, map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {
+			t.Errorf("%s for a group outside the caller's memberships = %q (error %v)", tool, got, failed)
+		}
+	}
+
+	// The default group is the caller's on the server, so every client of the caller shares it.
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":true`) ||
+		!strings.Contains(groups, `"id":"research","role":"member","default":false`) {
+		t.Errorf("list_groups = %q (error %v)", groups, failed)
+	}
+	if got, failed := call("set_default_group", map[string]any{"group": "research"}); failed || got != `{"group":"research","status":"default"}` {
+		t.Errorf("set_default_group = %q (error %v)", got, failed)
+	}
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":false`) ||
+		!strings.Contains(groups, `"id":"research","role":"member","default":true`) {
+		t.Errorf("list_groups after selecting the default = %q (error %v)", groups, failed)
+	}
+	if got, failed := call("set_default_group", map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {
+		t.Errorf("set_default_group for a group outside the caller's memberships = %q (error %v)", got, failed)
+	}
+	// The tool schema makes the group a required argument.
+	if _, err := connected.CallTool(ctx, &sdk.CallToolParams{Name: "set_default_group", Arguments: map[string]any{}}); err == nil ||
+		!strings.Contains(err.Error(), `"group"`) {
+		t.Errorf("set_default_group without a group returned %v, want a rejected call", err)
+	}
 }

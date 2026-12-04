@@ -162,13 +162,12 @@ export function Catalog({ refresh }: PageProps) {
           "Enter a JSON array of strings."),
       })} />
     <Entries collection="admin/flavors" title="Flavors" label="flavor" entries={query.data?.flavors ?? []} refresh={refresh}
-      details={(flavor) => `${flavor.cpu} CPU / ${flavor.memory} / ${flavor.gpu ?? 0} GPU / ${flavor.local_queue}`}
+      details={(flavor) => `${flavor.cpu} CPU / ${flavor.memory} / ${flavor.gpu ?? 0} GPU`}
       columns={[
         { label: currency && currency !== "USD" ? `${currency}/hr` : "$/hr", value: (flavor) => price(flavor, 1) },
         { label: currency && currency !== "USD" ? `~${currency}/mo` : "~$/mo", value: (flavor) => price(flavor, 730) },
       ]}
       fields={(flavor, fieldError) => <>
-        <TextField label="Local queue" name="local_queue" required defaultValue={flavor?.local_queue} />
         <div className="grid grid-cols-2 gap-3">
           <TextField label="CPU" name="cpu" required defaultValue={flavor?.cpu} />
           <TextField label="Memory" name="memory" required defaultValue={flavor?.memory} />
@@ -195,7 +194,7 @@ export function Catalog({ refresh }: PageProps) {
         </details>
       </>}
       values={(form) => ({
-        ...Object.fromEntries(["local_queue", "cpu", "memory", "max_shm_size", "max_scratch_size", "isolation_profile", "mig_resource", "runtime_class"].map((key) => [key, formText(form, key)])),
+        ...Object.fromEntries(["cpu", "memory", "max_shm_size", "max_scratch_size", "isolation_profile", "mig_resource", "runtime_class"].map((key) => [key, formText(form, key)])),
         ...Object.fromEntries(["gpu", "gpu_mem_mib", "gpu_cores", "card_memory_mib", "hourly_rate_micros"].map((key) => [key, optionalInteger(form, key)])),
         supported_kinds: splitList(formText(form, "supported_kinds")),
         node_selector: jsonField(form, "node_selector", "{}",

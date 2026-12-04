@@ -38,12 +38,12 @@ func (s remoteService) prepare(ctx context.Context, compute bool) (context.Conte
 
 // prepareGroup prepares a call that acts on a group-scoped resource and records the caller's
 // default group in the context.
-func (s remoteService) prepareGroup(ctx context.Context, compute bool) (context.Context, api.UserInfo, error) {
+func (s remoteService) prepareGroup(ctx context.Context, compute bool, group string) (context.Context, api.UserInfo, error) {
 	ctx, user, err := s.prepare(ctx, compute)
 	if err != nil {
 		return ctx, user, err
 	}
-	ctx, err = s.withGroup(ctx, user, "")
+	ctx, err = s.withGroup(ctx, user, group)
 	return ctx, user, err
 }
 
@@ -132,8 +132,8 @@ func validRemoteName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\")
 }
 
-func (s remoteService) BillingSummary(ctx context.Context) (api.BillingSummary, error) {
-	ctx, _, err := s.prepareGroup(ctx, false)
+func (s remoteService) BillingSummary(ctx context.Context, group string) (api.BillingSummary, error) {
+	ctx, _, err := s.prepareGroup(ctx, false, group)
 	if err != nil {
 		return *new(api.BillingSummary), err
 	}
@@ -210,8 +210,8 @@ func (s remoteService) CreateVolume(ctx context.Context, req api.CreateVolumeReq
 	return out, remoteError(err)
 }
 
-func (s remoteService) Datasets(ctx context.Context) ([]api.DatasetInfo, error) {
-	ctx, _, err := s.prepareGroup(ctx, true)
+func (s remoteService) Datasets(ctx context.Context, group string) ([]api.DatasetInfo, error) {
+	ctx, _, err := s.prepareGroup(ctx, true, group)
 	if err != nil {
 		return *new([]api.DatasetInfo), err
 	}
@@ -422,6 +422,18 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 	return workflow, remoteError(err)
 }
 
+func (s remoteService) Groups(ctx context.Context) ([]api.GroupMembership, error) {
+	ctx, user, err := s.prepare(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if s.db == nil {
+		return nil, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	out, err := s.db.GroupsForTenant(ctx, user.TenantID)
+	return out, remoteError(err)
+}
+
 func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true)
 	if err != nil {
@@ -441,8 +453,8 @@ func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (ou
 	return out, remoteError(err)
 }
 
-func (s remoteService) ListArtifacts(ctx context.Context, kind string) (out []api.Artifact, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true)
+func (s remoteService) ListArtifacts(ctx context.Context, kind, group string) (out []api.Artifact, err error) {
+	ctx, u, err := s.prepareGroup(ctx, true, group)
 	if err != nil {
 		return *new([]api.Artifact), err
 	}
@@ -546,8 +558,8 @@ func (s remoteService) PublishArtifact(ctx context.Context, id string, req api.P
 	return out, remoteArtifactError(err)
 }
 
-func (s remoteService) Quota(ctx context.Context) (out api.QuotaResponse, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true)
+func (s remoteService) Quota(ctx context.Context, group string) (out api.QuotaResponse, err error) {
+	ctx, u, err := s.prepareGroup(ctx, true, group)
 	if err != nil {
 		return *new(api.QuotaResponse), err
 	}
@@ -567,6 +579,25 @@ func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.Re
 
 	out, err = s.doResizeVolume(ctx, u, name, req)
 	return out, remoteError(err)
+}
+
+// SetDefaultGroup selects the caller's default group. A group the caller does not belong to
+// reads as missing, the same as over HTTP.
+func (s remoteService) SetDefaultGroup(ctx context.Context, group string) error {
+	ctx, user, err := s.prepare(ctx, false)
+	if err != nil {
+		return err
+	}
+	if s.db == nil {
+		return denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	if err := s.db.SetDefaultGroup(ctx, user.TenantID, group); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return denied("NOT_FOUND", "group not found")
+		}
+		return remoteError(err)
+	}
+	return nil
 }
 
 func (s remoteService) StartDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
@@ -645,8 +676,8 @@ func (s remoteService) UpdateDevPod(ctx context.Context, name string, req api.Up
 	return out, remoteError(err)
 }
 
-func (s remoteService) Usage(ctx context.Context) (out api.UsageSummary, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true)
+func (s remoteService) Usage(ctx context.Context, group string) (out api.UsageSummary, err error) {
+	ctx, u, err := s.prepareGroup(ctx, true, group)
 	if err != nil {
 		return *new(api.UsageSummary), err
 	}

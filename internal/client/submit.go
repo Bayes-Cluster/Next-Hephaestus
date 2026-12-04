@@ -20,6 +20,7 @@ type SubmitInput struct {
 	IncludeDirtyDiff      bool              `json:"include_dirty_diff,omitempty"`
 	Name                  string            `json:"name,omitempty"`
 	Env                   map[string]string `json:"env,omitempty"`
+	Group                 string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 }
 
 func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) {
@@ -35,7 +36,7 @@ func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) 
 		kind = api.KindJob
 	}
 	req := api.SubmitJobRequest{Name: s.Name, Kind: kind, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git,
-		WorkloadStorage: s.WorkloadStorage, Replicas: s.Replicas,
+		WorkloadStorage: s.WorkloadStorage, Replicas: s.Replicas, Group: s.Group,
 		ActiveDeadlineSeconds: s.ActiveDeadlineSeconds, BackoffLimit: s.BackoffLimit}
 	return req, nil
 }

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type ComponentType } from "react"
 import { BrowserRouter, Navigate, useRoutes } from "react-router"
-import { CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
+import { CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
 import { SignIn } from "@/components/sign-in"
@@ -10,14 +10,16 @@ import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
-import { messageOf, mutate, useQuery } from "@/lib/api"
+import { messageOf, mutate, useGroupQuery, useQuery } from "@/lib/api"
 import { useAvatarInit } from "@/lib/avatar"
 import { useDashboardEvents } from "@/lib/dashboard-events"
-import type { MeResponse } from "@/lib/types"
-import { Overview } from "@/pages/overview"
+import { clearGroupSelection, useGroupScope, type GroupScope } from "@/lib/groups"
+import type { BillingSummary, MeResponse } from "@/lib/types"
+import { Overview, type PageProps } from "@/pages/overview"
 import { Billing, BillingAdmin } from "@/pages/billing"
 import { Users, Cluster, Audit } from "@/pages/admin"
 import { Catalog } from "@/pages/catalog"
+import { Groups } from "@/pages/groups"
 import { PlatformSettings } from "@/pages/platform-settings"
 import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
 import { Storage } from "@/pages/storage"
@@ -28,12 +30,13 @@ type Page = {
   pattern?: string
   title: string
   icon: LucideIcon
-  Page: ComponentType<{ me: MeResponse; refresh: () => void }>
+  Page: ComponentType<PageProps>
 }
 
 const administration: Page[] = [
   { path: "/admin/cluster", title: "Cluster & GPUs", icon: Server, Page: Cluster },
   { path: "/admin/tenants", title: "Users & Tenants", icon: UsersRound, Page: Users },
+  { path: "/admin/groups", title: "Groups", icon: Network, Page: Groups },
   { path: "/admin/catalog", title: "Catalog", icon: Package, Page: Catalog },
   { path: "/admin/settings", title: "Platform settings", icon: Settings, Page: PlatformSettings },
   { path: "/admin/artifacts", title: "Artifact Approvals", icon: ClipboardList, Page: ArtifactApprovals },
@@ -47,6 +50,8 @@ const workspace: Page[] = [
   { path: "/artifacts", title: "Artifacts", icon: Package, Page: Artifacts },
   { path: "/billing", title: "Billing", icon: Wallet, Page: Billing },
 ]
+// Pages whose content belongs to the selected group.
+const groupPages = new Set(["/overview", "/artifacts", "/billing"])
 
 export function App() {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
@@ -72,7 +77,7 @@ function Session() {
     {session.error && <Button variant="outline" onClick={() => void session.refetch()}>Retry</Button>}</main>
 
   return <Dashboard me={me} dark={dark} onTheme={() => setDark(!dark)}
-    onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear() }}
+    onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
     onRefresh={() => void session.refetch()} />
 }
 
@@ -80,38 +85,50 @@ type DashboardProps = {
   me: MeResponse; dark: boolean; onTheme: () => void; onLogout: () => Promise<void>; onRefresh: () => void
 }
 
+function blocked(status?: MeResponse["status"]) {
+  return status === "pending_approval" || status === "suspended"
+}
+
 function Dashboard(props: DashboardProps) {
   const isAdmin = props.me.role === "admin"
+  // The selected group outlives navigation between pages.
+  const scope = useGroupScope(!blocked(props.me.status))
   const pages = isAdmin ? [...workspace, ...administration] : workspace
   return useRoutes([
     ...pages.map((page) => ({
       path: page.pattern ?? page.path,
-      element: <DashboardPage {...props} page={page} />,
+      element: <DashboardPage {...props} page={page} scope={scope} />,
     })),
     { path: "*", element: <Navigate replace to={isAdmin ? administration[0].path : workspace[0].path} /> },
   ])
 }
 
-function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page }: DashboardProps & { page: Page }) {
+function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, scope }: DashboardProps & { page: Page; scope: GroupScope }) {
   const avatar = useAvatarInit(session)
   const me = { ...session, ...avatar }
   const client = useQueryClient()
   const [error, setError] = useState("")
   const isAdmin = me.role === "admin"
-  const blocked = me.status === "pending_approval" || me.status === "suspended"
+  const blockedAccount = blocked(me.status)
   const Page = page.Page
   const refresh = () => { void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && query.queryKey[1] !== "/api/v1/me" }) }
-  const heading = blocked ? "Account" : page.title
-  const groups = blocked ? [] : [
+  const heading = blockedAccount ? "Account" : page.title
+  const groups = blockedAccount ? [] : [
     { label: "Workspace", items: workspace },
     ...(isAdmin ? [{ label: "Admin", items: administration }] : []),
   ]
+  const billing = useGroupQuery<BillingSummary>("/api/v1/billing/summary", scope.group)
+  // A group page waits until the memberships name the group to act under. Overview keeps
+  // rendering without one, because its group list is where a default is selected.
+  const groupPage = groupPages.has(page.path)
+  const missingGroup = groupPage && !scope.group && !scope.pending
   useEffect(() => {
     document.title = `${heading} | Hephaestus`
   }, [heading])
 
   return <SidebarProvider>
-    <AppSidebar groups={groups} me={me} onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }} />
+    <AppSidebar groups={groups} me={me} scope={blockedAccount ? undefined : scope}
+      onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }} />
     <SidebarInset>
       <header className="sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur-md md:rounded-t-xl">
         <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
@@ -121,10 +138,14 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page }
       </header>
       <main className="grid w-full min-w-0 content-start gap-4 p-4 sm:p-6">
         {error && <ErrorAlert>{error}</ErrorAlert>}
-        {blocked ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert> : <>
-          {page.path !== "/billing" && (me.billing_state === "warning" || me.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={me.billing_state} /></AlertTitle></Alert>}
-          <div key={page.path} className="grid min-w-0 content-start gap-4"><Page me={me} refresh={refresh} /></div>
-        </>}
+        {blockedAccount ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert>
+          : groupPage && !scope.group && scope.pending ? <QueryState query={{ loading: true }}>{null}</QueryState> : <>
+            {missingGroup && <Alert><CircleAlert /><AlertTitle>{scope.error ?? (scope.memberships.length ? "Select a group" : "No group")}</AlertTitle></Alert>}
+            {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
+            {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? scope.group : page.path} className="grid min-w-0 content-start gap-4">
+              <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+            </div>}
+          </>}
       </main>
     </SidebarInset>
   </SidebarProvider>

@@ -17,7 +17,7 @@ import (
 
 type userConfig map[string]string
 
-var userConfigKeys = []string{"server", "default_flavor", "default_image"}
+var userConfigKeys = []string{"server", "default_flavor", "default_image", "default_group"}
 
 func configPath() (string, error) {
 	path, err := auth.CredentialsPath()

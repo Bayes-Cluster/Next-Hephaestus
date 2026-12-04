@@ -36,6 +36,7 @@ type PublishArtifactRequest struct {
 type ImportArtifactRequest struct {
 	Version int    `json:"version"`
 	Source  string `json:"source"`
+	Group   string `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 }
 
 type ArtifactImport struct {

@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { messageOf, mutate, resource, useGroupQuery, useQuery } from "@/lib/api"
+import type { PageProps } from "./overview"
 
 type ArtifactVersion = {
   id: string
@@ -31,14 +32,14 @@ type ArtifactDialog = { action: "create" }
 
 const kinds = ["dataset", "model"] as const
 
-export function Artifacts({ refresh }: { refresh: () => void }) {
+export function Artifacts({ refresh, group }: PageProps) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
   const [dialog, setDialog] = useState<ArtifactDialog>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const createButton = useRef<HTMLButtonElement>(null)
   const dialogTrigger = useRef<HTMLButtonElement>(null)
-  const items = useQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`)
+  const items = useGroupQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`, group)
 
   async function save(path: string, method: "POST" | "DELETE", data?: object) {
     setError("")
@@ -111,7 +112,7 @@ export function Artifacts({ refresh }: { refresh: () => void }) {
     </FormDialog>}
     {dialog?.action === "import" && <FormDialog title="Import artifact" description={`${dialog.artifact.name} v${dialog.version}`}
       submit="Start import" {...dialogControls}
-      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source") })}>
+      onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source"), group })}>
       <TextField label="Import source" name="source" placeholder="workspace:path" required />
     </FormDialog>}
     {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."

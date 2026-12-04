@@ -138,8 +138,17 @@ func (c *Client) WhoAmI(ctx context.Context) (out api.UserInfo, err error) {
 	return
 }
 
-func (c *Client) BillingSummary(ctx context.Context) (out api.BillingSummary, err error) {
-	err = c.json(ctx, http.MethodGet, "/billing/summary", nil, &out)
+// groupQuery selects the group a read acts under. An empty group is left to the server, which
+// uses the caller's default group.
+func groupQuery(group string) string {
+	if group == "" {
+		return ""
+	}
+	return "?group=" + url.QueryEscape(group)
+}
+
+func (c *Client) BillingSummary(ctx context.Context, group string) (out api.BillingSummary, err error) {
+	err = c.json(ctx, http.MethodGet, "/billing/summary"+groupQuery(group), nil, &out)
 	return out, err
 }
 
@@ -153,13 +162,13 @@ func (c *Client) Images(ctx context.Context) (out []api.ImageInfo, err error) {
 	return
 }
 
-func (c *Client) Datasets(ctx context.Context) (out []api.DatasetInfo, err error) {
-	err = c.json(ctx, http.MethodGet, "/datasets", nil, &out)
+func (c *Client) Datasets(ctx context.Context, group string) (out []api.DatasetInfo, err error) {
+	err = c.json(ctx, http.MethodGet, "/datasets"+groupQuery(group), nil, &out)
 	return
 }
 
-func (c *Client) Quota(ctx context.Context) (out api.QuotaResponse, err error) {
-	err = c.json(ctx, http.MethodGet, "/quota", nil, &out)
+func (c *Client) Quota(ctx context.Context, group string) (out api.QuotaResponse, err error) {
+	err = c.json(ctx, http.MethodGet, "/quota"+groupQuery(group), nil, &out)
 	return
 }
 
@@ -323,7 +332,7 @@ func (c *Client) logs(ctx context.Context, path, key, selection string, tail int
 		return err
 	})
 }
-func (c *Client) Usage(ctx context.Context) (out api.UsageSummary, err error) {
-	err = c.json(ctx, http.MethodGet, "/usage", nil, &out)
+func (c *Client) Usage(ctx context.Context, group string) (out api.UsageSummary, err error) {
+	err = c.json(ctx, http.MethodGet, "/usage"+groupQuery(group), nil, &out)
 	return
 }

@@ -1,12 +1,41 @@
-import { ChevronsUpDown, LogOut, type LucideIcon } from "lucide-react"
+import { Check, ChevronsUpDown, LogOut, UsersRound, type LucideIcon } from "lucide-react"
 import { NavLink } from "react-router"
 import { Brand } from "@/components/brand"
 import { UserAvatar } from "@/components/user-avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
+import type { GroupScope } from "@/lib/groups"
 import type { MeResponse } from "@/lib/types"
 
 type UserMenuProps = { me: MeResponse; onLogout: () => void }
+
+// GroupSwitcher selects the group the dashboard acts under until the next sign-in.
+function GroupSwitcher({ scope }: { scope: GroupScope }) {
+  const { mobile } = useSidebar()
+  const active = scope.group
+  const label = active ? `Group ${active}` : scope.pending ? "Group" : scope.memberships.length ? "Select group" : "No group"
+  return <SidebarMenu><SidebarMenuItem>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <SidebarMenuButton type="button" aria-label={label} title={label} disabled={!scope.memberships.length}
+          className="h-10 data-[state=open]:bg-sidebar-accent">
+          <UsersRound />
+          <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{active ?? label}</span>
+          <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
+        </SidebarMenuButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side={mobile ? "bottom" : "right"} align="start" sideOffset={8} className="min-w-48">
+        {scope.memberships.map((membership) => <DropdownMenuItem key={membership.id} className="gap-3" onSelect={() => scope.select(membership.id)}>
+          <span className="truncate font-mono text-xs">{membership.id}</span>
+          <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            {membership.default && "default"}
+            {membership.id === active && <Check className="text-foreground" />}
+          </span>
+        </DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </SidebarMenuItem></SidebarMenu>
+}
 
 function NavUser({ me, onLogout }: UserMenuProps) {
   const label = `Account menu for ${me.username}`
@@ -32,13 +61,16 @@ function NavUser({ me, onLogout }: UserMenuProps) {
 
 type NavItem = { path: string; title: string; icon: LucideIcon }
 
-export function AppSidebar({ groups, me, onLogout }: UserMenuProps & {
+export function AppSidebar({ groups, me, scope, onLogout }: UserMenuProps & {
   groups: { label: string; items: NavItem[] }[]
+  // A scope is given when the account may act under a group.
+  scope?: GroupScope
 }) {
   const { setMobileOpen } = useSidebar()
   return <Sidebar variant="inset" collapsible="icon">
     <SidebarHeader className="flex h-14 items-center px-4 group-data-[state=collapsed]/sidebar:px-3.5"><Brand compact /></SidebarHeader>
     <SidebarContent>
+      {scope && <div className="px-2"><GroupSwitcher scope={scope} /></div>}
       {groups.map(({ label, items }) => <SidebarGroup key={label} as="nav" aria-label={label}>
         <SidebarGroupLabel>{label}</SidebarGroupLabel>
         <SidebarMenu>

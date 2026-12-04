@@ -16,6 +16,7 @@ const billingPaths = [
   "/api/v1/billing/usage",
   "/api/v1/billing/ledger",
   "/api/v1/admin/billing/summary",
+  "/api/v1/admin/groups",
 ]
 
 function matchesWorkload(path: string) {

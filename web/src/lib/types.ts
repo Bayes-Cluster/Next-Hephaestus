@@ -24,10 +24,29 @@ export interface MeResponse extends AvatarAccount {
   role?: Role
   status?: AccountStatus
   auth_source?: AuthSource
-  billing_state?: BillingState
-  balance_micros?: number
   billing_mode?: BillingMode
   gitea_auth_sources_url?: string
+}
+
+export interface GroupMembership {
+  id: string
+  role: Role
+  default: boolean
+}
+export interface GroupMember {
+  tenant_id: string
+  username: string
+  role: Role
+}
+export interface Group {
+  id: string
+  cluster_queue: string
+  cohort: string
+  allowed_datasets: string[] | null
+  datasets_overridden: boolean
+  billing_state: BillingState
+  balance_micros: number
+  members: GroupMember[] | null
 }
 
 export type ResourceGroups = Record<string, Record<string, string>>
@@ -47,7 +66,6 @@ export interface FlavorInfo {
   name: string
   hourly_rate_micros?: number
   description?: string
-  local_queue: string
   cpu: string
   memory: string
   gpu?: number
@@ -124,6 +142,7 @@ export interface WorkflowInfo {
   nodes: WorkflowNode[] | null
 }
 export interface BillingSummary {
+  group_id: string
   mode: BillingMode
   currency: string
   billing_state: BillingState
@@ -145,9 +164,9 @@ export interface DailyBillingUsage {
 }
 export interface LedgerEntry {
   id?: string | number
+  tenant_id?: string
   entry_type: string
   amount_micros: number
-  balance_micros?: number
   balance_after_micros?: number
   note?: string
   created_at: string
@@ -159,10 +178,6 @@ export interface AdminTenantInfo extends AvatarAccount {
   auth_source: AuthSource
   role: Role
   status: AccountStatus
-  cluster_queue?: string
-  cohort?: string
-  allowed_datasets?: string[] | null
-  datasets_overridden: boolean
   isolation_profile?: string
   public_approval_exempt: boolean
 }
@@ -196,12 +211,11 @@ export interface ClusterInfo {
   queues: QueueInfo[] | null
   hami: { enabled: boolean; gpus: HamiGPU[] | null }
 }
-export interface TenantBilling {
-  tenant_id: string
-  username?: string
-  namespace?: string
+export interface GroupBilling {
+  group_id: string
   billing_state?: BillingState
   balance_micros?: number
+  topup_micros?: number
   month_spend_micros?: number
   total_spend_micros?: number
 }
@@ -211,6 +225,7 @@ export interface AdminBilling {
   total_spend_micros: number
   month_spend_micros: number
   total_balance_micros: number
+  total_topup_micros?: number
   rate_card?: {
     cpu_core_hour_micros: number
     memory_gib_hour_micros: number
@@ -218,7 +233,7 @@ export interface AdminBilling {
     storage_gib_day_micros: number
     flavor_rates?: { flavor: string; hourly_rate_micros: number }[]
   } | null
-  tenants?: TenantBilling[] | null
+  groups?: GroupBilling[] | null
 }
 export interface AuditEntry {
   id?: string | number
