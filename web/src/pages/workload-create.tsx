@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { Combobox, FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
@@ -21,26 +21,41 @@ export function FlavorField({ flavors, initial }: { flavors: FlavorInfo[]; initi
 type Binding = NonNullable<CloneConfig["bindings"]>[number]
 type Artifact = { owner: string; name: string; versions: { version: number; status: string }[] }
 
-export function BindingFields({ group, initial, datasetNames }: { group?: string; initial?: Binding[]; datasetNames?: string[] }) {
-  const datasets = useGroupQuery<DatasetInfo[]>("/api/v1/datasets", group)
-  const artifacts = useGroupQuery("/api/v1/artifacts?limit=100", group, async (path, signal) => {
+const artifactsPath = "/api/v1/artifacts?limit=100"
+async function bindingArtifacts(group?: string, signal?: AbortSignal) {
     const items: Artifact[] = []
     let total: number
     do {
       const page = await get<{ artifacts: Artifact[]; total: number }>(
-        items.length ? withGroup(`/api/v1/artifacts?limit=100&offset=${items.length}`, group) : path, signal,
+        withGroup(items.length ? `${artifactsPath}&offset=${items.length}` : artifactsPath, group), signal,
       )
       if (!page.artifacts?.length) break
       items.push(...page.artifacts)
       total = page.total
     } while (items.length < total)
     return items
-  })
+}
+
+function artifactOptions(items: Artifact[]) {
+  return items.flatMap((item) => item.versions.filter((version) =>
+    version.status === "approved" || (version.status === "private" && !item.owner.startsWith("group/")))
+    .map((version) => ({ value: `${version.status === "private" ? "me" : item.owner}/${item.name}@v${version.version}` })))
+}
+
+export async function validateCatalogBinding(bindings: Binding[], source?: string, group?: string) {
+  if (!source || !bindings.some((binding) => binding.source === source)) return
+  if (!group || !artifactOptions(await bindingArtifacts(group)).some((option) => option.value === source)) {
+    throw new Error("This artifact version is unavailable in the selected group.")
+  }
+}
+
+export function BindingFields({ group, initial, datasetNames }: { group?: string; initial?: Binding[]; datasetNames?: string[] }) {
+  const datasets = useGroupQuery<DatasetInfo[]>("/api/v1/datasets", group)
+  const artifacts = useGroupQuery(artifactsPath, group, (_path, signal) => bindingArtifacts(group, signal))
   const options = [
     ...(datasets.data ?? []).map((item) => ({ value: `public/${item.name}@v1`, description: item.mount_path })),
-    ...(artifacts.data ?? []).flatMap((item) => item.versions.filter((version) => ["private", "approved"].includes(version.status))
-      .map((version) => ({ value: `${version.status === "private" ? "me" : item.owner}/${item.name}@v${version.version}` }))),
-  ]
+    ...artifactOptions(artifacts.data ?? []),
+  ].filter((option, index, list) => list.findIndex(({ value }) => value === option.value) === index)
   const defaults = [...(initial ?? []), ...(datasetNames ?? []).map((name) => ({
     source: `public/${name}@v1`, mount_path: datasets.data?.find((item) => item.name === name)?.mount_path,
   }))]
@@ -64,17 +79,27 @@ export function readBindings(form: FormData): Binding[] {
   })
 }
 
-export function CreateJob({ group, onCreated, initial }: {
+export function initialBinding(source?: string): Binding[] | undefined {
+  return source ? [{ type: "artifact", source, mount_path: "", mode: "ro" }] : undefined
+}
+
+export function CreateJob({ group, onCreated, initial, binding, onBindingClose }: {
   group?: string; onCreated: (job: JobInfo) => void
   initial?: CloneConfig & { flavor?: string; kind?: string }
+  binding?: string; onBindingClose?: () => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [manualOpen, setOpen] = useState(false)
+  const created = useRef(false)
+  const open = manualOpen || Boolean(binding)
   const images = useQuery<ImageInfo[]>("/api/v1/images", get, { enabled: open })
   const flavors = useQuery<FlavorInfo[]>("/api/v1/flavors", get, { enabled: open })
   const initialCommand = initial?.command?.join("\n")
   return <>
-    <Button size="sm" onClick={() => setOpen(true)}>{initial ? "Clone" : <><Plus />Create Job</>}</Button>
-    {open && <FormDialog title="Create Job" submit="Create Job" onClose={() => setOpen(false)} onSubmit={async (form) => {
+    <Button size="sm" onClick={() => { created.current = false; setOpen(true) }}>{initial ? "Clone" : <><Plus />Create Job</>}</Button>
+    {open && <FormDialog key={binding ? `${group}:${binding}` : undefined} title="Create Job" submit="Create Job" onClose={() => {
+      setOpen(false)
+      if (binding && !created.current) onBindingClose?.()
+    }} onSubmit={async (form) => {
       const image = formText(form, "image")
       const flavor = formText(form, "flavor")
       if (!image || !flavor) throw new Error("Select an image and flavor.")
@@ -82,11 +107,15 @@ export function CreateJob({ group, onCreated, initial }: {
       const command = commandText === initialCommand?.replace(/\r\n?/g, "\n")
         ? initial?.command
         : commandText.split("\n").map((argument) => argument.trim()).filter(Boolean)
+      const bindings = readBindings(form)
+      await validateCatalogBinding(bindings, binding, group)
       const result = await mutate("/api/v1/jobs", "POST", {
         group, name: formText(form, "name"), kind: initial?.kind ?? "job", image, flavor, command,
-        replicas: initial?.replicas, bindings: readBindings(form),
+        replicas: initial?.replicas, bindings,
       })
-      onCreated(await result.json())
+      const job: JobInfo = await result.json()
+      created.current = true
+      onCreated(job)
     }}>
       <TextField label="Name" name="name" placeholder="Auto-generated" />
       <Combobox name="image" label="Image" defaultValue={initial?.image} options={(images.data ?? []).map(({ name, image }) => ({ value: name, description: image }))} />
@@ -94,7 +123,7 @@ export function CreateJob({ group, onCreated, initial }: {
       <label className="grid gap-2 text-sm">Command arguments (one per line)
         <textarea name="command" required defaultValue={initialCommand} className="rounded-md border border-input p-2" />
       </label>
-      <BindingFields group={group} initial={initial?.bindings} datasetNames={initial?.datasets} />
+      <BindingFields group={group} initial={initial?.bindings ?? initialBinding(binding)} datasetNames={initial?.datasets} />
     </FormDialog>}
   </>
 }

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { toast } from "sonner"
+import { MemoryRouter } from "react-router"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
 import { WorkloadLogs } from "./components/workload-logs"
@@ -2484,7 +2485,7 @@ test.each([
 
 test("Artifacts tabs switch from datasets to models", async () => {
   history.replaceState({}, "", "/artifacts")
-  const training = [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }]
+  const training = [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }, { id: "v2", version: 2, status: "approved" }] }]
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: training, total: 1 },
     [artifactPage("dataset", "group")]: { artifacts: [], total: 0 },
@@ -2492,6 +2493,7 @@ test("Artifacts tabs switch from datasets to models", async () => {
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
+  expect(screen.getAllByRole("row")).toHaveLength(2)
   fireEvent.click(screen.getByRole("button", { name: "Group" }))
   expect(await screen.findByText("No datasets")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "All" }))
@@ -2528,7 +2530,11 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
   const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
   const items = [training, copying]
-  const fetch = mockAPI(member, { [artifactPage("dataset")]: () => Response.json({ artifacts: items, total: items.length }) })
+  const fetch = mockAPI(member, {
+    [artifactPage("dataset")]: () => Response.json({ artifacts: items, total: items.length }),
+    [scoped(`${base}/training-id`)]: () => Response.json(training),
+    [scoped(`${base}/copying-id`)]: copying,
+  })
   const read = fetch.getMockImplementation()!
   let failImport = true
   let failVersion = true
@@ -2554,10 +2560,13 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   })
   render(<App />)
 
-  const row = () => within(screen.getByRole("row", { name: /^training riley v1/ }))
+  const row = () => within(screen.getByRole("row", { name: /^v1 / }))
+  const details = () => within(screen.getByRole("region", { name: "Artifact details" }))
   const dialog = () => within(screen.getByRole("dialog"))
-  expect(within(await screen.findByRole("row", { name: /^copying-data/ })).getByRole("button", { name: "Delete" })).toBeDisabled()
-  fireEvent.click(row().getByRole("button", { name: "New version" }))
+  fireEvent.click(await screen.findByRole("button", { name: "copying-data" }))
+  expect(await details().findByRole("button", { name: "Delete" })).toBeDisabled()
+  fireEvent.click(screen.getByRole("button", { name: "training" }))
+  fireEvent.click(await details().findByRole("button", { name: "New version" }))
   expect(await screen.findByText("Version unavailable")).toBeVisible()
 
   fireEvent.click(screen.getByRole("button", { name: "Create dataset" }))
@@ -2591,8 +2600,9 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   fireEvent.click(row().getByRole("button", { name: "Publish" }))
   expect(await row().findByText("Pending approval")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(`${base}/training-id/publish`, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: 1 }) }))
-  fireEvent.click(row().getByRole("button", { name: "New version" }))
-  const latest = within(await screen.findByRole("row", { name: /^training riley v2/ }))
+  fireEvent.click(details().getByRole("button", { name: "New version" }))
+  await screen.findByRole("row", { name: /^v2 / })
+  const latest = details()
   fireEvent.click(latest.getByRole("button", { name: "Delete" }))
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }))
   await waitFor(() => expect(latest.getByRole("button", { name: "Delete" })).toHaveFocus())
@@ -2614,6 +2624,8 @@ test("Artifacts import retains its original group when the selected group change
     "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
     [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
     [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+    "/api/v1/artifacts/a?group=research": () => Response.json({ message: "Artifact unavailable" }, { status: 404 }),
     "/api/v1/artifacts/a/import": {},
   })
   const client = new QueryClient()
@@ -2621,8 +2633,9 @@ test("Artifacts import retains its original group when the selected group change
     const scope = useGroupScope(false)
     return <Artifacts me={{ ...member, role: "member" }} refresh={() => {}} group={group} scope={scope} />
   }
-  const view = (group: string) => <QueryClientProvider client={client}><View group={group} /></QueryClientProvider>
+  const view = (group: string) => <QueryClientProvider client={client}><MemoryRouter><View group={group} /></MemoryRouter></QueryClientProvider>
   const { rerender } = render(view("lab"))
+  fireEvent.click(await screen.findByRole("button", { name: "Lab data" }))
   fireEvent.click(await screen.findByRole("button", { name: "Import" }))
   rerender(view("research"))
   expect(await screen.findByText("Research data")).toBeInTheDocument()
@@ -2634,6 +2647,41 @@ test("Artifacts import retains its original group when the selected group change
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ version: 1, source: "workspace:data", group: "lab" })
   })
 })
+
+test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
+  "Artifacts version opens %s creation and restores the binding on refresh", async (kind, action) => {
+    history.replaceState({}, "", "/artifacts?artifact=weights")
+    const artifact = { id: "weights", name: "weights", owner: "group/lab", description: "Model weights",
+      versions: [{ id: "v3", version: 3, status: "approved" }] }
+    let available = true
+    const fetch = mockAPI(member, {
+      ...devPodCatalog,
+      [artifactPage("dataset")]: { artifacts: [], total: 0 },
+      [scoped("/api/v1/artifacts/weights")]: artifact,
+      [scoped("/api/v1/artifacts?limit=100")]: () => Response.json({ artifacts: available ? [artifact] : [], total: Number(available) }),
+    })
+    const view = render(<App />)
+    expect(await screen.findByText("Model weights")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "New version" })).toBeNull()
+    fireEvent.click(screen.getByRole("link", { name: action }))
+    expect(location.pathname).toBe(`/workloads/${kind}`)
+    expect(await within(await screen.findByRole("dialog", { name: action })).findByText("group/lab/weights@v3")).toBeVisible()
+    view.unmount()
+    render(<App />)
+    const dialog = within(await screen.findByRole("dialog", { name: action }))
+    expect(await dialog.findByText("group/lab/weights@v3")).toBeVisible()
+    await chooseCombobox("Image", /^pytorch/, "torch")
+    await chooseCombobox("Flavor", /^gpu-large$/)
+    fireEvent.change(dialog.getByLabelText("Mount path"), { target: { value: "/weights" } })
+    if (kind === "jobs") fireEvent.change(dialog.getByLabelText(/Command arguments/), { target: { value: "train" } })
+    available = false
+    fireEvent.click(dialog.getByRole("button", { name: action }))
+    expect(await dialog.findByText("This artifact version is unavailable in the selected group.")).toBeVisible()
+    expect(fetch.mock.calls.some(([path, init]) => path === `/api/v1/${kind}` && init?.method === "POST")).toBe(false)
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
+    expect(location.search).toBe("?group=lab")
+  },
+)
 
 test("Artifacts approvals refresh decisions and report policy failures", async () => {
   history.replaceState({}, "", "/admin/artifacts")

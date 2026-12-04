@@ -75,6 +75,7 @@ export function useLinkedGroup(selection: GroupScope): GroupScope {
       // drops what belonged to the previous group when it reads this state.
       const next = new URLSearchParams(params)
       next.set("group", id)
+      next.delete("binding")
       setParams(next, { replace: true, state: { groupSwitched: true } })
     },
   }
