@@ -9,6 +9,11 @@ afterEach(() => {
 })
 
 test("shows the secret only after creation and revokes by ID", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
   const record = { id: "id-1", name: "CI", scope: ["read:rest"], expires_at: "2026-12-05T00:00:00Z" }
   const secret = "fixture-one-time-secret"
   let records: typeof record[] = []
@@ -37,6 +42,8 @@ test("shows the secret only after creation and revokes by ID", async () => {
   const revoke = await screen.findByRole("button", { name: "Revoke CI" })
   expect(screen.queryByText(secret)).toBeNull()
   fireEvent.click(revoke)
+  expect(screen.getByRole("dialog", { name: "Revoke CI?" })).toBeTruthy()
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false)
   fireEvent.click(screen.getByRole("button", { name: "Revoke token" }))
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith("/api/v1/tokens/id-1", expect.objectContaining({ method: "DELETE" })))
   await screen.findByText("No active tokens")
