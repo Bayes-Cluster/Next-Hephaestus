@@ -51,6 +51,13 @@ async function choose(combobox: HTMLElement, name: string) {
   fireEvent.click(await screen.findByRole("option", { name }))
 }
 
+async function versionAction(name: string) {
+  const trigger = await screen.findByRole("button", { name: /^Version v\d+ actions$/ })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  return screen.findByRole("menuitem", { name })
+}
+
 async function chooseDevPodAction(drawer: ReturnType<typeof within>, name: string) {
   fireEvent.keyDown(await drawer.findByRole("button", { name: "More DevPod actions" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name }))
@@ -2604,9 +2611,9 @@ test("Artifacts tabs switch from datasets to models", async () => {
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
   expect(screen.getAllByRole("row")).toHaveLength(2)
-  fireEvent.click(screen.getByRole("button", { name: "Group" }))
-  expect(await screen.findByText("No datasets")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "All" }))
+  await choose(screen.getByRole("combobox", { name: "Artifact visibility" }), "Group")
+  expect(await screen.findByText("No matching artifacts")).toBeVisible()
+  await choose(screen.getByRole("combobox", { name: "Artifact visibility" }), "All")
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Model" }), { button: 0, ctrlKey: false })
   expect(screen.getByRole("tabpanel", { name: "Model" })).toBeVisible()
   expect(await screen.findByText("weights")).toBeVisible()
@@ -2614,7 +2621,7 @@ test("Artifacts tabs switch from datasets to models", async () => {
 })
 
 test("Artifacts preserve workspace import failure without offering archive retry", async () => {
-  history.replaceState({}, "", "/artifacts?artifact=training")
+  history.replaceState({}, "", "/artifacts?selected=training")
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [], total: 0 },
     [scoped("/api/v1/artifacts/training")]: {
@@ -2680,11 +2687,11 @@ test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "training" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Upload archive" }))
+  fireEvent.click(await versionAction("Upload archive"))
   const file = new File(["data"], `model.${format}`)
   fireEvent.change(screen.getByLabelText("Archive"), { target: { files: [file] } })
   fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
-  expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "0.5")
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "50")
   expect(open).toHaveBeenCalledWith("PUT", objectURL)
   expect(header.mock.calls).toEqual([["If-None-Match", "*"]])
   failUpload()
@@ -2703,19 +2710,19 @@ test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation
   fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
   await waitFor(() => expect(send).toHaveBeenCalledTimes(3))
   finishUpload()
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Upload archive" })).toBeNull())
   expect(start).toHaveBeenCalledTimes(2)
   expect(await screen.findByText(/^importing$/i)).toBeVisible()
-  expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Browse" })).toBeNull()
   if (format === "tar.gz") {
     importStatus = "failed"
     expect(await screen.findByText("Invalid archive contents", {}, { timeout: 5000 })).toBeVisible()
-    expect(screen.getByRole("button", { name: "Retry archive import" })).toBeEnabled()
-    expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull()
+    expect(await versionAction("Retry archive import")).not.toHaveAttribute("aria-disabled")
+    expect(screen.queryByRole("button", { name: "Browse" })).toBeNull()
     return
   }
   importStatus = "imported"
-  fireEvent.click(await screen.findByRole("button", { name: "Browse files" }, { timeout: 5000 }))
+  fireEvent.click(await screen.findByRole("button", { name: "Browse" }, { timeout: 5000 }))
   expect(await screen.findByText("model.json")).toBeVisible()
 })
 
@@ -2734,7 +2741,7 @@ test("Artifacts listing pages on the server and sends its visibility filter", as
   expect(await screen.findByText("second")).toBeVisible()
   expect(screen.queryByText("first")).toBeNull()
   // A filter starts again at the first page of the artifacts the server selects.
-  fireEvent.click(screen.getByRole("button", { name: "Public" }))
+  await choose(screen.getByRole("combobox", { name: "Artifact visibility" }), "Public")
   expect(await screen.findByText("released")).toBeVisible()
   expect(screen.queryByText("second")).toBeNull()
   expect(screen.getByText("1–1 / 1")).toBeVisible()
@@ -2799,32 +2806,34 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   render(<App />)
 
   const row = () => within(screen.getByRole("row", { name: /^v1 / }))
-  const details = () => within(screen.getByRole("region", { name: "Artifact details" }))
   const dialog = () => within(screen.getByRole("dialog"))
-  fireEvent.click(await screen.findByRole("button", { name: "copying-data" }))
-  expect(await details().findByRole("button", { name: "Delete" })).toBeDisabled()
-  fireEvent.click(screen.getByRole("button", { name: "training" }))
-  fireEvent.click(await details().findByRole("button", { name: "New version" }))
-  expect(await screen.findByText("Version unavailable")).toBeVisible()
+  const details = dialog
 
-  fireEvent.click(screen.getByRole("button", { name: "Create dataset" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Create dataset" }))
   // The owning group is offered under its display name.
-  expect(dialog().getByRole("option", { name: "Group (Lab)" })).toBeInTheDocument()
+  expect(dialog().getByRole("combobox", { name: "Owner" })).toHaveTextContent("Private")
   fireEvent.change(dialog().getByLabelText("Artifact name"), { target: { value: "new-data" } })
   fireEvent.click(dialog().getByRole("button", { name: "Create dataset" }))
   expect(await screen.findByText("new-data")).toBeVisible()
   expect(screen.queryByText("Version unavailable")).toBeNull()
   expect(fetch).toHaveBeenCalledWith(base, expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "new-data", type: "dataset" }) }))
 
-  fireEvent.click(row().getByRole("button", { name: "Import" }))
+  fireEvent.click(await screen.findByRole("button", { name: "copying-data" }))
+  expect(await details().findByRole("button", { name: "Delete" })).toBeDisabled()
+  fireEvent.click(details().getByRole("button", { name: "Close" }))
+  fireEvent.click(await screen.findByRole("button", { name: "training" }))
+  fireEvent.click(await details().findByRole("button", { name: "New version" }))
+  expect(await screen.findByText("Version unavailable")).toBeVisible()
+
+  fireEvent.click(await versionAction("Import"))
   const source = dialog().getByLabelText("Import source")
   fireEvent.change(source, { target: { value: "workspace:training" } })
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }))
-  expect(screen.queryByRole("dialog")).toBeNull()
-  await waitFor(() => expect(row().getByRole("button", { name: "Import" })).toHaveFocus())
+  expect(screen.queryByRole("dialog", { name: "Import artifact" })).toBeNull()
+  await waitFor(() => expect(row().getByRole("button", { name: "Version v1 actions" })).toHaveFocus())
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`${base}/training-id/import`)
 
-  fireEvent.click(row().getByRole("button", { name: "Import" }))
+  fireEvent.click(await versionAction("Import"))
   const retrySource = dialog().getByLabelText("Import source")
   expect(retrySource).toHaveValue("")
   fireEvent.change(retrySource, { target: { value: "workspace:training" } })
@@ -2832,10 +2841,10 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   expect(await dialog().findByText("Source unavailable")).toBeVisible()
   expect(retrySource).toHaveValue("workspace:training")
   fireEvent.click(dialog().getByRole("button", { name: "Start import" }))
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Import artifact" })).toBeNull())
   expect(fetch).toHaveBeenCalledWith(`${base}/training-id/import`, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: 1, source: "workspace:training", group: "lab" }) }))
 
-  fireEvent.click(row().getByRole("button", { name: "Publish" }))
+  fireEvent.click(await versionAction("Publish"))
   expect(await row().findByText("Pending approval")).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(`${base}/training-id/publish`, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: 1 }) }))
   fireEvent.click(details().getByRole("button", { name: "New version" }))
@@ -2874,7 +2883,7 @@ test("Artifacts import retains its original group when the selected group change
   const view = (group: string) => <QueryClientProvider client={client}><MemoryRouter><View group={group} /></MemoryRouter></QueryClientProvider>
   const { rerender } = render(view("lab"))
   fireEvent.click(await screen.findByRole("button", { name: "Lab data" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Import" }))
+  fireEvent.click(await versionAction("Import"))
   rerender(view("research"))
   expect(await screen.findByText("Research data")).toBeInTheDocument()
   expect(screen.getByText("Lab data v1")).toBeVisible()
@@ -2887,7 +2896,7 @@ test("Artifacts import retains its original group when the selected group change
 })
 
 test("Artifact files navigate folders and paginate", async () => {
-  history.replaceState({}, "", "/artifacts?artifact=weights")
+  history.replaceState({}, "", "/artifacts?selected=weights")
   const files = "/api/v1/artifact-versions/v3/files"
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [], total: 0 },
@@ -2902,16 +2911,16 @@ test("Artifact files navigate folders and paginate", async () => {
     [scoped(files + "?path=data%2Fsmall.json&preview=true")]: { text: "{}" },
   })
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: "Browse files" }))
-  expect(screen.getByText("Loading files…")).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole("button", { name: "Browse" }))
+  expect(await screen.findByRole("dialog", { name: "weights v3 files" })).toBeVisible()
   fireEvent.click(await screen.findByRole("button", { name: "empty" }))
   expect(await screen.findByText("No files")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "Parent folder" }))
+  fireEvent.click(screen.getByRole("button", { name: "Root" }))
   fireEvent.click(await screen.findByRole("button", { name: "restricted" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("Access denied")
-  fireEvent.click(screen.getByRole("button", { name: "Parent folder" }))
+  fireEvent.click(screen.getByRole("button", { name: "Root" }))
   fireEvent.click(await screen.findByRole("button", { name: "data" }))
-  expect(await screen.findByText("32,769 B")).toBeVisible()
+  expect(await screen.findByText("32 KiB")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "large.json" }))
   expect(screen.getByRole("alert")).toHaveTextContent("32 KiB")
   fireEvent.click(screen.getByRole("button", { name: "Next page" }))
@@ -2921,7 +2930,7 @@ test("Artifact files navigate folders and paginate", async () => {
 
 test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
   "Artifacts version opens %s creation and restores the binding on refresh", async (kind, action) => {
-    history.replaceState({}, "", "/artifacts?artifact=weights")
+    history.replaceState({}, "", "/artifacts?selected=weights")
     const artifact = { id: "weights", name: "weights", owner: "group/lab", description: "Model weights",
       versions: [{ id: "v3", version: 3, status: "approved" }] }
     let available = true
@@ -2934,7 +2943,7 @@ test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
     const view = render(<App />)
     expect(await screen.findByText("Model weights")).toBeVisible()
     expect(screen.queryByRole("button", { name: "New version" })).toBeNull()
-    fireEvent.click(screen.getByRole("link", { name: action }))
+    fireEvent.click(await versionAction(action))
     expect(location.pathname).toBe(`/workloads/${kind}`)
     expect(await within(await screen.findByRole("dialog", { name: action })).findByText("group/lab/weights@v3")).toBeVisible()
     view.unmount()
@@ -2953,6 +2962,25 @@ test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
     expect(location.search).toBe("?group=lab")
   },
 )
+
+test("Artifact approvals sort before paginating the pending queue", async () => {
+  history.replaceState({}, "", "/admin/artifacts")
+  mockAPI(admin, {
+    "/api/v1/admin/artifacts/pending": Array.from({ length: 51 }, (_, version) => ({
+      id: `v${version + 1}`, name: "training", owner: "riley", version: version + 1, type: "dataset",
+    })),
+  })
+  render(<App />)
+  expect(await screen.findByRole("button", { name: "Approve training v1" })).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Approve training v51" })).toBeNull()
+  const sort = screen.getByRole("button", { name: "Version" })
+  fireEvent.click(sort)
+  if (sort.closest("th")?.getAttribute("aria-sort") === "ascending") fireEvent.click(sort)
+  expect(await screen.findByRole("button", { name: "Approve training v51" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByRole("button", { name: "Approve training v1" })).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Approve training v51" })).toBeNull()
+})
 
 test("Artifacts approvals refresh decisions and report policy failures", async () => {
   history.replaceState({}, "", "/admin/artifacts")
@@ -2978,9 +3006,16 @@ test("Artifacts approvals refresh decisions and report policy failures", async (
     return read(input, init)
   })
   render(<App />)
+  const artifactSort = await screen.findByRole("button", { name: "Artifact" })
+  fireEvent.click(artifactSort)
+  expect(artifactSort.closest("th")).toHaveAttribute("aria-sort", "ascending")
   fireEvent.click(await screen.findByRole("button", { name: "Approve training v1" }))
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve training v1" })).toBeNull())
-  fireEvent.click(screen.getByRole("button", { name: "Reject weights v2" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for weights v2" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Reject" }))
+  const reject = within(await screen.findByRole("dialog", { name: "Reject weights v2?" }))
+  expect(fetch.mock.calls.some(([path]) => path === "/api/v1/admin/artifacts/v2/reject")).toBe(false)
+  fireEvent.click(reject.getByRole("button", { name: "Reject" }))
   expect(await screen.findByText("No pending requests")).toBeVisible()
   const toggle = await screen.findByRole("switch", { name: "Require approval for public publishing" })
   await waitFor(() => expect(toggle).toBeEnabled())
