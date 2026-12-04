@@ -115,6 +115,15 @@ var migrations = []string{
 		created_at BIGINT NOT NULL, terminal BOOLEAN NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS job_history_scope ON job_history (tenant_id,group_id,created_at,uid)`,
+	`CREATE TABLE IF NOT EXISTS job_metric_cursors (
+		job_uid TEXT PRIMARY KEY, revision BIGINT NOT NULL, body TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS job_metrics (
+		job_uid TEXT NOT NULL, tag TEXT NOT NULL, step BIGINT NOT NULL,
+		wall_time DOUBLE PRECISION NOT NULL, value DOUBLE PRECISION NOT NULL, rank BIGINT NOT NULL,
+		PRIMARY KEY (job_uid,tag,step)
+	)`,
+	`CREATE INDEX IF NOT EXISTS job_metrics_sample ON job_metrics (job_uid,rank,tag,step)`,
 	`CREATE TABLE IF NOT EXISTS job_logs (
 		job_uid TEXT NOT NULL, pod_uid TEXT NOT NULL, pod_name TEXT NOT NULL,
 		container TEXT NOT NULL, previous BOOLEAN NOT NULL, reason TEXT NOT NULL, data BYTEA NOT NULL,

@@ -32,6 +32,11 @@ func maskedTFCRC(b []byte) uint32 {
 // ReadTFEvents returns the byte offset after the last processed frame. An
 // incomplete final frame is retried from its starting offset on the next call.
 func ReadTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, emit func(TFScalar) error) (int64, error) {
+	return readTFEvents(ctx, src, offset, 0, nil, emit)
+}
+
+func readTFEvents(ctx context.Context, src io.ReadSeeker, offset, byteBudget int64, stop func() bool, emit func(TFScalar) error) (int64, error) {
+	start := offset
 	if offset < 0 {
 		return offset, errors.New("negative TFRecord offset")
 	}
@@ -86,6 +91,9 @@ func ReadTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, emit fun
 			return offset, fmt.Errorf("TFRecord at %d: %w", offset, err)
 		}
 		offset += frameSize
+		if byteBudget > 0 && (offset-start >= byteBudget || stop()) {
+			break
+		}
 	}
 	return offset, nil
 }

@@ -193,6 +193,16 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
+	case len(args) == 4 && args[0] == "scan-job-metrics":
+		var cursors map[string]storage.MetricCursor
+		if err := json.Unmarshal([]byte(args[3]), &cursors); err != nil {
+			return err
+		}
+		batch, err := storage.ScanJobMetrics(ctx, args[1], args[2], cursors)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(batch)
 	case len(args) == 6 && args[0] == "browse":
 		offset, err := strconv.Atoi(args[5])
 		if err != nil {

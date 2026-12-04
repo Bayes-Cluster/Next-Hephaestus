@@ -48,8 +48,34 @@ func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, previ
 	if err := storage.ValidateBrowse(p, preview, offset); err != nil {
 		return out, err
 	}
+	err := m.readWorkspaceOutput(ctx, ns, claim, []string{"browse", "/source", base, p, strconv.FormatBool(preview), strconv.Itoa(offset)}, storage.BrowseOutputLimit, &out)
+	if err == nil && out.Error != nil {
+		err = *out.Error
+	}
+	return out, err
+}
+
+func (m *Transfers) CollectJobMetrics(ctx context.Context, ns, dir string, cursors map[string]storage.MetricCursor) (storage.MetricBatch, error) {
+	var out storage.MetricBatch
+	source, err := m.WorkspaceSource(ctx, ns, dir)
+	if err != nil {
+		return out, err
+	}
+	raw, err := json.Marshal(cursors)
+	if err != nil {
+		return out, err
+	}
+	err = m.readWorkspaceOutput(ctx, ns, m.cfg.Tenant.Workspace.Name,
+		[]string{"scan-job-metrics", "/source", strings.TrimPrefix(source, "workspace:"), string(raw)}, storage.MetricOutputLimit, &out)
+	return out, err
+}
+
+func (m *Transfers) readWorkspaceOutput(ctx context.Context, ns, claim string, args []string, limit int, out any) error {
+	for i, arg := range args {
+		args[i] = strings.ReplaceAll(arg, "$", "$$")
+	}
 	name := "browse-" + uuid.NewString()
-	spec := m.artifactJob(ns, name, []string{"browse", "/source", strings.ReplaceAll(base, "$", "$$"), strings.ReplaceAll(p, "$", "$$"), strconv.FormatBool(preview), strconv.Itoa(offset)},
+	spec := m.artifactJob(ns, name, args,
 		artifactClaim{name: "source", claim: claim, mount: "/source", readOnly: true})
 	spec.Spec.ActiveDeadlineSeconds = ptr.To(int64(20))
 	spec.Spec.TTLSecondsAfterFinished = ptr.To(int32(60))
@@ -57,7 +83,7 @@ func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, previ
 	job, err := jobs.Create(ctx, spec, meta.CreateOptions{})
 	unavailable := api.Error{Code: "UNAVAILABLE", Message: "could not read output volume"}
 	if err != nil {
-		return out, unavailable
+		return unavailable
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -70,35 +96,32 @@ func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, previ
 	for {
 		list, err := pods.List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
 		if err != nil {
-			return out, unavailable
+			return unavailable
 		}
 		for _, pod := range list.Items {
 			if !meta.IsControlledBy(&pod, job) {
 				continue
 			}
 			if pod.Status.Phase == core.PodFailed {
-				return out, unavailable
+				return unavailable
 			}
 			if pod.Status.Phase != core.PodSucceeded {
 				continue
 			}
-			log, err := pods.GetLogs(pod.Name, &core.PodLogOptions{Container: "transfer", LimitBytes: ptr.To(int64(storage.BrowseOutputLimit + 1))}).Stream(ctx)
+			log, err := pods.GetLogs(pod.Name, &core.PodLogOptions{Container: "transfer", LimitBytes: ptr.To(int64(limit + 1))}).Stream(ctx)
 			if err != nil {
-				return out, unavailable
+				return unavailable
 			}
-			data, err := io.ReadAll(io.LimitReader(log, storage.BrowseOutputLimit+1))
+			data, err := io.ReadAll(io.LimitReader(log, int64(limit+1)))
 			log.Close()
-			if err != nil || len(data) > storage.BrowseOutputLimit || json.Unmarshal(data, &out) != nil {
-				return api.BrowseResult{}, unavailable
+			if err != nil || len(data) > limit || json.Unmarshal(data, out) != nil {
+				return unavailable
 			}
-			if out.Error != nil {
-				return api.BrowseResult{}, *out.Error
-			}
-			return out, nil
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return out, unavailable
+			return unavailable
 		case <-ticker.C:
 		}
 	}
