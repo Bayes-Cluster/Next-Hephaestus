@@ -157,7 +157,7 @@ func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.Admi
 			}
 		}
 		ensureQueue := func(ctx context.Context, ns string, g api.Group) error {
-			return s.db.WithGroupSubmissionLock(ctx, g.ID, func() error {
+			return s.db.WithGroupSubmissionLock(ctx, g.ID, func(ctx context.Context) error {
 				group, err := s.db.SelectGroup(ctx, t.ID, g.ID)
 				if errors.Is(err, sql.ErrNoRows) {
 					return nil
@@ -208,7 +208,7 @@ func submitGroup[T any](ctx context.Context, s server, u api.UserInfo, id string
 		return out, err
 	}
 	id = config.Group(ctx).ID
-	err = s.db.WithGroupSubmissionLock(ctx, id, func() error {
+	err = s.db.WithGroupSubmissionLock(ctx, id, func(ctx context.Context) error {
 		ctx, err := s.withGroup(ctx, u, id)
 		if err != nil {
 			return err

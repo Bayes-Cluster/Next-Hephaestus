@@ -7,6 +7,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -59,6 +60,11 @@ func (m *Observer) CheckGroupReferences(ctx context.Context, id string) error {
 			gvr  schema.GroupVersionResource
 		}{{"JobSet", JobSets}, {"Workflow", Workflows}} {
 			list, err := m.dynamic.Resource(resource.gvr).List(ctx, options)
+			// JobSet and Argo are optional. A collection 404 means the API
+			// resource is absent. Other errors leave references unverified.
+			if apierrors.IsNotFound(err) {
+				continue
+			}
 			if err != nil {
 				return check(resource.kind, 0, err)
 			}

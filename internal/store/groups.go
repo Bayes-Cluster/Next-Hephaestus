@@ -287,7 +287,7 @@ func (s *Store) authorizeGroupAdmin(ctx context.Context, tx *sql.Tx, u api.UserI
 // platform admin or one of the group's administrators when the change is made. An unknown
 // group or tenant and a caller outside the group return sql.ErrNoRows.
 func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
-	return s.WithGroupSubmissionLock(ctx, groupID, func() error {
+	return s.WithGroupSubmissionLock(ctx, groupID, func(ctx context.Context) error {
 		return s.setGroupMember(ctx, u, groupID, tenantID, role)
 	})
 }
@@ -317,7 +317,7 @@ func (s *Store) setGroupMember(ctx context.Context, u api.UserInfo, groupID, ten
 // must still be a platform admin or one of the group's administrators when the membership is
 // removed. A missing group or membership and a caller outside the group return sql.ErrNoRows.
 func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
-	return s.WithGroupSubmissionLock(ctx, groupID, func() error {
+	return s.WithGroupSubmissionLock(ctx, groupID, func(ctx context.Context) error {
 		return s.removeGroupMember(ctx, u, groupID, tenantID)
 	})
 }
