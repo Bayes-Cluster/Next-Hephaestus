@@ -1,10 +1,12 @@
 package k8s
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +17,9 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
@@ -238,5 +242,250 @@ func TestImportReusesInternalJobForSameSource(t *testing.T) {
 	}
 	if !ptr.Deref(job.Spec.Suspend, false) || job.Labels[queueLabel] != config.QueueName("lab") || job.Labels[groupLabel] != "lab" {
 		t.Fatalf("import helper is not queued for admission: suspend = %v, labels = %v", job.Spec.Suspend, job.Labels)
+	}
+}
+
+func TestWorkspaceSource(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(ns string, deleting bool) *core.PersistentVolumeClaim {
+		c := &core.PersistentVolumeClaim{ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: ns},
+			Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound}}
+		if deleting {
+			now := meta.NewTime(time.Now())
+			c.DeletionTimestamp = &now
+		}
+		return c
+	}
+	transfers := New(fake.NewSimpleClientset(claim("u-alice", false), claim("u-bob", true)), nil, cfg).Transfers
+	if source, err := transfers.WorkspaceSource(ctx, "u-alice", "runs/train/abc"); err != nil || source != "workspace:runs/train/abc" {
+		t.Fatalf("WorkspaceSource = %q, %v", source, err)
+	}
+	// u-carol has no claim and u-bob's is being deleted.
+	for _, ns := range []string{"u-carol", "u-bob"} {
+		var detail api.Error
+		if _, err := transfers.WorkspaceSource(ctx, ns, "runs/train/abc"); !errors.As(err, &detail) || detail.Code != "NOT_FOUND" || detail.Message != "workspace volume not found" {
+			t.Errorf("WorkspaceSource in %s = %v, want NOT_FOUND", ns, err)
+		}
+	}
+	var detail api.Error
+	if _, err := transfers.WorkspaceSource(ctx, "u-alice", "../other"); !errors.As(err, &detail) || detail.Code != "NOT_FOUND" || detail.Message != "run has no retained working directory" {
+		t.Fatalf("WorkspaceSource outside the workspace = %v", err)
+	}
+}
+
+func TestArtifactImportReconcile(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StoragePool.SharedStorageClass = "shared"
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	alice, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	services := New(client, nil, cfg)
+	if err := services.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	jobs := client.BatchV1().Jobs(alice.Namespace)
+	save := func(key, owner, name string) (api.ArtifactVersion, store.ArtifactImport) {
+		t.Helper()
+		v, err := db.SaveJobArtifact(ctx, store.JobArtifactSave{TenantID: alice.ID, Key: key, JobUID: "job-" + key, Group: "lab",
+			Owner: owner, Type: "model", Name: name, Source: "workspace:runs/train/" + key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		imports, err := db.ArtifactImports(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(imports, func(imp store.ArtifactImport) bool { return imp.ID == v.ID }); i >= 0 {
+			return v, imports[i]
+		}
+		t.Fatalf("save %q is not queued for transfer", key)
+		return v, store.ArtifactImport{}
+	}
+	importOf := func(id string) *api.ArtifactImportState {
+		items, _, err := db.Artifacts(ctx, alice.ID, "lab", api.ArtifactListOptions{Type: "model", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range items {
+			for _, v := range a.Versions {
+				if v.ID == id {
+					return v.Import
+				}
+			}
+		}
+		return nil
+	}
+	awaitJob := func(name string) *batch.Job {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			job, err := jobs.Get(ctx, name, meta.GetOptions{})
+			if err == nil {
+				return job
+			}
+			if !apie.IsNotFound(err) || time.Now().After(deadline) {
+				t.Fatalf("import Job %s: %v", name, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	end := func(name string, condition batch.JobCondition) {
+		t.Helper()
+		job, err := jobs.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		job.Status.Conditions = []batch.JobCondition{condition}
+		if _, err := jobs.Update(ctx, job, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The transfer loop queues the Job of a save; nothing runs before it.
+	first, pending := save("one", "alice", "weights")
+	name := ArtifactImportJob(first.ID)
+	if _, err := jobs.Get(ctx, name, meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("import queued before the transfer loop ran: %v", err)
+	}
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go services.Transfers.RunArtifactTransfers(run, nil)
+	job := awaitJob(name)
+	pod := job.Spec.Template.Spec
+	transfer := pod.Containers[0]
+	if !slices.Equal(transfer.Args, []string{"storage-helper", "artifact-import-workspace", "/workspace", "runs/train/one", "/private/models/weights/v1"}) ||
+		len(pod.Volumes) != 2 || pod.Volumes[0].Name != "output" || pod.Volumes[0].PersistentVolumeClaim.ClaimName != tenant.PrivateArtifacts ||
+		pod.Volumes[0].PersistentVolumeClaim.ReadOnly || pod.Volumes[1].Name != "input" ||
+		pod.Volumes[1].PersistentVolumeClaim.ClaimName != cfg.Tenant.Workspace.Name || !pod.Volumes[1].PersistentVolumeClaim.ReadOnly ||
+		!slices.EqualFunc(transfer.VolumeMounts, []core.VolumeMount{
+			{Name: "output", MountPath: "/private"}, {Name: "input", MountPath: "/workspace", ReadOnly: true},
+		}, func(a, b core.VolumeMount) bool {
+			return a.Name == b.Name && a.MountPath == b.MountPath && a.SubPath == b.SubPath && a.ReadOnly == b.ReadOnly
+		}) {
+		t.Fatalf("import Job = %+v", job.Spec.Template.Spec)
+	}
+	if job.Labels[queueLabel] != config.QueueName("lab") || job.Labels[groupLabel] != "lab" || !ptr.Deref(job.Spec.Suspend, false) ||
+		transfer.TerminationMessagePolicy != core.TerminationMessageFallbackToLogsOnError {
+		t.Fatalf("import Job labels = %v, suspend = %v, termination message policy = %q", job.Labels, job.Spec.Suspend, transfer.TerminationMessagePolicy)
+	}
+
+	// A leader with no memory of the queueing observes the Job and records its end.
+	leader := New(client, nil, cfg)
+	if err := leader.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
+	end(name, batch.JobCondition{Type: batch.JobComplete, Status: core.ConditionTrue})
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state := importOf(first.ID); !reflect.DeepEqual(state, &api.ArtifactImportState{Status: "imported", JobUID: "job-one"}) {
+		t.Fatalf("import after a complete Job = %+v", state)
+	}
+	// A finished import is no longer driven, even once its Job is gone.
+	if err := jobs.Delete(ctx, name, meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if imports, err := db.ArtifactImports(ctx); err != nil || len(imports) != 0 {
+		t.Fatalf("finished import stays queued: %+v, %v", imports, err)
+	}
+
+	// A failed import records the error the transfer helper reported.
+	second, pending := save("two", "alice", "weights")
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	const helperError = `storage helper failed error="artifact entry \"snapshots/rev/model.safetensors\" is not a regular file or directory"`
+	helper := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "import-helper", Namespace: alice.Namespace,
+		Labels: map[string]string{"batch.kubernetes.io/job-name": ArtifactImportJob(second.ID)}},
+		Status: core.PodStatus{ContainerStatuses: []core.ContainerStatus{{
+			Name: "transfer", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 1, Message: helperError}},
+		}}}}
+	if _, err := client.CoreV1().Pods(alice.Namespace).Create(ctx, helper, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	backoffLimit := batch.JobCondition{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "BackoffLimitExceeded",
+		Message: "Job has reached the specified backoff limit"}
+	end(ArtifactImportJob(second.ID), backoffLimit)
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state := importOf(second.ID); !reflect.DeepEqual(state, &api.ArtifactImportState{Status: "failed", Error: helperError, JobUID: "job-two"}) {
+		t.Fatalf("import after a failed Job = %+v", state)
+	}
+	// A Job that fails without a helper message, such as a deadline, records the Job's reason.
+	deadline, pending := save("deadline", "alice", "weights")
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	end(ArtifactImportJob(deadline.ID), batch.JobCondition{Type: batch.JobFailed, Status: core.ConditionTrue,
+		Reason: "DeadlineExceeded", Message: "Job was active longer than specified deadline"})
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state := importOf(deadline.ID); !reflect.DeepEqual(state, &api.ArtifactImportState{
+		Status: "failed", Error: "DeadlineExceeded: Job was active longer than specified deadline", JobUID: "job-deadline",
+	}) {
+		t.Fatalf("import after a deadline = %+v", state)
+	}
+
+	// An import whose Job disappears before it ends is queued again.
+	third, pending := save("three", "alice", "weights")
+	name = ArtifactImportJob(third.ID)
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.Delete(ctx, name, meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	awaitJob(name)
+	if state := importOf(third.ID); state.Status != "importing" {
+		t.Fatalf("import after its Job vanished = %+v", state)
+	}
+
+	// A group artifact imports under its group prefix, where the publication Job reads it.
+	shared, pending := save("group", "group/lab", "shared")
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	job = awaitJob(ArtifactImportJob(shared.ID))
+	if args := job.Spec.Template.Spec.Containers[0].Args; args[3] != "runs/train/group" || args[4] != "/private/group/lab/models/shared/v1" {
+		t.Fatalf("group import args = %v", args)
+	}
+
+	// A Job that another import queued under the name of a saved version never counts as the save's.
+	taken, pending := save("taken", "alice", "weights")
+	if _, err := leader.Transfers.ImportArtifact(ctx, alice.ID, alice.Namespace, "workspace:elsewhere", taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state := importOf(taken.ID); !reflect.DeepEqual(state, &api.ArtifactImportState{
+		Status: "failed", Error: "another import supplies this version's transfer Job", JobUID: "job-taken",
+	}) {
+		t.Fatalf("import whose Job another import supplied = %+v", state)
 	}
 }

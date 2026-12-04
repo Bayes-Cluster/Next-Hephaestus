@@ -212,6 +212,9 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `POST` | `/api/v1/workflows/{name}/terminate` | Request Argo termination and retain the workflow record |
 | `GET` | `/api/v1/usage` | Report tenant active workload counts, default queue quota, cohort, and configured isolation profiles |
 | `GET` | `/api/v1/storage-classes` | List the StorageClass profiles a tenant may create a volume in (`name`, `access_modes`, `allow_expansion`, `default`, `description`) |
+| `POST` | `/api/v1/tokens` | Issue an API token. The body is `{"name":"ci","scope":["rest","mcp"],"expires_in":2592000}`; the response carries the token once |
+| `GET` | `/api/v1/tokens` | List the caller's live API tokens |
+| `DELETE` | `/api/v1/tokens/{id}` | Revoke one of the caller's API tokens | |
 
 ### 7.1 Interactive DevPods
 
@@ -264,6 +267,20 @@ A group's binding is checked when it is saved. A named `cluster_queue` must be a
 A database written before display names is upgraded on startup: every group it holds keeps its ID and is shown by that ID until an administrator renames it.
 
 Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation, renames and membership changes are audited as `group.create`, `group.update`, `group.member.set`, and `group.member.remove` with the acting username.
+
+### 7.5 API Tokens
+
+An API token is a credential a tenant issues for a headless client, such as a CI pipeline or an agent.
+
+- `POST /api/v1/tokens` issues one. The body is `{"name":"ci","scope":["rest","read:rest","mcp"],"expires_in":2592000}`. `scope` names `rest` (the REST API), `read:rest` (its reads) and `mcp` (the remote MCP endpoint), at least one of them and each at most once. `expires_in` is the lifetime in seconds, from 60 to 31536000 (one year). The response carries the token once, under `token`, with `Cache-Control: no-store`. It is not shown again and cannot be recovered.
+- `GET /api/v1/tokens` lists the caller's live tokens: `id`, `name`, `scope`, `expires_at` and `created_at`.
+- `DELETE /api/v1/tokens/{id}` revokes one of the caller's tokens.
+
+A token is `heph_` followed by 43 characters: 256 random bits in base64. The `api_tokens` table keeps the SHA-256 hash of a token with its tenant, name, scope, expiry and revocation time. The token itself is never stored. The prefix tells a token from other credentials once one leaks into a log or a repository.
+
+Each token belongs to the tenant that issued it. No other tenant and no administrator lists or revokes it: another tenant's token answers `404 NOT_FOUND`, the same as a missing, expired or already revoked token. Token routes read and write the persistent store alone, so they require neither an active tenant nor cluster access. A mutation made with a browser session holds to the same-origin rule. Creation and revocation are audited as `token.create` and `token.revoke`, by token ID, name and scope.
+
+An expired or revoked token leaves the list and no longer resolves by its hash. The next creation removes its row. This change issues, lists and revokes tokens: the server does not yet accept one as a bearer credential.
 
 ---
 
@@ -343,6 +360,7 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 - Core tables (managed by idempotent startup SQL migrations):
   - `tenants` — `(issuer, subject)` identity anchor, `namespace`, `username`, `email`, `auth_source`, `status`, `role`, quota/dataset overrides, `billing_state`, `warning_since`, `balance_micros`.
   - `sessions` — salted SHA-256 hashed browser session tokens, `(issuer, subject)`, encrypted/scoped metadata, `expires_at`.
+  - `api_tokens` — API tokens by the SHA-256 hash of the token, with `tenant_id`, `name`, `scope_json`, `expires_at` and `revoked_at`. The token itself is never stored.
   - `usage_buckets` — idempotent metering buckets keyed by `(workload_uid, bucket_start)` storing tenant, namespace, workload kind/name, flavor, CPU millis, memory MiB, HAMi vGPU fraction (`0..N`), storage GiB, and billed `cost_micros`.
   - `ledger_entries` — append-only financial ledger (`id`, `tenant_id`, `entry_type`: `topup|grant|charge|refund|adjustment`, `amount_micros`, `balance_after_micros`, `reference_id`, `note`, `created_by`, `created_at`).
   - `billing_orders` — payment-gateway-agnostic top-up/voucher orders (`id`, `tenant_id`, `provider`, `external_id`, `amount_micros`, `status`: `pending|paid|failed|refunded`, `created_at`, `paid_at`).

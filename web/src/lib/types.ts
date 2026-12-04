@@ -103,6 +103,23 @@ export interface JobInfo {
   pods: { uid?: string; name: string; phase: string; replica?: string; reason?: string; exit_code?: number; log_path?: string }[] | null
   admission?: AdmissionInfo
 }
+export const workloadTypes: Record<string, string> = { job: "Job", jobset: "JobSet", devpod: "DevPod", workflow: "Workflow" }
+/** The durable record of one workload UID, as `GET /api/v1/job-history/{uid}` returns it. */
+export interface JobRecord {
+  uid: string
+  group: string
+  name: string
+  kind: string
+  flavor?: string
+  status: string
+  terminal: boolean
+  reason?: string
+  exitCode?: number
+  runDirectory?: string
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+}
 export interface WorkloadMetrics {
   name: string
   pods: {

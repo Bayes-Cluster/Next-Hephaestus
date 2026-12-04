@@ -11,9 +11,11 @@ import (
 )
 
 // CopyArtifact stages an immutable version and commits it with a directory
-// rename. An existing destination means an earlier attempt already committed.
-func CopyArtifact(sourceRoot, sourcePath, target, previous string, publishing bool) error {
-	if _, err := os.Stat(target); publishing && !errors.Is(err, os.ErrNotExist) {
+// rename. An existing destination means an earlier attempt already committed:
+// a publication retried after its Job vanished, or an import of a version that
+// already holds its copy.
+func CopyArtifact(sourceRoot, sourcePath, target, previous string) error {
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	root, err := os.OpenRoot(sourceRoot)
@@ -73,7 +75,7 @@ func CopyArtifact(sourceRoot, sourcePath, target, previous string, publishing bo
 		return err
 	}
 	if err := os.Rename(staging, target); err != nil {
-		if info, lookup := os.Stat(target); publishing && lookup == nil && info.IsDir() {
+		if info, lookup := os.Stat(target); lookup == nil && info.IsDir() {
 			return nil
 		}
 		return err

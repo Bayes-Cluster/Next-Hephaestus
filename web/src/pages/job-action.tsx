@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Square, Trash2 } from "lucide-react"
 import { FormDialog } from "@/components/dashboard"
@@ -13,30 +13,38 @@ export type JobRemoval = {
   close: (message: string) => void
 }
 
+type Action = "Cancel job" | "Delete job"
+
 export function JobAction({ path, job, disabled, onJobRemoved }: {
   path: string; job: JobInfo; disabled: boolean; onJobRemoved: JobRemoval
 }) {
   const client = useQueryClient()
   const trigger = useRef<HTMLButtonElement>(null)
-  const [action, setAction] = useState<"Cancel job" | "Delete job">()
+  // False once the drawer that shows this action has closed.
+  const shown = useRef(true)
+  const [action, setAction] = useState<Action>()
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
   const terminal = job.status === "Failed" || job.status === "Succeeded"
   const label = terminal ? "Delete job" : "Cancel job"
   const unavailable = disabled || !job.uid
   const removal = useMutation({
-    mutationFn: () => mutate(`${path}?${new URLSearchParams({ uid: job.uid })}`, "DELETE"),
-    onSuccess: async () => {
+    mutationFn: (action: Action) => mutate(`${path}?${new URLSearchParams({ uid: job.uid })}`, "DELETE"),
+    // The outcome is reported here, not by a callback given to mutateAsync: a browser removes this action from
+    // the page before those run once the removal of its queries below takes effect.
+    onSuccess: async (_, action) => {
       const instance = {
         predicate: ({ queryKey: [scope, url] }: { queryKey: readonly unknown[] }) =>
           scope === "api" && typeof url === "string" &&
           [path, `${path}/metrics`, `${path}/logs`].includes(url.split("?", 1)[0]),
       }
       await client.cancelQueries(instance)
-      client.removeQueries(instance)
       onJobRemoved.acknowledge(job.uid)
       const list = { queryKey: ["api", "/api/v1/jobs"], exact: true }
       void client.invalidateQueries(list)
       void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
         scope === "api" && typeof url === "string" && url.startsWith(jobsWithHistoryPath) })
+      if (shown.current) onJobRemoved.close(action === "Cancel job" ? "Job cancelled." : "Job deleted.")
+      client.removeQueries(instance)
     },
   })
 
@@ -52,11 +60,7 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
       destructive
       onClose={() => setAction(undefined)}
       onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus() }}
-      onSubmit={async () => {
-        await removal.mutateAsync(undefined, {
-          onSuccess: () => onJobRemoved.close(action === "Cancel job" ? "Job cancelled." : "Job deleted."),
-        })
-      }}
+      onSubmit={async () => { await removal.mutateAsync(action) }}
     />}
   </>
 }

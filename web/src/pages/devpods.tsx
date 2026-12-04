@@ -1,11 +1,10 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, Check, Copy, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
+import { ArrowUpRight, Copy, Pencil, Play, Plus, RefreshCw, Scaling, Square, Trash2 } from "lucide-react"
 import { Navigate } from "react-router"
-import { ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
+import { Combobox, copyWithToast, ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { mutate, useQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
@@ -55,10 +54,10 @@ function CreateDevPodDialog({ group, onClose, onCloseAutoFocus }: { group?: stri
     }}>
     <TextField label="Name" name="name" placeholder="Auto-generated" />
     <QueryState query={images}>
-      <CatalogSelect name="image" label="Image" options={images.data ?? []} />
+      <Combobox name="image" label="Image" options={(images.data ?? []).map((image) => ({ value: image.name, description: image.image, keywords: [image.image] }))} />
     </QueryState>
     <QueryState query={flavors}>
-      <CatalogSelect name="flavor" label="Flavor" options={flavors.data ?? []} />
+      <Combobox name="flavor" label="Flavor" options={flavors.data?.map(flavorOption) ?? []} />
     </QueryState>
     <TextField label="Ports" name="ports" placeholder="Image defaults, or e.g. 8888, 8080" />
     <PolicyFields policy={policy} onChange={setPolicy} />
@@ -86,14 +85,9 @@ function useDevPodFlavors() {
   return { ...query, data: query.data?.filter((flavor) => flavor.supported_kinds?.includes("devpod")) }
 }
 
-function CatalogSelect({ name, label, options }: {
-  name: string; label: string; options: { name: string }[]
-}) {
-  return <Field label={label}>{(id) => <select id={id} name={name} defaultValue="" required className={selectClassName}>
-    <option value="" disabled>{options.length ? `Select ${label.toLowerCase()}` : `No ${label.toLowerCase()} available`}</option>
-    {options.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
-  </select>}</Field>
-}
+const flavorOption = (flavor: FlavorInfo) => ({
+  value: flavor.name, description: [flavor.cpu && `${flavor.cpu} CPU`, flavor.memory, flavor.gpu && `${flavor.gpu} GPU`].filter(Boolean).join(" / "),
+})
 
 export function DevPodDetail({ path }: { path: string }) {
   const [deleted, setDeleted] = useState(false)
@@ -126,26 +120,14 @@ export function DevPodDetail({ path }: { path: string }) {
 
 function DevPodCommands({ name }: { name: string }) {
   const command = `heph dev exec --sync ${name} --`
-  const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
-  async function copy() {
-    setCopied(false)
-    setFailed(false)
-    try {
-      await copyText(command)
-      setCopied(true)
-    } catch {
-      setFailed(true)
-    }
-  }
   return <div role="group" aria-label="DevPod commands" className="space-y-2">
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border px-3 py-2">
       <code className="select-all whitespace-pre-wrap text-xs [overflow-wrap:anywhere] sm:text-sm">{command}</code>
-      <Button size="icon-sm" variant="ghost" aria-label="Copy sync command" title={copied ? "Copied" : "Copy"} onClick={() => void copy()}>
-        {copied ? <Check /> : <Copy />}
+      <Button size="icon-sm" variant="ghost" aria-label="Copy sync command" onClick={() => void copyWithToast(command).then((copied) => setFailed(!copied))}>
+        <Copy />
       </Button>
     </div>
-    <span role="status" className="sr-only">{copied && "Sync command copied"}</span>
     {failed && <ErrorAlert>Clipboard access failed. Select the text to copy it manually.</ErrorAlert>}
   </div>
 }
@@ -235,7 +217,7 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
 function ResizeFlavor({ current }: { current: string }) {
   const flavors = useDevPodFlavors()
   return <QueryState query={flavors}>
-    <CatalogSelect name="flavor" label="Flavor" options={flavors.data?.filter((flavor) => flavor.name !== current) ?? []} />
+    <Combobox name="flavor" label="Flavor" options={flavors.data?.filter((flavor) => flavor.name !== current).map(flavorOption) ?? []} />
   </QueryState>
 }
 

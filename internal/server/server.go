@@ -87,6 +87,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	s.registerGroups(mux)
 	s.registerRuntimeSettings(mux)
 	mux.HandleFunc("GET /api/v1/storage-classes", s.protected(s.storageClasses))
+	s.registerTokens(mux)
 	mux.HandleFunc("GET /api/v1/volumes", s.protected(s.listVolumes))
 	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
 	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protected(s.resizeVolume))
