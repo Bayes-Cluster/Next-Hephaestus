@@ -189,6 +189,9 @@ func mkdirParents(root *os.Root, name string, created func(string) error) error 
 		dir = path.Join(dir, component)
 		err := root.Mkdir(dir, 0755)
 		if errors.Is(err, fs.ErrExist) {
+			if info, stat := root.Lstat(dir); stat != nil || !info.IsDir() {
+				return fmt.Errorf("%s is not a directory", dir)
+			}
 			continue
 		}
 		if err != nil {

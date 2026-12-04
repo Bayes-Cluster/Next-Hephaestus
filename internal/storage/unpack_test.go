@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -36,27 +38,10 @@ func build(t *testing.T, format string, members []member) []byte {
 	var buf bytes.Buffer
 	if format == "tar.gz" {
 		compressed := gzip.NewWriter(&buf)
-		archive := tar.NewWriter(compressed)
-		for _, m := range members {
-			kind := m.kind
-			if kind == 0 {
-				kind = tar.TypeReg
-				if strings.HasSuffix(m.name, "/") {
-					kind = tar.TypeDir
-				}
-			}
-			header := &tar.Header{Name: m.name, Typeflag: kind, Linkname: m.link, Mode: 0644, Devmajor: 1, Devminor: 3}
-			if kind == tar.TypeReg {
-				header.Size, header.Mode = int64(len(m.body)), m.mode
-			}
-			if err := archive.WriteHeader(header); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := archive.Write([]byte(m.body)); err != nil {
-				t.Fatal(err)
-			}
+		if _, err := compressed.Write(tarBytes(t, members)); err != nil {
+			t.Fatal(err)
 		}
-		if err := errors.Join(archive.Close(), compressed.Close()); err != nil {
+		if err := compressed.Close(); err != nil {
 			t.Fatal(err)
 		}
 		return buf.Bytes()
@@ -86,6 +71,61 @@ func build(t *testing.T, format string, members []member) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func tarBytes(t *testing.T, members []member) []byte {
+	t.Helper()
+	var raw bytes.Buffer
+	archive := tar.NewWriter(&raw)
+	for _, m := range members {
+		kind := m.kind
+		if kind == 0 {
+			kind = tar.TypeReg
+			if strings.HasSuffix(m.name, "/") {
+				kind = tar.TypeDir
+			}
+		}
+		header := &tar.Header{Name: m.name, Typeflag: kind, Linkname: m.link, Mode: 0644, Devmajor: 1, Devminor: 3}
+		if kind == tar.TypeReg {
+			header.Size, header.Mode = int64(len(m.body)), m.mode
+		}
+		if err := archive.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := archive.Write([]byte(m.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return raw.Bytes()
+}
+
+// patchTar edits the header block of one regular member and repairs its checksum.
+func patchTar(t *testing.T, m member, edit func([]byte)) []byte {
+	t.Helper()
+	raw := tarBytes(t, []member{m})
+	block := raw[:512]
+	edit(block)
+	copy(block[148:156], []byte("        "))
+	sum := 0
+	for _, b := range block {
+		sum += int(b)
+	}
+	copy(block[148:156], []byte(fmt.Sprintf("%06o\x00 ", sum)))
+	return raw
+}
+
+// unpackBytes unpacks archive into a fresh directory and returns the target.
+func unpackBytes(t *testing.T, archive []byte, limits UnpackLimits) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "upload"), archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "m", "v1")
+	return target, unpack(t.Context(), filepath.Join(dir, "upload"), target, limits)
 }
 
 var testLimits = UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 1 << 20, Entries: 1000}
@@ -207,7 +247,7 @@ func TestUnpackRejectsUnsafeEntries(t *testing.T) {
 		{"dot segment", "unsafe archive entry path", both, []member{{name: "a/./b"}}, nil},
 		{"backslash", "unsafe archive entry path", both, []member{{name: `dir\file`}}, nil},
 		{"control character", "unsafe archive entry path", both, []member{{name: "line\nbreak"}}, nil},
-		{"long path", "unsafe archive entry path", both, []member{{name: strings.Repeat("a", 1100)}}, nil},
+		{"component over the filesystem limit", "file name too long", both, []member{{name: strings.Repeat("a", 1100)}}, nil},
 		{"root as file", "unsafe archive entry path", only("tar.gz"), []member{{name: ".", body: "x"}}, nil},
 		{"symbolic link", "not a regular file or directory", both, []member{{name: "link", kind: tar.TypeSymlink, link: "../../etc"}}, nil},
 		{"hard link", "not a regular file or directory", only("tar.gz"), []member{{name: "hard", kind: tar.TypeLink, link: "target"}}, nil},
@@ -295,9 +335,9 @@ func TestUnpackLimits(t *testing.T) {
 		{"exact bytes", pair, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 10}, ""},
 		{"one byte over", pair, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 9, Entries: 10}, "extracts to more than 9 bytes"},
 		{"exact entries", pair, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 2}, ""},
-		{"one entry over", pair, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 1}, "more than 1 entries"},
+		{"one entry over", pair, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 1}, "more than 1 files and directories"},
 		{"implicit directories count", nested, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 4}, ""},
-		{"implicit directories over", nested, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 3}, "more than 3 entries"},
+		{"implicit directories over", nested, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 10, Entries: 3}, "more than 3 files and directories"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -338,32 +378,87 @@ func TestUnpackLimits(t *testing.T) {
 	}
 }
 
-func TestUnpackRemovesStaleScratch(t *testing.T) {
-	dir := t.TempDir()
-	parent := filepath.Join(dir, "models", "m")
-	stale, live := filepath.Join(parent, ".unpack-v1-deadbeef"), filepath.Join(parent, ".unpack-v2-cafebabe")
-	for _, scratch := range []string{stale, live} {
-		if err := os.MkdirAll(scratch, 0700); err != nil {
-			t.Fatal(err)
-		}
+func TestUnpackScratchOwnership(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "models", "m")
+	dead, live, other := filepath.Join(parent, ".unpack-v1-deadbeef"), filepath.Join(parent, ".unpack-v1-cafebabe"), filepath.Join(parent, ".unpack-v2-feedface")
+	for _, scratch := range []string{dead, live, other} {
 		if err := os.MkdirAll(filepath.Join(scratch, "data"), 0700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(scratch, "data", "partial"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := unpack(t.Context(), filepath.Join(dir, "missing"), filepath.Join(parent, "v1"), testLimits); err == nil {
-		t.Fatal("unpacked a missing archive")
-	}
-	if !slices.Equal(names(parent), []string{".unpack-v2-cafebabe"}) {
-		t.Fatalf("scratch of the failed version kept: %v", names(parent))
-	}
-	if err := os.WriteFile(filepath.Join(dir, "upload"), build(t, "zip", []member{{name: "weights", body: "w"}}), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(parent), "upload"), build(t, "zip", []member{{name: "weights", body: "w"}}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := unpack(t.Context(), filepath.Join(dir, "upload"), filepath.Join(parent, "v1"), testLimits); err != nil {
+	upload, target := filepath.Join(filepath.Dir(parent), "upload"), filepath.Join(parent, "v1")
+	unlock, err := lockDir(live)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(names(parent), []string{".unpack-v2-cafebabe", "v1"}) {
+	// A directory still held by a running helper is left alone and stops this attempt.
+	if err := unpack(t.Context(), upload, target, testLimits); err == nil || !strings.Contains(err.Error(), "in progress") {
+		t.Fatalf("attempt beside a running helper = %v", err)
+	}
+	if !slices.Equal(names(filepath.Join(live, "data")), []string{"partial"}) {
+		t.Fatalf("running helper's scratch changed: %v", names(live))
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("published beside a running helper: %v", err)
+	}
+	unlock()
+	// Once its helper is gone, the next attempt removes it and publishes.
+	if err := unpack(t.Context(), upload, target, testLimits); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names(parent), []string{".unpack-v2-feedface", "v1"}) {
 		t.Fatalf("scratch after retry = %v", names(parent))
+	}
+}
+
+func TestUnpackKeepsRunningAttempt(t *testing.T) {
+	archive := build(t, "tar.gz", []member{{name: "first", body: "one"}, {name: "second", body: "two"}})
+	started := make(chan struct{})
+	held, release := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(archive[:len(archive)/2])
+		w.(http.Flusher).Flush()
+		close(started)
+		select {
+		case <-held.Done():
+			_, _ = w.Write(archive[len(archive)/2:])
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	// Runs first: a failed assertion must not leave the handler blocked for server.Close.
+	defer release()
+	rejected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer rejected.Close()
+	target := filepath.Join(t.TempDir(), "models", "m", "v1")
+	first := make(chan error, 1)
+	go func() { first <- unpack(t.Context(), server.URL+"/upload.tar.gz", target, testLimits) }()
+	<-started
+	// Attempts for the same version that start while the first is still running fail
+	// without touching its scratch directory.
+	for range 3 {
+		if err := unpack(t.Context(), rejected.URL+"/upload.tar.gz", target, testLimits); err == nil || !strings.Contains(err.Error(), "in progress") {
+			t.Fatalf("concurrent attempt = %v", err)
+		}
+	}
+	release()
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("first attempt = %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("first attempt did not finish")
+	}
+	want := map[string]string{"./": "0755", "first": "0644 one", "second": "0644 two"}
+	if got := listing(t, target); !maps.Equal(got, want) || !slices.Equal(names(filepath.Dir(target)), []string{"v1"}) {
+		t.Fatalf("tree = %v, scratch = %v", got, names(filepath.Dir(target)))
 	}
 }
 
@@ -442,6 +537,188 @@ func TestUnpackStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestUnpackAcceptsOrdinaryNames(t *testing.T) {
+	// 17 components of 240 bytes and 16 separators make a path of 4096 bytes.
+	component, last := strings.Repeat("d", 240), strings.Repeat("e", 240)
+	deep := strings.Repeat(component+"/", 16) + last
+	shallowTop := strings.Repeat("f", 200)
+	shallow := shallowTop + "/" + strings.Repeat("g", 200)
+	members := []member{
+		{name: "100%.txt", body: "percent"}, {name: "report (final) #1 copy.txt", body: "spaces"},
+		{name: "模型/权重.bin", body: "unicode"}, {name: "..hidden", body: "dot"},
+		{name: shallow + "/deep.txt", body: "deep"}, {name: deep, body: "limit"},
+	}
+	for _, format := range []string{"tar.gz", "zip"} {
+		t.Run(format, func(t *testing.T) {
+			target, err := unpackBytes(t, build(t, format, members), testLimits)
+			if err != nil {
+				t.Fatalf("ordinary names: %v", err)
+			}
+			// os.Root walks component by component, so it also checks paths longer than PATH_MAX.
+			root, err := os.OpenRoot(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			for path, want := range map[string]string{
+				"100%.txt": "percent", "report (final) #1 copy.txt": "spaces", "模型/权重.bin": "unicode", "..hidden": "dot",
+				shallow + "/deep.txt": "deep", deep: "limit",
+			} {
+				file, err := root.Open(path)
+				if err != nil {
+					t.Fatalf("open %q: %v", path, err)
+				}
+				info, err := file.Stat()
+				data, readErr := io.ReadAll(file)
+				file.Close()
+				if err != nil || readErr != nil || info.Mode().Perm() != 0644 || string(data) != want {
+					t.Fatalf("%q = %q, %v, %v", path, data, info, err)
+				}
+			}
+			directories := []string{"模型", shallow}
+			for prefix, i := "", 0; i < 16; i++ {
+				directories = append(directories, prefix+component)
+				prefix += component + "/"
+			}
+			for _, dir := range directories {
+				if info, err := root.Stat(dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0755 {
+					t.Fatalf("directory %q: %v, %v", dir, info, err)
+				}
+			}
+			if !slices.Equal(names(target), []string{"..hidden", "100%.txt", component, shallowTop, "report (final) #1 copy.txt", "模型"}) {
+				t.Fatalf("top level = %v", names(target))
+			}
+			if target, err := unpackBytes(t, build(t, format, []member{{name: deep + "x", body: "over"}}), testLimits); err == nil ||
+				!strings.Contains(err.Error(), "unsafe archive entry path") {
+				t.Fatalf("path over the limit = %v", err)
+			} else if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) {
+				t.Fatalf("published a path over the limit: %v", stat)
+			}
+		})
+	}
+}
+
+func TestUnpackRejectsDirectoryPayload(t *testing.T) {
+	carrying := build(t, "zip", []member{{name: "qdirxq", body: "hello", store: true}})
+	carrying = bytes.ReplaceAll(carrying, []byte("qdirxq"), []byte("qdirx/"))
+	typeGuard := byte('5')
+	cases := []struct {
+		name, want string
+		archives   map[string][]byte
+	}{
+		{"directory with bytes", "carries data", map[string][]byte{
+			"zip": carrying,
+			"tar.gz": gzipBytes(t, patchTar(t, member{name: "xdirx", body: "hello"}, func(block []byte) {
+				copy(block, "xdir/")
+				block[156] = typeGuard
+			})),
+		}},
+		{"tar file named as a directory", "carries data", map[string][]byte{
+			"tar.gz": gzipBytes(t, patchTar(t, member{name: "xfilx", body: "hello"}, func(block []byte) { copy(block, "xdir/") })),
+		}},
+		{"directory entry over a file", "not a directory", map[string][]byte{
+			"zip":    build(t, "zip", []member{{name: "file", body: "x"}, {name: "file/"}}),
+			"tar.gz": build(t, "tar.gz", []member{{name: "file", body: "x"}, {name: "file/"}}),
+		}},
+	}
+	for _, tc := range cases {
+		for _, format := range []string{"zip", "tar.gz"} {
+			archive, ok := tc.archives[format]
+			if !ok {
+				continue
+			}
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				target, err := unpackBytes(t, archive, testLimits)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("unpack = %v, want an error containing %q", err, tc.want)
+				}
+				if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
+					t.Fatalf("published: %v, scratch %v", stat, names(filepath.Dir(target)))
+				}
+			})
+		}
+	}
+}
+
+func gzipBytes(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := w.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return compressed.Bytes()
+}
+
+func TestUnpackCountsEachOutputEntryOnce(t *testing.T) {
+	// Each list creates three or two entries below the version: a, a/b, file and a, file.
+	for _, tc := range []struct {
+		members []member
+		entries int
+	}{
+		{[]member{{name: "a/"}, {name: "a/b/"}, {name: "a/b/file", body: "x"}}, 3},
+		{[]member{{name: "a/"}, {name: "a/"}, {name: "a/file", body: "x"}}, 2},
+	} {
+		for _, format := range []string{"zip", "tar.gz"} {
+			archive := build(t, format, tc.members)
+			if _, err := unpackBytes(t, archive, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 1 << 20, Entries: tc.entries}); err != nil {
+				t.Fatalf("%s: %d output entries against a limit of %d: %v", format, tc.entries, tc.entries, err)
+			}
+			_, err := unpackBytes(t, archive, UnpackLimits{ArchiveBytes: 1 << 20, UnpackedBytes: 1 << 20, Entries: tc.entries - 1})
+			if err == nil || !strings.Contains(err.Error(), "files and directories") {
+				t.Fatalf("%s: one entry over the limit = %v", format, err)
+			}
+		}
+	}
+}
+
+func TestPublishPreservesDestination(t *testing.T) {
+	dir := t.TempDir()
+	staging, target := filepath.Join(dir, "data"), filepath.Join(dir, "v1")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(filepath.Join(dir, "missing"), target); err == nil {
+		t.Fatal("published a missing tree")
+	}
+	if after, err := os.Stat(target); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("empty destination lost: %v", err)
+	}
+	// A destination that received a file while the tree was extracted is left as it is.
+	kept := filepath.Join(target, "kept")
+	if err := os.WriteFile(kept, []byte("kept"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(staging, target); err == nil || !strings.Contains(err.Error(), "already contains files") {
+		t.Fatalf("populated destination = %v", err)
+	}
+	if data, err := os.ReadFile(kept); err != nil || string(data) != "kept" {
+		t.Fatalf("populated destination changed: %q, %v", data, err)
+	}
+	// Once it is empty again it gives way to the finished tree.
+	os.Remove(kept)
+	if err := os.MkdirAll(filepath.Join(staging, "model"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "model", "weights"), []byte("w"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(staging, target); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"./": "0755", "model/": "0755", "model/weights": "0644 w"}
+	if got := listing(t, target); !maps.Equal(got, want) || len(names(staging+".previous")) != 0 {
+		t.Fatalf("tree = %v, want %v", got, want)
+	}
+}
+
 func TestWriteDownloadCreatesParents(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -461,5 +738,9 @@ func TestWriteDownloadCreatesParents(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("tree = %v, want %v", got, want)
+	}
+	// A file in the way of a directory is refused instead of being followed by a failed write.
+	if err := writeDownload(root, "top/child", strings.NewReader("child")); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("directory below a file = %v", err)
 	}
 }

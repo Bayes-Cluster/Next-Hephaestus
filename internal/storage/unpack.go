@@ -11,16 +11,19 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Limits on one uploaded archive: the stored object, the bytes it extracts to
 // and the files and directories it may create.
 const (
-	MaxArchiveBytes   = 20 << 30
-	MaxUnpackedBytes  = 20 << 30
-	MaxArchiveEntries = 100_000
+	MaxArchiveBytes    = 20 << 30
+	MaxUnpackedBytes   = 20 << 30
+	MaxUnpackedEntries = 100_000
 )
 
 type UnpackLimits struct {
@@ -30,10 +33,12 @@ type UnpackLimits struct {
 
 // Unpack extracts the tar.gz or zip archive at source, a local file or an HTTP
 // URL, into target. Entries are written to a scratch directory beside target
-// and moved into place with one rename, so a rejected or partial archive never
-// publishes target. The mount holding target must include its parent directory.
+// and renamed into place once the whole archive was extracted, so a rejected
+// or partial archive never publishes target. The mount holding target must
+// include its parent directory. A second attempt for the same version fails
+// while the first still runs.
 func Unpack(ctx context.Context, source, target string) error {
-	return unpack(ctx, source, target, UnpackLimits{MaxArchiveBytes, MaxUnpackedBytes, MaxArchiveEntries})
+	return unpack(ctx, source, target, UnpackLimits{MaxArchiveBytes, MaxUnpackedBytes, MaxUnpackedEntries})
 }
 
 func unpack(ctx context.Context, source, target string, limits UnpackLimits) error {
@@ -42,23 +47,18 @@ func unpack(ctx context.Context, source, target string, limits UnpackLimits) err
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	// A killed helper cannot remove its own scratch directory.
-	stale, _ := filepath.Glob(filepath.Join(parent, scratchPrefix(target)+"*"))
-	for _, dir := range stale {
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
-	}
-	switch entries, err := os.ReadDir(target); {
-	case err == nil && len(entries) > 0:
-		return fmt.Errorf("%s already contains files", target)
-	case err != nil && !errors.Is(err, os.ErrNotExist):
+	if err := sweepScratch(parent, scratchPrefix(target)); err != nil {
 		return err
 	}
-	scratch, err := os.MkdirTemp(parent, scratchPrefix(target))
+	if err := vacant(target); err != nil {
+		return err
+	}
+	scratch, unlock, err := newScratch(parent, scratchPrefix(target))
 	if err != nil {
 		return err
 	}
+	// The scratch is removed while this attempt still holds its lock.
+	defer unlock()
 	defer os.RemoveAll(scratch)
 	archive, err := openArchive(ctx, source, scratch, limits.ArchiveBytes)
 	if err != nil {
@@ -75,15 +75,45 @@ func unpack(ctx context.Context, source, target string, limits UnpackLimits) err
 	if err := os.Chmod(staging, 0755); err != nil {
 		return err
 	}
-	// An empty target, left by an earlier import or binding, gives way to the rename.
-	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.Rename(staging, target)
+	return publish(staging, target)
 }
 
-func scratchPrefix(target string) string {
-	return ".unpack-" + filepath.Base(target) + "-"
+// vacant accepts a destination that is absent or an empty directory.
+func vacant(target string) error {
+	entries, err := os.ReadDir(target)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s already contains files", target)
+	}
+	return nil
+}
+
+// publish moves the finished tree into place. An existing destination is an
+// empty directory: it moves aside and returns if the move fails, so a failed
+// unpack never loses it.
+func publish(staging, target string) error {
+	previous := staging + ".previous"
+	moved := false
+	if _, err := os.Lstat(target); err == nil {
+		if err := vacant(target); err != nil {
+			return err
+		}
+		if err := os.Rename(target, previous); err != nil {
+			return err
+		}
+		moved = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(staging, target); err != nil {
+		if moved {
+			err = errors.Join(err, os.Rename(previous, target))
+		}
+		return err
+	}
+	return nil
 }
 
 // openArchive returns the archive as a file, downloading it into dir when
@@ -183,16 +213,19 @@ func extractTar(tree *unpackTree, source io.Reader) error {
 		if err != nil {
 			return err
 		}
-		if err = tree.next(); err != nil {
+		if err = tree.ctx.Err(); err != nil {
 			return err
 		}
-		switch header.Typeflag {
-		case tar.TypeDir:
-			err = tree.directory(header.Name)
-		case tar.TypeReg, tar.TypeRegA:
-			err = tree.file(header.Name, header.Size, archive)
-		default:
+		switch {
+		case header.Typeflag == tar.TypeDir:
+			err = tree.directory(header.Name, header.Size, archive)
+		case header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA:
 			err = fmt.Errorf("archive entry %q is not a regular file or directory", header.Name)
+		case strings.HasSuffix(header.Name, "/"):
+			// A name that ends in a slash denotes a directory.
+			err = fmt.Errorf("directory entry %q carries data", header.Name)
+		default:
+			err = tree.file(header.Name, header.Size, archive)
 		}
 		if err != nil {
 			return err
@@ -206,21 +239,23 @@ func extractZip(tree *unpackTree, archive *os.File, size int64) error {
 		return err
 	}
 	for _, entry := range reader.File {
-		if err := tree.next(); err != nil {
+		if err := tree.ctx.Err(); err != nil {
 			return err
 		}
 		info := entry.FileInfo()
-		if info.IsDir() {
-			err = tree.directory(entry.Name)
-		} else if !info.Mode().IsRegular() {
-			err = fmt.Errorf("archive entry %q is not a regular file or directory", entry.Name)
-		} else {
-			var body io.ReadCloser
-			if body, err = entry.Open(); err == nil {
-				err = errors.Join(tree.file(entry.Name, int64(entry.UncompressedSize64), body), body.Close())
-			}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("archive entry %q is not a regular file or directory", entry.Name)
 		}
+		body, err := entry.Open()
 		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			err = tree.directory(entry.Name, int64(entry.UncompressedSize64), body)
+		} else {
+			err = tree.file(entry.Name, int64(entry.UncompressedSize64), body)
+		}
+		if err = errors.Join(err, body.Close()); err != nil {
 			return err
 		}
 	}
@@ -236,69 +271,96 @@ type unpackTree struct {
 	written int64
 }
 
-// next admits one more archive entry, directory or file.
-func (t *unpackTree) next() error {
+// created admits one more file or directory in the extracted tree. mkdirParents
+// names the directory it created; a file passes an empty name.
+func (t *unpackTree) created(string) error {
 	t.entries++
 	if t.entries > t.limits.Entries {
-		return fmt.Errorf("archive has more than %d entries", t.limits.Entries)
+		return fmt.Errorf("archive extracts to more than %d files and directories", t.limits.Entries)
 	}
 	return t.ctx.Err()
 }
 
-func (t *unpackTree) directory(name string) error {
-	relative, err := entryPath(name, true)
-	if err != nil || relative == "" {
+func (t *unpackTree) directory(name string, size int64, body io.Reader) error {
+	relative, err := archivePath(name, true)
+	if err != nil {
 		return err
 	}
-	return mkdirParents(t.root, relative+"/", func(dir string) error { return t.next() })
+	if size != 0 {
+		return fmt.Errorf("directory entry %q carries data", name)
+	}
+	// Reading to the end verifies the entry holds no data after all.
+	if err := copyPayload(t.ctx, io.Discard, size, body); err != nil {
+		return err
+	}
+	if relative == "" {
+		return nil
+	}
+	return mkdirParents(t.root, relative+"/", t.created)
 }
 
 func (t *unpackTree) file(name string, size int64, body io.Reader) error {
-	relative, err := entryPath(name, false)
+	relative, err := archivePath(name, false)
 	if err != nil {
 		return err
 	}
 	if size < 0 || size > t.limits.UnpackedBytes-t.written {
 		return fmt.Errorf("archive extracts to more than %d bytes", t.limits.UnpackedBytes)
 	}
-	if err := mkdirParents(t.root, relative, func(dir string) error { return t.next() }); err != nil {
+	if err := mkdirParents(t.root, relative, t.created); err != nil {
 		return err
 	}
 	out, err := t.root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return err
 	}
-	n, err := io.CopyN(out, contextReader{t.ctx, body}, size)
-	t.written += n
-	if errors.Is(err, io.EOF) {
-		err = io.ErrUnexpectedEOF
-	}
+	err = t.created("")
 	if err == nil {
-		// Reading past the declared size verifies zip checksums and rejects
-		// entries that turn out larger than declared.
-		var extra [1]byte
-		switch _, probe := io.ReadFull(contextReader{t.ctx, body}, extra[:]); {
-		case probe == io.EOF:
-		case probe == nil:
-			err = fmt.Errorf("archive entry %q is larger than declared", name)
-		default:
-			err = probe
-		}
+		t.written += size
+		err = copyPayload(t.ctx, out, size, body)
 	}
 	return errors.Join(err, out.Close())
 }
 
-// entryPath maps a member name to its path below the staging root. It accepts
-// canonical relative names, with the leading "./" that `tar -C dir -c .` writes.
-func entryPath(name string, directory bool) (string, error) {
+// copyPayload writes exactly size bytes of body to out. Reading past the
+// declared size verifies zip checksums and rejects an entry that turns out
+// larger than declared; a shorter one is a truncated archive.
+func copyPayload(ctx context.Context, out io.Writer, size int64, body io.Reader) error {
+	n, err := io.CopyN(out, contextReader{ctx, body}, size)
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("archive entry is %d bytes shorter than declared", size-n)
+	}
+	if err != nil {
+		return err
+	}
+	var extra [1]byte
+	switch _, probe := io.ReadFull(contextReader{ctx, body}, extra[:]); {
+	case probe == io.EOF:
+		return nil
+	case probe == nil:
+		return errors.New("archive entry is larger than declared")
+	default:
+		return probe
+	}
+}
+
+// maxPathBytes is the longest relative path a Linux process can pass to open.
+const maxPathBytes = 4096
+
+// archivePath maps a member name to its path below the staging root. It
+// accepts relative Unix paths of valid UTF-8, with the leading "./" that
+// `tar -C dir -c .` writes, and refuses every name that could leave the root
+// or cannot be named portably.
+func archivePath(name string, directory bool) (string, error) {
 	if directory && (name == "." || name == "./") {
 		return "", nil
 	}
-	relative, err := Relative(strings.TrimPrefix(name, "./"))
-	if err != nil || relative == "" {
+	p := strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
+	if p == "" || len(p) > maxPathBytes || strings.HasPrefix(p, "/") || p == "." || p == ".." || strings.HasPrefix(p, "../") ||
+		path.Clean(p) != p || !utf8.ValidString(p) || strings.ContainsAny(p, "\\\x00") || strings.ContainsFunc(p, unicode.IsControl) {
 		return "", fmt.Errorf("unsafe archive entry path %q", name)
 	}
-	return relative, nil
+	return p, nil
 }
 
 // contextReader stops a long copy when the helper is asked to terminate.
