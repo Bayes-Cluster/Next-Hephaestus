@@ -19,6 +19,9 @@ type ArtifactUpload struct {
 
 func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u ArtifactUpload) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.guardGroupReference(ctx, tx, u.Group); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET name=name WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), artifact, u.TenantID, u.TenantID)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err

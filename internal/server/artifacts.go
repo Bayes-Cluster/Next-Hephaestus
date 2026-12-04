@@ -260,24 +260,22 @@ func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string,
 	if err := s.requireStoragePool(); err != nil {
 		return api.ArtifactImport{}, err
 	}
-	ctx, err := s.submitGroup(ctx, u, req.Group)
-	if err != nil {
-		return api.ArtifactImport{}, err
-	}
-	v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, id, req.Version)
-	if err != nil {
-		return api.ArtifactImport{}, err
-	}
-	if group, ok := strings.CutPrefix(v.Owner, "group/"); ok && group != config.Group(ctx).ID {
-		return api.ArtifactImport{}, denied("NOT_FOUND", "artifact is unavailable in the selected group")
-	}
-	// The transfer Job is named after the version. A version a saved job fills is completed by
-	// its recorded import alone, so no other import may take that Job first.
-	if v.Import != nil {
-		return api.ArtifactImport{}, denied("CONFLICT", "this version is filled by the import of a saved job")
-	}
-	name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
-	return api.ArtifactImport{Job: name, Version: v}, err
+	return submitGroup(ctx, s, u, req.Group, func(ctx context.Context) (api.ArtifactImport, error) {
+		v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, id, req.Version)
+		if err != nil {
+			return api.ArtifactImport{}, err
+		}
+		if group, ok := strings.CutPrefix(v.Owner, "group/"); ok && group != config.Group(ctx).ID {
+			return api.ArtifactImport{}, denied("NOT_FOUND", "artifact is unavailable in the selected group")
+		}
+		// The transfer Job is named after the version. A version a saved job fills is completed by
+		// its recorded import alone, so no other import may take that Job first.
+		if v.Import != nil {
+			return api.ArtifactImport{}, denied("CONFLICT", "this version is filled by the import of a saved job")
+		}
+		name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
+		return api.ArtifactImport{Job: name, Version: v}, err
+	})
 }
 
 func (s server) saveJobArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -309,40 +307,38 @@ func (s server) doSaveJobArtifact(ctx context.Context, u api.UserInfo, group, ui
 		return api.ArtifactImport{}, err
 	}
 	// The import is charged to the group the job ran under, which is also the only group that may own the artifact.
-	ctx, err = s.submitGroup(ctx, u, group)
-	if err != nil {
-		return api.ArtifactImport{}, err
-	}
-	group = config.Group(ctx).ID
-	if req.GroupID != "" && req.GroupID != group {
-		return api.ArtifactImport{}, invalid("group_id must name the job's group")
-	}
-	owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
-	if req.GroupID != "" {
-		owner = "group/" + group
-	}
-	save := store.JobArtifactSave{TenantID: u.TenantID, Key: req.IdempotencyKey, JobUID: uid, Group: group, Owner: owner,
-		Type: req.Type, Name: req.Name, Description: description, Tags: tags}
-	if v, found, err := s.db.SavedJobArtifact(ctx, save); found || err != nil {
+	return submitGroup(ctx, s, u, group, func(ctx context.Context) (api.ArtifactImport, error) {
+		group = config.Group(ctx).ID
+		if req.GroupID != "" && req.GroupID != group {
+			return api.ArtifactImport{}, invalid("group_id must name the job's group")
+		}
+		owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
+		if req.GroupID != "" {
+			owner = "group/" + group
+		}
+		save := store.JobArtifactSave{TenantID: u.TenantID, Key: req.IdempotencyKey, JobUID: uid, Group: group, Owner: owner,
+			Type: req.Type, Name: req.Name, Description: description, Tags: tags}
+		if v, found, err := s.db.SavedJobArtifact(ctx, save); found || err != nil {
+			return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+		}
+		jobs, err := s.db.JobHistory(ctx, u.TenantID, group, uid)
+		if err != nil {
+			return api.ArtifactImport{}, err
+		}
+		// A job UID addresses one run of a name that later runs may reuse.
+		if len(jobs) != 1 || jobs[0].Namespace != u.Namespace {
+			return api.ArtifactImport{}, denied("NOT_FOUND", "job not found")
+		}
+		if !jobs[0].Terminal {
+			return api.ArtifactImport{}, denied("CONFLICT", "job has not finished")
+		}
+		save.Source, err = s.jobs.Transfers.WorkspaceSource(ctx, u.Namespace, jobs[0].RunDirectory)
+		if err != nil {
+			return api.ArtifactImport{}, err
+		}
+		v, err := s.db.SaveJobArtifact(ctx, save)
 		return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
-	}
-	jobs, err := s.db.JobHistory(ctx, u.TenantID, group, uid)
-	if err != nil {
-		return api.ArtifactImport{}, err
-	}
-	// A job UID addresses one run of a name that later runs may reuse.
-	if len(jobs) != 1 || jobs[0].Namespace != u.Namespace {
-		return api.ArtifactImport{}, denied("NOT_FOUND", "job not found")
-	}
-	if !jobs[0].Terminal {
-		return api.ArtifactImport{}, denied("CONFLICT", "job has not finished")
-	}
-	save.Source, err = s.jobs.Transfers.WorkspaceSource(ctx, u.Namespace, jobs[0].RunDirectory)
-	if err != nil {
-		return api.ArtifactImport{}, err
-	}
-	v, err := s.db.SaveJobArtifact(ctx, save)
-	return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+	})
 }
 
 // validIdempotencyKey admits the opaque tokens clients generate for a request, such as a UUID.

@@ -18,10 +18,11 @@ import (
 )
 
 type Store struct {
-	events        eventSignals
-	db            *sql.DB
-	postgres      bool
-	avatarUploads sync.Map // tenant ID to upload completion channel
+	events           eventSignals
+	db               *sql.DB
+	postgres         bool
+	avatarUploads    sync.Map // tenant ID to upload completion channel
+	groupSubmissions sync.Mutex
 }
 
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {
@@ -105,8 +106,25 @@ func (s *Store) WithTenantStorageLock(ctx context.Context, namespace string, run
 	if !s.postgres {
 		return run()
 	}
+	return s.withAdvisoryLock(ctx, "heph:storage:"+namespace, run)
+}
+
+// WithGroupSubmissionLock serializes submissions with group deletion and membership changes.
+func (s *Store) WithGroupSubmissionLock(ctx context.Context, id string, run func() error) error {
+	if !s.postgres {
+		s.groupSubmissions.Lock()
+		defer s.groupSubmissions.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return run()
+	}
+	return s.withAdvisoryLock(ctx, "heph:group:"+id, run)
+}
+
+func (s *Store) withAdvisoryLock(ctx context.Context, key string, run func() error) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "heph:storage:"+namespace); err != nil {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
 			return err
 		}
 		return run()

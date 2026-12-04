@@ -34,7 +34,24 @@ func (s server) registerGroups(mux *routes) {
 	mux.HandleFunc("GET /api/v1/admin/options", protect(s.adminOptions))
 	mux.HandleFunc("POST /api/v1/admin/groups", protect(s.createGroup))
 	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(s.updateGroup))
+	mux.HandleFunc("DELETE /api/v1/admin/groups/{id}", protect(s.deleteGroup))
 	mux.HandleFunc("GET /api/v1/admin/datasets", protect(s.adminDatasets))
+}
+
+func (s server) deleteGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	ctx, id := r.Context(), r.PathValue("id")
+	err := s.db.DeleteGroup(ctx, id, u.Username, func() error {
+		for _, dataset := range s.cfg.Datasets {
+			if slices.Contains(dataset.AllowedGroups, id) {
+				return denied("CONFLICT", fmt.Sprintf("group is referenced by dataset %q", dataset.Name))
+			}
+		}
+		if s.jobs == nil || s.jobs.Observer == nil {
+			return denied("UNAVAILABLE", "group workloads cannot be checked")
+		}
+		return s.jobs.Observer.CheckGroupReferences(ctx, id)
+	})
+	return storageResult(w, http.StatusNoContent, nil, err)
 }
 
 // adminDatasets lists every configured dataset. A group allowlist can only name these.

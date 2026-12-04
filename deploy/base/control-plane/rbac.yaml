@@ -116,7 +116,7 @@ rules:
     verbs: ["create", "get", "list", "watch", "delete", "patch"]
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["localqueues"]
-    verbs: ["create", "get", "update"]
+    verbs: ["create", "get", "list", "update"]
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["clusterqueues"]
     verbs: ["get", "list"]

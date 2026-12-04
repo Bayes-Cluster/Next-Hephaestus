@@ -69,7 +69,7 @@ func ensure[T any](ctx context.Context, client objects[T], name string, desired 
 // EnsureTenant makes a tenant's namespace ready for the groups it belongs to. Compute stays in
 // the personal namespace while each group adds a LocalQueue that routes to its ClusterQueue and
 // widens the dataset allowlist. A tenant outside every group gets no queue and no dataset.
-func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups []api.Group) (string, error) {
+func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups []api.Group, ensureQueue func(context.Context, string, api.Group) error) (string, error) {
 	username, err := auth.SanitizeUsername(username)
 	ns := "u-" + username
 	if err != nil || !config.IsLabel(ns) {
@@ -89,7 +89,7 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 		return "", err
 	}
 	for _, g := range groups {
-		if err := r.EnsureGroupQueue(ctx, ns, g); err != nil {
+		if err := ensureQueue(ctx, ns, g); err != nil {
 			slog.WarnContext(ctx, "group queue reconciliation failed", "namespace", ns, "group", g.ID, "error", err)
 		}
 	}

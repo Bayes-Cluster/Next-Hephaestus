@@ -15,6 +15,9 @@ func (s *Store) RecordJob(ctx context.Context, job api.JobRecord) error {
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.guardGroupReference(ctx, tx, job.Group); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, s.bind(`INSERT INTO job_history
 		(uid, tenant_id, group_id, created_at, terminal, revision, body)
 		VALUES (?, ?, ?, ?, ?, ?, ?)

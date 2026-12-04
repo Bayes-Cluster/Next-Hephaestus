@@ -18,6 +18,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -44,7 +45,9 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	clusterQueues := tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "clusterqueues")
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		clusterQueues: "ClusterQueueList",
+		clusterQueues: "ClusterQueueList", k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues"): "LocalQueueList",
+		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"):   "WorkloadList",
 	}, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "ClusterQueue",
 		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
@@ -95,6 +98,19 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	)
 	call("admin", http.MethodPost, all, `{"display_name":"lab"}`, http.StatusCreated, `{"id":"lab","display_name":"lab","description":"",`+unboundGroup+`"members":[]}`)
 	call("admin", http.MethodPost, all, `{"display_name":"research"}`, http.StatusCreated, `{"id":"research","display_name":"research",`)
+	call("bob", http.MethodDelete, all+"/research", "", forbidden, "administrator role required")
+	call("admin", http.MethodDelete, all+"/missing", "", missing, "NOT_FOUND")
+	call("admin", http.MethodPost, all, `{"display_name":"disposable"}`, http.StatusCreated, "")
+	call("admin", http.MethodDelete, all+"/disposable", "", noContent, "")
+	call("admin", http.MethodDelete, all+"/disposable", "", missing, "NOT_FOUND")
+	_, err = kube.BatchV1().Jobs("fixture").Create(t.Context(), &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "active", Labels: map[string]string{"next-hephaestus.io/group": "research"}},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("admin", http.MethodDelete, all+"/research", "", http.StatusConflict, "Job references")
+	call("admin", http.MethodGet, all, "", http.StatusOK, `"id":"research"`)
 
 	// Only platform admins bind a queue or set the dataset allowlist, so only they list every dataset.
 	call("lead", http.MethodGet, "/api/v1/admin/datasets", "", forbidden, "administrator role required")
@@ -110,6 +126,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
 		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")
 	}
+	call("lead", http.MethodDelete, all+"/lab", "", forbidden, "administrator role required")
+	call("admin", http.MethodDelete, all+"/lab", "", http.StatusConflict, "still has members")
 	call("admin", http.MethodPut, member("lab")+bob, set("owner"), http.StatusBadRequest, "role must be admin or member")
 	call("admin", http.MethodPut, member("lab")+"ghost", set("member"), missing, "NOT_FOUND")
 	call("admin", http.MethodPut, member("ghost")+bob, set("member"), missing, "NOT_FOUND")
@@ -261,6 +279,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		audit[entry{e.Actor, e.Action, e.Target, e.Detail}] = true
 	}
 	expected := map[entry]bool{
+		{"admin", "group.create", "disposable", `{"display_name":"disposable","description":""}`}:                          true,
+		{"admin", "group.delete", "disposable", "{}"}:                                                                      true,
 		{"admin", "group.create", "lab", `{"display_name":"lab","description":""}`}:                                        true,
 		{"admin", "group.create", "research", `{"display_name":"research","description":""}`}:                              true,
 		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:                                true,

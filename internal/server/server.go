@@ -313,14 +313,11 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 }
 
 func (s server) doSubmit(ctx context.Context, user api.UserInfo, req api.SubmitJobRequest, token, gitUsername string) (api.JobInfo, error) {
-	ctx, err := s.submitGroup(ctx, user, req.Group)
-	if err != nil {
-		return api.JobInfo{}, err
-	}
-	result, err := mutateTenantStorage(ctx, s, user.Namespace, func() (api.JobInfo, error) {
-		return s.jobs.Jobs.SubmitJob(ctx, user.Namespace, req, token, gitUsername)
+	return submitGroup(ctx, s, user, req.Group, func(ctx context.Context) (api.JobInfo, error) {
+		return mutateTenantStorage(ctx, s, user.Namespace, func() (api.JobInfo, error) {
+			return s.jobs.Jobs.SubmitJob(ctx, user.Namespace, req, token, gitUsername)
+		})
 	})
-	return result, err
 }
 
 func (s server) get(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {

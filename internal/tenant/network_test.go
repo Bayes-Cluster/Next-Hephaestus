@@ -36,7 +36,7 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 	clients := fake.NewSimpleClientset(&netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: isolationPolicy, Namespace: ns}})
 	r := New(clients, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
 	ctx := context.Background()
-	if got, err := r.EnsureTenant(ctx, "alice", nil); err != nil || got != ns {
+	if got, err := r.EnsureTenant(ctx, "alice", nil, r.EnsureGroupQueue); err != nil || got != ns {
 		t.Fatalf("EnsureTenant = %q, %v", got, err)
 	}
 	curr, err := clients.NetworkingV1().NetworkPolicies(ns).Get(ctx, isolationPolicy, meta.GetOptions{})
@@ -93,7 +93,7 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 		}
 	}
 	clients.ClearActions()
-	if _, err := r.EnsureTenant(ctx, "alice", nil); err != nil {
+	if _, err := r.EnsureTenant(ctx, "alice", nil, r.EnsureGroupQueue); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range clients.Actions() {
@@ -132,7 +132,7 @@ func TestGroupQueuesFollowTheirBindingAndCohort(t *testing.T) {
 	// A bound group routes to its ClusterQueue and an unbound one to the platform default.
 	alice := []api.Group{{ID: "research", ClusterQueue: "research-cq", Cohort: "research-pool"}, {ID: "playground"}}
 	for range 2 {
-		if _, err := r.EnsureTenant(ctx, "alice", alice); err != nil {
+		if _, err := r.EnsureTenant(ctx, "alice", alice, r.EnsureGroupQueue); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestGroupQueuesFollowTheirBindingAndCohort(t *testing.T) {
 		}
 	}
 	// A tenant outside every group gets no queue.
-	if _, err := r.EnsureTenant(ctx, "bob", nil); err != nil {
+	if _, err := r.EnsureTenant(ctx, "bob", nil, r.EnsureGroupQueue); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := queues.Namespace("u-bob").List(ctx, meta.ListOptions{}); err != nil || len(list.Items) != 0 {
@@ -158,7 +158,7 @@ func TestGroupQueuesFollowTheirBindingAndCohort(t *testing.T) {
 	}
 	// An unbound group falls back to the platform default queue.
 	alice[0].ClusterQueue, alice[0].Cohort = "", ""
-	if _, err := r.EnsureTenant(ctx, "alice", alice); err != nil {
+	if _, err := r.EnsureTenant(ctx, "alice", alice, r.EnsureGroupQueue); err != nil {
 		t.Fatal(err)
 	}
 	if got := target("u-alice", "lq-research"); got != cfg.Tenant.DefaultClusterQueue {
