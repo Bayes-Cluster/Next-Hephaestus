@@ -6,11 +6,12 @@ import { copyWithToast, ErrorAlert, GridTable, GroupName, MetricCards, numeric, 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, useGroupQuery, useQuery } from "@/lib/api"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
-import { formatCredits, humanize, quantity } from "@/lib/format"
+import { formatCPU, formatCredits, formatMemory, humanize, number, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
 import { workloadTypes, type BillingSummary, type DevPodInfo, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
 import { workloadLink } from "@/lib/workload-links"
@@ -29,7 +30,7 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
     Object.entries(resources).map(([name, limit]) => ({ flavor, name, limit, used: queue.usage?.[flavor]?.[name] })))
   return <Card className="gap-4 rounded-lg p-4 shadow-xs">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]">{queue.name}</span>
+      <span className="min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]">{queue.name}</span>
       <span className="text-xs text-muted-foreground"><span className={numeric}>{queue.admitted_workloads}</span> admitted{queue.reserving_workloads != null && <> · <span className={numeric}>{queue.reserving_workloads}</span> reserving</>} · <span className={numeric}>{queue.pending_workloads}</span> pending</span>
     </div>
     {entries.length === 0 && <div className="text-sm text-muted-foreground">No nominal quota</div>}
@@ -40,13 +41,18 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         const validUsage = Number.isFinite(usage) && usage >= 0
         const validCapacity = Boolean(limit.trim()) && Number.isFinite(capacity) && capacity >= 0
         const percent = validCapacity && capacity > 0 && validUsage ? 100 * usage / capacity : undefined
+        const isMemory = name === "memory" || name === "ephemeral-storage" || name === "storage" || name.startsWith("hugepages-")
+        const format = isMemory ? formatMemory : number
+        const label = name === "cpu" ? "CPU" : name === "nvidia.com/gpu" ? "GPUs" : humanize(name)
+        const usedText = validUsage ? (name === "cpu" ? formatCPU(used) : format(usage)) : "—"
+        const limitText = validCapacity ? (name === "cpu" ? formatCPU(limit) : format(capacity)) : "—"
         return <div className="grid min-w-0 gap-1.5" key={`${flavor}/${name}`}>
           <div className="flex min-w-0 flex-wrap justify-between gap-1 text-xs [overflow-wrap:anywhere]">
-            <span className="min-w-0">{flavor} / {name}</span>
-            <span className={numeric}>{validUsage ? used : "—"} / {validCapacity ? limit : "—"}</span>
+            <span className="min-w-0">{flavor} / {label}</span>
+            <span className={numeric}>{usedText} / {limitText}</span>
           </div>
           {percent != null
-            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} aria-valuetext={`${used} of ${limit} nominal quota`} className="h-1.5" />
+            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${label} usage`} aria-valuetext={`${usedText} of ${limitText} nominal quota`} className="h-1.5" />
             : <span className="text-xs text-muted-foreground">{validCapacity && capacity === 0 ? "Zero nominal quota" : "Usage ratio unavailable"}</span>}
         </div>
       })}
@@ -72,19 +78,21 @@ function Connect() {
     if (!await copyWithToast(value)) setError("Clipboard access failed. Select the text to copy it manually.")
   }
 
-  return <details className="group rounded-lg border bg-card">
-    <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-      <Terminal className="size-4 text-muted-foreground" />Connect<ChevronDown className="ml-auto size-4 text-muted-foreground group-open:rotate-180" />
-    </summary>
-    <div className="space-y-2 p-3 pt-1">
+  return <Collapsible className="rounded-lg border bg-card">
+    <CollapsibleTrigger asChild>
+      <Button variant="ghost" className="group h-10 w-full justify-start px-3">
+        <Terminal className="text-muted-foreground" />Connect<ChevronDown className="ml-auto text-muted-foreground group-data-[state=open]:rotate-180" />
+      </Button>
+    </CollapsibleTrigger>
+    <CollapsibleContent className="space-y-2 p-3 pt-1">
       {snippets.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto]">
         <span className="col-span-2 text-xs font-medium text-muted-foreground sm:col-span-1">{label}</span>
         <code className="select-all whitespace-pre-wrap text-xs [overflow-wrap:anywhere] sm:text-sm">{value}</code>
         <Button size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} onClick={() => void copy(value)}><Copy /></Button>
       </div>)}
       {error && <ErrorAlert>{error}</ErrorAlert>}
-    </div>
-  </details>
+    </CollapsibleContent>
+  </Collapsible>
 }
 
 // Memberships lists the caller's groups. The default group is selected on the server, so it
@@ -108,13 +116,13 @@ function Memberships({ scope }: { scope: GroupScope }) {
   return <Section title="Groups">
     {error && <ErrorAlert>{error}</ErrorAlert>}
     <GridTable columns={["Group", "Role", "Default", "Actions"]} empty={scope.pending ? "Loading…" : "No groups"}>
-      {scope.memberships.map((membership) => <TableRow key={membership.id}>
+      {scope.memberships.length ? scope.memberships.map((membership) => <TableRow key={membership.id}>
         <TableCell className="font-medium"><GroupName name={membership.display_name} id={membership.id} /></TableCell>
         <TableCell><Badge variant="secondary">{humanize(membership.role)}</Badge></TableCell>
         <TableCell>{membership.default ? <Badge variant="secondary">Default</Badge> : "—"}</TableCell>
         <TableCell className="text-right"><Button size="sm" variant="outline" disabled={membership.default || busy !== ""}
           onClick={() => void setDefault(membership.id)}>Set default</Button></TableCell>
-      </TableRow>)}
+      </TableRow>) : undefined}
     </GridTable>
   </Section>
 }
@@ -178,8 +186,8 @@ export function Overview({ group, scope }: PageProps) {
 
   return <>
     <MetricCards metrics={[
-      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency), icon: <Wallet /> },
-      { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency), icon: <Coins /> },
+      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency, { compact: true }), icon: <Wallet />, to: group ? "/billing" : undefined },
+      { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency, { compact: true }), icon: <Coins />, to: group ? "/billing" : undefined },
       { label: "Active Workloads", value: active, icon: <Activity />, to: "/workloads" },
     ]} />
     {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
@@ -193,6 +201,7 @@ export function Overview({ group, scope }: PageProps) {
     <Memberships scope={scope} />
     {group && <Section title="Kueue Quota">
       <QueryState query={quota}>{quota.data && <div className="grid gap-3">
+        {!quota.data.local_queue && !quota.data.cluster_queue && <p className="text-sm text-muted-foreground">No queues</p>}
         {quota.data.local_queue && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="text-muted-foreground">Local queue</span><span className={numeric}>{quota.data.local_queue.name}</span></div>}
         {quota.data.cluster_queue && <QueueBars queue={quota.data.cluster_queue} />}
       </div>}</QueryState>
