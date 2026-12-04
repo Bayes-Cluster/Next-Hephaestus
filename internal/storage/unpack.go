@@ -254,7 +254,8 @@ func extractTar(tree *unpackTree, source io.Reader) error {
 }
 
 func extractZip(tree *unpackTree, archive *os.File, size int64) error {
-	reader, err := zip.NewReader(archive, size)
+	source := &zipSource{ReaderAt: archive}
+	reader, err := zip.NewReader(source, size)
 	if err != nil {
 		return err
 	}
@@ -264,7 +265,9 @@ func extractZip(tree *unpackTree, archive *os.File, size int64) error {
 		}
 		info := entry.FileInfo()
 		if info.IsDir() {
-			err = errors.Join(zipDirectory(archive, entry), tree.directory(entry.Name, 0))
+			if err = zipDirectory(source, entry); err == nil {
+				err = tree.directory(entry.Name, 0)
+			}
 		} else if !info.Mode().IsRegular() {
 			err = fmt.Errorf("archive entry %q is not a regular file or directory", entry.Name)
 		} else {
@@ -285,16 +288,52 @@ func extractZip(tree *unpackTree, archive *os.File, size int64) error {
 // bytes or the checksum. Writers store a directory as a zero-byte entry with
 // the checksum of no data, holding either nothing or an empty Deflate stream,
 // and a data descriptor repeats that checksum.
-func zipDirectory(archive io.ReaderAt, entry *zip.File) error {
+func zipDirectory(archive *zipSource, entry *zip.File) error {
 	if entry.UncompressedSize64 != 0 {
 		return fmt.Errorf("directory entry %q carries data", entry.Name)
 	}
 	if entry.CRC32 != 0 {
 		return fmt.Errorf("directory entry %q declares a checksum of data", entry.Name)
 	}
+	var header [30]byte
+	archive.localHeader = &header
 	offset, err := entry.DataOffset()
+	archive.localHeader = nil
 	if err != nil {
 		return err
+	}
+	le := binary.LittleEndian
+	if le.Uint32(header[:4]) != 0x04034b50 ||
+		le.Uint16(header[6:8]) != entry.Flags || le.Uint16(header[8:10]) != entry.Method ||
+		le.Uint32(header[14:18]) != entry.CRC32 {
+		return fmt.Errorf("directory entry %q has an inconsistent local header", entry.Name)
+	}
+	descriptor := entry.Flags&0x8 != 0
+	compressed := uint64(le.Uint32(header[18:22]))
+	uncompressed := uint64(le.Uint32(header[22:26]))
+	const zip64Marker = 0xffffffff
+	zip64 := compressed == zip64Marker || uncompressed == zip64Marker
+	if zip64 {
+		extra := make([]byte, le.Uint16(header[28:30]))
+		if _, err := archive.ReadAt(extra, offset-int64(len(extra))); err != nil {
+			return err
+		}
+		for len(extra) >= 4 {
+			length := int(le.Uint16(extra[2:4]))
+			if length > len(extra)-4 {
+				break
+			}
+			if le.Uint16(extra[:2]) == 1 && length >= 16 {
+				uncompressed = le.Uint64(extra[4:12])
+				compressed = le.Uint64(extra[12:20])
+				break
+			}
+			extra = extra[4+length:]
+		}
+	}
+	if uncompressed != entry.UncompressedSize64 ||
+		(compressed != entry.CompressedSize64 && !(descriptor && compressed == 0)) {
+		return fmt.Errorf("directory entry %q has an inconsistent local header size", entry.Name)
 	}
 	size := int64(entry.CompressedSize64)
 	stored := &oneByteReader{r: io.NewSectionReader(archive, offset, size)}
@@ -319,22 +358,53 @@ func zipDirectory(archive io.ReaderAt, entry *zip.File) error {
 			return err
 		}
 	}
-	if entry.Flags&0x8 == 0 {
+	if !descriptor {
 		return nil
 	}
-	// A data descriptor follows the stored bytes: an optional signature, then the checksum.
-	var descriptor [8]byte
-	if _, err := archive.ReadAt(descriptor[:], offset+size); err != nil {
+	// A descriptor starts with an optional signature and then the CRC and sizes.
+	var fields [20]byte
+	position := offset + size
+	if _, err := archive.ReadAt(fields[:4], position); err != nil {
 		return err
 	}
-	checksum := binary.LittleEndian.Uint32(descriptor[4:8])
-	if binary.LittleEndian.Uint32(descriptor[0:4]) != 0x08074b50 {
-		checksum = binary.LittleEndian.Uint32(descriptor[0:4])
+	if le.Uint32(fields[:4]) == 0x08074b50 {
+		position += 4
 	}
-	if checksum != entry.CRC32 {
+	length := 12
+	if zip64 || entry.CompressedSize == zip64Marker || entry.UncompressedSize == zip64Marker {
+		length = 20
+	}
+	if _, err := archive.ReadAt(fields[:length], position); err != nil {
+		return err
+	}
+	if le.Uint32(fields[:4]) != entry.CRC32 {
 		return fmt.Errorf("directory entry %q has a data descriptor with another checksum", entry.Name)
 	}
+	compressed = uint64(le.Uint32(fields[4:8]))
+	uncompressed = uint64(le.Uint32(fields[8:12]))
+	if length == 20 {
+		compressed = le.Uint64(fields[4:12])
+		uncompressed = le.Uint64(fields[12:20])
+	}
+	if compressed != entry.CompressedSize64 || uncompressed != entry.UncompressedSize64 {
+		return fmt.Errorf("directory entry %q has an inconsistent data descriptor size", entry.Name)
+	}
 	return nil
+}
+
+// zipSource captures the fixed local header read by archive/zip's DataOffset.
+// Extraction is sequential, and all reads outside that call pass through.
+type zipSource struct {
+	io.ReaderAt
+	localHeader *[30]byte
+}
+
+func (s *zipSource) ReadAt(p []byte, off int64) (int, error) {
+	n, err := s.ReaderAt.ReadAt(p, off)
+	if s.localHeader != nil && len(p) == len(s.localHeader) && err == nil {
+		copy(s.localHeader[:], p)
+	}
+	return n, err
 }
 
 // oneByteReader hands out one byte per Read and counts them, which places the

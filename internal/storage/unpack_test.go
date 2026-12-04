@@ -957,6 +957,7 @@ type rawEntry struct {
 	stored        []byte // stored bytes
 	claimed       uint32 // uncompressed size in both headers
 	descriptor    []byte // data descriptor that follows the stored bytes
+	localExtra    []byte
 }
 
 func (e rawEntry) bytes() []byte {
@@ -975,8 +976,9 @@ func (e rawEntry) bytes() []byte {
 	word(0x04034b50)
 	half(20, e.flags, e.method, 0, 0x21)
 	word(e.checksum, uint32(len(e.stored)), e.claimed)
-	half(uint16(len(name)), 0)
+	half(uint16(len(name)), uint16(len(e.localExtra)))
 	b.WriteString(name)
+	b.Write(e.localExtra)
 	b.Write(e.stored)
 	b.Write(e.descriptor)
 	directory := b.Len()
@@ -1021,6 +1023,16 @@ func deflateBytes(t *testing.T, plain []byte) []byte {
 func TestUnpackChecksStoredDirectories(t *testing.T) {
 	// Python and Java writers store a directory as the Deflate stream of no bytes.
 	empty := []byte{0x03, 0x00}
+	streamed := rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0, 2, 0)}.bytes()
+	binary.LittleEndian.PutUint32(streamed[18:], 0)
+	zip64 := func(extra, descriptor []byte) []byte {
+		archive := rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, localExtra: extra, descriptor: descriptor}.bytes()
+		binary.LittleEndian.PutUint16(archive[4:], 45)
+		binary.LittleEndian.PutUint32(archive[18:], 0xffffffff)
+		binary.LittleEndian.PutUint32(archive[22:], 0xffffffff)
+		return archive
+	}
+	zip64Extra := littleEndian(0x00100001, 0, 0, 0, 0)
 	for name, archive := range map[string][]byte{
 		"stored without data":     rawEntry{}.bytes(),
 		"deflate empty stream":    rawEntry{method: zip.Deflate, stored: empty}.bytes(),
@@ -1028,11 +1040,27 @@ func TestUnpackChecksStoredDirectories(t *testing.T) {
 		"descriptor":              rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0x08074b50, 0, 2, 0)}.bytes(),
 		"descriptor unsigned":     rawEntry{flags: 0x8, descriptor: littleEndian(0, 0, 0)}.bytes(),
 		"descriptor without data": rawEntry{flags: 0x8, descriptor: littleEndian(0x08074b50, 0, 0, 0)}.bytes(),
+		"streamed descriptor":     streamed,
+		"ZIP64 descriptor":        zip64(zip64Extra, littleEndian(0x08074b50, 0, 2, 0, 0, 0)),
 	} {
 		target, err := unpackBytes(t, archive, testLimits)
 		if info, stat := os.Stat(filepath.Join(target, "dir")); err != nil || stat != nil || !info.IsDir() {
 			t.Fatalf("%s: directory = %v, %v, %v", name, info, err, stat)
 		}
+	}
+	for name, archive := range map[string][]byte{
+		"ZIP64 descriptor high bits": zip64(zip64Extra, littleEndian(0, 2, 0, 0, 1)),
+		"ZIP64 local size mismatch":  zip64(littleEndian(0x00100001, 0, 0, 3, 0), littleEndian(0, 2, 0, 0, 0)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			target, err := unpackBytes(t, archive, testLimits)
+			if err == nil || !strings.Contains(err.Error(), "size") {
+				t.Fatalf("unpack = %v, want size mismatch", err)
+			}
+			if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
+				t.Fatalf("published: %v, work %v", stat, names(filepath.Dir(target)))
+			}
+		})
 	}
 	for _, tc := range []struct {
 		name, want string
@@ -1046,12 +1074,37 @@ func TestUnpackChecksStoredDirectories(t *testing.T) {
 		{"cut stream", "unexpected EOF", rawEntry{method: zip.Deflate, stored: empty[:1]}},
 		{"missing stream", "not a valid zip file", rawEntry{method: zip.Deflate}},
 		{"descriptor checksum", "another checksum", rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0x08074b50, 7, 2, 0)}},
+		{"descriptor compressed size", "descriptor size", rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0, 3, 0)}},
+		{"descriptor uncompressed size", "descriptor size", rawEntry{flags: 0x8, descriptor: littleEndian(0x08074b50, 0, 0, 1)}},
 		{"unknown method", "algorithm", rawEntry{method: 12, stored: []byte("x")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target, err := unpackBytes(t, tc.entry.bytes(), testLimits)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("unpack = %v, want an error containing %q", err, tc.want)
+			}
+			if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
+				t.Fatalf("published: %v, work %v", stat, names(filepath.Dir(target)))
+			}
+		})
+	}
+}
+
+func TestUnpackChecksDirectoryLocalHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset int
+	}{
+		{"CRC", 14},
+		{"compressed size", 18},
+		{"uncompressed size", 22},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := rawEntry{}.bytes()
+			binary.LittleEndian.PutUint32(archive[tc.offset:], 1)
+			target, err := unpackBytes(t, archive, testLimits)
+			if err == nil || !strings.Contains(err.Error(), "local header") {
+				t.Fatalf("unpack = %v, want local header error", err)
 			}
 			if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
 				t.Fatalf("published: %v, work %v", stat, names(filepath.Dir(target)))
