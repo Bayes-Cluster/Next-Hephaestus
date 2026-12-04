@@ -14,7 +14,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { messageOf } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
 import { humanize, quantity } from "@/lib/format"
@@ -172,15 +171,6 @@ export function MetricCards({ metrics }: { metrics: Metric[] }) {
       {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
     </div>
   </div>
-}
-
-export function GridTable({ columns, empty, children }: { columns: string[]; empty: string; children?: ReactNode }) {
-  return <Card className="min-w-0 overflow-hidden rounded-lg py-0 shadow-xs">
-    <Table>
-      <TableHeader className="bg-muted/45"><TableRow>{columns.map((header) => <TableHead key={header} className={header === "Actions" ? "text-right" : undefined}>{header}</TableHead>)}</TableRow></TableHeader>
-      <TableBody>{children ?? <TableRow><TableCell colSpan={columns.length} className="h-16 text-center text-muted-foreground">{empty}</TableCell></TableRow>}</TableBody>
-    </Table>
-  </Card>
 }
 
 export function Pagination({ offset, pageSize = 50, total, onChange }: {
