@@ -136,6 +136,7 @@ func newRoot() *cobra.Command {
 		return clientFor(base)
 	}
 	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand(), groupsCommand(client))
+	root.AddCommand(tokenCommand(client))
 	var jobOptions api.JobListOptions
 	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {
 		if jobOptions.Limit < 0 {

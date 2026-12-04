@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
@@ -24,6 +25,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/webui"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apie "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type server struct {
@@ -185,7 +187,36 @@ func (s server) doFlavors(ctx context.Context, u api.UserInfo) ([]api.FlavorInfo
 	if err != nil {
 		return *new([]api.FlavorInfo), err
 	}
-	return catalog.Flavors, nil
+	rates, currency := s.cfg.Billing.RateCard, s.cfg.Billing.Currency
+	if catalog.Version != 0 {
+		version, err := s.db.RateVersion(ctx, catalog.Version)
+		if err != nil {
+			return nil, err
+		}
+		rates, currency = version.UnitRates, version.Currency
+	}
+	flavors := slices.Clone(catalog.Flavors)
+	for i := range flavors {
+		f := &flavors[i]
+		f.RateCurrency = currency
+		if f.HourlyRateMicros != nil {
+			f.EstimatedHourlyRateMicros = f.HourlyRateMicros
+			continue
+		}
+		cpu, cpuErr := resource.ParseQuantity(f.CPU)
+		memory, memoryErr := resource.ParseQuantity(f.Memory)
+		card := f.CardMemoryMiB
+		if card == 0 {
+			card = s.cfg.Billing.CardMemoryMiB
+		}
+		gpu, gpuErr := billing.FractionalGPU(int64(f.GPU), int64(f.GPUMemMiB), int64(f.GPUCores), card)
+		if cpuErr == nil && memoryErr == nil && gpuErr == nil {
+			hourly := int64(cpu.AsApproximateFloat64()*float64(rates.CPUCoreHourMicros) +
+				memory.AsApproximateFloat64()/float64(1<<30)*float64(rates.MemoryGiBHourMicros) + gpu*float64(rates.GPUHourMicros))
+			f.EstimatedHourlyRateMicros = &hourly
+		}
+	}
+	return flavors, nil
 }
 
 func (s server) images(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

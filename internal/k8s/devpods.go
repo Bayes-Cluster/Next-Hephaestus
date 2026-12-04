@@ -124,6 +124,9 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	for key, value := range t.Annotations {
 		annotations[key] = value
 	}
+	annotations[cloneConfigAnnotation] = encodeCloneConfig(api.WorkloadCloneConfig{
+		Image: req.Image, Bindings: req.Bindings, Datasets: req.Datasets,
+	})
 	var finalizers []string
 	if m.historyStore != nil {
 		finalizers = []string{historyFinalizer}
@@ -182,7 +185,7 @@ func runtimeMinutes(settings config.Server, minutes int) (int, error) {
 }
 
 func devInfo(d *apps.Deployment) api.DevPodInfo {
-	out := api.DevPodInfo{Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
+	out := api.DevPodInfo{CloneConfig: decodeCloneConfig(d.Annotations), Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StartedAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[startedAt])

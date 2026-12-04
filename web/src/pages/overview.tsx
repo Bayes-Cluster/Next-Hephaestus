@@ -26,21 +26,28 @@ export interface PageProps {
 
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
-    Object.entries(resources).map(([name, limit]) => ({ flavor, name, limit, used: queue.usage?.[flavor]?.[name] ?? "0" })))
+    Object.entries(resources).map(([name, limit]) => ({ flavor, name, limit, used: queue.usage?.[flavor]?.[name] })))
   return <Card className="gap-4 rounded-lg p-4 shadow-xs">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <span className="font-mono text-sm font-medium">{queue.name}</span>
+          <span className="min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]">{queue.name}</span>
       <span className="text-xs text-muted-foreground"><span className={numeric}>{queue.admitted_workloads}</span> admitted{queue.reserving_workloads != null && <> · <span className={numeric}>{queue.reserving_workloads}</span> reserving</>} · <span className={numeric}>{queue.pending_workloads}</span> pending</span>
     </div>
     {entries.length === 0 && <div className="text-sm text-muted-foreground">No nominal quota</div>}
     <div className="grid gap-x-6 gap-y-3 lg:grid-cols-2">
       {entries.map(({ flavor, name, limit, used }) => {
         const capacity = quantity(limit)
-        const usage = quantity(used)
-        const percent = capacity > 0 && Number.isFinite(usage) ? Math.min(100, Math.max(0, 100 * usage / capacity)) : 0
-        return <div className="grid gap-1.5" key={`${flavor}/${name}`}>
-          <div className="flex flex-wrap justify-between gap-1 text-xs"><span>{flavor} / {name}</span><span className={numeric}>{used} / {limit}</span></div>
-          <Progress value={percent} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} className="h-1.5" />
+        const usage = used?.trim() ? quantity(used) : NaN
+        const validUsage = Number.isFinite(usage) && usage >= 0
+        const validCapacity = Boolean(limit.trim()) && Number.isFinite(capacity) && capacity >= 0
+        const percent = validCapacity && capacity > 0 && validUsage ? 100 * usage / capacity : undefined
+        return <div className="grid min-w-0 gap-1.5" key={`${flavor}/${name}`}>
+          <div className="flex min-w-0 flex-wrap justify-between gap-1 text-xs [overflow-wrap:anywhere]">
+            <span className="min-w-0">{flavor} / {name}</span>
+            <span className={numeric}>{validUsage ? used : "—"} / {validCapacity ? limit : "—"}</span>
+          </div>
+          {percent != null
+            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${name} usage`} aria-valuetext={`${used} of ${limit} nominal quota`} className="h-1.5" />
+            : <span className="text-xs text-muted-foreground">{validCapacity && capacity === 0 ? "Zero nominal quota" : "Usage ratio unavailable"}</span>}
         </div>
       })}
     </div>

@@ -17,6 +17,7 @@ import { CreateDevPod, DevPodDetail } from "./devpods"
 import { type PageProps } from "./overview"
 import { JobDetail, WorkflowDetail } from "./workload-details"
 import { jobsWithHistoryPath } from "./job-action"
+import { CreateJob } from "./workload-create"
 
 const collections = [
   { kind: "devpods", label: "DevPods", Detail: DevPodDetail },
@@ -79,6 +80,10 @@ export function Workloads({ group, scope }: PageProps) {
   // This render still carries a cursor that does not apply: one of the previous group, or one
   // whose group the URL does not name.
   const listParams = switched || strayCursor ? without(params, "after") : params
+  const binding = !name && !scope.pending && !strayCursor && !switched ? params.get("binding") ?? undefined : undefined
+  function clearBinding() {
+    navigate({ pathname, search: search(without(params, "binding")) }, { replace: true })
+  }
   function closeDetail() {
     if (state?.fromWorkloadList) navigate(-1)
     else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
@@ -94,13 +99,19 @@ export function Workloads({ group, scope }: PageProps) {
     closeDetail()
   }
 
+  function openCreated(item: { name: string; uid: string }) {
+    navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, without(listParams, "binding")),
+      { state: { workloadGroup: group }, replace: Boolean(name || binding) })
+  }
+
   return <>
     <Tabs ref={tabs} value={collection.kind} activationMode="manual" onValueChange={(value) => navigate(`/workloads/${value}`)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
-        {collection.kind === "devpods" && <CreateDevPod group={group} />}
+        {collection.kind === "devpods" && <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} />}
+        {collection.kind === "jobs" && <CreateJob group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} />}
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
@@ -130,7 +141,7 @@ export function Workloads({ group, scope }: PageProps) {
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
-            pending={scope.pending}
+            pending={scope.pending} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
         </div>
       </SheetContent>}

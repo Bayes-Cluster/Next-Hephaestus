@@ -146,8 +146,10 @@ function describe(device: FleetDevice) {
 /** One GPU slot: hollow = free, filled by its reserved share = allocated, dashed = no telemetry. */
 function Slot({ state, reserved }: { state: DeviceState | "unreported"; reserved?: number }) {
   return state === "allocated"
-    ? <Progress aria-hidden="true" value={Math.max(12, (reserved ?? 0) * 100)} tone={reserved == null ? "default" : usageTone(reserved * 100)}
-      className="h-6 w-9 rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20" />
+    ? reserved != null && reserved > 0
+      ? <Progress aria-hidden="true" value={reserved * 100} tone={usageTone(reserved * 100)}
+        className="h-6 w-9 rounded-md bg-primary/12 transition-colors group-hover:bg-primary/20" />
+      : <span aria-hidden="true" className="grid h-6 w-9 place-items-center rounded-md border border-primary/60 bg-primary/12 text-primary">•</span>
     : <span aria-hidden="true" className={cn("grid h-6 w-9 place-items-center rounded-md border border-muted-foreground/70 text-[10px] leading-none text-muted-foreground",
       state !== "free" && "border-dashed")}>{state === "free" ? "" : "?"}</span>
 }
@@ -164,7 +166,7 @@ function GpuCell({ device, index, mixed }: { device: FleetDevice; index: number;
         <span aria-hidden="true" className="text-[10px] leading-none text-muted-foreground">{index}</span>
       </span>
     </TooltipTrigger>
-    <TooltipContent className="space-y-1">
+    <TooltipContent className="max-w-[min(20rem,calc(100vw-2rem))] space-y-1 [overflow-wrap:anywhere]">
       <div className="font-medium">{device.gpu.device_uuid}</div>
       {lines.map((line) => <div key={line}>{line}</div>)}
     </TooltipContent>
@@ -180,7 +182,7 @@ function NodeCard({ entry }: { entry: FleetNode }) {
   const taints = node && taintsOf(node)
   // GPUs without a model on record are counted in the totals but never given one.
   const inventory = models.length
-    ? models.map(([model, count], index) => <Fragment key={model}>{index > 0 && " · "}<span className="whitespace-nowrap">{count} × {model}</span></Fragment>)
+    ? models.map(([model, count], index) => <Fragment key={model}>{index > 0 && " · "}<span className="inline-block max-w-full">{count} × {model}</span></Fragment>)
     : `${total} GPU${total === 1 ? "" : "s"}`
   const mixed = models.length !== 1 || models[0][1] !== devices.length
   const capacity = [
@@ -194,7 +196,7 @@ function NodeCard({ entry }: { entry: FleetNode }) {
     </div>
     {total === 0 ? <p className="text-sm text-muted-foreground">CPU only</p> : <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
-        <span className="flex-1">{inventory}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{inventory}</span>
         <span className={numeric}>{devices.length
           ? `${entry.free} of ${total} free${entry.unknown > 0 ? ` · ${entry.unknown} unknown` : ""}` : "Telemetry unavailable"}</span>
       </div>

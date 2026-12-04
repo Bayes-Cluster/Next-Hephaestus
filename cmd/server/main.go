@@ -27,6 +27,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/Bayes-Cluster/Next-Hephaestus/web"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -192,6 +193,20 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
+	case len(args) == 6 && args[0] == "browse":
+		offset, err := strconv.Atoi(args[5])
+		if err != nil {
+			return err
+		}
+		result, err := storage.Browse(args[1], args[2], args[3], args[4] == "true", offset)
+		if err != nil {
+			var detail api.Error
+			if !errors.As(err, &detail) {
+				detail = api.Error{Code: "UNAVAILABLE", Message: "could not read output"}
+			}
+			result.Error = &detail
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	case len(args) == 3 && args[0] == "read-tfevents":
 		return readTFEvents(ctx, args[1], args[2], os.Stdout)
 	case len(args) == 2 && args[0] == "install-log-helper":

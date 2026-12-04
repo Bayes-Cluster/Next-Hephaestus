@@ -174,6 +174,12 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	labels := map[string]string{queueLabel: config.QueueName(group.ID), groupLabel: group.ID, flavorLabel: flavor.Name}
 	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name, groupLabel: group.ID}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
+	if metadata.Annotations == nil {
+		metadata.Annotations = map[string]string{}
+	}
+	metadata.Annotations[cloneConfigAnnotation] = encodeCloneConfig(api.WorkloadCloneConfig{
+		Image: req.Image, Command: req.Command, Bindings: req.Bindings, Datasets: req.Datasets, Replicas: req.Replicas,
+	})
 	if m.historyStore != nil {
 		metadata.Finalizers = []string{historyFinalizer}
 		template.Finalizers = metadata.Finalizers

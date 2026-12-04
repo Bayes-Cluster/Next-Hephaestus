@@ -1,4 +1,6 @@
-import { Check, ChevronsUpDown, LogOut, UsersRound, type LucideIcon } from "lucide-react"
+import { Check, ChevronsUpDown, LogOut, Settings, UsersRound, type LucideIcon } from "lucide-react"
+import { useState } from "react"
+import { PersonalSettings } from "@/components/personal-settings"
 import { NavLink } from "react-router"
 import { Brand } from "@/components/brand"
 import { GroupName } from "@/components/dashboard"
@@ -39,9 +41,10 @@ function GroupSwitcher({ scope }: { scope: GroupScope }) {
 }
 
 function NavUser({ me, onLogout }: UserMenuProps) {
+  const [settings, setSettings] = useState(false)
   const label = `Account menu for ${me.username}`
   const { mobile } = useSidebar()
-  return <DropdownMenu>
+  return <><DropdownMenu>
     <DropdownMenuTrigger asChild>
       <SidebarMenuButton type="button" aria-label={label} title={label} className="h-10 data-[state=open]:bg-sidebar-accent">
         <UserAvatar account={me} className="size-6 shrink-0" />
@@ -55,9 +58,12 @@ function NavUser({ me, onLogout }: UserMenuProps) {
         {me.email && <div className="truncate text-xs font-normal text-muted-foreground">{me.email}</div>}
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={() => setSettings(true)}><Settings />Personal settings</DropdownMenuItem>
       <DropdownMenuItem onSelect={onLogout}><LogOut />Sign out</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
+    {settings && <PersonalSettings onClose={() => setSettings(false)} />}
+  </>
 }
 
 type NavItem = { path: string; title: string; icon: LucideIcon }

@@ -238,11 +238,12 @@ export function quantityText(form: FormData, name: string) {
 }
 
 // Combobox is a form select whose options narrow as the user types. The choice is submitted under `name`.
-export function Combobox({ name, label, options }: {
+export function Combobox({ name, label, options, defaultValue = "" }: {
   name: string; label: string; options: { value: string; description?: string; keywords?: string[] }[]
+  defaultValue?: string
 }) {
   const [open, setOpen] = useState(false)
-  const [value, setValue] = useState("")
+  const [value, setValue] = useState(defaultValue)
   const chosen = options.find((option) => option.value === value)
   const search = `Search ${label.toLowerCase()}`
   // The form gets what the button shows: nothing once the choice left the options.
@@ -256,6 +257,7 @@ export function Combobox({ name, label, options }: {
           <ChevronsUpDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
+      {chosen?.description && <p className="text-sm text-muted-foreground">{chosen.description}</p>}
       <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
         <Command label={search}>
           <CommandInput placeholder={`${search}…`} />
@@ -263,6 +265,7 @@ export function Combobox({ name, label, options }: {
             <CommandEmpty>No {label.toLowerCase()} found.</CommandEmpty>
             <CommandGroup>
               {options.map((option) => <CommandItem key={option.value} value={option.value} keywords={option.keywords}
+                aria-label={name === "flavor" ? option.value : undefined}
                 onSelect={(current) => { setValue(current); setOpen(false) }}>
                 <span className="min-w-0">
                   <span className="block truncate">{option.value}</span>
