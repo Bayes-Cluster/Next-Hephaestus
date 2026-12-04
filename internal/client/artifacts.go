@@ -82,6 +82,19 @@ func (c *Client) ImportArtifact(ctx context.Context, id string, req api.ImportAr
 	return
 }
 
+// SaveJobArtifact stores the run directory that the finished job named by UID retained as the
+// next version of an artifact, creating the artifact when its owner has none of that name. The
+// transfer is charged to the named group. A retry with the same idempotency key returns the
+// version the first request stored instead of saving again.
+func (c *Client) SaveJobArtifact(ctx context.Context, uid string, req api.SaveJobArtifactRequest, group string) (out api.ArtifactImport, err error) {
+	path, err := resourcePath("/job-history", uid)
+	if err != nil {
+		return out, err
+	}
+	err = c.json(ctx, http.MethodPost, path+"/artifact"+groupQuery(group), req, &out)
+	return out, err
+}
+
 func (c *Client) artifactAction(ctx context.Context, id, suffix string, body, out any) error {
 	path, err := resourcePath("/artifacts", id)
 	if err != nil {

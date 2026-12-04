@@ -16,6 +16,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	corev1 "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -66,7 +67,10 @@ func TestSaveJobArtifact(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	client := fake.NewSimpleClientset()
+	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: meta.ObjectMeta{Name: "train-pod", Namespace: ns}})
+	if err := client.CoreV1().Pods(ns).Delete(ctx, "train-pod", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
 	const endpoint = "/api/v1/job-history/"

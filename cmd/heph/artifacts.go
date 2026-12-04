@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -135,11 +137,82 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		return printDeletion(cmd, "name", name, c.DeleteArtifact(ctx, a.ID))
 	})
-	root.AddCommand(create, update, publish, load, remove)
+	root.AddCommand(create, update, publish, load, remove, saveCommand(client, &kind, &description, &tags))
 	for _, cmd := range root.Commands() {
 		cmd.PreRunE = validateFlags
 	}
 	return root
+}
+
+// saveCommand adds `heph artifact save <job-uid>`, which shares the Web's save action: the run
+// directory a finished job retained becomes the next version of an artifact.
+func saveCommand(client func() (*heph.Client, error), kind, description, tags *string) *cobra.Command {
+	var name, group string
+	var groupOwned bool
+	var key string
+	save := &cobra.Command{
+		Use:   "save <job-uid>",
+		Short: "Save a finished job's run directory as an artifact version",
+		Long: `Save the run directory that a finished job retained as the next version of an artifact.
+
+The first save of a name registers the artifact with version 1, later saves of the same name
+append versions. The transfer is recorded now and copied by a background Job; follow its result
+with 'heph artifact get'. The job UID of a run whose Pods are gone is in the dashboard's job link
+and in 'heph ps --history --json'.
+
+Retrying the same command presents the same idempotency key and returns the version the first
+request stored instead of saving again. Pass --idempotency-key to save the same run again as a
+further version.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if groupOwned && group == "" {
+				return fmt.Errorf("--group-owned requires --group")
+			}
+			t := *kind
+			if t == "" {
+				t = "dataset"
+			}
+			req := api.SaveJobArtifactRequest{
+				CreateArtifactRequest: api.CreateArtifactRequest{Name: name, Type: t,
+					GroupID: ownedBy(groupOwned, group), Description: *description, Tags: splitTags(*tags)},
+			}
+			req.IdempotencyKey = key
+			if key == "" {
+				req.IdempotencyKey = saveJobKey(args[0], group, req)
+			}
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			imported, err := c.SaveJobArtifact(cmd.Context(), args[0], req, group)
+			if err != nil {
+				return err
+			}
+			return printOutput(cmd, imported)
+		},
+	}
+	save.Flags().StringVar(&name, "name", "", "name of the artifact the version belongs to")
+	_ = save.MarkFlagRequired("name")
+	save.Flags().StringVar(&group, "group", "", "group the job ran under; charges the transfer (default: your default group)")
+	save.Flags().BoolVar(&groupOwned, "group-owned", false, "register a new artifact as group-owned by the job's group")
+	save.Flags().StringVar(&key, "idempotency-key", "", "key that identifies this save (default: derived from the request)")
+	save.Flags().StringVar(description, "description", "", "Description of a new artifact")
+	save.Flags().StringVar(tags, "tags", "", "Comma-separated tags of a new artifact")
+	return save
+}
+
+// saveJobKey derives the idempotency key of a save from its request, so re-running the same
+// command retries the same request and returns the version it stored.
+func saveJobKey(uid, group string, req api.SaveJobArtifactRequest) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{uid, group, req.Name, req.Type, req.GroupID}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func ownedBy(groupOwned bool, group string) string {
+	if groupOwned {
+		return group
+	}
+	return ""
 }
 
 // splitTags reads a comma-separated tag list. An empty list removes every tag.
