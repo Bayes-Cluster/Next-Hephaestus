@@ -1,5 +1,5 @@
 import { ChevronRight, Copy, FileText, Folder, FolderOpen } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
@@ -28,6 +28,7 @@ function Files({ endpoint, group }: { endpoint: string; group?: string }) {
   const [directory, setDirectory] = useState("")
   const [pages, setPages] = useState([0])
   const [selected, setSelected] = useState<Entry>()
+  const fileList = useRef<HTMLDivElement>(null)
   const offset = pages[pages.length - 1]
   const query = new URLSearchParams()
   if (directory) query.set("path", directory)
@@ -37,10 +38,18 @@ function Files({ endpoint, group }: { endpoint: string; group?: string }) {
   const next = listing.data?.next
   const segments = directory ? directory.split("/") : []
 
-  function navigate(path: string) {
-    setDirectory(path)
-    setPages([0])
+  function changePage(nextPages: number[]) {
+    if (fileList.current) {
+      fileList.current.focus({ preventScroll: true })
+      fileList.current.scrollTop = 0
+    }
+    setPages(nextPages)
     setSelected(undefined)
+  }
+
+  function navigate(path: string) {
+    changePage([0])
+    setDirectory(path)
   }
 
   return <>
@@ -60,7 +69,7 @@ function Files({ endpoint, group }: { endpoint: string; group?: string }) {
     </nav>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col sm:flex-row">
       <section aria-label="Files" className="flex h-2/5 min-h-0 min-w-0 shrink-0 flex-col border-b sm:h-full sm:w-64 sm:border-r sm:border-b-0">
-        <div key={query.toString()} role="region" aria-label="File list" tabIndex={0}
+        <div ref={fileList} role="region" aria-label="File list" tabIndex={0}
           className="min-h-0 flex-1 overflow-auto p-2 focus-visible:outline-ring focus-visible:-outline-offset-2">
           <QueryState query={listing} loadingText="Loading files…">
             {listing.data && (listing.data.entries.length === 0
@@ -81,9 +90,9 @@ function Files({ endpoint, group }: { endpoint: string; group?: string }) {
         </div>
         {(pages.length > 1 || next) ? <div className="flex shrink-0 justify-between gap-1 border-t p-2">
           <Button size="xs" variant="outline" disabled={pages.length === 1}
-            onClick={() => { setPages(pages.slice(0, -1)); setSelected(undefined) }}>Previous page</Button>
+            onClick={() => changePage(pages.slice(0, -1))}>Previous page</Button>
           <Button size="xs" variant="outline" disabled={!next}
-            onClick={() => { if (next) setPages([...pages, next]); setSelected(undefined) }}>Next page</Button>
+            onClick={() => { if (next) changePage([...pages, next]) }}>Next page</Button>
         </div> : null}
       </section>
       <section aria-label="File preview" className="flex min-h-0 min-w-0 flex-1 flex-col">

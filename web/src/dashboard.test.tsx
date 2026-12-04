@@ -2927,7 +2927,17 @@ test("Artifact files navigate folders and paginate", async () => {
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Browse" }))
   expect(await screen.findByRole("dialog", { name: "weights v3 files" })).toBeVisible()
-  fireEvent.click(await screen.findByRole("button", { name: "empty" }))
+  const fileList = screen.getByRole("region", { name: "File list" })
+  async function activate(name: string) {
+    const button = await within(screen.getByRole("dialog", { name: "weights v3 files" })).findByRole("button", { name })
+    button.focus()
+    fileList.scrollTop = 40
+    // Native keyboard activation dispatches a click with detail 0.
+    fireEvent.click(button, { detail: 0 })
+    expect(fileList).toHaveFocus()
+    expect(fileList.scrollTop).toBe(0)
+  }
+  await activate("empty")
   expect(await screen.findByText("No files")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Root" }))
   fireEvent.click(await screen.findByRole("button", { name: "restricted" }))
@@ -2937,7 +2947,7 @@ test("Artifact files navigate folders and paginate", async () => {
   expect(await screen.findByText("32 KiB")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "large.json" }))
   expect(screen.getByRole("alert")).toHaveTextContent("32 KiB")
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  await activate("Next page")
   fireEvent.click(await screen.findByRole("button", { name: "small.json" }))
   expect(await screen.findByText("{}")).toBeVisible()
   expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled()
@@ -2947,6 +2957,8 @@ test("Artifact files navigate folders and paginate", async () => {
   fireEvent.click(screen.getByRole("button", { name: "missing.txt" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("File unavailable")
   expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled()
+  await activate("Previous page")
+  expect(await screen.findByRole("button", { name: "large.json" })).toBeVisible()
 })
 
 test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
