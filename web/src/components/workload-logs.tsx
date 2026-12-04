@@ -1,11 +1,10 @@
 import ansiRegex from "ansi-regex"
 import { useState } from "react"
 import { Copy, FileText, RefreshCw } from "lucide-react"
-import { ErrorAlert, QueryState } from "@/components/dashboard"
+import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { request, useQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
 
 const tailOptions = ["100", "500", "1000"]
 const logLimitKiB = 256
@@ -19,64 +18,60 @@ const partialOsc = String.raw`(?:\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*\x1b?`
 const truncatedAnsi = new RegExp(`${ansi.source}|(?:${partialCsi}|${partialOsc}|${partialEscape})$`, "g")
 
 type LogOutput = { text: string; truncated: boolean; snapshotTruncated: boolean }
-type LogProps = { endpoint: string }
+// `missing` is shown instead of the tail when the endpoint answers 404.
+type LogProps = { endpoint: string; missing?: string }
 
-export function WorkloadLogs({ endpoint, defaultOpen = false }: LogProps & { defaultOpen?: boolean }) {
+export function WorkloadLogs({ endpoint, defaultOpen = false, missing }: LogProps & { defaultOpen?: boolean }) {
   const [showLogs, setShowLogs] = useState(defaultOpen)
   return <section className="space-y-2">
     <Button size="sm" variant="outline" aria-expanded={showLogs} onClick={() => setShowLogs((show) => !show)}>
       <FileText />{showLogs ? "Hide logs" : "Load logs"}
     </Button>
-    {showLogs && <LogTail endpoint={endpoint} />}
+    {showLogs && <LogTail endpoint={endpoint} missing={missing} />}
   </section>
 }
 
-function LogTail({ endpoint }: LogProps) {
+function LogTail({ endpoint, missing }: LogProps) {
   const [tailLines, setTailLines] = useState(tailOptions[0])
-  const [copyResult, setCopyResult] = useState<{ output: LogOutput; copied: boolean }>()
+  // A failure stays tied to the output it concerns, so a new tail clears it.
+  const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
   url.searchParams.set("tail_lines", tailLines)
   const query = useQuery(url.pathname + url.search, readLogTail)
+  // A 404 means there is nothing to read, such as a job with neither a live Pod nor an archived log.
+  const absent = missing !== undefined && query.status === 404
   const output = query.data
-  const copied = copyResult?.output === output ? copyResult?.copied : undefined
 
   async function copyLogs(container: HTMLElement | undefined) {
-    if (!output?.text) return
-    try {
-      await copyText(output.text, container)
-      setCopyResult({ output, copied: true })
-    } catch {
-      setCopyResult({ output, copied: false })
-    }
+    setFailed(undefined)
+    if (output?.text && !await copyWithToast(output.text, "Logs copied", container)) setFailed(output)
   }
 
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <Select value={tailLines} onValueChange={(lines) => { setTailLines(lines); setCopyResult(undefined) }}>
+      <Select value={tailLines} onValueChange={setTailLines}>
         <SelectTrigger aria-label="Tail lines" size="sm"><SelectValue /></SelectTrigger>
         <SelectContent>
           {tailOptions.map((lines) => <SelectItem key={lines} value={lines}>{lines} lines</SelectItem>)}
         </SelectContent>
       </Select>
-      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.loading} onClick={() => {
-        setCopyResult(undefined)
-        void query.refetch()
-      }}>
+      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.loading} onClick={() => void query.refetch()}>
         <RefreshCw className={query.loading ? "animate-spin" : undefined} />Refresh
       </Button>
       <Button size="sm" variant="outline" aria-label="Copy logs" disabled={query.loading || !output?.text}
         onClick={(event) => void copyLogs(event.currentTarget.parentElement ?? undefined)}>
         <Copy />Copy
       </Button>
-      {copied && <span role="status" className="text-sm text-muted-foreground">Logs copied</span>}
     </div>
-    {copied === false && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
-    <QueryState query={query}>
-      {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
-      {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
-      <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
-        {output?.text || "No log output"}
-      </pre>
+    {failed && failed === output && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
+    <QueryState query={absent ? { ...query, error: undefined } : query}>
+      {absent ? <p className="text-sm text-muted-foreground">{missing}</p> : <>
+        {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
+        {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
+        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
+          {output?.text || "No log output"}
+        </pre>
+      </>}
     </QueryState>
   </>
 }

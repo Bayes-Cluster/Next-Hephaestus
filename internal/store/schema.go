@@ -120,6 +120,13 @@ var migrations = []string{
 		container TEXT NOT NULL, previous BOOLEAN NOT NULL, reason TEXT NOT NULL, data BYTEA NOT NULL,
 		PRIMARY KEY (job_uid,pod_uid,container,previous)
 	)`,
+	`CREATE TABLE IF NOT EXISTS artifact_imports (
+		version_id TEXT PRIMARY KEY REFERENCES artifact_versions(id), tenant_id TEXT NOT NULL REFERENCES tenants(id),
+		group_id TEXT NOT NULL, source TEXT NOT NULL, job_uid TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+		status TEXT NOT NULL CHECK (status IN ('importing','imported','failed')), error TEXT NOT NULL DEFAULT '',
+		created_at BIGINT NOT NULL, UNIQUE (tenant_id,idempotency_key)
+	)`,
+	`CREATE INDEX IF NOT EXISTS artifact_imports_status ON artifact_imports (status)`,
 	`CREATE TABLE IF NOT EXISTS api_tokens (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope_json TEXT NOT NULL,

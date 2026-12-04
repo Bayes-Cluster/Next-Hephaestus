@@ -1,7 +1,8 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
-import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Choice, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { DataTable, dataTableColumns } from "@/components/data-table"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -86,19 +87,54 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
   </FormDialog>
 }
 
+const tenantColumn = dataTableColumns<AdminTenantInfo>()
+const tenantColumns = tenantColumn.columns([
+  // The search covers the name, email and namespace together.
+  tenantColumn.accessor((tenant) => [tenant.username, tenant.email, tenant.namespace].join(" "), {
+    id: "user", header: "User",
+    cell: ({ row }) => <div className="flex items-center gap-2"><UserAvatar account={row.original} /><div>
+      <div className="font-medium">{row.original.username}</div>
+      {row.original.email && <div className="text-xs text-muted-foreground">{row.original.email}</div>}
+    </div></div>,
+  }),
+  tenantColumn.accessor((tenant) => tenant.auth_source === "external_sso" ? "External SSO" : "Local", {
+    id: "source", header: "Source", enableGlobalFilter: false,
+    cell: ({ getValue }) => <Badge variant={getValue() === "External SSO" ? "secondary" : "outline"}>{getValue()}</Badge>,
+  }),
+  tenantColumn.accessor("role", { header: "Role", enableGlobalFilter: false, cell: ({ getValue }) => <Status value={getValue()} /> }),
+  tenantColumn.accessor("status", {
+    header: "Status", enableGlobalFilter: false,
+    cell: ({ row }) => <><Status value={row.original.status} />{!row.original.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</>,
+  }),
+])
+
+function TenantMenu({ tenant, busy, updateStatus, edit }: {
+  tenant: AdminTenantInfo; busy: string[]; updateStatus: (tenant: AdminTenantInfo, status: AccountStatus) => void; edit: (dialog: TenantDialog) => void
+}) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${tenant.username}`} title={`Actions for ${tenant.username}`}
+        disabled={tenant.auth_source !== "local" && (!tenant.id || busy.includes(tenant.id))}><Ellipsis /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end">
+      <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)}
+        onSelect={() => void updateStatus(tenant, tenant.status === "active" ? "suspended" : "active")}>
+        {tenant.status === "active" ? "Suspend" : "Approve"}
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)} onSelect={() => edit({ type: "edit", tenant })}>Edit</DropdownMenuItem>
+      {tenant.auth_source === "local" && <DropdownMenuItem variant="destructive" onSelect={() => edit({ type: "delete", tenant })}>Delete user</DropdownMenuItem>}
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
+
 export function Users({ me, refresh }: PageProps) {
   const data = useQuery<AdminTenants>(tenantsPath)
-  const [search, setSearch] = useState("")
-  const [status, setStatus] = useState("all")
   const [dialog, setDialog] = useState<TenantDialog>()
   const [error, setError] = useState("")
   const pending = useRef(new Set<string>())
   const [busy, setBusy] = useState<string[]>([])
   const url = data.data?.gitea_auth_sources_url || me.gitea_auth_sources_url
-  const term = search.trim().toLowerCase()
-  const tenants = (data.data?.tenants ?? []).filter((tenant) =>
-    (status === "all" || tenant.status === status) && [tenant.username, tenant.email, tenant.namespace].some((value) => value?.toLowerCase().includes(term)),
-  )
+  const create = data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>
 
   async function updateStatus(tenant: AdminTenantInfo, status: AccountStatus) {
     if (pending.current.has(tenant.id)) return
@@ -117,46 +153,27 @@ export function Users({ me, refresh }: PageProps) {
   }
 
   return <>
-    <div className="flex flex-wrap items-center gap-2">
-      <Input type="search" aria-label="Search users" placeholder="Search users…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 w-full sm:w-56" />
-      <Select value={status} onValueChange={setStatus}>
-        <SelectTrigger aria-label="Account status" size="sm" className="min-w-28"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All</SelectItem>
-          <SelectItem value="active">Active</SelectItem>
-          <SelectItem value="pending_approval">Pending</SelectItem>
-          <SelectItem value="suspended">Suspended</SelectItem>
-        </SelectContent>
-      </Select>
-      <div className="flex-1" />
-      {url && /^https?:\/\//i.test(url) && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink />Gitea Auth Sources</a></Button>}
-      {data.data?.directory_enabled && <Button size="sm" onClick={() => setDialog({ type: "create" })}><Plus />Create Local User</Button>}
-    </div>
     {error && <ErrorAlert>{error}</ErrorAlert>}
-    <QueryState query={data}><GridTable columns={["User", "Source", "Role", "Status", "Actions"]}
-      empty={term || status !== "all" ? "No matching tenants" : "No tenants"}>
-      {tenants.length ? tenants.map((tenant) => <TableRow key={tenant.id || `directory/${tenant.username}`}>
-        <TableCell><div className="flex items-center gap-2"><UserAvatar account={tenant} /><div>
-          <div className="font-medium">{tenant.username}</div><div className="text-xs text-muted-foreground">{tenant.email}</div>
-        </div></div></TableCell>
-        <TableCell><Badge variant={tenant.auth_source === "external_sso" ? "secondary" : "outline"}>{tenant.auth_source === "external_sso" ? "External SSO" : "Local"}</Badge></TableCell>
-        <TableCell><Status value={tenant.role} /></TableCell><TableCell><Status value={tenant.status} />{!tenant.id && <div className="mt-1 text-xs text-muted-foreground">First sign-in required</div>}</TableCell>
-        <TableCell className="text-right"><DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${tenant.username}`} title={`Actions for ${tenant.username}`}
-              disabled={tenant.auth_source !== "local" && (!tenant.id || busy.includes(tenant.id))}><Ellipsis /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)}
-              onSelect={() => void updateStatus(tenant, tenant.status === "active" ? "suspended" : "active")}>
-              {tenant.status === "active" ? "Suspend" : "Approve"}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!tenant.id || busy.includes(tenant.id)} onSelect={() => setDialog({ type: "edit", tenant })}>Edit</DropdownMenuItem>
-            {tenant.auth_source === "local" && <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", tenant })}>Delete user</DropdownMenuItem>}
-          </DropdownMenuContent>
-        </DropdownMenu></TableCell>
-      </TableRow>) : null}
-    </GridTable></QueryState>
+    <QueryState query={data}>
+      <DataTable columns={tenantColumns} actions={{ render: (tenant) => <TenantMenu tenant={tenant} busy={busy} updateStatus={updateStatus} edit={setDialog} /> }}
+        data={data.data?.tenants} rowId={(tenant) => tenant.id || `directory/${tenant.username}`}
+        search={{ label: "Search users" }} pageSize={pageSize} empty="No tenants" emptyAction={create}
+        toolbar={(table) => <>
+          <Select value={String(table.getColumn("status")?.getFilterValue() ?? "all")}
+            onValueChange={(value) => table.getColumn("status")?.setFilterValue(value === "all" ? "" : value)}>
+            <SelectTrigger aria-label="Account status" size="sm" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All</SelectItem>
+              <SelectItem value="active">Active</SelectItem>
+              <SelectItem value="pending_approval">Pending</SelectItem>
+              <SelectItem value="suspended">Suspended</SelectItem>
+            </SelectContent>
+          </Select>
+          <div className="flex-1" />
+          {url && /^https?:\/\//i.test(url) && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink />Gitea Auth Sources</a></Button>}
+          {create}
+        </>} />
+    </QueryState>
     {dialog?.type === "create" && <CreateUser onClose={() => setDialog(undefined)} refresh={refresh} />}
     {dialog?.type === "edit" && <EditTenant tenant={dialog.tenant} onClose={() => setDialog(undefined)} refresh={refresh} />}
     {dialog?.type === "delete" && <FormDialog title="Delete user" description={dialog.tenant.username} submit="Delete user" destructive onClose={() => setDialog(undefined)}
@@ -196,6 +213,16 @@ function auditDetail(entry: AuditEntry) {
   return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)
 }
 
+const auditColumn = dataTableColumns<AuditEntry>()
+const auditColumns = auditColumn.columns([
+  auditColumn.accessor("created_at", { header: "Date", cell: ({ getValue }) => date(getValue()) }),
+  auditColumn.accessor("actor", { header: "Actor" }),
+  auditColumn.accessor("action", { header: "Action", meta: { className: numeric } }),
+  auditColumn.accessor("target", { header: "Target", meta: { className: numeric } }),
+  auditColumn.display({ id: "detail", header: "Detail", meta: { className: "max-w-md whitespace-normal [overflow-wrap:anywhere]" },
+    cell: ({ row }) => auditDetail(row.original) || "—" }),
+])
+
 export function Audit() {
   const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState("")
@@ -203,19 +230,16 @@ export function Audit() {
   const query = new URLSearchParams({ limit: String(pageSize), offset: String(offset) })
   if (term) query.set("q", term)
   const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?${query}`)
-  const entries = logs.data?.entries ?? []
   return <>
     <Input type="search" aria-label="Search audit entries" placeholder="Search audit entries…" value={filter}
       onChange={(event) => {
         setFilter(event.target.value)
         setOffset(0)
       }} className="h-8 w-full sm:w-64" />
-    <QueryState query={logs}><GridTable columns={["Date", "Actor", "Action", "Target", "Detail"]} empty={term ? "No matching entries" : "No audit entries"}>
-      {entries.length ? entries.map((entry, index) => <TableRow key={entry.id ?? index}>
-        <TableCell>{date(entry.created_at)}</TableCell><TableCell>{entry.actor}</TableCell>
-        <TableCell className={numeric}>{entry.action}</TableCell><TableCell className={numeric}>{entry.target}</TableCell>
-        <TableCell className="max-w-md whitespace-normal [overflow-wrap:anywhere]">{auditDetail(entry) || "—"}</TableCell>
-      </TableRow>) : null}
-    </GridTable><Pagination offset={offset} total={logs.data?.total ?? 0} onChange={setOffset} /></QueryState>
+    <QueryState query={logs}>
+      <DataTable columns={auditColumns} data={logs.data?.entries} rowId={(entry, index) => String(entry.id ?? index)}
+        empty={term ? "No matching entries" : "No audit entries"}
+        pageSize={pageSize} page={{ index: offset / pageSize, total: logs.data?.total ?? 0, onChange: (index) => setOffset(index * pageSize) }} />
+    </QueryState>
   </>
 }

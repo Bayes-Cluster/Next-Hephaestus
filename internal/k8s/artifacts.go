@@ -24,7 +24,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Transfers) RunArtifactCopies(ctx context.Context, reconciler *tenant.Reconciler) {
+// RunArtifactTransfers drives the Jobs that publish artifact versions and import job outputs.
+func (m *Transfers) RunArtifactTransfers(ctx context.Context, reconciler *tenant.Reconciler) {
 	if m.dataStore == nil || m.cfg.StoragePool.SharedStorageClass == "" {
 		return
 	}
@@ -40,12 +41,70 @@ func (m *Transfers) RunArtifactCopies(ctx context.Context, reconciler *tenant.Re
 				slog.Error("reconcile artifact copy", "version_id", copy.ID, "error", err)
 			}
 		}
+		imports, err := m.dataStore.ArtifactImports(ctx)
+		if err != nil {
+			slog.Error("list artifact imports", "error", err)
+		}
+		for _, imp := range imports {
+			if err := m.reconcileArtifactImport(ctx, imp); err != nil {
+				slog.Error("reconcile artifact import", "version_id", imp.ID, "error", err)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+// reconcileArtifactImport queues the import Job of a version that is still importing whenever the
+// Job is missing, so a save needs no memory of the request, and records the Job's outcome.
+func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.ArtifactImport) error {
+	job, err := m.client.BatchV1().Jobs(imp.Namespace).Get(ctx, ArtifactImportJob(imp.ID), meta.GetOptions{})
+	if apie.IsNotFound(err) {
+		_, err := m.ImportArtifact(config.WithGroup(ctx, api.Group{ID: imp.Group}), imp.TenantID, imp.Namespace, imp.Source, imp.ArtifactVersion)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if job.Labels[groupLabel] != imp.Group || job.Annotations[importSourceAnnotation] != sourceDigest(imp.Source) {
+		// Another import holds the Job name of this version, so the Job's outcome is not this import's.
+		return m.dataStore.FinishArtifactImport(ctx, imp.ID, false, "another import supplies this version's transfer Job")
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+			var failure string
+			if c.Type == batch.JobFailed {
+				if failure, err = m.importFailure(ctx, imp.Namespace, job.Name, c); err != nil {
+					return err
+				}
+			}
+			return m.dataStore.FinishArtifactImport(ctx, imp.ID, c.Type == batch.JobComplete, failure)
+		}
+	}
+	return nil
+}
+
+// importFailure explains a failed import with the error the transfer helper reported while its Pod
+// still carries one, and otherwise with the reason the Job controller recorded.
+func (m *Transfers) importFailure(ctx context.Context, ns, job string, condition batch.JobCondition) (string, error) {
+	pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job})
+	if err != nil {
+		return "", err
+	}
+	for _, pod := range pods.Items {
+		for _, status := range pod.Status.ContainerStatuses {
+			if state := status.State.Terminated; state != nil && state.ExitCode != 0 && state.Message != "" {
+				return state.Message, nil
+			}
+		}
+	}
+	if condition.Message != "" {
+		return condition.Reason + ": " + condition.Message, nil
+	}
+	return condition.Reason, nil
 }
 
 func (m *Transfers) reconcileArtifactCopy(ctx context.Context, reconciler *tenant.Reconciler, copy store.ArtifactCopy) error {
@@ -97,7 +156,9 @@ func (m *Transfers) artifactJob(ns, name string, args []string, claims ...artifa
 	}
 	container := core.Container{Name: "transfer", Image: m.syncImage, Command: []string{syncBinary},
 		Args: append([]string{"storage-helper"}, args...), SecurityContext: syncSecurity(),
-		Resources: core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()}}
+		// The helper reports an error on stderr; the Pod status then carries it to the control plane.
+		TerminationMessagePolicy: core.TerminationMessageFallbackToLogsOnError,
+		Resources:                core.ResourceRequirements{Requests: resources, Limits: resources.DeepCopy()}}
 	spec := core.PodSpec{AutomountServiceAccountToken: ptr.To(false), RestartPolicy: core.RestartPolicyNever,
 		SecurityContext: &core.PodSecurityContext{FSGroup: ptr.To(int64(65532)), FSGroupChangePolicy: ptr.To(core.FSGroupChangeOnRootMismatch)}}
 	for _, c := range claims {
@@ -113,8 +174,34 @@ func (m *Transfers) artifactJob(ns, name string, args []string, claims ...artifa
 	}}
 }
 
+// ArtifactImportJob names the Job that copies an import into a version.
+func ArtifactImportJob(versionID string) string { return "artifact-import-" + versionID }
+
+// A transfer Job carries the digest of its import's source, which tells apart the imports that
+// may queue a Job of the same name.
+const importSourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
+
+func sourceDigest(source string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(source))) }
+
+// WorkspaceSource returns the import source for a run directory a job retained on the workspace
+// claim. The claim must exist: without it the import Job could never start.
+func (m *Transfers) WorkspaceSource(ctx context.Context, ns, dir string) (string, error) {
+	if !relativeDirectory(dir) {
+		return "", api.Error{Code: "NOT_FOUND", Message: "run has no retained working directory"}
+	}
+	claim, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, m.cfg.Tenant.Workspace.Name, meta.GetOptions{})
+	if apie.IsNotFound(err) || err == nil && claim.DeletionTimestamp != nil {
+		return "", api.Error{Code: "NOT_FOUND", Message: "workspace volume not found"}
+	}
+	return "workspace:" + dir, err
+}
+
+func relativeDirectory(dir string) bool {
+	return dir != "." && path.Clean(dir) == dir && !strings.HasPrefix(dir, "/") && dir != ".." && !strings.HasPrefix(dir, "../")
+}
+
 func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
-	name := "artifact-import-" + version.ID
+	name := ArtifactImportJob(version.ID)
 	var job *batch.Job
 	target := privateArtifactPath(version)
 	output := artifactClaim{"output", tenant.PrivateArtifacts, "/private", target, false}
@@ -128,7 +215,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 		job.Spec.Template.Spec.Containers[0].Env = env
 	case strings.HasPrefix(source, "workspace:"):
 		dir := strings.TrimPrefix(source, "workspace:")
-		if dir == "." || path.Clean(dir) != dir || strings.HasPrefix(dir, "/") || dir == ".." || strings.HasPrefix(dir, "../") {
+		if !relativeDirectory(dir) {
 			return "", invalid("workspace source must be a relative directory")
 		}
 		output.subPath = ""
@@ -137,8 +224,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	default:
 		return "", invalid("source must be workspace:relative/path or ext-s3://source/prefix")
 	}
-	const sourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
-	job.Annotations = map[string]string{sourceAnnotation: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
+	job.Annotations = map[string]string{importSourceAnnotation: sourceDigest(source)}
 	job.Labels = map[string]string{queueLabel: config.QueueName(config.Group(ctx).ID), groupLabel: config.Group(ctx).ID}
 	// Imports use unit rates for their fixed resource requests.
 	job.Spec.Template.Labels = map[string]string{
@@ -155,7 +241,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 		if existing.Labels[groupLabel] != job.Labels[groupLabel] {
 			return "", api.Error{Code: "CONFLICT", Message: "this version already has an import under another group"}
 		}
-		if existing.Annotations[sourceAnnotation] == job.Annotations[sourceAnnotation] {
+		if existing.Annotations[importSourceAnnotation] == job.Annotations[importSourceAnnotation] {
 			return name, nil
 		}
 		return "", api.Error{Code: "CONFLICT", Message: "this version already has an import from another source"}

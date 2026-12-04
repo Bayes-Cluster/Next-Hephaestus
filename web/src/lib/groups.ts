@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { useLocation, useSearchParams } from "react-router"
 import { get, mutate, useQuery } from "./api"
 import type { GroupMembership } from "./types"
 
@@ -46,6 +47,35 @@ export function useGroupScope(enabled: boolean): GroupScope {
     },
     name(id) {
       return groups.find((membership) => membership.id === id)?.display_name ?? id
+    },
+  }
+}
+
+// A workload link names the group its workload belongs to. A viewer who belongs to that group
+// opens the dashboard under it, and choosing another group rewrites the link. A group the viewer
+// is outside is ignored, so the server's own permission checks stay in force.
+export function useLinkedGroup(selection: GroupScope): GroupScope {
+  const { pathname } = useLocation()
+  const [params, setParams] = useSearchParams()
+  const workload = pathname.startsWith("/workloads")
+  const linked = workload ? params.get("group") : null
+  const shared = linked && selection.memberships.some((membership) => membership.id === linked) ? linked : undefined
+  // The link's group becomes the selection, so it outlives the link like a choice in the switcher.
+  useEffect(() => {
+    if (shared && shared !== selection.group) selection.select(shared)
+  }, [shared, selection])
+  if (!workload) return selection
+  return {
+    ...selection,
+    group: shared ?? selection.group,
+    select(id) {
+      // Choosing the group the page already acts under changes nothing.
+      if (id === (shared ?? selection.group)) return
+      // The link now names the new group and the effect above stores the choice. The workload page
+      // drops what belonged to the previous group when it reads this state.
+      const next = new URLSearchParams(params)
+      next.set("group", id)
+      setParams(next, { replace: true, state: { groupSwitched: true } })
     },
   }
 }

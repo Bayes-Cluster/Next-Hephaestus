@@ -151,7 +151,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		defer close(workersDone)
 		runLeaderWorkers(shutdownCtx, client,
 			func(ctx context.Context) { k8s.RunGitCredentialCleanup(ctx, secretMetadata) },
-			func(ctx context.Context) { manager.Transfers.RunArtifactCopies(ctx, tenants) },
+			func(ctx context.Context) { manager.Transfers.RunArtifactTransfers(ctx, tenants) },
 			func(ctx context.Context) { manager.Transfers.RunExports(ctx, restCfg) },
 			manager.Transfers.RunPrefetchRefresh,
 			billing.Engine{Store: db, Source: manager.Observer, Config: cfg}.Run,
@@ -200,9 +200,9 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		usage, err := storage.ExportPlatform(ctx, args[1], args[2], os.Stdin)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))
 	case len(args) == 5 && args[0] == "artifact-copy":
-		return storage.CopyArtifact(args[1], args[2], args[3], args[4], true)
+		return storage.CopyArtifact(args[1], args[2], args[3], args[4])
 	case len(args) == 4 && args[0] == "artifact-import-workspace":
-		return storage.CopyArtifact(args[1], args[2], args[3], "", false)
+		return storage.CopyArtifact(args[1], args[2], args[3], "")
 	case len(args) == 3 && args[0] == "prefetch":
 		return storage.Prefetch(ctx, args[1], args[2])
 	case len(args) == 3 && args[0] == "prefetch-external":

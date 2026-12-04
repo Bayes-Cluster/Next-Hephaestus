@@ -1,27 +1,52 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Copy, FileText, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
-import { FormDialog, QueryState, Status } from "@/components/dashboard"
+import { copyWithToast, FormDialog, QueryState, Status } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
-import { mutate, useQuery } from "@/lib/api"
-import { copyText } from "@/lib/clipboard"
+import { get, mutate, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
-import type { JobInfo, WorkflowInfo, WorkloadMetrics } from "@/lib/types"
+import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
 
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
 
-type JobDetailProps = DetailProps & { onJobRemoved: JobRemoval; expectedUID?: string }
+type JobDetailProps = DetailProps & {
+  onJobRemoved: JobRemoval; expectedUID?: string; group?: string
+  /** True until the group the dashboard acts under is known. */
+  pending?: boolean
+}
 
-export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
+export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
-  const query = useQuery<JobInfo>(path + suffix)
-  return <WorkloadDetail<JobInfo> path={path} query={query} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
+  const live = useQuery<JobInfo>(path + suffix)
+  // The pinned instance is read from history once it left the cluster or another job took its name.
+  const gone = Boolean(expectedUID) && (live.status === 404 || live.status === 409)
+  // History is kept per group, so the read waits for the group the dashboard acts under.
+  const record = useQuery<JobRecord>(withGroup(`/api/v1/job-history/${encodeURIComponent(expectedUID ?? "")}`, group), get,
+    { enabled: gone && !pending })
+  if (gone) {
+    const data = record.data && { ...record.data, created_at: record.data.createdAt }
+    return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) => <>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
+        <DetailField label="Flavor">{archived.flavor}</DetailField>
+        <DetailField label="Group">{archived.group}</DetailField>
+        <DetailField label="Exit code">{archived.exitCode == null ? undefined : String(archived.exitCode)}</DetailField>
+        <DetailField label="Started">{date(archived.startedAt)}</DetailField>
+        <DetailField label="Finished">{date(archived.finishedAt)}</DetailField>
+        <DetailField label="Reason">{archived.reason}</DetailField>
+        <DetailField label="Run directory">{archived.runDirectory && `/workspace/${archived.runDirectory}`}</DetailField>
+      </dl>
+      <WorkloadLogs endpoint={`${path}/logs?${new URLSearchParams({ uid: archived.uid, ...(archived.group && { group: archived.group }) })}`}
+        missing="No archived logs" />
+    </>}</WorkloadDetail>
+  }
+  return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
     ? <p role="alert">Job instance changed</p> : <>
-    <JobAction key={job.uid} path={path} job={job} disabled={query.loading || Boolean(query.error)} onJobRemoved={onJobRemoved} />
+    <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
       <DetailField label="Kueue admission">
@@ -51,25 +76,18 @@ export function JobDetail({ path, onJobRemoved, expectedUID }: JobDetailProps) {
     <JobMetrics path={`${path}/metrics${suffix}`} />
     <WorkloadLogs endpoint={job.group && job.uid
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
-      : `${path}/logs${suffix}`} />
+      : `${path}/logs${suffix}`} missing="No archived logs" />
   </>}</WorkloadDetail>
 }
 
 function CopyLogPath({ path, pod }: { path: string; pod: string }) {
-  const [status, setStatus] = useState("")
+  const [failed, setFailed] = useState(false)
   return <div className="flex flex-wrap items-center gap-2">
     <Button size="sm" variant="outline" aria-label={`Copy log path for ${pod}`} title={path}
-      onClick={async (event) => {
-        try {
-          await copyText(path, event.currentTarget.parentElement ?? undefined)
-          setStatus("Path copied")
-        } catch {
-          setStatus("Clipboard access failed.")
-        }
-      }}>
+      onClick={(event) => void copyWithToast(path, "Path copied", event.currentTarget.parentElement ?? undefined).then((copied) => setFailed(!copied))}>
       <Copy />Copy log path
     </Button>
-    {status && <span role="status">{status}</span>}
+    {failed && <span role="status">Clipboard access failed.</span>}
   </div>
 }
 
@@ -195,7 +213,7 @@ export function WorkloadDetail<T extends Workload>({ path, query, children, show
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <Status value={query.data.status} />
         {statusDetail}
-        {query.data.created_at && <time dateTime={query.data.created_at}>{new Date(query.data.created_at).toLocaleString()}</time>}
+        {query.data.created_at && <time dateTime={query.data.created_at}>{date(query.data.created_at)}</time>}
       </div>
       {children(query.data)}
       {showLogs && <WorkloadLogs endpoint={`${path}/logs`} />}
