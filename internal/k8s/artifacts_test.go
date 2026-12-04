@@ -305,7 +305,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := client.BatchV1().Jobs(alice.Namespace)
-	for _, outcome := range []string{"missing", "false", "true"} {
+	for _, outcome := range []string{"missing", "false", "true", "foreground"} {
 		name := "timeout-" + outcome
 		_, v, err := db.CreateArtifact(ctx, alice.ID, "alice", "model", name, "", nil)
 		if err != nil {
@@ -340,6 +340,59 @@ func TestArtifactImportReconcile(t *testing.T) {
 			}
 		}
 		imp.CreatedAt = time.Now().Add(-2 * archiveImportLifetime)
+		if outcome == "foreground" {
+			writer, err := jobs.Get(ctx, ArchiveImportJob(name), meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer.Finalizers = append(writer.Finalizers, meta.FinalizerDeleteDependents)
+			if _, err := jobs.Update(ctx, writer, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			reconcile := func() {
+				t.Helper()
+				if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := jobs.Get(ctx, writer.Name+"-check", meta.GetOptions{}); !apie.IsNotFound(err) {
+					t.Fatalf("probe started while writer was stopping: %v", err)
+				}
+			}
+			reconcile()
+			active, err := db.ArtifactImports(ctx)
+			if err != nil || len(active) != 1 || active[0].RecoveryUntil <= time.Now().Unix() {
+				t.Fatalf("foreground deletion has no recovery budget: %v, %v", active, err)
+			}
+			imp.RecoveryUntil = active[0].RecoveryUntil
+			expired := time.Now().Add(-time.Minute).Unix()
+			if err := db.SetArchiveRecoveryDeadline(ctx, imp, expired); err != nil {
+				t.Fatal(err)
+			}
+			imp.RecoveryUntil = expired
+			reconcile()
+			paused, err := db.PrivateArtifactVersion(ctx, alice.ID, v.ArtifactID, v.Version)
+			if err != nil || paused.Import == nil || paused.Import.Status != "recovery_paused" {
+				t.Fatalf("foreground recovery did not pause: %+v, %v", paused, err)
+			}
+			replacement := u
+			replacement.ID += "-replacement"
+			if err := db.StartArtifactUpload(ctx, v.ArtifactID, replacement); err == nil {
+				t.Fatal("replacement upload was admitted while the old writer was stopping")
+			}
+			if err := db.ResumeArchiveRecovery(ctx, alice.ID, "other-group", v.ID); err == nil {
+				t.Fatal("another group resumed recovery")
+			}
+			if err := db.ResumeArchiveRecovery(ctx, alice.ID, "lab", v.ID); err != nil {
+				t.Fatal(err)
+			}
+			imp.RecoveryUntil = 0
+			reconcile()
+			writer.Finalizers = []string{archiveWriterFinalizer}
+			if _, err := jobs.Update(ctx, writer, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			outcome = "true"
+		}
 		if outcome != "missing" {
 			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
 				t.Fatal(err)
@@ -349,7 +402,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 				t.Fatal(err)
 			}
 			probe.UID = types.UID(name)
-			if outcome == "true" {
+			if name == "timeout-true" {
 				probe.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue}}
 				if _, err := jobs.Update(ctx, probe, meta.UpdateOptions{}); err != nil {
 					t.Fatal(err)

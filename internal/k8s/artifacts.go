@@ -128,6 +128,12 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		}
 		name = ArchiveImportJob(object.UploadID)
 		deadline = imp.CreatedAt.Add(archiveImportLifetime)
+		// Start recovery before contacting Kubernetes so lookup and deletion share the probe budget.
+		if !time.Now().Before(deadline) {
+			if err := m.beginArchiveRecovery(ctx, &imp); err != nil {
+				return err
+			}
+		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -156,6 +162,9 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, "another import supplies this version's transfer Job")
 	}
 	if !deadline.IsZero() && job.DeletionTimestamp != nil {
+		if err := m.beginArchiveRecovery(ctx, &imp); err != nil {
+			return err
+		}
 		if slices.Contains(job.Finalizers, meta.FinalizerDeleteDependents) {
 			return nil
 		}
@@ -165,6 +174,11 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
 			var failure string
 			if c.Type == batch.JobFailed {
+				if !deadline.IsZero() {
+					if err := m.beginArchiveRecovery(ctx, &imp); err != nil {
+						return err
+					}
+				}
 				if failure, err = m.importFailure(ctx, imp.Namespace, job.Name, c); err != nil {
 					failure = c.Reason
 				}
@@ -176,6 +190,9 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 		}
 	}
 	if expired() && job.DeletionTimestamp == nil {
+		if err := m.beginArchiveRecovery(ctx, &imp); err != nil {
+			return err
+		}
 		// Wait for foreground deletion before releasing the version for another attempt.
 		err := jobs.Delete(ctx, name, meta.DeleteOptions{
 			PropagationPolicy: ptr.To(meta.DeletePropagationForeground),
@@ -188,13 +205,19 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 	return nil
 }
 
-func (m *Transfers) reconcileArchivePublication(ctx context.Context, imp store.ArtifactImport, writer *batch.Job, failure string) error {
-	switch {
-	case imp.RecoveryUntil == 0:
-		if err := m.dataStore.SetArchiveRecoveryDeadline(ctx, imp, time.Now().Add(archiveRecoveryLifetime).Unix()); err != nil {
-			return err
-		}
+func (m *Transfers) beginArchiveRecovery(ctx context.Context, imp *store.ArtifactImport) error {
+	if imp.RecoveryUntil != 0 {
+		return nil
 	}
+	until := time.Now().Add(archiveRecoveryLifetime).Unix()
+	if err := m.dataStore.SetArchiveRecoveryDeadline(ctx, *imp, until); err != nil {
+		return err
+	}
+	imp.RecoveryUntil = until
+	return nil
+}
+
+func (m *Transfers) reconcileArchivePublication(ctx context.Context, imp store.ArtifactImport, writer *batch.Job, failure string) error {
 	name := writer.Name + "-check"
 	jobs := m.client.BatchV1().Jobs(imp.Namespace)
 	probe, err := jobs.Get(ctx, name, meta.GetOptions{})
