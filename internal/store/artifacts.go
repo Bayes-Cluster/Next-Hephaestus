@@ -242,12 +242,28 @@ func (s *Store) FinishArtifactImport(ctx context.Context, versionID string, succ
 	return err
 }
 
+// DeleteArtifact withdraws an artifact once no copy or import is transferring its versions. The
+// artifact row is locked and marked in one statement and the transfers are read in the next: on
+// PostgreSQL a re-checked WHERE clause keeps the snapshot of its statement, so a delete that
+// waited for a save would otherwise miss the import the save committed meanwhile.
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
-	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND ((tenant_id=? AND `+artifactGroupAccess+`) OR ?) AND NOT deleted
-		AND NOT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=artifacts.id AND status='copying')
-		AND NOT EXISTS (SELECT 1 FROM artifact_imports i JOIN artifact_versions v ON v.id=i.version_id
-			WHERE v.artifact_id=artifacts.id AND i.status='importing')`), id, tenantID, tenantID, admin)
-	return artifactChanged(result, err, "artifact is unavailable or has a transfer in progress")
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND ((tenant_id=? AND `+artifactGroupAccess+`) OR ?) AND NOT deleted`),
+			id, tenantID, tenantID, admin)
+		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
+			return err
+		}
+		var transferring bool
+		if err := tx.QueryRowContext(ctx, s.bind(`SELECT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=? AND status='copying')
+			OR EXISTS (SELECT 1 FROM artifact_imports i JOIN artifact_versions v ON v.id=i.version_id WHERE v.artifact_id=? AND i.status='importing')`),
+			id, id).Scan(&transferring); err != nil {
+			return err
+		}
+		if transferring {
+			return api.Error{Code: "CONFLICT", Message: "artifact is unavailable or has a transfer in progress"}
+		}
+		return nil
+	})
 }
 
 func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Artifact, error) {

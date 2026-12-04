@@ -7,8 +7,10 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/google/uuid"
 )
 
 func errorCode(err error) string {
@@ -208,6 +210,69 @@ func TestSaveJobArtifactVersions(t *testing.T) {
 	}
 	if _, err := db.SaveJobArtifact(ctx, keyed("deleted", "job-6")); errorCode(err) != "CONFLICT" {
 		t.Fatalf("save under the name of a deleted artifact = %v, want CONFLICT", err)
+	}
+}
+
+// A delete that waits for the lock a save holds on an artifact must still see the import the save
+// commits. It runs as a real race on PostgreSQL; SQLite serializes it on its single connection.
+func TestDeleteArtifactWaitsForConcurrentSave(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	warmPool(ctx, t, db, 3)
+	a, _, err := db.CreateArtifact(ctx, "alice", "alice", "model", "weights")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.SaveJobArtifact(ctx, JobArtifactSave{TenantID: "alice", Key: "first", JobUID: "job-1", Owner: "alice", Type: "model", Name: "weights"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishArtifactImport(ctx, first.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the artifact row as a save does, with its version and import allocated but not committed.
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	pending := api.ArtifactVersion{ID: uuid.NewString(), Owner: "alice", Name: "weights", Type: "model", Status: "private"}
+	if err := db.saveJobArtifact(ctx, tx, &pending, JobArtifactSave{TenantID: "alice", Key: "second", JobUID: "job-2", Owner: "alice", Type: "model", Name: "weights"}); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- db.DeleteArtifact(ctx, "alice", a.ID, false) }()
+	if db.postgres {
+		// Only a statement after the lock takes a snapshot that includes what the save commits.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			var waiting int
+			err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'UPDATE artifacts SET deleted=TRUE%'`).Scan(&waiting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if waiting > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the delete never waited for the artifact row")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	} else {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; errorCode(err) != "CONFLICT" {
+		t.Fatalf("delete while a save commits an import = %v, want CONFLICT", err)
+	}
+	if imports, err := db.ArtifactImports(ctx); err != nil || len(imports) != 1 || imports[0].ID != pending.ID {
+		t.Fatalf("imports after the delete = %+v, %v, want the save's version %s", imports, err, pending.ID)
+	}
+	// The artifact survived: the next save is its version after the committed one.
+	if v, err := db.SaveJobArtifact(ctx, JobArtifactSave{TenantID: "alice", Key: "third", JobUID: "job-3", Owner: "alice", Type: "model", Name: "weights"}); err != nil || v.Version != pending.Version+1 {
+		t.Fatalf("save after the refused delete = %+v, %v, want v%d", v, err, pending.Version+1)
 	}
 }
 
