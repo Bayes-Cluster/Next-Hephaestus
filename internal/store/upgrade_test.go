@@ -184,10 +184,23 @@ func TestUpgradeArtifactMetadata(t *testing.T) {
 				dsn, rawDriver = postgresDatabase(t, admin), "pgx"
 			}
 			ctx := t.Context()
-			db, err := Open(ctx, driver, dsn)
-			if err != nil {
-				t.Fatal(err)
+			// Every store opened here closes when the test returns, before its cleanups run:
+			// PostgreSQL refuses to drop the database of a test while a connection is open.
+			var stores []*Store
+			defer func() {
+				for _, db := range stores {
+					_ = db.Close()
+				}
+			}()
+			open := func() *Store {
+				db, err := Open(ctx, driver, dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stores = append(stores, db)
+				return db
 			}
+			db := open()
 			owner, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -213,11 +226,8 @@ func TestUpgradeArtifactMetadata(t *testing.T) {
 				}
 			}
 			opt := api.ArtifactListOptions{Tag: "legacy", Limit: 10}
-			db, err = Open(ctx, driver, dsn)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			// Opening migrates the old records in place.
+			db = open()
 			if page, total, err := db.Artifacts(ctx, owner.ID, "", opt); err != nil || total != 0 || len(page) != 0 {
 				t.Fatalf("an untagged record answered a tag search: %+v, %d, %v", page, total, err)
 			}
@@ -234,10 +244,7 @@ func TestUpgradeArtifactMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Opening again neither repeats the upgrade nor loses what it wrote.
-			db, err = Open(ctx, driver, dsn)
-			if err != nil {
-				t.Fatal(err)
-			}
+			db = open()
 			if page, total, err := db.Artifacts(ctx, owner.ID, "", opt); err != nil || total != 1 || len(page) != 1 ||
 				page[0].Description != "Recorded before tags existed" || !slices.Equal(page[0].Tags, []string{"legacy"}) {
 				t.Fatalf("reopened record = %+v, %d, %v", page, total, err)
