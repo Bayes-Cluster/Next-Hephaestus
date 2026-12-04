@@ -35,7 +35,9 @@ export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boo
   })
 }
 
-export function JobMetrics({ job, group }: { job: Job; group: string }) {
+export const jobMetricsRefreshInterval = 30_000
+
+export function JobMetrics({ job, group, live }: { job: Job; group: string; live: boolean }) {
   const history = useQuery<JobRecord[]>(withGroup("/api/v1/job-history", group))
   const [comparison, setComparison] = useState<string[]>([])
   const [selectedTag, setTag] = useState("")
@@ -48,6 +50,11 @@ export function JobMetrics({ job, group }: { job: Job; group: string }) {
   const queries = useQueries({ queries: jobs.map(({ uid }) => ({
     queryKey: ["job-scalar-metrics", group, uid],
     queryFn: ({ signal }: { signal: AbortSignal }) => readMetricPoints(uid, group, signal),
+    refetchInterval: live && uid === job.uid ? jobMetricsRefreshInterval : false,
+    staleTime: jobMetricsRefreshInterval,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   })) })
   const tags = [...new Set(queries.flatMap(({ data }) => (data ?? []).map(({ tag }) => tag)))].sort()
   const tag = tags.includes(selectedTag) ? selectedTag : tags[0]

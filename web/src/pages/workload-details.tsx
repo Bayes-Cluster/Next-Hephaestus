@@ -11,7 +11,7 @@ import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
-import { JobMetrics } from "./job-metrics"
+import { JobMetrics, jobMetricsRefreshInterval } from "./job-metrics"
 import { CreateJob } from "./workload-create"
 
 type DetailProps = { path: string }
@@ -24,9 +24,16 @@ type JobDetailProps = DetailProps & {
   onCreated: (job: JobInfo) => void
 }
 
+const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted"].includes(status)
+
 export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
-  const live = useQuery<JobInfo>(path + suffix)
+  const [metricsOpen, setMetricsOpen] = useState(false)
+  const live = useQuery<JobInfo>(path + suffix, get, {
+    refetchInterval: ({ state }) => metricsOpen && state.data && activeJob(state.data.status) &&
+      (state.error == null || !("status" in state.error) || ![404, 409].includes(Number(state.error.status)))
+      ? jobMetricsRefreshInterval : false,
+  })
   // The pinned instance is read from history once it left the cluster or another job took its name.
   const gone = Boolean(expectedUID) && (live.status === 404 || live.status === 409)
   // History is kept per group, so the read waits for the group the dashboard acts under.
@@ -59,6 +66,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   }
   return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
     ? <p role="alert">Job instance changed</p> : <JobTabs key={job.uid} job={job} group={pending ? undefined : job.group || group}
+      live={activeJob(job.status)} onMetricsOpen={setMetricsOpen}
       podMetrics={<PodMetrics path={`${path}/metrics${suffix}`} />}>
     <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
     {job.clone_config && <CreateJob group={group} initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
@@ -97,17 +105,18 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   </JobTabs>}</WorkloadDetail>
 }
 
-function JobTabs({ job, group, children, podMetrics }: {
+function JobTabs({ job, group, children, podMetrics, live = false, onMetricsOpen }: {
   job: Pick<JobRecord, "uid" | "name" | "kind">; group?: string; children: ReactNode; podMetrics?: ReactNode
+  live?: boolean; onMetricsOpen?: (open: boolean) => void
 }) {
-  return <Tabs defaultValue="overview">
+  return <Tabs defaultValue="overview" onValueChange={(value) => onMetricsOpen?.(value === "metrics")}>
     <TabsList aria-label="Job details">
       <TabsTrigger value="overview">Overview</TabsTrigger>
       <TabsTrigger value="metrics" disabled={!job.uid || !group}>Metrics</TabsTrigger>
     </TabsList>
     <TabsContent value="overview" className="space-y-5">{children}</TabsContent>
     <TabsContent value="metrics" className="min-w-0 space-y-5">
-      {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} />}
+      {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} live={live} />}
       {podMetrics}
     </TabsContent>
   </Tabs>
