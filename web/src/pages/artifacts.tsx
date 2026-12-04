@@ -19,7 +19,7 @@ type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
-  import?: { status: string; error?: string }
+  import?: { status: string; error?: string; can_retry_archive?: boolean }
 }
 
 type Artifact = {
@@ -266,7 +266,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
                     </Link>
                   </Button>
                 })}
-                {a.owned && v.status === "private" && (!v.import || v.import.status === "failed") && <Button size="sm" variant="outline" disabled={busy}
+                {a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive) && <Button size="sm" variant="outline" disabled={busy}
                   onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> {v.import ? "Retry archive import" : "Upload archive"}</Button>}
                 {a.owned && v.import?.status === "recovery_paused" && <Button size="sm" variant="outline" disabled={busy}
                   onClick={() => void update(resource("artifacts", a.id) + "/retry-recovery", "Recovery restarted", { version: v.version, group })}><RotateCw /> Retry recovery</Button>}

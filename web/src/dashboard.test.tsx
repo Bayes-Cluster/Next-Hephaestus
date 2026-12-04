@@ -2578,6 +2578,24 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
+test("Artifacts preserve workspace import failure without offering archive retry", async () => {
+  history.replaceState({}, "", "/artifacts?artifact=training")
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [], total: 0 },
+    [scoped("/api/v1/artifacts/training")]: {
+      id: "training", name: "training", owner: "riley", owned: true,
+      versions: [{
+        id: "v1", version: 1, status: "private",
+        import: { status: "failed", error: "Workspace import failed" },
+      }],
+    },
+  })
+  render(<App />)
+  expect(await screen.findByText("Workspace import failed")).toBeVisible()
+  expect(screen.getByText(/^failed$/i)).toBeVisible()
+  expect(screen.queryByRole("button", { name: /upload archive|retry archive import|^import$/i })).toBeNull()
+})
+
 test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation retries", async (format) => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts/training/uploads"
@@ -2614,6 +2632,7 @@ test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation
       id: "training", name: "training", owner: "riley", owned: true,
       versions: [{ id: "v1", version: 1, status: "private", import: importStatus && {
         status: importStatus, error: importStatus === "failed" ? "Invalid archive contents" : undefined,
+        can_retry_archive: importStatus === "failed",
       } }],
     }),
     [scoped("/api/v1/artifact-versions/v1/files")]: { entries: [{ name: "model.json", size: 2 }] },

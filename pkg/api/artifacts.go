@@ -38,9 +38,10 @@ type ArtifactVersion struct {
 
 // ArtifactImportState reports the transfer into a private version.
 type ArtifactImportState struct {
-	Status string `json:"status" jsonschema:"importing, imported, failed or recovery_paused"`
-	Error  string `json:"error,omitempty"`
-	JobUID string `json:"job_uid,omitempty"`
+	Status          string `json:"status" jsonschema:"importing, imported, failed or recovery_paused"`
+	Error           string `json:"error,omitempty"`
+	JobUID          string `json:"job_uid,omitempty"`
+	CanRetryArchive bool   `json:"can_retry_archive,omitempty"`
 }
 
 // ArtifactPage is one page of the listing that acts under a group, the datasets configured for

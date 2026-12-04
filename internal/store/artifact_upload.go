@@ -8,6 +8,8 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+const archiveUploadOrigin = "idempotency_key LIKE 'upload:%'"
+
 type ArtifactUpload struct {
 	ID, VersionID, TenantID, Group string
 	Size, Expires                  int64
@@ -34,7 +36,7 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 			WHERE id=? AND artifact_id=? AND status='private'
 			ON CONFLICT (version_id) DO UPDATE SET source=excluded.source, group_id=excluded.group_id,
 				idempotency_key=excluded.idempotency_key, status='importing', error='', recovery_until=0
-			WHERE artifact_imports.status='failed' AND artifact_imports.idempotency_key LIKE 'upload:%'`),
+			WHERE artifact_imports.status='failed' AND artifact_imports.`+archiveUploadOrigin),
 			u.TenantID, u.Group, "upload:"+u.ID, time.Now().Unix(), u.VersionID, artifact)
 		if err := uploadChanged(result, err); err != nil {
 			return err

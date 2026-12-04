@@ -13,7 +13,7 @@ import (
 )
 
 // Each version is read with the import recorded for it, when it has one.
-const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid"
+const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid,COALESCE((i.status='failed' AND i." + archiveUploadOrigin + "),FALSE)"
 const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id LEFT JOIN artifact_imports i ON i.version_id=v.id"
 const artifactFields = "a.id,a.owner,a.name,a.type,a.description,a.tags_json"
 
@@ -22,13 +22,16 @@ const artifactGroupAccess = `(owner NOT LIKE 'group/%' OR EXISTS (
 	SELECT 1 FROM group_members m WHERE owner=('group/' || m.group_id) AND m.tenant_id=?
 ))`
 
-type importColumns struct{ status, message, job sql.NullString }
+type importColumns struct {
+	status, message, job sql.NullString
+	canRetryArchive      bool
+}
 
 func (c importColumns) state() *api.ArtifactImportState {
 	if !c.status.Valid {
 		return nil
 	}
-	return &api.ArtifactImportState{Status: c.status.String, Error: c.message.String, JobUID: c.job.String}
+	return &api.ArtifactImportState{Status: c.status.String, Error: c.message.String, JobUID: c.job.String, CanRetryArchive: c.canRetryArchive}
 }
 
 // approvedArtifact is true for an artifact with an approved version.
@@ -45,7 +48,7 @@ const listedArtifact = "NOT a.deleted AND (a.tenant_id=? OR " + approvedArtifact
 func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
 	var i importColumns
-	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job)
+	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job, &i.canRetryArchive)
 	v.Import = i.state()
 	return v, err
 }
@@ -271,7 +274,7 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 		var c ArtifactImport
 		var i importColumns
 		var created int64
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive,
 			&c.TenantID, &c.Namespace, &c.Group, &c.Source, &created, &c.RecoveryUntil); err != nil {
 			return nil, err
 		}
@@ -595,7 +598,7 @@ func (s *Store) ArtifactCopies(ctx context.Context, status string) ([]ArtifactCo
 	for rows.Next() {
 		var c ArtifactCopy
 		var i importColumns
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive,
 			&c.Namespace, &c.Predecessor, &c.Attempt); err != nil {
 			return nil, err
 		}
