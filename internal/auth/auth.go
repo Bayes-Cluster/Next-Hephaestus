@@ -69,11 +69,10 @@ func (v *Verifier) AuthenticateMCP(r *http.Request) (api.UserInfo, string, error
 }
 
 func (v *Verifier) authenticate(r *http.Request, verifier *oidc.IDTokenVerifier, devTokens bool) (api.UserInfo, string, error) {
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return api.UserInfo{}, "", errors.New("missing bearer token")
+	bearer := bearerToken(r)
+	if bearer == "" || strings.HasPrefix(bearer, APITokenPrefix) {
+		return api.UserInfo{}, "", errors.New("invalid bearer token")
 	}
-	bearer := parts[1]
 	if devTokens {
 		for token, username := range v.cfg.DevStaticTokens {
 			if subtle.ConstantTimeCompare([]byte(token), []byte(bearer)) == 1 {
@@ -91,6 +90,14 @@ func (v *Verifier) authenticate(r *http.Request, verifier *oidc.IDTokenVerifier,
 	}
 	u, err := v.identity(token)
 	return u, bearer, err
+}
+
+func bearerToken(r *http.Request) string {
+	parts := strings.Fields(r.Header.Get("Authorization"))
+	if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+		return parts[1]
+	}
+	return ""
 }
 
 func (v *Verifier) identity(token *oidc.IDToken) (api.UserInfo, error) {

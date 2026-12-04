@@ -233,6 +233,69 @@ func TestRemoteMCP(t *testing.T) {
 			}
 		})
 	}
+	t.Run("API token", func(t *testing.T) {
+		raw, hash, err := auth.NewAPIToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := db.CreateAPIToken(t.Context(), api.APIToken{TenantID: alice.ID, Name: "agent",
+			Scope: []string{api.ScopeMCP, api.ScopeReadREST}, ExpiresAt: time.Now().Add(time.Hour)}, hash, alice.Username)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pat := session(raw)
+		emptyGitToken := ""
+		gitToken.Store(&emptyGitToken)
+		args := map[string]any{"name": "pat-job", "kind": "job", "flavor": "cpu-small", "image": "pytorch-cpu",
+			"git":     api.GitContext{RepoURL: "https://private.example.com/alice/demo.git", CommitSHA: strings.Repeat("a", 40)},
+			"command": []string{"true"}}
+		if got := call(pat, "submit_job", args); strings.Contains(got, raw) {
+			t.Fatal("PAT appeared in the submission result")
+		}
+		secrets, err := client.CoreV1().Secrets(alice.Namespace).List(t.Context(), meta.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range secrets.Items {
+			if string(secret.Data["token"]) == raw {
+				t.Fatal("PAT was used as a repository credential")
+			}
+		}
+		if got := call(pat, "list_groups", nil); !strings.Contains(got, "lab") {
+			t.Fatalf("missing group: %s", got)
+		}
+		list, err := pat.ListTools(t.Context(), nil)
+		if err != nil || slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "list_secrets" }) {
+			t.Fatalf("PAT tool discovery: %v, %v", list, err)
+		}
+		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_secrets"}); err == nil && !result.IsError {
+			t.Fatal("PAT called a disallowed tool")
+		}
+		groups := func(want string) {
+			t.Helper()
+			req := httptest.NewRequest("GET", "/api/v1/groups", nil)
+			req.Header.Set("Authorization", "Bearer "+raw)
+			checkRequest(t, handler, req, 200, want)
+		}
+		groups("lab")
+		if err := db.RemoveGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID); err != nil {
+			t.Fatal(err)
+		}
+		groups("[]")
+		if got := call(pat, "list_groups", nil); got != "[]" {
+			t.Fatalf("removed group still visible: %s", got)
+		}
+		args["name"], args["group"] = "removed-group", "lab"
+		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "submit_job", Arguments: args}); err != nil || !result.IsError {
+			t.Fatalf("submission to removed group: %v, %v", result, err)
+		}
+		if err := db.RevokeAPIToken(t.Context(), alice.ID, record.ID, alice.Username); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "whoami"}); err == nil {
+			t.Fatal("existing MCP client accepted revoked PAT")
+		}
+	})
 }
 
 type remoteFixtureTransport struct {

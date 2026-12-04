@@ -268,7 +268,7 @@ Group admins hold the `admin` role in that group. Platform admins (`role == admi
 
 An API token is a credential a tenant issues for a headless client, such as a CI pipeline or an agent.
 
-- `POST /api/v1/tokens` issues one. The body is `{"name":"ci","scope":["rest","read:rest","mcp"],"expires_in":2592000}`. `scope` names `rest` (the REST API), `read:rest` (its reads) and `mcp` (the remote MCP endpoint), at least one of them and each at most once. `expires_in` is the lifetime in seconds, from 60 to 31536000 (one year). The response carries the token once, under `token`, with `Cache-Control: no-store`. It is not shown again and cannot be recovered.
+- `POST /api/v1/tokens` issues one. The body is `{"name":"ci","scope":["rest","read:rest","mcp"],"expires_in":2592000}`. Provide at least one supported scope, each at most once. `expires_in` is the lifetime in seconds, from 60 to 31536000 (one year). The response carries the token once, under `token`, with `Cache-Control: no-store`. It is not shown again and cannot be recovered.
 - `GET /api/v1/tokens` lists the caller's live tokens: `id`, `name`, `scope`, `expires_at` and `created_at`.
 - `DELETE /api/v1/tokens/{id}` revokes one of the caller's tokens.
 
@@ -276,7 +276,9 @@ A token is `heph_` followed by 43 characters: 256 random bits in base64. The `ap
 
 Each token belongs to the tenant that issued it. No other tenant and no administrator lists or revokes it: another tenant's token answers `404 NOT_FOUND`, the same as a missing, expired or already revoked token. Token routes read and write the persistent store alone, so they require neither an active tenant nor cluster access. A mutation made with a browser session holds to the same-origin rule. Creation and revocation are audited as `token.create` and `token.revoke`, by token ID, name and scope.
 
-An expired or revoked token leaves the list and no longer resolves by its hash. The next creation removes its row. This change issues, lists and revokes tokens: the server does not yet accept one as a bearer credential.
+Send the token in the `Authorization: Bearer` header. The server checks the token and its tenant on every request, including each remote MCP request. The tenant must be active and the operation must pass the existing group and resource authorization checks. An expired or revoked token fails the next authentication, including for an already connected MCP client. Work admitted before revocation can finish.
+
+`rest` grants the REST operations in the server's allowlist, and `read:rest` grants its GET and HEAD subset. `mcp` grants the remote MCP tools in its allowlist, including workload submission and cancellation. PATs cannot manage tokens or group membership, invoke platform administration, access secret management, or open DevPod exec and proxy sessions. New routes and tools require explicit inclusion. For repository authentication, pass the repository credential separately using `X-Heph-Git-Token`.
 
 ---
 

@@ -2,8 +2,8 @@ package api
 
 import "time"
 
-// Scopes of an API token. `rest` covers the REST API, `read:rest` its reads alone, and `mcp`
-// the remote MCP endpoint.
+// Scopes of an API token. `rest` covers allowed REST operations, `read:rest`
+// the read subset, and `mcp` the allowed remote MCP tools.
 const (
 	ScopeREST     = "rest"
 	ScopeReadREST = "read:rest"

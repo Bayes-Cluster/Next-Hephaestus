@@ -26,7 +26,9 @@ func (s remoteService) prepare(ctx context.Context, compute bool) (context.Conte
 	}
 	user := caller.user
 	var tenant api.AdminTenantInfo
-	if s.db != nil {
+	if caller.patTenant != nil {
+		tenant = *caller.patTenant
+	} else if s.db != nil {
 		var err error
 		tenant, err = s.identifyBearer(ctx, user)
 		if err != nil {

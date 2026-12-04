@@ -19,6 +19,48 @@ import (
 
 const tokensPath = "/api/v1/tokens"
 
+func TestAPITokenAuthorization(t *testing.T) {
+	s := newTokenRig(t)
+	reader := s.issue(t, "admin", `{"name":"reader","scope":["read:rest"],"expires_in":3600}`)
+	mcp := s.issue(t, "admin", `{"name":"agent","scope":["mcp"],"expires_in":3600}`)
+	s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "admin")
+	s.call(t, reader.Token, "HEAD", "/api/v1/me", "", 200, "")
+	s.call(t, reader.Token, "POST", "/api/v1/jobs", "", 403, "FORBIDDEN")
+	s.call(t, reader.Token, "GET", "/api/v1/admin/audit", "", 403, "FORBIDDEN")
+	s.call(t, reader.Token, "GET", tokensPath, "", 403, "FORBIDDEN")
+	s.call(t, reader.Token, "GET", "/api/v1/devpods/demo/exec", "", 403, "FORBIDDEN")
+	s.call(t, reader.Token, "POST", "/mcp", "", 403, "FORBIDDEN")
+	s.call(t, mcp.Token, "GET", "/api/v1/me", "", 403, "FORBIDDEN")
+	var user api.UserInfo
+	if err := json.Unmarshal(s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "").Body.Bytes(), &user); err != nil {
+		t.Fatal(err)
+	}
+	status := "suspended"
+	if _, err := s.db.Patch(t.Context(), user.ID, api.TenantPatch{Status: &status}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	s.call(t, reader.Token, "GET", "/api/v1/me", "", 403, "TENANT_SUSPENDED")
+	s.call(t, mcp.Token, "POST", "/mcp", "", 403, "TENANT_SUSPENDED")
+	status = "active"
+	if _, err := s.db.Patch(t.Context(), user.ID, api.TenantPatch{Status: &status}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	s.call(t, "fixture-admin", "DELETE", tokensPath+"/"+reader.ID, "", 204, "")
+	s.call(t, reader.Token, "GET", "/api/v1/me", "", 401, "UNAUTHENTICATED")
+	cookie, err := s.db.NewSession(t.Context(), user.ID, nil, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/api/v1/me", nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
+	checkRequest(t, s.handler, req, 200, "admin")
+	req = req.Clone(t.Context())
+	req.Header.Set("Authorization", "Bearer "+reader.Token)
+	checkRequest(t, s.handler, req, 401, "UNAUTHENTICATED")
+	s.call(t, "fixture-admin", "DELETE", tokensPath+"/"+mcp.ID, "", 204, "")
+	s.call(t, mcp.Token, "POST", "/mcp", "", 401, "UNAUTHENTICATED")
+}
+
 // tokenRig serves the token routes against a database file a test can reach, to age a token.
 type tokenRig struct {
 	handler  http.Handler
@@ -63,7 +105,7 @@ func (s tokenRig) call(t *testing.T, bearer, method, path, body string, status i
 	w := httptest.NewRecorder()
 	s.handler.ServeHTTP(w, r)
 	if w.Code != status || !strings.Contains(w.Body.String(), contains) {
-		t.Fatalf("%s %s with %q got %d %s, want %d with %q", method, path, bearer, w.Code, w.Body, status, contains)
+		t.Fatalf("%s %s got %d %s, want %d with %q", method, path, w.Code, w.Body, status, contains)
 	}
 	return w
 }
@@ -266,6 +308,5 @@ func TestAPITokenManagement(t *testing.T) {
 	}
 	s.call(t, "fixture-admin", http.MethodGet, "/api/v1/admin/audit?q=heph_", "", http.StatusOK, `"total":0`)
 
-	// This change issues, lists and revokes tokens. It does not yet accept one as a credential.
-	s.call(t, ci.Token, http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized, "UNAUTHENTICATED")
+	s.call(t, ci.Token, http.MethodGet, "/api/v1/me", "", http.StatusOK, "alice")
 }

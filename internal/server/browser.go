@@ -82,8 +82,22 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		t, groups, err = s.db.Session(r.Context(), c.Value)
 		u = s.user(t, groups)
 	} else {
-		u, token, err = s.auth.Authenticate(r)
-		if err == nil && s.db != nil {
+		pat, tenant, isPAT, patErr := s.authenticateAPIToken(r)
+		if isPAT {
+			err = patErr
+			if err == nil {
+				if !permitsTokenREST(pat.Scope, r.Pattern) {
+					return denied("FORBIDDEN", "API token scope does not permit this endpoint")
+				}
+				if err := tenantActive(tenant.Status); err != nil {
+					return err
+				}
+				t, u = tenant, s.user(tenant, nil)
+			}
+		} else {
+			u, token, err = s.auth.Authenticate(r)
+		}
+		if !isPAT && err == nil && s.db != nil {
 			t, err = s.identifyBearer(r.Context(), u)
 			if err != nil {
 				return denied("UNAVAILABLE", "tenant is unavailable")
