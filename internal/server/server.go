@@ -432,6 +432,8 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 		status = http.StatusServiceUnavailable
 	case "NOT_FOUND":
 		status = http.StatusNotFound
+	case "UPLOAD_EXPIRED":
+		status = http.StatusGone
 	case "ALREADY_EXISTS", "NOT_READY", "CONFLICT", "DEV_POD_STOPPED":
 		status = http.StatusConflict
 	case "BAD_GATEWAY":

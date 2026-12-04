@@ -84,20 +84,38 @@ func (m *Transfers) cleanArtifactUploads(ctx context.Context) error {
 
 func ArchiveImportJob(uploadID string) string { return ArtifactImportJob(uploadID) }
 
+const archiveImportLifetime = time.Hour
+
 // reconcileArtifactImport queues the import Job of a version that is still importing whenever the
 // Job is missing, so a save needs no memory of the request, and records the Job's outcome.
 func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.ArtifactImport) error {
 	name := ArtifactImportJob(imp.ID)
+	var deadline time.Time
 	if spec, ok := strings.CutPrefix(imp.Source, "archive:"); ok {
 		var object storage.ArchiveObject
 		if err := json.Unmarshal([]byte(spec), &object); err != nil {
 			return err
 		}
 		name = ArchiveImportJob(object.UploadID)
+		deadline = imp.CreatedAt.Add(archiveImportLifetime)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
 	}
-	job, err := m.client.BatchV1().Jobs(imp.Namespace).Get(ctx, name, meta.GetOptions{})
+	jobs := m.client.BatchV1().Jobs(imp.Namespace)
+	job, err := jobs.Get(ctx, name, meta.GetOptions{})
+	expired := func() bool { return !deadline.IsZero() && !time.Now().Before(deadline) }
+	const timeoutMessage = "Archive import timed out waiting for its Job to finish"
 	if apie.IsNotFound(err) {
-		_, err := m.importArtifact(config.WithGroup(ctx, api.Group{ID: imp.Group}), imp.TenantID, imp.Namespace, imp.Source, imp.ArtifactVersion, true)
+		if expired() {
+			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, timeoutMessage)
+		}
+		if !deadline.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+		_, err := m.importArtifact(config.WithGroup(ctx, api.Group{ID: imp.Group}), imp.TenantID, imp.Namespace, imp.Source, imp.ArtifactVersion, deadline)
 		return err
 	}
 	if err != nil {
@@ -112,10 +130,20 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 			var failure string
 			if c.Type == batch.JobFailed {
 				if failure, err = m.importFailure(ctx, imp.Namespace, job.Name, c); err != nil {
-					return err
+					failure = c.Reason
 				}
 			}
 			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, c.Type == batch.JobComplete, failure)
+		}
+	}
+	if expired() && job.DeletionTimestamp == nil {
+		// Wait for foreground deletion before releasing the version for another attempt.
+		err := jobs.Delete(ctx, name, meta.DeleteOptions{
+			PropagationPolicy: ptr.To(meta.DeletePropagationForeground),
+			Preconditions:     &meta.Preconditions{UID: &job.UID},
+		})
+		if err != nil && !apie.IsNotFound(err) {
+			return err
 		}
 	}
 	return nil
@@ -235,16 +263,16 @@ func relativeDirectory(dir string) bool {
 }
 
 func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
-	return m.importArtifact(ctx, tenantID, ns, source, version, false)
+	return m.importArtifact(ctx, tenantID, ns, source, version, time.Time{})
 }
 
-func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion, recorded bool) (string, error) {
+func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion, deadline time.Time) (string, error) {
 	name := ArtifactImportJob(version.ID)
 	var job *batch.Job
 	target := privateArtifactPath(version)
 	output := artifactClaim{"output", tenant.PrivateArtifacts, "/private", target, false}
 	switch {
-	case recorded && strings.HasPrefix(source, "archive:"):
+	case !deadline.IsZero() && strings.HasPrefix(source, "archive:"):
 		if m.objectStorage == nil {
 			return "", invalid("platform object storage is disabled")
 		}
@@ -253,11 +281,11 @@ func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source str
 			return "", err
 		}
 		name = ArchiveImportJob(object.UploadID)
-		read, err := m.objectStorage.PresignArchiveRead(ctx, tenantID, object)
+		read, err := m.objectStorage.PresignArchiveRead(ctx, tenantID, object, deadline)
 		if err != nil {
 			return "", err
 		}
-		spec, err := json.Marshal(storage.ArchiveRead{URL: read.URL, ETag: object.ETag, Size: object.Size})
+		spec, err := json.Marshal(storage.ArchiveRead{URL: read.URL, ETag: object.ETag, Size: object.Size, Deadline: deadline})
 		if err != nil {
 			return "", err
 		}

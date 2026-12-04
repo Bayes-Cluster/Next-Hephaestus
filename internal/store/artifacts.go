@@ -255,10 +255,11 @@ type ArtifactImport struct {
 	Namespace string
 	Group     string
 	Source    string
+	CreatedAt time.Time
 }
 
 func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source"+artifactVersionJoin+
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source,i.created_at"+artifactVersionJoin+
 		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' AND i.source<>'archive-pending' ORDER BY a.owner,a.name,v.version"))
 	if err != nil {
 		return nil, err
@@ -268,10 +269,12 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 	for rows.Next() {
 		var c ArtifactImport
 		var i importColumns
+		var created int64
 		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
-			&c.TenantID, &c.Namespace, &c.Group, &c.Source); err != nil {
+			&c.TenantID, &c.Namespace, &c.Group, &c.Source, &created); err != nil {
 			return nil, err
 		}
+		c.CreatedAt = time.Unix(created, 0)
 		out = append(out, c)
 	}
 	return out, rows.Err()

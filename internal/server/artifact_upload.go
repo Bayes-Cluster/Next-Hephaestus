@@ -73,14 +73,14 @@ func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
+	if !upload.Confirmed && upload.Expires <= time.Now().Unix() {
+		return denied("UPLOAD_EXPIRED", "Upload expired. Upload the archive again.")
+	}
 	ctx, err := s.submitGroup(r.Context(), u, upload.Group)
 	if err != nil {
 		return err
 	}
 	if !upload.Confirmed {
-		if upload.Expires <= time.Now().Unix() {
-			return denied("CONFLICT", "upload has expired")
-		}
 		object, err := client.StatArtifactUpload(ctx, u.TenantID, upload.ID, upload.Size)
 		if err != nil {
 			return err

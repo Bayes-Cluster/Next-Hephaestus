@@ -41,12 +41,13 @@ func (s *S3) StatArtifactUpload(ctx context.Context, tenant, id string, size int
 	return ArchiveObject{id, info.ETag, info.VersionID, size}, nil
 }
 
-func (s *S3) PresignArchiveRead(ctx context.Context, tenant string, obj ArchiveObject) (api.PresignedTransfer, error) {
+func (s *S3) PresignArchiveRead(ctx context.Context, tenant string, obj ArchiveObject, deadline time.Time) (api.PresignedTransfer, error) {
 	query := url.Values{}
 	if obj.VersionID != "" {
 		query.Set("versionId", obj.VersionID)
 	}
-	return s.presignKey(ctx, artifactUploadKey(tenant, obj.UploadID), http.MethodGet, true, time.Hour, query, http.Header{
+	// Leave room for clock skew and SigV4's whole-second expiry.
+	return s.presignKey(ctx, artifactUploadKey(tenant, obj.UploadID), http.MethodGet, true, time.Until(deadline)+2*time.Minute, query, http.Header{
 		"If-Match": {strconv.Quote(obj.ETag)},
 	})
 }
@@ -66,6 +67,7 @@ func (s *S3) DeleteArtifactUpload(ctx context.Context, tenant, id string) error 
 type ArchiveRead struct {
 	URL, ETag string
 	Size      int64
+	Deadline  time.Time
 }
 
 func UnpackArchiveObject(ctx context.Context, spec, target string) error {
@@ -76,5 +78,7 @@ func UnpackArchiveObject(ctx context.Context, spec, target string) error {
 	if read.ETag == "" || read.Size <= 0 || read.Size > MaxArchiveBytes {
 		return api.Error{Code: "INVALID_ARGUMENT", Message: "invalid archive identity"}
 	}
+	ctx, cancel := context.WithDeadline(ctx, read.Deadline)
+	defer cancel()
 	return unpackSource(ctx, read.URL, target, UnpackLimits{MaxArchiveBytes, MaxUnpackedBytes, MaxUnpackedEntries}, &read)
 }

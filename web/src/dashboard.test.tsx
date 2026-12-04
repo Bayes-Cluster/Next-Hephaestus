@@ -2409,13 +2409,16 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
-test("Artifacts upload an archive directly and retry confirmation without another PUT", async () => {
+test("Artifacts retry temporary confirmation errors and upload again after expiry", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts/training/uploads"
   const objectURL = "https://s3.example.test/archive"
   const confirm = vi.fn()
     .mockImplementationOnce(() => Response.json({ message: "Confirm again" }, { status: 503 }))
-    .mockImplementationOnce(() => Response.json({ job: "import-upload" }, { status: 202 }))
+    .mockImplementationOnce(() => Response.json({ message: "Upload expired" }, { status: 410 }))
+  const start = vi.fn()
+    .mockImplementationOnce(() => Response.json({ id: "upload", url: objectURL, headers: { "If-None-Match": ["*"], "Content-Length": ["4"] }, expires_at: "2099-01-01T00:00:00Z" }))
+    .mockImplementationOnce(() => Response.json({ id: "new", url: objectURL, headers: {}, expires_at: "2099-01-01T00:00:00Z" }))
   const open = vi.fn()
   const header = vi.fn()
   const send = vi.fn()
@@ -2434,8 +2437,9 @@ test("Artifacts upload an archive directly and retry confirmation without anothe
   })
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
-    [`POST ${base}`]: () => Response.json({ id: "upload", url: objectURL, headers: { "If-None-Match": ["*"], "Content-Length": ["4"] }, expires_at: "2099-01-01T00:00:00Z" }),
+    [`POST ${base}`]: start,
     [`POST ${base}/upload`]: confirm,
+    [`POST ${base}/new`]: () => Response.json({ job: "import-new" }, { status: 202 }),
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Upload archive" }))
@@ -2448,9 +2452,14 @@ test("Artifacts upload an archive directly and retry confirmation without anothe
   finishUpload()
   expect(await screen.findByText("Confirm again")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Confirm import" }))
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(await screen.findByText("Upload expired")).toBeVisible()
   expect(confirm).toHaveBeenCalledTimes(2)
   expect(send).toHaveBeenCalledExactlyOnceWith(file)
+  fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  finishUpload()
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(start).toHaveBeenCalledTimes(2)
 })
 
 test("Artifacts listing pages on the server and sends its visibility filter", async () => {

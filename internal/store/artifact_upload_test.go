@@ -26,6 +26,10 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	imports, err := db.ArtifactImports(ctx)
+	if err != nil || len(imports) != 1 || imports[0].CreatedAt.Before(time.Now().Add(-time.Minute)) {
+		t.Fatalf("missing confirmation timestamp: %+v, %v", imports, err)
+	}
 	if err := db.FinishArtifactImport(ctx, v.ID, false, "invalid archive"); err != nil {
 		t.Fatal(err)
 	}

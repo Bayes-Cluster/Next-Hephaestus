@@ -20,6 +20,13 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
+		now := time.Now().Unix()
+		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET status='failed',error='Upload expired'
+			WHERE version_id=? AND source='archive-pending' AND status='importing' AND EXISTS
+			(SELECT 1 FROM artifact_uploads u WHERE 'upload:' || u.id=artifact_imports.idempotency_key AND NOT u.confirmed AND u.expires<=?)`), u.VersionID, now)
+		if err != nil {
+			return err
+		}
 		result, err = tx.ExecContext(ctx, s.bind(`INSERT INTO artifact_imports
 			(version_id,tenant_id,group_id,source,job_uid,idempotency_key,status,created_at)
 			SELECT id,?,?, 'archive-pending', '', ?, 'importing', ? FROM artifact_versions
@@ -63,11 +70,18 @@ func (s *Store) ConfirmArtifactUpload(ctx context.Context, artifact string, u Ar
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifact_uploads SET confirmed=TRUE
 			WHERE id=? AND tenant_id=? AND version_id IN (SELECT id FROM artifact_versions WHERE artifact_id=?)
 			AND (confirmed OR expires>?)`), u.ID, u.TenantID, artifact, time.Now().Unix())
-		if err := uploadChanged(result, err); err != nil {
+		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET source=?
-			WHERE version_id=? AND idempotency_key=? AND source='archive-pending' AND status='importing'`), source, u.VersionID, "upload:"+u.ID)
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return api.Error{Code: "UPLOAD_EXPIRED", Message: "Upload expired. Upload the archive again."}
+		}
+		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET source=?,created_at=?
+			WHERE version_id=? AND idempotency_key=? AND source='archive-pending' AND status='importing'`), source, time.Now().Unix(), u.VersionID, "upload:"+u.ID)
 		return err
 	})
 }

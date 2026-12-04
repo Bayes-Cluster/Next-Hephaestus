@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { messageOf, mutate, resource, useGroupQuery, useQuery } from "@/lib/api"
+import { ApiError, messageOf, mutate, resource, useGroupQuery, useQuery } from "@/lib/api"
 import type { PageProps } from "./overview"
 
 type ArtifactVersion = {
@@ -81,7 +81,15 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
       current.uploaded = true
       setProgress(1)
     }
-    await mutate(path + "/" + encodeURIComponent(current.transfer.id), "POST")
+    try {
+      await mutate(path + "/" + encodeURIComponent(current.transfer.id), "POST")
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 410) {
+        session.current = undefined
+        setProgress(undefined)
+      }
+      throw error
+    }
     refresh()
   }
 

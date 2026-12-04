@@ -305,6 +305,49 @@ func TestArtifactImportReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := client.BatchV1().Jobs(alice.Namespace)
+	for _, queued := range []bool{false, true} {
+		name := fmt.Sprintf("timeout-%t", queued)
+		_, v, err := db.CreateArtifact(ctx, alice.ID, "alice", "model", name, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := store.ArtifactUpload{ID: name, TenantID: alice.ID, Group: "lab", VersionID: v.ID, Size: 42, Expires: time.Now().Add(time.Minute).Unix()}
+		if err := db.StartArtifactUpload(ctx, v.ArtifactID, u); err != nil {
+			t.Fatal(err)
+		}
+		source := `archive:{"UploadID":"` + name + `"}`
+		if err := db.ConfirmArtifactUpload(ctx, v.ArtifactID, u, source); err != nil {
+			t.Fatal(err)
+		}
+		imports, err := db.ArtifactImports(ctx)
+		if err != nil || len(imports) != 1 {
+			t.Fatalf("imports: %v, %v", imports, err)
+		}
+		imp := imports[0]
+		if !queued {
+			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err == nil {
+				t.Fatal("expected create failure with object storage disabled")
+			}
+		} else {
+			_, err := jobs.Create(ctx, &batch.Job{ObjectMeta: meta.ObjectMeta{
+				Name: ArchiveImportJob(name), Labels: map[string]string{groupLabel: "lab"},
+				Annotations: map[string]string{importSourceAnnotation: sourceDigest(source)},
+			}}, meta.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		imp.CreatedAt = time.Now().Add(-2 * archiveImportLifetime)
+		for range 2 {
+			if err := services.Transfers.reconcileArtifactImport(ctx, imp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := db.PrivateArtifactVersion(ctx, alice.ID, v.ArtifactID, v.Version)
+		if err != nil || got.Import == nil || got.Import.Status != "failed" {
+			t.Fatalf("timed out version: %+v, %v", got, err)
+		}
+	}
 	save := func(key, owner, name string) (api.ArtifactVersion, store.ArtifactImport) {
 		t.Helper()
 		v, err := db.SaveJobArtifact(ctx, store.JobArtifactSave{TenantID: alice.ID, Key: key, JobUID: "job-" + key, Group: "lab",

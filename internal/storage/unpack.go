@@ -90,6 +90,9 @@ func unpackSource(ctx context.Context, source, target string, limits UnpackLimit
 	if err := os.Chmod(staging, 0755); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return publish(staging, target, filepath.Join(work, "previous"))
 }
 

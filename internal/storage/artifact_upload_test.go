@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestUnpackArchiveObject(t *testing.T) {
@@ -29,7 +30,7 @@ func TestUnpackArchiveObject(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "v1")
-			spec, err := json.Marshal(ArchiveRead{URL: server.URL, ETag: tc.etag, Size: tc.size})
+			spec, err := json.Marshal(ArchiveRead{URL: server.URL, ETag: tc.etag, Size: tc.size, Deadline: time.Now().Add(time.Minute)})
 			if err != nil {
 				t.Fatal(err)
 			}
