@@ -2159,6 +2159,34 @@ test("a pinned job whose object left the cluster opens from history", async () =
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
 })
 
+test.each([false, true])("Create Job restores focus to its opener and still opens the created detail (empty: %s)", async (empty) => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const created = { ...liveTrain, name: "new-job", uid: "new-job" }
+  mockAPI(member, {
+    "/api/v1/jobs": empty ? [] : [liveTrain],
+    "/api/v1/images": [{ name: "pytorch", image: "heph/pytorch:latest" }],
+    "/api/v1/flavors": [{ name: "cpu-small", supported_kinds: ["job"] }],
+    "POST /api/v1/jobs": () => Response.json(created, { status: 201 }),
+    "/api/v1/jobs/new-job": created,
+  })
+  render(<App />)
+  const table = await screen.findByRole("table")
+  const opener = screen.getByRole("button", { name: "Create Job" })
+  expect(table.contains(opener)).toBe(empty)
+  fireEvent.click(opener)
+  const dialog = await screen.findByRole("dialog", { name: "Create Job" })
+  fireEvent.keyDown(within(dialog).getByLabelText("Name"), { key: "Escape" })
+  await waitFor(() => expect(opener).toHaveFocus())
+  fireEvent.click(opener)
+  const form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  await chooseCombobox("Image", /pytorch/)
+  await chooseCombobox("Flavor", /cpu-small/)
+  fireEvent.change(form.getByLabelText(/Command arguments/), { target: { value: "train" } })
+  fireEvent.click(form.getByRole("button", { name: "Create Job" }))
+  await screen.findByRole("dialog", { name: "new-job" })
+  expect(location.pathname).toBe("/workloads/jobs/new-job")
+})
+
 test.each(["active", "archived", "missing image", "missing flavor", "missing artifact"])(
   "Job Clone submits only current selections and reusable fields (%s)", async (scenario) => {
     const archived = scenario === "archived"

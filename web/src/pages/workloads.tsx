@@ -142,8 +142,9 @@ export function Workloads({ group, scope }: PageProps) {
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
           <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
             selected={name} removed={kind === "jobs" ? removedJobs : undefined}
-            create={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} />
-              : kind === "jobs" ? <CreateJob group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined} />}
+            createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
+            createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
+              onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined} />}
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
@@ -176,10 +177,11 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ params, kind, group, groupName, label, selected, removed, create }: {
+function WorkloadList({ params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
   params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
   removed?: ReadonlySet<string>
-  create?: React.ReactNode
+  createDevPod?: React.ReactNode
+  createJob?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
 }) {
   const client = useQueryClient()
   const createTrigger = useRef<HTMLDivElement>(null)
@@ -229,8 +231,9 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   })
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
   const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status && !jobKind
-  return <>
-    {create && <div ref={createTrigger} className={empty ? "[&>button]:hidden" : "mb-2 flex justify-end"}>{create}</div>}
+  const renderList = (jobTrigger?: React.ReactNode) => <>
+    {createDevPod && <div ref={createTrigger} className={empty ? "[&>button]:hidden" : "mb-2 flex justify-end"}>{createDevPod}</div>}
+    {!empty && jobTrigger && <div className="mb-2 flex justify-end">{jobTrigger}</div>}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
       <select aria-label="Job status" value={status} onChange={(event) => setFilter("status", event.target.value)}>
         <option value="">All statuses</option>
@@ -243,9 +246,9 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
     <QueryState query={query}>
       <DataTable columns={devPods ? devPodColumns : jobs ? jobColumns : workloadColumns} data={rows}
         rowId={(item) => `${item.name}:${item.uid ?? ""}`} empty={`No ${label.toLowerCase()}`}
-        emptyAction={empty && create && <Button size="sm" onClick={() => createTrigger.current?.querySelector("button")?.click()}>
-          {jobs ? "Create Job" : "Create DevPod"}
-        </Button>} enableSorting={!jobs} />
+        emptyAction={empty && (jobTrigger ?? (createDevPod && <Button size="sm" onClick={() => createTrigger.current?.querySelector("button")?.click()}>
+          Create DevPod
+        </Button>))} enableSorting={!jobs} />
       {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
         <button type="button" disabled={!pages.length} onClick={() => show((updated) => {
           const visited = updated.getAll("after")
@@ -256,4 +259,5 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
       </div>}
     </QueryState>
   </>
+  return createJob ? createJob(renderList) : renderList()
 }
