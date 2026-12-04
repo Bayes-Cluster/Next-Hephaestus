@@ -3,6 +3,7 @@ import { Copy, FileText, Save, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 import { copyWithToast, DetailField, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
@@ -149,7 +150,8 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
     {version?.import?.error && <p role="alert" className="text-sm text-destructive">{version.import.error}</p>}
     {detail.error && <p role="alert" className="text-sm text-destructive">{detail.error}</p>}
     {open && <FormDialog title="Save as artifact" submit="Save" onClose={() => setOpen(false)} onSubmit={async (form) => {
-      const body = { name: formText(form, "name"), type: formText(form, "type"), group_id: formText(form, "owner") }
+      const owner = formText(form, "owner")
+      const body = { name: formText(form, "name"), type: formText(form, "type"), group_id: owner === "personal" ? "" : job.group }
       const signature = JSON.stringify(body)
       const key = requestKeys.current.get(signature) ?? crypto.randomUUID()
       requestKeys.current.set(signature, key)
@@ -161,16 +163,14 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
       void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
     }}>
       <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
-      <label className="grid gap-2 text-sm">Type
-        <select name="type" className="h-9 rounded-md border bg-background px-3">
-          <option value="dataset">Dataset</option><option value="model">Model</option>
-        </select>
-      </label>
-      <label className="grid gap-2 text-sm">Owner
-        <select name="owner" className="h-9 rounded-md border bg-background px-3">
-          <option value="">Personal</option><option value={job.group}>{job.group}</option>
-        </select>
-      </label>
+      <Select name="type" defaultValue="dataset">
+        <SelectTrigger aria-label="Type" className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="dataset">Dataset</SelectItem><SelectItem value="model">Model</SelectItem></SelectContent>
+      </Select>
+      <Select name="owner" defaultValue="personal">
+        <SelectTrigger aria-label="Owner" className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="personal">Personal</SelectItem><SelectItem value="group">{job.group}</SelectItem></SelectContent>
+      </Select>
     </FormDialog>}
   </div>
 }

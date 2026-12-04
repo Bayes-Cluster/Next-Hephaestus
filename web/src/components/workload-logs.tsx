@@ -3,12 +3,13 @@ import { useState } from "react"
 import { Copy, FileText, RefreshCw } from "lucide-react"
 import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { request, useQuery } from "@/lib/api"
+import { formatBytes } from "@/lib/format"
 
 const tailOptions = ["100", "500", "1000"]
-const logLimitKiB = 256
-const logLimitBytes = logLimitKiB * 1024
+const logLimitBytes = 256 * 1024
 const ansi = ansiRegex()
 
 const partialEscape = String.raw`\x1b[ -/]*`
@@ -33,6 +34,7 @@ export function WorkloadLogs({ endpoint, defaultOpen = false, missing }: LogProp
 
 function LogTail({ endpoint, missing }: LogProps) {
   const [tailLines, setTailLines] = useState(tailOptions[0])
+  const [filter, setFilter] = useState("")
   // A failure stays tied to the output it concerns, so a new tail clears it.
   const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
@@ -41,14 +43,23 @@ function LogTail({ endpoint, missing }: LogProps) {
   // A 404 means there is nothing to read, such as a job with neither a live Pod nor an archived log.
   const absent = missing !== undefined && query.status === 404
   const output = query.data
+  const visible = filter && output?.text
+    ? output.text.split("\n").filter((line) => line.toLowerCase().includes(filter.toLowerCase())).join("\n")
+    : output?.text
 
   async function copyLogs(container: HTMLElement | undefined) {
     setFailed(undefined)
     if (output?.text && !await copyWithToast(output.text, "Logs copied", container)) setFailed(output)
   }
 
-  return <>
-    <div className="flex flex-wrap items-center gap-2">
+  return <div className="min-w-0 overflow-hidden rounded-lg border">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-3 py-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="text-xs font-semibold">Logs</span>
+        <Input aria-label="Filter logs" placeholder="Filter logs…" value={filter}
+          onChange={(event) => setFilter(event.target.value)} className="h-8 w-40 bg-background" />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
       <Select value={tailLines} onValueChange={setTailLines}>
         <SelectTrigger aria-label="Tail lines" size="sm"><SelectValue /></SelectTrigger>
         <SelectContent>
@@ -62,18 +73,19 @@ function LogTail({ endpoint, missing }: LogProps) {
         onClick={(event) => void copyLogs(event.currentTarget.parentElement ?? undefined)}>
         <Copy />Copy
       </Button>
+      </div>
     </div>
     {failed && failed === output && <ErrorAlert>Clipboard access failed.</ErrorAlert>}
     <QueryState query={absent ? { ...query, error: undefined } : query}>
-      {absent ? <p className="text-sm text-muted-foreground">{missing}</p> : <>
-        {output?.snapshotTruncated && <p role="status" className="text-sm text-muted-foreground">Archived log snapshot truncated at 256 KiB per container.</p>}
-        {output?.truncated && <p role="status" className="text-sm text-muted-foreground">Log output truncated at {logLimitKiB} KiB.</p>}
-        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-xs">
-          {output?.text || "No log output"}
+      {absent ? <p className="p-3 text-sm text-muted-foreground">{missing}</p> : <>
+        {output?.snapshotTruncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Archived log snapshot truncated at {formatBytes(logLimitBytes)} per container.</p>}
+        {output?.truncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Log output truncated at {formatBytes(logLimitBytes)}.</p>}
+        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0} className="max-h-80 overflow-auto bg-background p-3 text-xs leading-5">
+          {visible || (filter && output?.text ? "No matching lines" : "No log output")}
         </pre>
       </>}
     </QueryState>
-  </>
+  </div>
 }
 
 async function readLogTail(url: string, signal: AbortSignal): Promise<LogOutput> {

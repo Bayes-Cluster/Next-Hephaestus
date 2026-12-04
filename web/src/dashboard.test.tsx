@@ -1164,7 +1164,7 @@ test("DevPod creation sends the idle policy and runtime limit", async () => {
   const form = within(screen.getByRole("dialog", { name: "Create DevPod" }))
   await chooseCombobox("Image", /^pytorch/)
   await chooseCombobox("Flavor", /^cpu-small$/)
-  fireEvent.change(form.getByLabelText("Idle policy"), { target: { value: "delete" } })
+  await choose(form.getByLabelText("Idle policy"), "Delete")
   fireEvent.change(form.getByLabelText("Idle timeout (minutes)"), { target: { value: "15" } })
   fireEvent.change(form.getByLabelText("Max runtime (minutes)"), { target: { value: "240" } })
   fireEvent.click(form.getByRole("button", { name: "Create DevPod" }))
@@ -1223,7 +1223,7 @@ test("DevPod edit saves only the limits that changed", async () => {
   // Turning idle reaping off must not resend the stored idle timeout.
   fireEvent.click(drawer.getByRole("button", { name: "Edit" }))
   const off = within(screen.getByRole("dialog", { name: "Edit studio" }))
-  fireEvent.change(off.getByLabelText("Idle policy"), { target: { value: "off" } })
+  await choose(off.getByLabelText("Idle policy"), "Off")
   expect(off.queryByLabelText("Idle timeout (minutes)")).toBeNull()
   fireEvent.click(off.getByRole("button", { name: "Edit" }))
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
@@ -1549,6 +1549,8 @@ test("an administrator can reload a workflow deep link and close it to its list"
   fireEvent.click(within(drawer).getByRole("button", { name: "Close" }))
   const panel = await screen.findByRole("tabpanel", { name: "Workflows" })
   expect(await within(panel).findByRole("link", { name: "pipeline" })).toBeVisible()
+  expect(within(panel).getByRole("columnheader", { name: /Nodes/ })).toBeVisible()
+  expect(within(panel).getByRole("columnheader", { name: /Created/ })).toBeVisible()
   expect(location.pathname).toBe("/workloads/workflows")
   expect(screen.queryByRole("dialog")).toBeNull()
 })
@@ -1677,7 +1679,7 @@ test.each(["Terminate", "Delete"] as const)("workflow %s confirms, shows API err
     expect(drawer.getByRole("button", { name: "Delete" })).toBeEnabled()
     expect(drawer.getAllByText("Failed")).toHaveLength(4)
     fireEvent.click(drawer.getByRole("button", { name: "Close" }))
-    const row = within(await screen.findByRole("row", { name: "pipeline Failed" }))
+    const row = within(await screen.findByRole("row", { name: /^pipeline Failed\b/ }))
     expect(row.getByText("Failed")).toBeVisible()
   } else {
     expect(await screen.findByText("No workflows")).toBeVisible()
@@ -1736,7 +1738,7 @@ test("workflow deletion removes the row despite a failed refresh and allows a sa
 
   replacementReady = true
   refreshInventory()
-  expect(await screen.findByRole("row", { name: "pipeline Pending" })).toBeVisible()
+  expect(await screen.findByRole("row", { name: /^pipeline Pending\b/ })).toBeVisible()
   expect(screen.queryByRole("alert")).toBeNull()
 })
 
@@ -2457,8 +2459,8 @@ test("job filters and pages live in the URL", async () => {
   })
   history.replaceState({}, "", "/workloads/jobs")
   const loaded = render(<App />)
-  fireEvent.change(await screen.findByLabelText("Job status"), { target: { value: "Failed" } })
-  fireEvent.change(screen.getByLabelText("Job type"), { target: { value: "jobset" } })
+  await choose(await screen.findByLabelText("Job status"), "Failed")
+  await choose(screen.getByLabelText("Job type"), "JobSet")
   expect(await screen.findByText("job-0")).toBeVisible()
   expect(search()).toEqual({ status: "Failed", type: "jobset" })
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
@@ -2469,8 +2471,8 @@ test("job filters and pages live in the URL", async () => {
   loaded.unmount()
   render(<App />)
   expect(await screen.findByText("second-page")).toBeVisible()
-  expect(screen.getByLabelText("Job status")).toHaveValue("Failed")
-  expect(screen.getByLabelText("Job type")).toHaveValue("jobset")
+  expect(screen.getByLabelText("Job status")).toHaveTextContent("Failed")
+  expect(screen.getByLabelText("Job type")).toHaveTextContent("JobSet")
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`)
   fireEvent.click(screen.getByRole("button", { name: "Previous" }))
   expect(await screen.findByText("job-0")).toBeVisible()
@@ -2479,7 +2481,7 @@ test("job filters and pages live in the URL", async () => {
   // A new filter starts again at the first page.
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   await screen.findByText("second-page")
-  fireEvent.change(screen.getByLabelText("Job status"), { target: { value: "" } })
+  await choose(screen.getByLabelText("Job status"), "All statuses")
   expect(search()).toEqual({ type: "jobset", group: "lab" })
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&kind=jobset`)
 })
@@ -2489,8 +2491,8 @@ test("an unknown filter in a shared link is ignored", async () => {
   history.replaceState({}, "", "/workloads/jobs?status=Bogus&type=job")
   render(<App />)
   expect(await screen.findByText("No jobs")).toBeVisible()
-  expect(screen.getByLabelText("Job status")).toHaveValue("")
-  expect(screen.getByLabelText("Job type")).toHaveValue("job")
+  expect(screen.getByLabelText("Job status")).toHaveTextContent("All statuses")
+  expect(screen.getByLabelText("Job type")).toHaveTextContent("Job")
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs?history=true&limit=51&group=lab&kind=job")
 })
 
@@ -2515,7 +2517,7 @@ test("a job row opens its own instance in the URL and closing returns to the fil
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running&group=lab"))
-  expect(await screen.findByLabelText("Job status")).toHaveValue("Running")
+  expect(await screen.findByLabelText("Job status")).toHaveTextContent("Running")
 })
 
 test.each([member, admin])("$role can navigate to personal workloads from the default page", async (me) => {

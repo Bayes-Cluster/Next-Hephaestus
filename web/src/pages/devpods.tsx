@@ -4,6 +4,7 @@ import { ArrowUpRight, Copy, Pencil, Play, Plus, RefreshCw, Scaling, Square, Tra
 import { Navigate } from "react-router"
 import { DetailField, Combobox, copyWithToast, ErrorAlert, Field, FormDialog, QueryState, Status, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
@@ -13,7 +14,6 @@ import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/t
 import { WorkloadDetail } from "./workload-details"
 import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
 
-const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 export function CreateDevPod({ group, onCreated, initial, binding, onBindingClose }: {
   group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo
@@ -83,14 +83,17 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
 }
 
 function PolicyFields({ policy, onChange }: { policy: DevPodPolicy; onChange: (policy: DevPodPolicy) => void }) {
-  const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+  const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement>) =>
     onChange({ ...policy, [field]: event.target.value })
   return <>
-    <Field label="Idle policy">{(id) => <select id={id} value={policy.onIdle} onChange={set("onIdle")} className={selectClassName}>
-      <option value="stop">Stop</option>
-      <option value="delete">Delete</option>
-      <option value="off">Off</option>
-    </select>}</Field>
+    <Field label="Idle policy">{(id) => <Select value={policy.onIdle} onValueChange={(onIdle) => onChange({ ...policy, onIdle })}>
+      <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="stop">Stop</SelectItem>
+        <SelectItem value="delete">Delete</SelectItem>
+        <SelectItem value="off">Off</SelectItem>
+      </SelectContent>
+    </Select>}</Field>
     {policy.onIdle !== "off" && <TextField label="Idle timeout (minutes)" type="number" min={1} step={1}
       placeholder="Platform default" value={policy.idleTimeout} onChange={set("idleTimeout")} />}
     <TextField label="Max runtime (minutes)" type="number" min={1} step={1}
