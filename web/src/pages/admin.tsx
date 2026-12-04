@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
-import { Choice, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Choice, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, MetricCards, numeric, PageToolbar, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
@@ -11,12 +11,11 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Sheet, SheetTrigger } from "@/components/ui/sheet"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
 import { candidateOptions, useAdminOptions } from "@/lib/options"
 import { date, number } from "@/lib/format"
-import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, Page, Role } from "@/lib/types"
+import type { AccountStatus, AdminTenantInfo, AdminTenants, AuditEntry, ClusterInfo, Page, QueueInfo, Role } from "@/lib/types"
 import { GpuFleet, gpuFleet, gpuMetric } from "./gpu-fleet"
 import { type PageProps, QueueBars } from "./overview"
 
@@ -187,6 +186,24 @@ export function Users({ me, refresh }: PageProps) {
   </>
 }
 
+const queueColumn = dataTableColumns<QueueInfo>()
+const queueColumns = queueColumn.columns([
+  queueColumn.accessor("name", { header: "Queue", meta: { className: "font-medium" }, cell: ({ row: { original: queue } }) =>
+    Object.values(queue.nominal_quota ?? {}).some((resources) => Object.keys(resources).length > 0)
+      ? <Sheet>
+        <SheetTrigger asChild><Button variant="link" className="h-auto whitespace-normal p-0 text-left wrap-anywhere">{queue.name}</Button></SheetTrigger>
+        <DetailSheet title={queue.name}><QueueBars queue={queue} /></DetailSheet>
+      </Sheet>
+      : queue.name }),
+  queueColumn.accessor("cohort", { header: "Cohort", cell: ({ getValue }) => getValue() || "—" }),
+  queueColumn.accessor("pending_workloads", { header: "Pending", meta: { align: "right", className: numeric }, cell: ({ getValue }) => number(getValue()) }),
+  queueColumn.accessor("reserving_workloads", { header: "Reserving", meta: { align: "right", className: numeric }, cell: ({ getValue }) => {
+    const reserving = getValue()
+    return reserving == null ? "—" : number(reserving)
+  } }),
+  queueColumn.accessor("admitted_workloads", { header: "Admitted", meta: { align: "right", className: numeric }, cell: ({ getValue }) => number(getValue()) }),
+])
+
 export function Cluster() {
   const query = useQuery<ClusterInfo>("/api/v1/admin/cluster")
   const tenants = useQuery<AdminTenants>("/api/v1/admin/tenants")
@@ -203,36 +220,36 @@ export function Cluster() {
       { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—", icon: <UsersRound /> },
     ]} />
     <Section title="GPU Fleet"><GpuFleet fleet={fleet} /></Section>
-    <Section title="Kueue ClusterQueues"><GridTable columns={["Queue", "Cohort", "Pending", "Reserving", "Admitted"]} empty="No cluster queues">
-      {queues.length ? queues.map((queue) => <TableRow key={queue.name}>
-        <TableCell className="font-medium">
-          {Object.values(queue.nominal_quota ?? {}).some((resources) => Object.keys(resources).length > 0)
-            ? <Sheet>
-              <SheetTrigger asChild><Button variant="link" className="h-auto whitespace-normal p-0 text-left wrap-anywhere">{queue.name}</Button></SheetTrigger>
-              <DetailSheet title={queue.name}><QueueBars queue={queue} /></DetailSheet>
-            </Sheet>
-            : queue.name}
-        </TableCell><TableCell>{queue.cohort || "—"}</TableCell>
-        <TableCell className={numeric}>{queue.pending_workloads}</TableCell><TableCell className={numeric}>{queue.reserving_workloads ?? "—"}</TableCell><TableCell className={numeric}>{queue.admitted_workloads}</TableCell>
-      </TableRow>) : null}
-    </GridTable>
+    <Section title="Kueue ClusterQueues">
+      <DataTable columns={queueColumns} data={queues} rowId={(queue) => queue.name} empty="No cluster queues" />
     </Section>
   </>}</QueryState>
 }
 
-function auditDetail(entry: AuditEntry) {
-  const value = entry.detail ?? entry.detail_json
-  return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)
+function auditDetail(entry: AuditEntry): string {
+  let value: unknown = entry.detail ?? entry.detail_json
+  if (typeof value === "string") {
+    const raw = value
+    try { value = JSON.parse(raw) } catch { return raw }
+  }
+  return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value, null, 2)
 }
 
 const auditColumn = dataTableColumns<AuditEntry>()
 const auditColumns = auditColumn.columns([
-  auditColumn.accessor("created_at", { header: "Date", cell: ({ getValue }) => date(getValue()) }),
+  auditColumn.accessor("created_at", { header: "Date", meta: { className: numeric }, cell: ({ getValue }) => date(getValue(), { seconds: true }) }),
   auditColumn.accessor("actor", { header: "Actor" }),
   auditColumn.accessor("action", { header: "Action", meta: { className: numeric } }),
   auditColumn.accessor("target", { header: "Target", meta: { className: numeric } }),
-  auditColumn.display({ id: "detail", header: "Detail", meta: { className: "max-w-md whitespace-normal [overflow-wrap:anywhere]" },
-    cell: ({ row }) => auditDetail(row.original) || "—" }),
+  auditColumn.display({ id: "detail", header: "Detail", cell: ({ row: { original: entry } }) => {
+    const detail = auditDetail(entry)
+    return detail ? <Sheet>
+      <SheetTrigger asChild><Button size="sm" variant="outline">View details</Button></SheetTrigger>
+      <DetailSheet title="Audit details" description={`${entry.actor} · ${entry.action} · ${entry.target}`}>
+        <pre className="rounded-md border bg-muted/50 p-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere">{detail}</pre>
+      </DetailSheet>
+    </Sheet> : "—"
+  } }),
 ])
 
 export function Audit() {
@@ -243,11 +260,11 @@ export function Audit() {
   if (term) query.set("q", term)
   const logs = useQuery<Page<AuditEntry>>(`/api/v1/admin/audit?${query}`)
   return <>
-    <Input type="search" aria-label="Search audit entries" placeholder="Search audit entries…" value={filter}
+    <PageToolbar filters={<Input type="search" aria-label="Search audit entries" placeholder="Search audit entries…" value={filter}
       onChange={(event) => {
         setFilter(event.target.value)
         setOffset(0)
-      }} className="h-8 w-full sm:w-64" />
+      }} className="h-8 w-full sm:w-60" />} />
     <QueryState query={logs}>
       <DataTable columns={auditColumns} data={logs.data?.entries} rowId={(entry, index) => String(entry.id ?? index)}
         empty={term ? "No matching entries" : "No audit entries"}
