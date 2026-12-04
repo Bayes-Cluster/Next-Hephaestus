@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workload Inspector — Next-Hephaestus Design System Reference</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
+      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
+      --primary: #18181b; --primary-fg: #fafafa; --brand: #2563eb;
+      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
+    }
+    .dark {
+      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
+      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
+      --primary: #f4f4f5; --primary-fg: #18181b; --brand: #60a5fa;
+      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
+    }
+    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    .surface { background: var(--card); border: 1px solid var(--border); }
+    .b-border { border-color: var(--border); }
+    .muted { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
+    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
+  </style>
+</head>
+<body class="min-h-screen flex antialiased text-[13px]">
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-14 px-6 border-b b-border flex items-center justify-between" style="background: var(--card)">
+      <div class="flex items-center gap-2 text-sm font-semibold">
+        <a href="artifacts-sheet.html" class="muted font-normal">Workloads</a>
+        <span class="muted font-normal">/</span>
+        <span class="mono">resnet50-cifar10-run4</span>
+        <span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>Running</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Clone</button>
+        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium text-red-600">Cancel job</button>
+        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+      </div>
+    </header>
+
+    <main class="mx-auto w-full max-w-6xl px-6 py-5 space-y-5">
+      <!-- Metadata Strip (Human-readable group name, formatted duration & units) -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="surface rounded-lg p-3.5"><div class="text-xs muted">Group</div><div class="mt-1 font-medium">Vision Lab</div></div>
+        <div class="surface rounded-lg p-3.5"><div class="text-xs muted">Flavor</div><div class="mt-1 font-medium mono">gpu-1x · 80 GiB</div></div>
+        <div class="surface rounded-lg p-3.5"><div class="text-xs muted">Elapsed</div><div class="mt-1 font-medium mono">14m 32s</div></div>
+        <div class="surface rounded-lg p-3.5"><div class="text-xs muted">Est. Cost</div><div class="mt-1 font-medium mono">$0.58</div></div>
+      </div>
+
+      <!-- Live Telemetry + Training Curve -->
+      <div class="grid md:grid-cols-3 gap-4">
+        <div class="surface rounded-lg p-4 space-y-3">
+          <div class="text-xs font-semibold uppercase tracking-wider muted">Live Resource Usage</div>
+          <div class="space-y-1"><div class="flex justify-between text-xs"><span class="muted">CPU</span><span class="mono">3.2 / 4 cores</span></div><div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full bg-blue-500" style="width:80%"></div></div></div>
+          <div class="space-y-1"><div class="flex justify-between text-xs"><span class="muted">Memory</span><span class="mono">12.4 / 16 GiB</span></div><div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full bg-emerald-500" style="width:77%"></div></div></div>
+          <div class="space-y-1"><div class="flex justify-between text-xs"><span class="muted">GPU Util</span><span class="mono">94% · 61.2 / 80 GiB</span></div><div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full bg-amber-500" style="width:94%"></div></div></div>
+        </div>
+        <div class="surface rounded-lg p-4 md:col-span-2 flex flex-col justify-between">
+          <div class="flex items-center justify-between">
+            <div class="text-xs font-semibold uppercase tracking-wider muted">Training Metrics · train/loss</div>
+            <div class="text-xs mono muted">step 2,400 · 0.142</div>
+          </div>
+          <svg viewBox="0 0 400 100" class="w-full h-28 mt-2">
+            <polyline fill="none" stroke="var(--brand)" stroke-width="2" points="0,85 45,62 90,48 140,39 200,31 270,24 340,20 400,17" />
+          </svg>
+        </div>
+      </div>
+
+      <!-- Compact Log Explorer -->
+      <div class="surface rounded-lg overflow-hidden">
+        <div class="px-3.5 py-2 border-b b-border flex flex-wrap items-center justify-between gap-2" style="background: var(--muted-bg)">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold">Logs</span>
+            <input type="text" placeholder="Filter logs…" class="h-7 w-48 px-2 rounded border b-border text-xs outline-none" style="background: var(--card)" />
+          </div>
+          <div class="flex items-center gap-1.5">
+            <select class="h-7 px-2 rounded border b-border text-xs" style="background: var(--card)"><option>Tail 200</option><option>Tail 1000</option></select>
+            <button class="h-7 px-2.5 rounded border b-border text-xs" style="background: var(--card)">Copy</button>
+            <button class="h-7 px-2.5 rounded border b-border text-xs" style="background: var(--card)">Refresh</button>
+          </div>
+        </div>
+        <pre class="p-3.5 text-xs mono leading-5 overflow-x-auto" style="background: var(--bg)">18:40:11 INFO  epoch=12 step=2300 train/loss=0.158 lr=3.2e-4 throughput=412 img/s
+18:40:26 INFO  epoch=12 step=2350 train/loss=0.149 lr=3.1e-4 throughput=418 img/s
+18:40:41 INFO  epoch=12 step=2400 train/loss=0.142 lr=3.0e-4 throughput=415 img/s
+18:40:42 INFO  saved checkpoint to /heph-run/checkpoints/epoch-12.pt (184.2 MiB)</pre>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

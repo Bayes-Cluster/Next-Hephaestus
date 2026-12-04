@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Overview — Next-Hephaestus Design System Reference</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
+      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
+      --primary: #18181b; --primary-fg: #fafafa; --brand: #2563eb;
+      --pos: #10b981; --warn: #f59e0b;
+      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
+      --warn-bg: #fffbeb; --warn-fg: #b45309; --warn-bd: #fde68a;
+      --neu-bg: #f4f4f5; --neu-fg: #52525b; --neu-bd: #e4e4e7;
+    }
+    .dark {
+      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
+      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
+      --primary: #f4f4f5; --primary-fg: #18181b; --brand: #60a5fa;
+      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
+      --warn-bg: rgba(245,158,11,0.14); --warn-fg: #fcd34d; --warn-bd: rgba(245,158,11,0.28);
+      --neu-bg: rgba(161,161,170,0.12); --neu-fg: #d4d4d8; --neu-bd: rgba(255,255,255,0.12);
+    }
+    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    .surface { background: var(--card); border: 1px solid var(--border); }
+    .b-border { border-color: var(--border); }
+    .muted { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
+    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+    .pill-neu { background: var(--neu-bg); color: var(--neu-fg); border-color: var(--neu-bd); }
+  </style>
+</head>
+<body class="min-h-screen flex antialiased text-[13px]">
+  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
+    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
+      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
+      <span>Hephaestus</span>
+    </div>
+    <div class="p-3 border-b b-border">
+      <button class="w-full h-8 px-2.5 rounded-md border b-border flex items-center justify-between text-xs font-medium" style="background: var(--card)">
+        <span class="truncate">Vision Lab</span><span class="muted">▾</span>
+      </button>
+    </div>
+    <nav class="flex-1 p-2 space-y-4 text-xs">
+      <div>
+        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Workspace</div>
+        <a href="overview-dashboard.html" class="flex items-center px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Overview</a>
+        <a href="workload-inspector.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Workloads</a>
+        <a href="artifacts-sheet.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Artifacts</a>
+        <a href="billing-usage.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Billing</a>
+      </div>
+      <div>
+        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Admin</div>
+        <a href="cluster-gpu-fleet.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Cluster &amp; GPUs</a>
+        <a href="admin-users-groups.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Users &amp; Groups</a>
+        <a href="settings-tokens.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Settings</a>
+      </div>
+    </nav>
+    <div class="p-3 border-t b-border text-xs"><div class="font-medium">terenceliu</div><div class="muted text-[11px]">Admin</div></div>
+  </aside>
+
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
+      <div class="text-sm font-semibold">Overview</div>
+      <div class="flex items-center gap-2">
+        <button class="h-8 w-52 px-2.5 rounded-md border b-border flex items-center justify-between text-xs muted" style="background: var(--bg)">
+          <span>Search…</span><kbd class="mono text-[11px] px-1 rounded border b-border">⌘K</kbd>
+        </button>
+        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">CLI &amp; MCP</button>
+        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+      </div>
+    </header>
+
+    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
+      <!-- Actionable KPI Cards (NO raw Namespace card; all cards link to their pages) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <a href="workload-inspector.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
+          <div class="text-xs muted font-medium">Active Workloads</div>
+          <div class="text-2xl font-semibold mono">4</div>
+          <div class="text-xs muted mono">2 jobs · 2 devpods · 1 queued</div>
+        </a>
+        <a href="billing-usage.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
+          <div class="text-xs muted font-medium">Group Balance</div>
+          <div class="text-2xl font-semibold mono">$428.50</div>
+          <div class="text-xs muted">Vision Lab · Prepaid</div>
+        </a>
+        <a href="billing-usage.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
+          <div class="text-xs muted font-medium">Monthly Spend</div>
+          <div class="text-2xl font-semibold mono">$71.50</div>
+          <div class="text-xs muted mono">34.2 GPU-h this month</div>
+        </a>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Workspace Storage</div>
+          <div class="text-2xl font-semibold mono">18.4 GiB</div>
+          <div class="text-xs muted mono">of 50 GiB quota (36.8%)</div>
+        </div>
+      </div>
+
+      <!-- Active & Queued Workloads -->
+      <section class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold tracking-tight">Active Workloads</h2>
+          <a href="workload-inspector.html" class="text-xs font-medium" style="color: var(--brand)">View all →</a>
+        </div>
+        <div class="surface rounded-lg overflow-hidden">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b b-border text-xs muted" style="background: var(--muted-bg)">
+                <th class="py-2.5 pl-4 pr-2 font-medium">Workload</th>
+                <th class="py-2.5 px-2 font-medium">Type</th>
+                <th class="py-2.5 px-2 font-medium">Status</th>
+                <th class="py-2.5 px-2 font-medium">Flavor</th>
+                <th class="py-2.5 pl-2 pr-4 font-medium text-right">Elapsed</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y b-border">
+              <tr>
+                <td class="py-2.5 pl-4 pr-2 font-medium mono">resnet50-cifar10-run4</td>
+                <td class="py-2.5 px-2"><span class="pill pill-neu">Job</span></td>
+                <td class="py-2.5 px-2"><span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>Running</span></td>
+                <td class="py-2.5 px-2 mono muted">gpu-1x · 80 GiB</td>
+                <td class="py-2.5 pl-2 pr-4 text-right mono muted">14m 32s</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pl-4 pr-2 font-medium mono">vision-studio</td>
+                <td class="py-2.5 px-2"><span class="pill pill-neu">DevPod</span></td>
+                <td class="py-2.5 px-2"><span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Ready</span></td>
+                <td class="py-2.5 px-2 mono muted">vgpu-24g · 24 GiB</td>
+                <td class="py-2.5 pl-2 pr-4 text-right mono muted">1h 12m</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pl-4 pr-2 font-medium mono">vit-large-pretrain</td>
+                <td class="py-2.5 px-2"><span class="pill pill-neu">JobSet</span></td>
+                <td class="py-2.5 px-2"><span class="pill pill-warn"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Queued</span></td>
+                <td class="py-2.5 px-2 mono muted">gpu-4x · 320 GiB</td>
+                <td class="py-2.5 pl-2 pr-4 text-right mono muted">2m 10s</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Formatted Quota Bars (NO raw nvidia.com/gpu or Ki strings) -->
+      <section class="space-y-2.5">
+        <h2 class="text-sm font-semibold tracking-tight">Group Quota · Vision Lab</h2>
+        <div class="grid md:grid-cols-3 gap-3">
+          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
+            <div class="flex justify-between"><span class="font-medium">GPUs</span><span class="mono muted">3 / 8 GPUs</span></div>
+            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:37.5%;background:var(--pos)"></div></div>
+          </div>
+          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
+            <div class="flex justify-between"><span class="font-medium">CPU</span><span class="mono muted">48 / 64 cores</span></div>
+            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:75%;background:var(--pos)"></div></div>
+          </div>
+          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
+            <div class="flex justify-between"><span class="font-medium">Memory</span><span class="mono muted">216 / 256 GiB</span></div>
+            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:84%;background:var(--warn)"></div></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

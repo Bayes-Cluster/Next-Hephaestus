@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Settings &amp; Tokens — Next-Hephaestus Design System Reference</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
+      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
+      --primary: #18181b; --primary-fg: #fafafa;
+      --info-bg: #eff6ff; --info-fg: #1d4ed8; --info-bd: #bfdbfe;
+      --neu-bg: #f4f4f5; --neu-fg: #52525b; --neu-bd: #e4e4e7;
+    }
+    .dark {
+      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
+      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
+      --primary: #f4f4f5; --primary-fg: #18181b;
+      --info-bg: rgba(59,130,246,0.14); --info-fg: #93c5fd; --info-bd: rgba(59,130,246,0.28);
+      --neu-bg: rgba(161,161,170,0.12); --neu-fg: #d4d4d8; --neu-bd: rgba(255,255,255,0.12);
+    }
+    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    .surface { background: var(--card); border: 1px solid var(--border); }
+    .b-border { border-color: var(--border); }
+    .muted { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
+    .pill-info { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-bd); }
+    .pill-neu { background: var(--neu-bg); color: var(--neu-fg); border-color: var(--neu-bd); }
+  </style>
+</head>
+<body class="min-h-screen flex antialiased text-[13px]">
+  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
+    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
+      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
+      <span>Hephaestus</span>
+    </div>
+    <nav class="flex-1 p-2 space-y-1 text-xs">
+      <a href="overview-dashboard.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Overview</a>
+      <a href="admin-users-groups.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Users &amp; Groups</a>
+      <a href="settings-tokens.html" class="flex items-center px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Platform Settings</a>
+    </nav>
+  </aside>
+
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
+      <div class="text-sm font-semibold">Platform Settings</div>
+      <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+    </header>
+
+    <main class="mx-auto w-full max-w-5xl px-6 py-5 space-y-6">
+      <!-- Grouped Settings Section: Human label primary, config key secondary, formatted units -->
+      <section class="space-y-2.5">
+        <h2 class="text-sm font-semibold tracking-tight">Workloads &amp; Limits</h2>
+        <div class="surface rounded-lg overflow-hidden divide-y b-border">
+          <div class="px-4 py-3 flex items-center justify-between gap-4">
+            <div>
+              <div class="font-medium flex items-center gap-2">DevPod Idle Timeout <span class="pill pill-info">Overridden</span></div>
+              <div class="text-xs muted mono">server.devpod_idle_timeout_minutes</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="mono font-medium">30 min</span>
+              <button class="h-7 px-2.5 rounded-md border b-border text-xs font-medium">Edit</button>
+              <button class="h-7 px-2 rounded-md border b-border text-xs text-red-600">Reset</button>
+            </div>
+          </div>
+          <div class="px-4 py-3 flex items-center justify-between gap-4">
+            <div>
+              <div class="font-medium">Max Shared Memory (/dev/shm)</div>
+              <div class="text-xs muted mono">server.max_shm_size</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="mono font-medium">16 GiB</span>
+              <button class="h-7 px-2.5 rounded-md border b-border text-xs font-medium">Edit</button>
+            </div>
+          </div>
+          <div class="px-4 py-3 flex items-center justify-between gap-4">
+            <div>
+              <div class="font-medium">Finished Job Retention</div>
+              <div class="text-xs muted mono">workload.finished_ttl_seconds</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="mono font-medium">24h</span>
+              <button class="h-7 px-2.5 rounded-md border b-border text-xs font-medium">Edit</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Personal API Tokens (Clean DataTable, Badge scopes, destructive Revoke) -->
+      <section class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold tracking-tight">Personal API Tokens</h2>
+          <button class="h-8 px-3 rounded-md text-xs font-medium" style="background: var(--primary); color: var(--primary-fg)">+ New token</button>
+        </div>
+        <div class="surface rounded-lg overflow-hidden">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b b-border text-xs muted" style="background: var(--muted-bg)">
+                <th class="py-2.5 pl-4 pr-2 font-medium">Name</th>
+                <th class="py-2.5 px-2 font-medium">Scopes</th>
+                <th class="py-2.5 px-2 font-medium">Expires</th>
+                <th class="py-2.5 pl-2 pr-4 font-medium text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y b-border">
+              <tr>
+                <td class="py-2.5 pl-4 pr-2">
+                  <div class="font-medium">github-ci-runner</div>
+                  <div class="text-xs muted mono">heph_pat_9f2a…</div>
+                </td>
+                <td class="py-2.5 px-2"><span class="pill pill-neu">jobs:write</span> <span class="pill pill-neu">artifacts:read</span></td>
+                <td class="py-2.5 px-2 mono muted">Mar 4, 2027</td>
+                <td class="py-2.5 pl-2 pr-4 text-right"><button class="h-7 px-2.5 rounded-md border b-border text-xs text-red-600">Revoke</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

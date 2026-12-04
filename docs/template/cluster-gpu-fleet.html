@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cluster &amp; GPUs — Next-Hephaestus Design System Reference</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
+      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
+      --primary: #18181b; --primary-fg: #fafafa;
+      --pos: #10b981; --warn: #f59e0b; --danger: #ef4444;
+      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
+      --warn-bg: #fffbeb; --warn-fg: #b45309; --warn-bd: #fde68a;
+    }
+    .dark {
+      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
+      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
+      --primary: #f4f4f5; --primary-fg: #18181b;
+      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
+      --warn-bg: rgba(245,158,11,0.14); --warn-fg: #fcd34d; --warn-bd: rgba(245,158,11,0.28);
+    }
+    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    .surface { background: var(--card); border: 1px solid var(--border); }
+    .b-border { border-color: var(--border); }
+    .muted { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
+    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+  </style>
+</head>
+<body class="min-h-screen flex antialiased text-[13px]">
+  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
+    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
+      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
+      <span>Hephaestus</span>
+    </div>
+    <nav class="flex-1 p-2 space-y-4 text-xs">
+      <div>
+        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Admin</div>
+        <a href="cluster-gpu-fleet.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Cluster &amp; GPUs</a>
+        <a href="artifacts-sheet.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md muted">Artifacts</a>
+        <a href="workload-inspector.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md muted">Workloads</a>
+      </div>
+    </nav>
+  </aside>
+
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
+      <div class="text-sm font-semibold">Cluster &amp; GPUs</div>
+      <div class="flex items-center gap-2">
+        <button class="h-8 w-52 px-2.5 rounded-md border b-border flex items-center justify-between text-xs muted" style="background: var(--bg)">
+          <span>Search…</span><kbd class="mono text-[11px] px-1 rounded border b-border">⌘K</kbd>
+        </button>
+        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+      </div>
+    </header>
+
+    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
+      <!-- KPI Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Nodes Ready</div>
+          <div class="text-2xl font-semibold mono">4 / 4</div>
+          <div class="text-xs muted mono">254 cores · 1.0 TiB RAM</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">GPUs Allocated</div>
+          <div class="text-2xl font-semibold mono">11 / 16</div>
+          <div class="text-xs muted mono">68.8% fleet utilization</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Active Workloads</div>
+          <div class="text-2xl font-semibold mono">9</div>
+          <div class="text-xs muted mono">2 queued</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">VRAM Allocated</div>
+          <div class="text-2xl font-semibold mono">840 GiB</div>
+          <div class="text-xs muted mono">of 1.25 TiB total</div>
+        </div>
+      </div>
+
+      <!-- GPU Fleet Cards: Formatted CPU/Memory (NO raw Ki / m strings!) -->
+      <section class="space-y-2.5">
+        <div class="text-sm font-semibold tracking-tight">GPU Fleet</div>
+        <div class="grid md:grid-cols-2 gap-3">
+          <div class="surface rounded-lg p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="font-medium mono">gpu-node-01</div>
+                <div class="text-xs muted mono">63.5 cores · 251.6 GiB RAM · 8× A100 80 GiB</div>
+              </div>
+              <span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Ready</span>
+            </div>
+            <!-- Compact 8-slot GPU Tracker -->
+            <div class="grid grid-cols-8 gap-1.5">
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)" title="GPU 0 · 78 / 80 GiB (98%)">
+                <div class="text-[10px] muted mono">G0</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:98%;background:var(--danger)"></div></div>
+                <div class="mt-1 text-[10px] mono">98%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G1</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:86%;background:var(--warn)"></div></div>
+                <div class="mt-1 text-[10px] mono">86%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G2</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:60%;background:var(--pos)"></div></div>
+                <div class="mt-1 text-[10px] mono">60%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G3</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:45%;background:var(--pos)"></div></div>
+                <div class="mt-1 text-[10px] mono">45%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G4</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:0%"></div></div>
+                <div class="mt-1 text-[10px] mono muted">0%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G5</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:0%"></div></div>
+                <div class="mt-1 text-[10px] mono muted">0%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G6</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:72%;background:var(--pos)"></div></div>
+                <div class="mt-1 text-[10px] mono">72%</div>
+              </div>
+              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
+                <div class="text-[10px] muted mono">G7</div>
+                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:90%;background:var(--warn)"></div></div>
+                <div class="mt-1 text-[10px] mono">90%</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface rounded-lg p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="font-medium mono">gpu-node-02</div>
+                <div class="text-xs muted mono">63.5 cores · 251.6 GiB RAM · 8× A100 80 GiB</div>
+              </div>
+              <span class="pill pill-warn"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>High Load</span>
+            </div>
+            <div class="space-y-1.5 text-xs">
+              <div class="flex justify-between"><span class="muted">VRAM Allocated</span><span class="mono">560 / 640 GiB (87.5%)</span></div>
+              <div class="h-2 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:87.5%;background:var(--warn)"></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

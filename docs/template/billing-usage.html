@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Billing &amp; Usage — Next-Hephaestus Design System Reference</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
+      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
+      --primary: #18181b; --primary-fg: #fafafa; --chart-1: #2563eb; --chart-2: #0d9488;
+      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
+      --neu-bg: #f4f4f5; --neu-fg: #52525b; --neu-bd: #e4e4e7;
+    }
+    .dark {
+      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
+      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
+      --primary: #f4f4f5; --primary-fg: #18181b; --chart-1: #60a5fa; --chart-2: #2dd4bf;
+      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
+      --neu-bg: rgba(161,161,170,0.12); --neu-fg: #d4d4d8; --neu-bd: rgba(255,255,255,0.12);
+    }
+    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    .surface { background: var(--card); border: 1px solid var(--border); }
+    .b-border { border-color: var(--border); }
+    .muted { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
+    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
+    .pill-neu { background: var(--neu-bg); color: var(--neu-fg); border-color: var(--neu-bd); }
+  </style>
+</head>
+<body class="min-h-screen flex antialiased text-[13px]">
+  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
+    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
+      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
+      <span>Hephaestus</span>
+    </div>
+    <nav class="flex-1 p-2 space-y-1 text-xs">
+      <a href="overview-dashboard.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Overview</a>
+      <a href="billing-usage.html" class="flex items-center px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Billing</a>
+      <a href="admin-users-groups.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Users &amp; Groups</a>
+      <a href="settings-tokens.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Settings</a>
+    </nav>
+  </aside>
+
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
+      <div class="flex items-center gap-2 text-sm font-semibold">
+        <span>Billing</span>
+        <span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Normal</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Export CSV</button>
+        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+      </div>
+    </header>
+
+    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
+      <!-- 4 Compact KPI Cards (Replaces Alert banner for billing mode) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Group Balance</div>
+          <div class="text-2xl font-semibold mono">$428.50</div>
+          <div class="text-xs muted">Vision Lab</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Monthly Spend</div>
+          <div class="text-2xl font-semibold mono">$71.50</div>
+          <div class="text-xs muted mono">Dec 1 – Dec 4</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">GPU Hours</div>
+          <div class="text-2xl font-semibold mono">34.2 h</div>
+          <div class="text-xs muted mono">Avg $2.09 / GPU-h</div>
+        </div>
+        <div class="surface rounded-lg p-4 space-y-1">
+          <div class="text-xs muted font-medium">Billing Mode</div>
+          <div class="text-2xl font-semibold">Prepaid</div>
+          <div class="text-xs muted">Auto-hold on $0.00</div>
+        </div>
+      </div>
+
+      <!-- Daily Spend & GPU-h Chart -->
+      <div class="surface rounded-lg p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold">Daily Usage</div>
+          <div class="inline-flex p-0.5 rounded-md border b-border text-xs" style="background: var(--muted-bg)">
+            <button class="h-6 px-2.5 rounded font-medium" style="background: var(--card)">Spend ($)</button>
+            <button class="h-6 px-2.5 rounded muted">GPU-h</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-7 gap-2 items-end h-32 pt-4">
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:36px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 28</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:54px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 29</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:28px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 30</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:72px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 01</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:88px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 02</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:62px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 03</span></div>
+          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:44px;background:var(--chart-2)"></div><span class="text-[11px] mono muted">Dec 04</span></div>
+        </div>
+      </div>
+
+      <!-- Ledger Table (Shows username, NOT raw tenant_id) -->
+      <section class="space-y-2.5">
+        <h2 class="text-sm font-semibold tracking-tight">Ledger</h2>
+        <div class="surface rounded-lg overflow-hidden">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b b-border text-xs muted" style="background: var(--muted-bg)">
+                <th class="py-2.5 pl-4 pr-2 font-medium">Time</th>
+                <th class="py-2.5 px-2 font-medium">Type</th>
+                <th class="py-2.5 px-2 font-medium">Member</th>
+                <th class="py-2.5 px-2 font-medium">Note</th>
+                <th class="py-2.5 px-2 font-medium text-right">Amount</th>
+                <th class="py-2.5 pl-2 pr-4 font-medium text-right">Balance</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y b-border">
+              <tr>
+                <td class="py-2.5 pl-4 pr-2 mono muted">Dec 4, 18:00</td>
+                <td class="py-2.5 px-2"><span class="pill pill-neu">Usage</span></td>
+                <td class="py-2.5 px-2 font-medium">terenceliu</td>
+                <td class="py-2.5 px-2 muted mono">Job · resnet50-cifar10-run4</td>
+                <td class="py-2.5 px-2 text-right mono">-$2.40</td>
+                <td class="py-2.5 pl-2 pr-4 text-right mono">$428.50</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pl-4 pr-2 mono muted">Dec 1, 09:15</td>
+                <td class="py-2.5 px-2"><span class="pill pill-pos">Credit</span></td>
+                <td class="py-2.5 px-2 font-medium">admin</td>
+                <td class="py-2.5 px-2 muted">Monthly lab allocation</td>
+                <td class="py-2.5 px-2 text-right mono text-emerald-600">+$500.00</td>
+                <td class="py-2.5 pl-2 pr-4 text-right mono">$500.00</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

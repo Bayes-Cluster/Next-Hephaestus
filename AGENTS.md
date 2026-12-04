@@ -19,6 +19,14 @@ Use Go 1.24 or newer and Node.js 22, matching the Go module baseline and CI's No
 
 Use `gofmt` for Go, including tab indentation, and run `make vet` for static checks. Match the frontend's two-space indentation, kebab-case filenames such as `platform-settings.tsx`, and PascalCase React component names.
 
+## Web UI Design System
+
+All changes under `web/src/` **must** follow [`docs/design-system.md`](docs/design-system.md) and match the visual density, layout, and component conventions shown in [`docs/template/`](docs/template/README.md):
+
+- Use `web/src/lib/format.ts` for all bytes, memory, CPU, VRAM, durations, timestamps, and credits — never render raw Kubernetes quantities (`Ki`, `m`), raw byte counts, or `micros`.
+- Never use raw HTML `<select>`, `<input>`, `<textarea>`, `<button>`, `<progress>`, `<details>`, or `window.confirm()`; always use `components/ui/*` and shared primitives (`DataTable`, `DetailSheet`, `ConfirmDialog`, `ErrorAlert`).
+- Keep toolbars to at most 2 rows, table rows to at most 1 primary action + `DropdownMenu`, and always open item details in a right-side `DetailSheet` rather than inline below a table.
+
 ## Testing
 
 Put Go `Test…` functions in adjacent `*_test.go` files. Run `make test` for race-enabled tests or `go test ./internal/server` for a focused run. Put UI tests in `web/src/` as `*.test.tsx` and run `npm --prefix web test` for Vitest with jsdom and React Testing Library. CI also builds both layers and renders the Kustomize overlays. CI sets no numeric coverage threshold.
