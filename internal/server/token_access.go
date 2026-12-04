@@ -30,6 +30,7 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{name}", "GET /api/v1/jobs/{name}/logs",
 		"GET /api/v1/jobs/{name}/wait", "GET /api/v1/jobs/{name}/metrics",
 		"GET /api/v1/job-history", "GET /api/v1/job-history/{uid}",
+		"GET /api/v1/job-history/{uid}/metrics",
 		"GET /api/v1/job-history/{uid}/files", "GET /api/v1/artifact-versions/{id}/files",
 		"GET /api/v1/workflows", "GET /api/v1/workflows/{name}", "GET /api/v1/workflows/{name}/wait",
 		"GET /api/v1/workflows/{name}/logs", "GET /api/v1/devpods", "GET /api/v1/devpods/{name}",

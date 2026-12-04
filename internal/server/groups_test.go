@@ -12,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -110,7 +111,11 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("lead", http.MethodGet, groups, "", http.StatusOK, memberships)
 	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"member","default":false}]`)
 
-	if err := db.RecordJob(t.Context(), api.JobRecord{UID: "history-uid", TenantID: lead, Group: "lab", Name: "training"}); err != nil {
+	owner, err := db.Tenant(t.Context(), lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordJob(t.Context(), api.JobRecord{UID: "history-uid", TenantID: lead, Namespace: owner.Namespace, Group: "lab", Kind: api.KindJob, Name: "training", Terminal: true}); err != nil {
 		t.Fatal(err)
 	}
 	const history = "/api/v1/job-history/history-uid?group="
@@ -118,6 +123,24 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("alice", http.MethodGet, history+"lab", "", missing, "job not found")
 	call("lead", http.MethodGet, history+"research", "", missing, "job not found")
 	call("alice", http.MethodGet, history+"research", "", missing, "group not found")
+	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, storage.MetricBatch{Points: []storage.TFScalar{{Tag: "loss", Step: 7, Value: 0.5}, {Tag: "loss", Step: 8}}}); err != nil {
+		t.Fatal(err)
+	}
+	const metrics = "/api/v1/job-history/history-uid/metrics?group="
+	call("lead", http.MethodGet, metrics+"lab", "", http.StatusOK, `"tag":"loss","step":7,"wall_time":0,"value":0.5`)
+	var metricsPage struct {
+		Points []storage.TFScalar `json:"points"`
+		Next   string             `json:"next"`
+	}
+	first := call("lead", http.MethodGet, metrics+"lab&limit=1", "", http.StatusOK, `"step":7`)
+	if err := json.Unmarshal(first.Body.Bytes(), &metricsPage); err != nil || len(metricsPage.Points) != 1 || metricsPage.Next == "" {
+		t.Fatalf("first metrics page: %s", first.Body)
+	}
+	call("lead", http.MethodGet, metrics+"lab&limit=1&after="+metricsPage.Next, "", http.StatusOK, `"points":[{"tag":"loss","step":8,"wall_time":0,"value":0}]`)
+	call("alice", http.MethodGet, metrics+"lab&after="+metricsPage.Next, "", missing, "job not found")
+	call("lead", http.MethodGet, metrics+"lab&limit=501", "", http.StatusBadRequest, "INVALID_ARGUMENT")
+	call("alice", http.MethodGet, metrics+"lab", "", missing, "job not found")
+	call("lead", http.MethodGet, metrics+"research", "", missing, "job not found")
 
 	// Platform admins and the group's own admins inspect membership. Other callers
 	// learn nothing about groups they do not belong to.

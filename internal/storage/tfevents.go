@@ -32,6 +32,12 @@ func maskedTFCRC(b []byte) uint32 {
 // ReadTFEvents returns the byte offset after the last processed frame. An
 // incomplete final frame is retried from its starting offset on the next call.
 func ReadTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, emit func(TFScalar) error) (int64, error) {
+	return readTFEvents(ctx, src, offset, nil, func(payload []byte) (bool, error) {
+		return true, decodeTFEvent(payload, emit)
+	})
+}
+
+func readTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, allowFrame func(int64) bool, consume func([]byte) (bool, error)) (int64, error) {
 	if offset < 0 {
 		return offset, errors.New("negative TFRecord offset")
 	}
@@ -66,7 +72,7 @@ func ReadTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, emit fun
 			return offset, fmt.Errorf("TFRecord at %d: size %d exceeds %d bytes", offset, size, maxTFRecordSize)
 		}
 		frameSize := int64(size) + 16
-		if frameSize > end-offset {
+		if frameSize > end-offset || allowFrame != nil && !allowFrame(frameSize) {
 			break
 		}
 		if int(size) > cap(payload) {
@@ -82,8 +88,12 @@ func ReadTFEvents(ctx context.Context, src io.ReadSeeker, offset int64, emit fun
 		if maskedTFCRC(payload) != binary.LittleEndian.Uint32(footer[:]) {
 			return offset, fmt.Errorf("TFRecord at %d: payload CRC mismatch", offset)
 		}
-		if err := decodeTFEvent(payload, emit); err != nil {
+		complete, err := consume(payload)
+		if err != nil {
 			return offset, fmt.Errorf("TFRecord at %d: %w", offset, err)
+		}
+		if !complete {
+			break
 		}
 		offset += frameSize
 	}
