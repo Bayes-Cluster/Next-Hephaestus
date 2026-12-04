@@ -1329,6 +1329,23 @@ test("an administrator can reload a workflow deep link and close it to its list"
   expect(screen.queryByRole("dialog")).toBeNull()
 })
 
+test("a reload keeps a drawer whose history state names the group it was opened under", async () => {
+  mockAPI(member, {
+    "/api/v1/devpods": [{ name: "workspace", status: "Running" }],
+    "/api/v1/devpods/workspace": { name: "workspace", status: "Running", image: "heph/pytorch" },
+  })
+  history.replaceState({}, "", "/workloads/devpods")
+  const opened = render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "workspace" }))
+  await screen.findByRole("dialog", { name: "workspace" })
+  opened.unmount()
+  // The browser restores the history state; the dashboard reads the group again.
+  render(<App />)
+  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(location.pathname).toBe("/workloads/devpods/workspace")
+  expect(screen.getByRole("dialog", { name: "workspace" })).toBeVisible()
+})
+
 const workflowPath = "/api/v1/workflows/pipeline"
 const pipeline = {
   name: "pipeline", status: "Running", nodes: [
@@ -1732,7 +1749,8 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   expect(screen.getByRole("button", { name: "Cancel job" })).toBeEnabled()
   fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
-  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
+  // The link now names the group the page acts under, and the old group's drawer is gone.
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=research"))
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(screen.queryByText("old group logs")).toBeNull()
   expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull()
@@ -1808,7 +1826,8 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   for (const value of ["JobSet", "gpu-large", "137", "OOMKilled", "/workspace/runs/train/8d2a71"]) expect(await drawer.findByText(value)).toBeVisible()
   expect(drawer.queryByRole("button", { name: "Cancel job" })).toBeNull()
   expect(drawer.queryByRole("button", { name: "Delete job" })).toBeNull()
-  expect(search()).toEqual({ uid: "old" })
+  // The link names the instance and the group whose history keeps it.
+  expect(search()).toEqual({ uid: "old", group: "lab" })
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/old?group=lab")
   fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
   expect(await drawer.findByText("archived train logs")).toBeVisible()
@@ -1820,7 +1839,7 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   drawer = within(await screen.findByRole("dialog", { name: "train" }))
   expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
   expect(drawer.queryByText("gpu-large")).toBeNull()
-  expect(search()).toEqual({ uid: "new" })
+  expect(search()).toEqual({ uid: "new", group: "lab" })
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/jobs/train?uid=new")
 })
 
@@ -1885,6 +1904,132 @@ test("a job that is in neither the cluster nor history is reported missing", asy
   expect(screen.queryByRole("button", { name: "Load logs" })).toBeNull()
 })
 
+const bothGroups = [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }]
+const jobList = "/api/v1/jobs?history=true&limit=51"
+
+test("a shared job link opens under the group it names for a viewer working in another group", async () => {
+  localStorage.setItem("heph-group", "research")
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": bothGroups,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    [logsRoute]: new Response("archived train logs"),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText("OOMKilled")).toBeVisible()
+  fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
+  expect(await drawer.findByText("archived train logs")).toBeVisible()
+  // The switcher, the list behind the drawer and the stored selection all follow the link.
+  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(localStorage.getItem("heph-group")).toBe("lab")
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([
+    "/api/v1/job-history/old?group=lab", archivedLogs, scoped(jobList), "/api/v1/billing/summary?group=lab",
+  ]))
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("group=research"))).toEqual([])
+
+  // Choosing another group rewrites the link and closes the drawer that belongs to the old group.
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=research"))
+  expect(screen.queryByRole("dialog")).toBeNull()
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research`))
+})
+
+test("browser navigation follows the group each workload URL names", async () => {
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": bothGroups,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "GET /api/v1/jobs/study?uid=other": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "/api/v1/job-history/other?group=research": { ...archivedTrain, uid: "other", name: "study", group: "research", reason: "Completed" },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+
+  history.pushState({}, "", "/workloads/jobs/study?uid=other&group=research")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  expect(await within(await screen.findByRole("dialog", { name: "study" })).findByText("Completed")).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group research" })).toBeVisible()
+
+  history.back()
+  expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([
+    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research", "/api/v1/job-history/old?group=lab",
+  ])
+})
+
+test("a shared job link for a group the viewer is outside stays unreadable", async () => {
+  localStorage.setItem("heph-group", "research")
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": bothGroups,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "/api/v1/job-history/old?group=research": () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 }),
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=other")
+  render(<App />)
+  expect(await screen.findByText("job not found")).toBeVisible()
+  // A group the viewer does not belong to is neither adopted nor requested.
+  expect(screen.getByRole("button", { name: "Group research" })).toBeVisible()
+  expect(localStorage.getItem("heph-group")).toBe("research")
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("group=other"))).toEqual([])
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/job-history/old?group=research")
+})
+
+test("a navigation to another group's page keeps that page's own cursor", async () => {
+  const fetch = mockAPI(member, { "/api/v1/groups": bothGroups })
+  history.replaceState({}, "", "/workloads/jobs?group=lab&after=cursor-lab")
+  render(<App />)
+  await screen.findByRole("tabpanel", { name: "Jobs" })
+  history.pushState({}, "", "/workloads/jobs?group=research&after=cursor-research")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research&after=cursor-research`))
+  expect(location.search).toBe("?group=research&after=cursor-research")
+})
+
+test("a group the viewer loses is left like a group chosen in the switcher", async () => {
+  let groups = bothGroups
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": () => Response.json(groups),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab&after=cursor-49")
+  render(<App />)
+  expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
+  groups = [{ id: "research", role: "member", default: true }]
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  // The drawer and the cursor belonged to the group that just left, and no navigation announced it.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(location.pathname).toBe("/workloads/jobs")
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research`))
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain(`${jobList}&group=research&after=cursor-49`)
+})
+
+test("a pinned job is read from history only once the viewer's group is known", async () => {
+  let finishGroups!: (response: Response) => void
+  const groups = new Promise<Response>((resolve) => { finishGroups = resolve })
+  const read = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+  }).getMockImplementation()!
+  const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/v1/groups" ? groups : read(input, init))
+  vi.stubGlobal("fetch", fetch)
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old")
+  render(<App />)
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=old"))
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([])
+  expect(within(await screen.findByRole("dialog", { name: "train" })).getByText("Loading…")).toBeVisible()
+  finishGroups(Response.json([{ id: "lab", role: "member", default: true }]))
+  expect(await within(screen.getByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual(["/api/v1/job-history/old?group=lab"])
+})
+
 test("job filters and pages live in the URL", async () => {
   const path = "/api/v1/jobs?history=true&limit=51"
   const first = Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Failed", kind: "jobset", historical: true }))
@@ -1938,19 +2083,19 @@ test("a job row opens its own instance in the URL and closing returns to the fil
   fireEvent.click(await screen.findByRole("link", { name: "train" }))
   let drawer = within(await screen.findByRole("dialog", { name: "train" }))
   expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
-  expect(location.pathname + location.search).toBe("/workloads/jobs/train?status=Running&uid=new")
+  expect(location.pathname + location.search).toBe("/workloads/jobs/train?status=Running&uid=new&group=lab")
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running"))
   // The same link opened elsewhere pins the instance and still closes onto the filtered list.
   opened.unmount()
-  history.replaceState({}, "", "/workloads/jobs/train?status=Running&uid=new")
+  history.replaceState({}, "", "/workloads/jobs/train?status=Running&uid=new&group=lab")
   render(<App />)
   drawer = within(await screen.findByRole("dialog", { name: "train" }))
   expect(await drawer.findByRole("button", { name: "Cancel job" })).toBeEnabled()
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=new")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
-  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running"))
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running&group=lab"))
   expect(await screen.findByLabelText("Job status")).toHaveValue("Running")
 })
 
@@ -2272,7 +2417,7 @@ test("Overview lists running and blocked workloads first and drops the Namespace
     ["crash", "DevPod", "Failed", "—"],
     ["wait", "Workflow", "Pending", "—"],
   ])
-  expect(screen.getByRole("link", { name: "train" })).toHaveAttribute("href", "/workloads/jobs/train?uid=train-uid")
+  expect(screen.getByRole("link", { name: "train" })).toHaveAttribute("href", "/workloads/jobs/train?uid=train-uid&group=lab")
   expect(screen.getByRole("link", { name: "hold" })).toHaveAttribute("href", "/workloads/devpods/hold")
   expect(screen.queryByText("Namespace")).toBeNull()
   expect(screen.getAllByRole("heading", { level: 2 }).slice(0, 2).map((heading) => heading.textContent)).toEqual(["Running", "Blocked"])
@@ -2281,7 +2426,7 @@ test("Overview lists running and blocked workloads first and drops the Namespace
   fireEvent.click(screen.getByRole("link", { name: "sweep" }))
   const drawer = within(await screen.findByRole("dialog", { name: "sweep" }))
   expect(await drawer.findByText(/Waiting for quota/)).toBeVisible()
-  expect(location.pathname + location.search).toBe("/workloads/jobs/sweep?uid=sweep-uid")
+  expect(location.pathname + location.search).toBe("/workloads/jobs/sweep?uid=sweep-uid&group=lab")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(location.pathname).toBe("/overview"))
   expect(screen.getByRole("region", { name: "Running" })).toBeVisible()

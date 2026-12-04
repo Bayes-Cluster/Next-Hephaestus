@@ -36,26 +36,34 @@ const without = (params: URLSearchParams, ...keys: string[]) => {
 const search = (params: URLSearchParams) => params.toString() ? `?${params}` : ""
 
 // The URL is the page state: the path names the tab and the open drawer, and the query keeps the
-// job filters, the visited pages and the UID of the open job instance. A link restores all of it.
+// job filters, the visited pages, the UID of the open job instance and the group it is read under.
+// A link restores all of it.
 export function Workloads({ group, scope }: PageProps) {
   const { kind, name } = useParams()
-  const [params, setParams] = useSearchParams()
-  const { pathname, state } = useLocation()
+  const [params] = useSearchParams()
+  const { key, pathname, search: locationSearch, state } = useLocation()
   const uid = kind === "jobs" ? params.get("uid") ?? undefined : undefined
   const navigate = useNavigate()
-  const previousGroup = useRef(group)
-  const groupChanged = previousGroup.current !== group && previousGroup.current !== undefined
-  const staleDetail = Boolean(name && (groupChanged || (state?.workloadGroup && state.workloadGroup !== group)))
+  // The open detail and the visited pages belonged to the previous group when the group changes
+  // on one history entry: the switcher announces it with `groupSwitched`, and a membership the
+  // viewer loses arrives without any navigation. A navigation that names another group brings its own.
+  const at = key + pathname + locationSearch
+  const entry = useRef({ at, group })
+  const switched = state?.groupSwitched === true ||
+    (entry.current.at === at && entry.current.group !== undefined && entry.current.group !== group)
+  const staleDetail = Boolean(name && (switched ||
+    (state?.workloadGroup && group !== undefined && state.workloadGroup !== group)))
   useEffect(() => {
-    previousGroup.current = group
-    // Cursors name rows of one group, and an open detail was opened under one group.
+    // Cursors name rows of one group, and an open detail was opened under one group. The entry is
+    // remembered only once its URL has caught up, so a render in between still drops the cursor.
     if (staleDetail) {
-      navigate({ pathname: `/workloads/${kind ?? "jobs"}`, search: search(without(params, "uid", ...(groupChanged ? ["after"] : []))) },
-        { replace: true, state: null })
-    } else if (groupChanged && params.has("after")) {
+      navigate({ pathname: `/workloads/${kind ?? "jobs"}`, search: search(without(params, "uid", "after")) }, { replace: true, state: null })
+    } else if (switched && params.has("after")) {
       navigate({ pathname, search: search(without(params, "after")) }, { replace: true, state: null })
+    } else {
+      entry.current = { at, group }
     }
-  }, [group, groupChanged, kind, navigate, params, pathname, staleDetail])
+  }, [at, group, kind, navigate, params, pathname, staleDetail, switched])
   const tabs = useRef<HTMLDivElement>(null)
   const [jobNotice, setJobNotice] = useState("")
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
@@ -65,8 +73,8 @@ export function Workloads({ group, scope }: PageProps) {
 
   const { Detail } = collection
   const listPath = `/workloads/${collection.kind}`
-  // The render that first sees a new group still reads the previous group's cursor in the URL.
-  const listParams = groupChanged ? without(params, "after") : params
+  // The render that first sees the new group still carries the previous group's cursor in the URL.
+  const listParams = switched ? without(params, "after") : params
   function closeDetail() {
     if (state?.fromWorkloadList) navigate(-1)
     else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
@@ -119,6 +127,7 @@ export function Workloads({ group, scope }: PageProps) {
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
+            pending={scope.pending}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
         </div>
       </SheetContent>}
@@ -185,7 +194,7 @@ function WorkloadList({ params, kind, group, label, selected, removed }: {
               <Link
                 aria-current={open ? "true" : undefined}
                 className="font-medium underline underline-offset-4"
-                to={workloadLink(kind, item.name, jobs ? item.uid : undefined, params)}
+                to={workloadLink(kind, item.name, jobs ? item : {}, params)}
                 state={{ fromWorkloadList: true, workloadGroup: group }}
               >{item.name}</Link>
             </TableCell>

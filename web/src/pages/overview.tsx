@@ -137,7 +137,7 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
   const rows: ActiveWorkload[] = [
     ...jobs.filter((job) => !group || job.group === group).map((job) => ({
       kind: job.kind, name: job.name, status: job.status, reason: job.admission?.message ?? job.admission?.reason,
-      to: workloadLink("jobs", job.name, job.uid),
+      to: workloadLink("jobs", job.name, job),
     })),
     ...devPods.map((pod) => ({
       kind: "devpod", name: pod.name, status: pod.status, stopReason: pod.stop_reason, to: workloadLink("devpods", pod.name),

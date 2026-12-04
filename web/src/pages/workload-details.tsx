@@ -14,14 +14,20 @@ import { JobAction, type JobRemoval } from "./job-action"
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
 
-type JobDetailProps = DetailProps & { onJobRemoved: JobRemoval; expectedUID?: string; group?: string }
+type JobDetailProps = DetailProps & {
+  onJobRemoved: JobRemoval; expectedUID?: string; group?: string
+  /** True until the group the dashboard acts under is known. */
+  pending?: boolean
+}
 
-export function JobDetail({ path, onJobRemoved, expectedUID, group }: JobDetailProps) {
+export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
   const live = useQuery<JobInfo>(path + suffix)
   // The pinned instance is read from history once it left the cluster or another job took its name.
   const gone = Boolean(expectedUID) && (live.status === 404 || live.status === 409)
-  const record = useQuery<JobRecord>(withGroup(`/api/v1/job-history/${encodeURIComponent(expectedUID ?? "")}`, group), get, { enabled: gone })
+  // History is kept per group, so the read waits for the group the dashboard acts under.
+  const record = useQuery<JobRecord>(withGroup(`/api/v1/job-history/${encodeURIComponent(expectedUID ?? "")}`, group), get,
+    { enabled: gone && !pending })
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) => <>
