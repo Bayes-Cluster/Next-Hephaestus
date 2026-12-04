@@ -133,6 +133,27 @@ func TestGroupMembershipSelection(t *testing.T) {
 	}
 }
 
+func TestGroupSubmissionWithSingleConnection(t *testing.T) {
+	db := groupStore(t)
+	db.db.SetMaxOpenConns(1)
+	if db.lockDB != nil {
+		db.lockDB.SetMaxOpenConns(1)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithGroupSubmissionLock(ctx, "lab", func(ctx context.Context) error {
+		return db.WithTenantStorageLock(ctx, "u-alice", func() error {
+			_, err := db.GroupByID(ctx, "lab")
+			return err
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGroupMembershipAdministration(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)

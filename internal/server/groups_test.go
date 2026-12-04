@@ -21,12 +21,14 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestGroupAuthorizationAndMembership(t *testing.T) {
@@ -162,6 +164,17 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	listErr := apierrors.NewForbidden(k8s.Workflows.GroupResource(), "", os.ErrPermission)
+	for _, resource := range []schema.GroupVersionResource{k8s.JobSets, k8s.Workflows} {
+		dyn.PrependReactor("list", resource.Resource, func(ktesting.Action) (bool, runtime.Object, error) {
+			if listErr != nil {
+				return true, nil, listErr
+			}
+			return true, nil, apierrors.NewGenericServerResponse(http.StatusNotFound, "list", resource.GroupResource(), "", "", 0, false)
+		})
+	}
+	call("admin", http.MethodDelete, all+"/disposable", "", http.StatusServiceUnavailable, "cannot check group")
+	listErr = nil
 	call("admin", http.MethodDelete, all+"/disposable", "", noContent, "")
 	if _, err := queues.Get(t.Context(), idle.GetName(), metav1.GetOptions{}); err != nil {
 		t.Fatal(err)

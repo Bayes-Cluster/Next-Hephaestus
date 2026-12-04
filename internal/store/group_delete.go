@@ -11,7 +11,7 @@ import (
 // DeleteGroup removes an unreferenced group and audits the deletion in the same transaction.
 // checkWorkloads probes Kubernetes under the group lock and must not query the store.
 func (s *Store) DeleteGroup(ctx context.Context, id, actor string, checkWorkloads func() error) error {
-	return s.WithGroupSubmissionLock(ctx, id, func() error {
+	return s.WithGroupSubmissionLock(ctx, id, func(ctx context.Context) error {
 		return s.transaction(ctx, func(tx *sql.Tx) error {
 			query := "SELECT balance_micros FROM groups WHERE id=?"
 			if s.postgres {

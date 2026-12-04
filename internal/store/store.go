@@ -20,6 +20,7 @@ import (
 type Store struct {
 	events           eventSignals
 	db               *sql.DB
+	lockDB           *sql.DB
 	postgres         bool
 	avatarUploads    sync.Map // tenant ID to upload completion channel
 	groupSubmissions sync.Mutex
@@ -96,39 +97,68 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate storage: %w", err)
 	}
+	if postgres {
+		s.lockDB, err = sql.Open(driver, dsn)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		s.lockDB.SetMaxOpenConns(8)
+	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if s.lockDB != nil {
+		return errors.Join(s.lockDB.Close(), s.db.Close())
+	}
+	return s.db.Close()
+}
+
+type advisoryTxKey struct{ store *Store }
 
 // WithTenantStorageLock serializes PVC changes and workload submissions across server replicas.
 func (s *Store) WithTenantStorageLock(ctx context.Context, namespace string, run func() error) error {
 	if !s.postgres {
 		return run()
 	}
-	return s.withAdvisoryLock(ctx, "heph:storage:"+namespace, run)
+	return s.withAdvisoryLock(ctx, "heph:storage:"+namespace, func(context.Context) error { return run() })
 }
 
 // WithGroupSubmissionLock serializes submissions with group deletion and membership changes.
-func (s *Store) WithGroupSubmissionLock(ctx context.Context, id string, run func() error) error {
+func (s *Store) WithGroupSubmissionLock(ctx context.Context, id string, run func(context.Context) error) error {
 	if !s.postgres {
 		s.groupSubmissions.Lock()
 		defer s.groupSubmissions.Unlock()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return run()
+		return run(ctx)
 	}
 	return s.withAdvisoryLock(ctx, "heph:group:"+id, run)
 }
 
-func (s *Store) withAdvisoryLock(ctx context.Context, key string, run func() error) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
+func (s *Store) withAdvisoryLock(ctx context.Context, key string, run func(context.Context) error) error {
+	// Lock holders and waiters use a separate pool so callbacks can always
+	// acquire business connections. Nested locks share the outer transaction.
+	ctxKey := advisoryTxKey{s}
+	tx, nested := ctx.Value(ctxKey).(*sql.Tx)
+	if !nested {
+		var err error
+		tx, err = s.lockDB.BeginTx(ctx, nil)
+		if err != nil {
 			return err
 		}
-		return run()
-	})
+		defer tx.Rollback()
+		ctx = context.WithValue(ctx, ctxKey, tx)
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
+		return err
+	}
+	if err := run(ctx); err != nil || nested {
+		return err
+	}
+	return tx.Commit()
 }
 
 // bind translates placeholders in static queries that contain no '?' literals.
