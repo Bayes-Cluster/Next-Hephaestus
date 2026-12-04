@@ -300,8 +300,9 @@ func (m *dependencies) historyExitCode(ctx context.Context, object meta.Object, 
 func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 	labels := object.GetLabels()
 	job := api.JobRecord{
-		ObservedAt: time.Now().UTC(),
-		UID:        string(object.GetUID()), Namespace: object.GetNamespace(), Name: object.GetName(),
+		CloneConfig: decodeCloneConfig(object.GetAnnotations()),
+		ObservedAt:  time.Now().UTC(),
+		UID:         string(object.GetUID()), Namespace: object.GetNamespace(), Name: object.GetName(),
 		Group: labels[groupLabel], Flavor: labels[flavorLabel], Revision: object.GetResourceVersion(),
 		CreatedAt: object.GetCreationTimestamp().Time, RunDirectory: object.GetAnnotations()[runDirectoryAnnotation],
 	}

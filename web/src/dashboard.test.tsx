@@ -1008,6 +1008,7 @@ test("DevPod creation sends the idle policy and runtime limit", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create DevPod" })).toBeNull())
   expect(fetch.mock.calls.filter(([path, init]) => path === devPods && init?.method === "POST").map(([, init]) => init?.body))
     .toEqual([JSON.stringify({ group: "lab", image: "pytorch", flavor: "cpu-small", on_idle: "delete", idle_timeout_minutes: 15, max_runtime_minutes: 240 })])
+  await waitFor(() => expect(location.pathname).toBe(`/workloads/devpods/${studioPod.name}`))
 })
 
 test("DevPod creation drops an image that left the catalog instead of submitting it", async () => {

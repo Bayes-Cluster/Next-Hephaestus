@@ -17,6 +17,7 @@ import { CreateDevPod, DevPodDetail } from "./devpods"
 import { type PageProps } from "./overview"
 import { JobDetail, WorkflowDetail } from "./workload-details"
 import { jobsWithHistoryPath } from "./job-action"
+import { CreateJob } from "./workload-create"
 
 const collections = [
   { kind: "devpods", label: "DevPods", Detail: DevPodDetail },
@@ -94,13 +95,19 @@ export function Workloads({ group, scope }: PageProps) {
     closeDetail()
   }
 
+  function openCreated(item: { name: string; uid: string }) {
+    navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, listParams),
+      { state: { workloadGroup: group }, replace: Boolean(name) })
+  }
+
   return <>
     <Tabs ref={tabs} value={collection.kind} activationMode="manual" onValueChange={(value) => navigate(`/workloads/${value}`)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <TabsList aria-label="Workload types">
           {collections.map(({ kind, label }) => <TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}
         </TabsList>
-        {collection.kind === "devpods" && <CreateDevPod group={group} />}
+        {collection.kind === "devpods" && <CreateDevPod group={group} onCreated={openCreated} />}
+        {collection.kind === "jobs" && <CreateJob group={group} onCreated={openCreated} />}
       </div>
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
@@ -130,7 +137,7 @@ export function Workloads({ group, scope }: PageProps) {
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
-            pending={scope.pending}
+            pending={scope.pending} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
         </div>
       </SheetContent>}
