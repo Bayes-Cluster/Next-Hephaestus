@@ -2091,6 +2091,20 @@ test("a job without archived logs says so instead of failing", async () => {
   expect(fetch.mock.calls.map(([path]) => path)).toContain(archivedLogs)
 })
 
+test("retained Job files preview after cleanup", async () => {
+  mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    [scoped("/api/v1/job-history/old/files")]: { entries: [{ name: "README.md", size: 12 }] },
+    [scoped("/api/v1/job-history/old/files?path=README.md&preview=true")]: { text: "<b>hello</b>" },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old")
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Browse output" }))
+  fireEvent.click(await screen.findByRole("button", { name: "README.md" }))
+  expect(await screen.findByText("<b>hello</b>")).toHaveProperty("tagName", "PRE")
+})
+
 test("a live job without Pods or archived logs reports the missing archive", async () => {
   mockAPI(member, {
     "/api/v1/jobs/train": { ...liveTrain, status: "Succeeded" },
@@ -2507,6 +2521,7 @@ test("Artifacts retry temporary confirmation errors and upload again after expir
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts/training/uploads"
   const objectURL = "https://s3.example.test/archive"
+  let importStatus: string | undefined
   const confirm = vi.fn()
     .mockImplementationOnce(() => Response.json({ message: "Confirm again" }, { status: 503 }))
     .mockImplementationOnce(() => Response.json({ message: "Upload expired" }, { status: 410 }))
@@ -2531,10 +2546,17 @@ test("Artifacts retry temporary confirmation errors and upload again after expir
   })
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
-    [scoped("/api/v1/artifacts/training")]: { id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+    [scoped("/api/v1/artifacts/training")]: () => Response.json({
+      id: "training", name: "training", owner: "riley", owned: true,
+      versions: [{ id: "v1", version: 1, status: "private", import: importStatus && { status: importStatus } }],
+    }),
+    [scoped("/api/v1/artifact-versions/v1/files")]: { entries: [{ name: "model.json", size: 2 }] },
     [`POST ${base}`]: start,
     [`POST ${base}/upload`]: confirm,
-    [`POST ${base}/new`]: () => Response.json({ job: "import-new" }, { status: 202 }),
+    [`POST ${base}/new`]: () => {
+      importStatus = "importing"
+      return Response.json({ job: "import-new" }, { status: 202 })
+    },
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "training" }))
@@ -2556,6 +2578,11 @@ test("Artifacts retry temporary confirmation errors and upload again after expir
   finishUpload()
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(start).toHaveBeenCalledTimes(2)
+  expect(await screen.findByText(/^importing$/i)).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull()
+  importStatus = "imported"
+  fireEvent.click(await screen.findByRole("button", { name: "Browse files" }, { timeout: 5000 }))
+  expect(await screen.findByText("model.json")).toBeVisible()
 })
 
 test("Artifacts listing pages on the server and sends its visibility filter", async () => {
@@ -2723,6 +2750,39 @@ test("Artifacts import retains its original group when the selected group change
     const request = fetch.mock.calls.find(([url, init]) => url === "/api/v1/artifacts/a/import" && init?.method === "POST")
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ version: 1, source: "workspace:data", group: "lab" })
   })
+})
+
+test("Artifact files navigate folders and paginate", async () => {
+  history.replaceState({}, "", "/artifacts?artifact=weights")
+  const files = "/api/v1/artifact-versions/v3/files"
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [], total: 0 },
+    [scoped("/api/v1/artifacts/weights")]: { id: "weights", name: "weights", owner: "group/lab",
+      versions: [{ id: "v3", version: 3, status: "approved" }] },
+    [scoped(files)]: { entries: [{ name: "data", directory: true }, { name: "empty", directory: true },
+      { name: "restricted", directory: true }] },
+    [scoped(files + "?path=empty")]: { entries: [] },
+    [scoped(files + "?path=restricted")]: () => Response.json({ message: "Access denied" }, { status: 403 }),
+    [scoped(files + "?path=data")]: { entries: [{ name: "large.json", size: 32769 }], next: 50 },
+    [scoped(files + "?path=data&offset=50")]: { entries: [{ name: "small.json", size: 2 }] },
+    [scoped(files + "?path=data%2Fsmall.json&preview=true")]: { text: "{}" },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Browse files" }))
+  expect(screen.getByText("Loading files…")).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole("button", { name: "empty" }))
+  expect(await screen.findByText("No files")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Parent folder" }))
+  fireEvent.click(await screen.findByRole("button", { name: "restricted" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Access denied")
+  fireEvent.click(screen.getByRole("button", { name: "Parent folder" }))
+  fireEvent.click(await screen.findByRole("button", { name: "data" }))
+  expect(await screen.findByText("32,769 B")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "large.json" }))
+  expect(screen.getByRole("alert")).toHaveTextContent("32 KiB")
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  fireEvent.click(await screen.findByRole("button", { name: "small.json" }))
+  expect(await screen.findByText("{}")).toBeVisible()
 })
 
 test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
