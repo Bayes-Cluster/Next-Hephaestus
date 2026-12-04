@@ -42,10 +42,16 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         const validCapacity = Boolean(limit.trim()) && Number.isFinite(capacity) && capacity >= 0
         const percent = validCapacity && capacity > 0 && validUsage ? 100 * usage / capacity : undefined
         const isMemory = name === "memory" || name === "ephemeral-storage" || name === "storage" || name.startsWith("hugepages-")
-        const format = isMemory ? formatMemory : number
-        const label = name === "cpu" ? "CPU" : name === "nvidia.com/gpu" ? "GPUs" : humanize(name)
-        const usedText = validUsage ? (name === "cpu" ? formatCPU(used) : format(usage)) : "—"
-        const limitText = validCapacity ? (name === "cpu" ? formatCPU(limit) : format(capacity)) : "—"
+        const format = (raw: string | undefined, value: number) => {
+          if (name === "cpu") return formatCPU(raw)
+          if (name === "nvidia.com/total-gpumem") return formatMemory(value * 1024 ** 2)
+          return isMemory ? formatMemory(value) : number(value)
+        }
+        const label = ({
+          cpu: "CPU", "nvidia.com/gpu": "GPUs", "nvidia.com/total-gpumem": "VRAM", "nvidia.com/total-gpucores": "GPU cores",
+        } as Record<string, string>)[name] ?? humanize(name)
+        const usedText = validUsage ? format(used, usage) : "—"
+        const limitText = validCapacity ? format(limit, capacity) : "—"
         return <div className="grid min-w-0 gap-1.5" key={`${flavor}/${name}`}>
           <div className="flex min-w-0 flex-wrap justify-between gap-1 text-xs [overflow-wrap:anywhere]">
             <span className="min-w-0">{flavor} / {label}</span>
