@@ -1,0 +1,115 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/google/uuid"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+)
+
+func (m *Transfers) BrowseArtifact(ctx context.Context, ns string, v api.ArtifactVersion, p string, preview bool, offset int) (api.BrowseResult, error) {
+	if strings.HasPrefix(v.ID, "static-") {
+		for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {
+			if v.ID == "static-"+d.Name+"-v1" {
+				return m.browse(ctx, ns, d.PVCName, ".", p, preview, offset)
+			}
+		}
+	}
+	if v.Status == "approved" {
+		return m.browse(ctx, ns, tenant.PublicArtifactsRO, artifactPath(v.Type, v.Owner, v.Name, v.Version), p, preview, offset)
+	}
+	if v.Status == "private" {
+		return m.browse(ctx, ns, tenant.PrivateArtifacts, privateArtifactPath(v), p, preview, offset)
+	}
+	return api.BrowseResult{}, api.Error{Code: "NOT_FOUND", Message: "artifact version is unavailable"}
+}
+
+func (m *Transfers) BrowseRun(ctx context.Context, ns, dir, p string, preview bool, offset int) (api.BrowseResult, error) {
+	source, err := m.WorkspaceSource(ctx, ns, dir)
+	if err != nil {
+		return api.BrowseResult{}, err
+	}
+	return m.browse(ctx, ns, m.cfg.Tenant.Workspace.Name, strings.TrimPrefix(source, "workspace:"), p, preview, offset)
+}
+
+var browseSlots = make(chan struct{}, 4)
+
+func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, preview bool, offset int) (api.BrowseResult, error) {
+	var out api.BrowseResult
+	if err := storage.ValidateBrowse(p, preview, offset); err != nil {
+		return out, err
+	}
+	select {
+	case browseSlots <- struct{}{}:
+		defer func() { <-browseSlots }()
+	default:
+		return out, api.Error{Code: "UNAVAILABLE", Message: "file browsing is busy"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	name := "browse-" + uuid.NewString()
+	spec := m.artifactJob(ns, name, []string{"browse", "/source", strings.ReplaceAll(base, "$", "$$"), strings.ReplaceAll(p, "$", "$$"), strconv.FormatBool(preview), strconv.Itoa(offset)},
+		artifactClaim{name: "source", claim: claim, mount: "/source", readOnly: true})
+	spec.Spec.ActiveDeadlineSeconds = ptr.To(int64(20))
+	spec.Spec.TTLSecondsAfterFinished = ptr.To(int32(60))
+	jobs := m.client.BatchV1().Jobs(ns)
+	job, err := jobs.Create(ctx, spec, meta.CreateOptions{})
+	unavailable := api.Error{Code: "UNAVAILABLE", Message: "could not read output volume"}
+	if err != nil {
+		return out, unavailable
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_ = jobs.Delete(cleanup, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &job.UID}, PropagationPolicy: ptr.To(meta.DeletePropagationBackground)})
+	}()
+	pods := m.client.CoreV1().Pods(ns)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		list, err := pods.List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+		if err != nil {
+			return out, unavailable
+		}
+		for _, pod := range list.Items {
+			if !meta.IsControlledBy(&pod, job) {
+				continue
+			}
+			if pod.Status.Phase == core.PodFailed {
+				return out, unavailable
+			}
+			if pod.Status.Phase != core.PodSucceeded {
+				continue
+			}
+			log, err := pods.GetLogs(pod.Name, &core.PodLogOptions{Container: "transfer", LimitBytes: ptr.To(int64(storage.BrowseOutputLimit + 1))}).Stream(ctx)
+			if err != nil {
+				return out, unavailable
+			}
+			data, err := io.ReadAll(io.LimitReader(log, storage.BrowseOutputLimit+1))
+			log.Close()
+			if err != nil || len(data) > storage.BrowseOutputLimit || json.Unmarshal(data, &out) != nil {
+				return api.BrowseResult{}, unavailable
+			}
+			if out.Error != nil {
+				return api.BrowseResult{}, *out.Error
+			}
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return out, unavailable
+		case <-ticker.C:
+		}
+	}
+}
