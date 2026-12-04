@@ -17,3 +17,10 @@ it("distinguishes empty quantities and credits from zero", () => {
 it("uses the singular credit unit", () => {
   expect(formatCredits(1_000_000)).toBe("1 credit")
 })
+
+it("chooses the credit unit from the displayed amount", () => {
+  expect(formatCredits(1_000_001, "credits", { compact: true })).toBe("1 credit")
+  expect(formatCredits(-1_000_001, "credits", { compact: true })).toBe("-1 credit")
+  expect(formatCredits(1_010_000, "credits", { compact: true })).toBe("1.01 credits")
+  expect(formatCredits(1_000_001)).toBe("1.000001 credits")
+})

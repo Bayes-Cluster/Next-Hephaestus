@@ -11,7 +11,9 @@ export function formatCredits(micros?: number | null, currency = "credits", { co
   if (/^[A-Z]{3}$/.test(currency)) {
     return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits }).format(value)
   }
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value)} ${currency === "credits" && Math.abs(value) === 1 ? "credit" : currency}`
+  const displayed = new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value)
+  const unit = currency === "credits" && (displayed === "1" || displayed === "-1") ? "credit" : currency
+  return `${displayed} ${unit}`
 }
 
 export function parseCredits(input: string) {

@@ -8,7 +8,7 @@ import { mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
-import { formatCPU, formatMemory, number } from "@/lib/format"
+import { formatCPU, formatDate, formatMemory, number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { WorkloadDetail } from "./workload-details"
 import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
@@ -253,7 +253,7 @@ function DevPodMetrics({ path }: { path: string }) {
           <DetailField label="Memory">{formatMemory(sample.memory_bytes)}</DetailField>
           <DetailField label="GPU utilization">{sample.gpu_utilization_percent == null ? "Not sampled" : `${number(sample.gpu_utilization_percent)}%`}</DetailField>
         </dl>
-        <time className="block text-xs text-muted-foreground" dateTime={sample.sampled_at}>{new Date(sample.sampled_at).toLocaleString()}</time>
+        <time className="block text-xs text-muted-foreground" dateTime={sample.sampled_at}>{formatDate(sample.sampled_at, { seconds: true })}</time>
       </> : <p role="status" className="text-sm text-muted-foreground">{pod?.status === "disabled" ? "Metrics collection disabled" : "No metrics sample yet"}</p>}
     </QueryState>
   </section>
