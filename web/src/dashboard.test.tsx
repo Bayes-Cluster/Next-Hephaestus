@@ -2928,6 +2928,25 @@ test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
   },
 )
 
+test("Artifact approvals sort before paginating the pending queue", async () => {
+  history.replaceState({}, "", "/admin/artifacts")
+  mockAPI(admin, {
+    "/api/v1/admin/artifacts/pending": Array.from({ length: 51 }, (_, version) => ({
+      id: `v${version + 1}`, name: "training", owner: "riley", version: version + 1, type: "dataset",
+    })),
+  })
+  render(<App />)
+  expect(await screen.findByRole("button", { name: "Approve training v1" })).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Approve training v51" })).toBeNull()
+  const sort = screen.getByRole("button", { name: "Version" })
+  fireEvent.click(sort)
+  if (sort.closest("th")?.getAttribute("aria-sort") === "ascending") fireEvent.click(sort)
+  expect(await screen.findByRole("button", { name: "Approve training v51" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByRole("button", { name: "Approve training v1" })).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Approve training v51" })).toBeNull()
+})
+
 test("Artifacts approvals refresh decisions and report policy failures", async () => {
   history.replaceState({}, "", "/admin/artifacts")
   const pending = [
@@ -2952,9 +2971,16 @@ test("Artifacts approvals refresh decisions and report policy failures", async (
     return read(input, init)
   })
   render(<App />)
+  const artifactSort = await screen.findByRole("button", { name: "Artifact" })
+  fireEvent.click(artifactSort)
+  expect(artifactSort.closest("th")).toHaveAttribute("aria-sort", "ascending")
   fireEvent.click(await screen.findByRole("button", { name: "Approve training v1" }))
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve training v1" })).toBeNull())
-  fireEvent.click(screen.getByRole("button", { name: "Reject weights v2" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for weights v2" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Reject" }))
+  const reject = within(await screen.findByRole("dialog", { name: "Reject weights v2?" }))
+  expect(fetch.mock.calls.some(([path]) => path === "/api/v1/admin/artifacts/v2/reject")).toBe(false)
+  fireEvent.click(reject.getByRole("button", { name: "Reject" }))
   expect(await screen.findByText("No pending requests")).toBeVisible()
   const toggle = await screen.findByRole("switch", { name: "Require approval for public publishing" })
   await waitFor(() => expect(toggle).toBeEnabled())

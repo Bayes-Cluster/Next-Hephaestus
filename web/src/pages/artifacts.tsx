@@ -1,8 +1,8 @@
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Check, Ellipsis, Plus, X } from "lucide-react"
+import { Check, Ellipsis, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { FileBrowser } from "@/components/file-browser"
@@ -13,7 +13,6 @@ import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, get, messageOf, mutate, resource, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import type { PageProps } from "./overview"
@@ -26,7 +25,6 @@ type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
-  size_bytes?: number
   import?: { status: string; error?: string; can_retry_archive?: boolean }
 }
 
@@ -75,7 +73,7 @@ const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["colu
     return <span className="font-mono tabular-nums">{version ? `v${version.version}` : "—"}</span>
   } },
   { id: "size", header: "Size", cell: ({ row }) =>
-    <span className="font-mono tabular-nums">{formatBytes(latest(row.original)?.size_bytes)}</span> },
+    <span className="text-muted-foreground">{formatBytes()}</span> },
   { id: "tags", header: "Tags", cell: ({ row }) => <Tags tags={row.original.tags} /> },
 ]
 type VersionRow = ArtifactVersion & { actions: React.ReactNode }
@@ -379,11 +377,22 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
   </section>
 }
 
+const approvalColumns: React.ComponentProps<typeof DataTable<ArtifactVersion>>["columns"] = [
+  { id: "artifact", header: "Artifact", accessorFn: (row) => `${row.owner}/${row.name}`, cell: ({ row }) => <>
+    <div className="font-medium">{row.original.name}</div>
+    <div className="font-mono text-xs text-muted-foreground">{row.original.owner}</div>
+  </> },
+  { accessorKey: "type", header: "Type", cell: ({ row }) => <span className="capitalize">{row.original.type}</span> },
+  { accessorKey: "version", header: "Version", cell: ({ row }) => <span className="font-mono tabular-nums">v{row.original.version}</span> },
+]
+
 export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
   const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending")
   const settings = useQuery<Settings>("/api/v1/admin/storage/settings")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [reject, setReject] = useState<ArtifactVersion>()
+  const rejectTrigger = useRef<HTMLButtonElement>(null)
 
   async function update(path: string, method: "POST" | "PATCH", data?: object) {
     setBusy(true)
@@ -409,17 +418,34 @@ export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
     </QueryState>
     <h2 className="text-base font-semibold">Pending approval</h2>
     <QueryState query={pending}>
-      <GridTable columns={["Artifact", "Type", "Version", "Actions"]} empty="No pending requests">
-        {pending.data?.length ? pending.data.map((v) => <TableRow key={v.id}>
-          <TableCell className="font-medium">{v.owner}/{v.name}</TableCell><TableCell className="capitalize">{v.type}</TableCell><TableCell>v{v.version}</TableCell>
-          <TableCell><div className="flex justify-end gap-1">
+      <DataTable columns={approvalColumns} data={pending.data} rowId={(v) => v.id}
+        pageSize={pageSize} empty="No pending requests" actions={{ render: (v) =>
+          <div className="flex justify-end gap-1">
             <Button size="icon-sm" variant="outline" title="Approve" aria-label={`Approve ${v.name} v${v.version}`} disabled={busy || pending.loading}
               onClick={() => void update(resource("admin/artifacts", v.id) + "/approve", "POST")}><Check /></Button>
-            <Button size="icon-sm" variant="outline" title="Reject" aria-label={`Reject ${v.name} v${v.version}`} disabled={busy || pending.loading}
-              onClick={() => void update(resource("admin/artifacts", v.id) + "/reject", "POST")}><X /></Button>
-          </div></TableCell>
-        </TableRow>) : null}
-      </GridTable>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon-sm" variant="ghost" title="Approval actions" aria-label={`Actions for ${v.name} v${v.version}`}
+                  disabled={busy || pending.loading} onFocus={(event) => { rejectTrigger.current = event.currentTarget }}><Ellipsis /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem variant="destructive" onSelect={() => setReject(v)}>Reject</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>,
+        }} />
     </QueryState>
+    {reject && <ConfirmDialog title={`Reject ${reject.name} v${reject.version}?`} submit="Reject"
+      onClose={() => setReject(undefined)}
+      onCloseAutoFocus={(event) => {
+        if (rejectTrigger.current?.isConnected) {
+          event.preventDefault()
+          rejectTrigger.current.focus()
+        }
+      }}
+      onConfirm={async () => {
+        await mutate(resource("admin/artifacts", reject.id) + "/reject", "POST")
+        refresh()
+      }} />}
   </section>
 }

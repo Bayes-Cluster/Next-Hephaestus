@@ -13,8 +13,27 @@ viewport was 1440 × 900 and the narrow viewport was 390 × 844.
 - Opened Browse, entered a folder, and selected a file with the keyboard.
   Confirmed the breadcrumb, selected row, 2 KiB size, and JSON preview. Escape
   closed each layer after its exit animation. The document stayed 390 px wide.
-- The Artifact API supplies no version size, so the catalog uses the missing
-  value marker for Size. File sizes come from the browse endpoint.
+
+## Artifact size availability
+
+The catalog and detail responses use `pkg/api/artifacts.go`'s
+`ArtifactVersion`, which has no total size field. Size therefore displays
+`—` for empty versions, workspace and job imports, uploaded archives, and
+published versions alike.
+
+`artifact_uploads.size_bytes` records the compressed transfer length for
+upload validation. It cannot represent the extracted version size or cover
+versions created through other paths. `DataUsage.total_bytes` measures S3
+locations or export transfers and has no artifact version association.
+The browse endpoint reports individual files in a paginated directory.
+Those sizes are displayed when browsing. The catalog performs no file-list
+requests and does not derive totals from partial listings.
+
+## Approval queue follow-up
+
+The approval queue keeps the server's initial owner/name/version order.
+The shared table supports sorting and 50-row client-side pagination. Approve
+uses the existing action and Reject requires confirmation before posting.
 
 The 12 artifact-focused Vitest tests and the production build passed. Vite
 reported a bundle-size warning.
