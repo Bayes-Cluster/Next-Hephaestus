@@ -22,7 +22,6 @@ git:
   service_port: 3000
 tenant:
   namespace_prefix: u-
-  default_local_queue: default
   default_cluster_queue: default-cq
   kueue_api_version: kueue.x-k8s.io/v1beta1
   workspace_pvc:
@@ -37,7 +36,6 @@ images:
 flavors:
   - name: cpu-small
     description: 2 vCPU and 4 GiB RAM
-    local_queue: default
     cpu: "2"
     memory: 4Gi
     supported_kinds: [job, jobset, devpod, workflow]

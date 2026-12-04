@@ -16,7 +16,7 @@ The overlay mounts a PVC for SQLite and runs one server replica. For PostgreSQL,
 
    Both queues can borrow CPU and memory in the `gpu-pools` Cohort. GPU quotas stay tied to the node labels for their respective flavors. Kueue reserves quota for all JobSet pods together and requeues workloads that exceed the Pods Ready timeout.
 
-   The example OIDC group `external-ml` uses `gpu-mig-cq` in the separate `external-gpu-pools` Cohort. Adjust the group mapping and queues for the teams in your issuer. Argo must watch tenant namespaces, including those created after installation.
+   Every group routes all of its workloads to one ClusterQueue, so create a group for each pool a team may use. Bind a group with `PATCH /api/v1/admin/groups/{id}`; for example, `{"cluster_queue":"gpu-mig-cq","cohort":"external-gpu-pools"}` confines an external group to the MIG pool in the separate `external-gpu-pools` Cohort. Groups without a binding use `gpu-exclusive-cq`. Argo must watch tenant namespaces, including those created after installation.
 
    [Enable Argo Workflow Pod cleanup](../../base/argo-workflows/README.md) on the installed controller.
 

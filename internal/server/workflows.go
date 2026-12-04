@@ -23,11 +23,15 @@ func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.Use
 }
 
 func (s server) doSubmitWorkflow(ctx context.Context, u api.UserInfo, req api.SubmitWorkflowRequest, token, gitUsername string) (api.WorkflowInfo, error) {
+	ctx, err := s.submitGroup(ctx, u, req.Group)
+	if err != nil {
+		return *new(api.WorkflowInfo), err
+	}
 	if err := s.tenants.EnsureWorkflowExecutor(ctx, u.Namespace); err != nil {
 		return *new(api.WorkflowInfo), err
 	}
 	result, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.WorkflowInfo, error) {
-		return s.jobs.WorkflowService.SubmitWorkflow(ctx, u.Namespace, u.Groups, req, token, gitUsername)
+		return s.jobs.WorkflowService.SubmitWorkflow(ctx, u.Namespace, req, token, gitUsername)
 	})
 	return result, err
 }

@@ -136,7 +136,7 @@ func (r terminalRenderer) write(value any) error {
 		output = r.list([]string{"ID", "Event", "Resource", "Message", "Age"}, "events", -1, rowsFor(v, r.eventRow))
 	case api.UserInfo:
 		output = r.card("Identity", "User", v.Username, "Tenant/Namespace", v.Namespace, "Role", v.Role,
-			"Status", v.Status, "Balance", currency(v.BalanceMicros, ""), "Billing Mode", v.BillingMode)
+			"Status", v.Status, "Billing Mode", v.BillingMode)
 	case api.BillingSummary:
 		output = r.billing(v)
 	case api.BillingLedger:

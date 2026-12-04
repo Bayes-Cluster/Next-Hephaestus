@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"k8s.io/utils/ptr"
 )
 
 // groupStore opens SQLite, or PostgreSQL when HEPH_TEST_POSTGRES_DSN names a database whose
@@ -102,19 +103,24 @@ func TestGroupMembershipSelection(t *testing.T) {
 	if memberships, err = db.GroupsForTenant(ctx, "alice"); err != nil || !reflect.DeepEqual(memberships, want) {
 		t.Fatalf("memberships with default = %+v, %v", memberships, err)
 	}
-	for selected, expected := range map[string]api.GroupMembership{"": want[0], "research": want[1]} {
-		group, err := db.ResolveGroup(ctx, "alice", selected)
-		if err != nil || group != expected {
+	for selected, expected := range map[string]string{"": "lab", "research": "research"} {
+		group, err := db.SelectGroup(ctx, "alice", selected)
+		if err != nil || group.ID != expected {
 			t.Fatalf("selection %q = %+v, %v", selected, group, err)
 		}
 	}
-	if _, err := db.ResolveGroup(ctx, "alice", "private"); !errors.Is(err, sql.ErrNoRows) {
+	for _, selected := range []string{"private", ""} {
+		if _, err := db.SelectGroup(ctx, "bob", selected); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("selection %q by a tenant outside the group: %v", selected, err)
+		}
+	}
+	if _, err := db.SelectGroup(ctx, "alice", "private"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("nonmember selection: %v", err)
 	}
 	if err := db.RemoveGroupMember(ctx, alice, "lab", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ResolveGroup(ctx, "alice", ""); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := db.SelectGroup(ctx, "alice", ""); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("revoked default: %v", err)
 	}
 }
@@ -158,9 +164,10 @@ func TestGroupMembershipAdministration(t *testing.T) {
 	}
 	aliceMember := api.GroupMember{TenantID: "alice", Username: "alice", Role: "admin"}
 	bobMember := api.GroupMember{TenantID: "bob", Username: "bob", Role: "member"}
+	// A new group starts unbound, without a dataset override and with an empty balance.
 	want := []api.Group{
-		{ID: "empty", Members: []api.GroupMember{}},
-		{ID: "lab", Members: []api.GroupMember{aliceMember, bobMember}},
+		{ID: "empty", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}},
+		{ID: "lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{aliceMember, bobMember}},
 	}
 	if groups, err := db.Groups(ctx); err != nil || !reflect.DeepEqual(groups, want) {
 		t.Fatalf("groups = %+v, %v", groups, err)
@@ -223,6 +230,62 @@ func TestGroupMembershipAdministration(t *testing.T) {
 	}
 	if total != len(expected) || !reflect.DeepEqual(audit, expected) {
 		t.Fatalf("audit = %v, total = %d", audit, total)
+	}
+}
+
+func TestGroupGovernanceUpdate(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	platform := api.UserInfo{Username: "admin", Role: "admin", TenantID: "carol"}
+	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	update := func(p api.GroupPatch) api.Group {
+		t.Helper()
+		if err := db.UpdateGroup(ctx, "lab", p, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		groups, err := db.Groups(ctx)
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("groups = %+v, %v", groups, err)
+		}
+		return groups[0]
+	}
+	// An empty patch leaves the group unbound to any queue.
+	if group := update(api.GroupPatch{}); group.ClusterQueue != "" || group.Cohort != "" || group.DatasetsOverridden {
+		t.Fatalf("new group = %+v", group)
+	}
+	if group := update(api.GroupPatch{ClusterQueue: ptr.To("research-cq"), Cohort: ptr.To("research-pool")}); group.ClusterQueue != "research-cq" || group.Cohort != "research-pool" {
+		t.Fatalf("binding = %+v", group)
+	}
+	if group := update(api.GroupPatch{AllowedDatasets: ptr.To([]string{})}); !group.DatasetsOverridden || len(group.AllowedDatasets) != 0 || group.ClusterQueue != "research-cq" {
+		t.Fatalf("dataset override = %+v", group)
+	}
+	if err := db.SetGroupMember(ctx, platform, "lab", "alice", "member"); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := db.TenantGroups(ctx, "alice")
+	if err != nil || len(groups) != 1 || groups[0].ID != "lab" || groups[0].ClusterQueue != "research-cq" || !groups[0].DatasetsOverridden {
+		t.Fatalf("tenant groups = %+v, %v", groups, err)
+	}
+	if group := update(api.GroupPatch{ResetAllowedDatasets: true}); group.DatasetsOverridden || group.Cohort != "research-pool" {
+		t.Fatalf("reset = %+v", group)
+	}
+	if err := db.UpdateGroup(ctx, "ghost", api.GroupPatch{Cohort: ptr.To("pool")}, "admin"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unknown group: %v", err)
+	}
+	type key struct{ Actor, Action, Target string }
+	audit := map[key]bool{}
+	entries, _, err := db.AuditPage(ctx, 100, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		audit[key{entry.Actor, entry.Action, entry.Target}] = true
+	}
+	expected := map[key]bool{{"admin", "group.create", "lab"}: true, {"admin", "group.update", "lab"}: true, {"admin", "group.member.set", "lab"}: true}
+	if len(entries) != 6 || !reflect.DeepEqual(audit, expected) {
+		t.Fatalf("audit = %v, total = %d", audit, len(entries))
 	}
 }
 

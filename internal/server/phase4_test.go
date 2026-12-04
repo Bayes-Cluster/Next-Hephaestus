@@ -24,10 +24,15 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -39,6 +44,37 @@ func phase4Store(t *testing.T) *store.Store {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// joinGroup creates a group, adds a development token user to it and selects it as the user's
+// default group.
+func joinGroup(t *testing.T, db *store.Store, username, group string) api.AdminTenantInfo {
+	t.Helper()
+	ctx := t.Context()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "heph:dev-static", Subject: username, Username: username}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := api.UserInfo{Role: "admin"}
+	if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, platform, group, u.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(ctx, u.ID, group); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+// localQueue is the queue onboarding creates for a group inside a tenant namespace.
+func localQueue(version, namespace, group, clusterQueue string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": version, "kind": "LocalQueue",
+		"metadata": map[string]any{"name": config.QueueName(group), "namespace": namespace},
+		"spec":     map[string]any{"clusterQueue": clusterQueue},
+	}}
 }
 
 func TestWildcardAppGrant(t *testing.T) {
@@ -111,13 +147,23 @@ func checkRequest(t *testing.T, h http.Handler, r *http.Request, status int, con
 func TestGovernanceRBACAndWebhook(t *testing.T) {
 	ctx := t.Context()
 	db := phase4Store(t)
-	cfg := &config.Config{Auth: config.Auth{AdminUsernames: []string{"admin"}, DevStaticTokens: map[string]string{"fixture-admin": "admin", "fixture-member": "alice"}},
-		Billing: config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}}
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets, cfg.Tenant.AutoApprove = nil, false
+	cfg.Auth.AdminUsernames = []string{"admin"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-member": "alice"}
+	cfg.Billing = config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}
 	v, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := New(cfg, v, nil, nil, nil, nil, Options{Store: db})
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+	})
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
 	bear := func(method, path, who, body string) *http.Request {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer fixture-"+who)
@@ -137,10 +183,22 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	checkRequest(t, h, bear("GET", "/api/v1/jobs", "member", ""), 403, "TENANT_SUSPENDED")
 	checkRequest(t, h, bear("PATCH", url, "admin", `{"status":"active"}`), 200, `"status":"active"`)
 	start := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
-	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
+	// The balance, the usage and the arrears belong to the group the tenant runs under.
+	const group = "lab"
+	platform := api.UserInfo{Role: "admin"}
+	if err := db.CreateGroup(ctx, group, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Meter(ctx, id, api.UsageBucket{WorkloadUID: "other", BucketStart: start}, true); err != nil {
+	if err := db.SetGroupMember(ctx, platform, group, id, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(ctx, id, group); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Meter(ctx, id, group, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Meter(ctx, id, group, api.UsageBucket{WorkloadUID: "other", BucketStart: start}, true); err != nil {
 		t.Fatal(err)
 	}
 	usage := "/api/v1/billing/usage?from=" + start.Format(time.RFC3339) + "&to=" + start.Add(time.Minute).Format(time.RFC3339)
@@ -180,7 +238,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		{WorkloadUID: "window", BucketStart: day, CostMicros: 1_000_001, VGPUFraction: 0.75},
 		{WorkloadUID: "window", BucketStart: day.Add(time.Minute), CostMicros: 99},
 	} {
-		if err := db.Meter(ctx, id, bucket, false); err != nil {
+		if err := db.Meter(ctx, id, group, bucket, false); err != nil {
 			t.Fatalf("meter bucket %d: %v", i, err)
 		}
 	}
@@ -209,32 +267,67 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	}
 	rows, err = csv.NewReader(w.Body).ReadAll()
 	if err != nil || len(rows) != 3 ||
-		!slices.Equal(rows[0], []string{"id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"}) ||
-		!slices.Equal(rows[1], []string{raw.Buckets[0].ID, "window", "", "", "", "2026-04-02T00:00:00Z", "0", "0", "0.75", "1000001", "0"}) ||
-		!slices.Equal(rows[2], []string{raw.Buckets[1].ID, "window", "", "", "", "2026-04-01T23:59:00Z", "0", "0", "1.5", "1234567", "0"}) {
+		!slices.Equal(rows[0], usageColumns) ||
+		!slices.Equal(rows[1], []string{raw.Buckets[0].ID, id, "window", "", "", "", "2026-04-02T00:00:00Z", "0", "0", "0.75", "1000001", "0"}) ||
+		!slices.Equal(rows[2], []string{raw.Buckets[1].ID, id, "window", "", "", "", "2026-04-01T23:59:00Z", "0", "0", "1.5", "1234567", "0"}) {
 		t.Fatalf("usage CSV = %v, %v", rows, err)
 	}
+	// A tenant outside the group learns nothing about its balance, usage or ledger.
+	for _, path := range []string{"/api/v1/billing/summary?group=lab", "/api/v1/billing/ledger?group=lab", usage + "&group=lab"} {
+		checkRequest(t, h, bear("GET", path, "admin", ""), 404, "group not found")
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "admin", ""), 404, "no default group")
 	if _, err := db.AdvanceArrears(ctx, time.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "member", ""), 402, "PAYMENT_REQUIRED")
-	body := `{"tenant_id":"` + id + `","external_id":"payment-1","amount_micros":125}`
-	pay := func(signature string) *http.Request {
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "member", `{"flavor":"cpu-small","image":"pytorch-cpu","command":["true"]}`), 402, "PAYMENT_REQUIRED")
+	body := `{"group_id":"` + group + `","external_id":"payment-1","amount_micros":125}`
+	pay := func(body, signature string) *http.Request {
 		r := httptest.NewRequest("POST", "/api/v1/billing/webhooks/fixture", strings.NewReader(body))
 		r.Header.Set("X-Heph-Signature", signature)
 		return r
 	}
-	checkRequest(t, h, pay("00"), 401, "signature")
-	mac := hmac.New(sha256.New, []byte(cfg.Billing.WebhookSecrets["fixture"]))
-	mac.Write([]byte(body))
-	signature := hex.EncodeToString(mac.Sum(nil))
-	for range 2 {
-		checkRequest(t, h, pay(signature), 204, "")
+	sign := func(body string) string {
+		mac := hmac.New(sha256.New, []byte(cfg.Billing.WebhookSecrets["fixture"]))
+		mac.Write([]byte(body))
+		return hex.EncodeToString(mac.Sum(nil))
 	}
-	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"balance_micros":25`)
-	checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, `"total":2`)
-	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
-	checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"total":2`)
+	oldBody := `{"tenant_id":"` + id + `","external_id":"payment-1","amount_micros":125}`
+	checkRequest(t, h, pay(oldBody, sign(oldBody)), 400, "invalid payment order")
+	checkRequest(t, h, pay(body, sign(oldBody)), 401, "signature")
+	for range 2 {
+		checkRequest(t, h, pay(body, sign(body)), 204, "")
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "member", ""), 200, `"group_id":"lab","mode":"prepaid","currency":"USD","billing_state":"normal","balance_micros":25`)
+	w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", "member", ""), 200, `"total":2`)
+	buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
+	if err != nil || len(buckets) != 2 {
+		t.Fatalf("group usage = %+v, %v", buckets, err)
+	}
+	// Each charge names the group that paid and the member whose workload caused it.
+	var charged string
+	for _, b := range buckets {
+		if b.CostMicros == 100 {
+			charged = b.ID
+		}
+	}
+	charge := `"group_id":"lab","tenant_id":"` + id + `","entry_type":"charge","amount_micros":-100,"balance_after_micros":-100,"reference_id":"` + charged + `","note":"","created_by":"system"`
+	if body := w.Body.String(); !strings.Contains(body, charge) || !strings.Contains(body, `"group_id":"lab","entry_type":"topup","amount_micros":125,"balance_after_micros":25,"reference_id":"`) {
+		t.Fatalf("ledger = %s, want %s", body, charge)
+	}
+	w = checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
+	if want := `"groups":[{"group_id":"lab","billing_state":"normal","balance_micros":25,"topup_micros":125,"month_spend_micros":0,"total_spend_micros":2234866,"gpu_hours":0.0375}]`; !strings.Contains(w.Body.String(), want) {
+		t.Fatalf("admin billing summary = %s, want %s", w.Body, want)
+	}
+	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary?format=csv", "admin", ""), 200, "group_id,billing_state,balance_micros,topup_micros,month_spend_micros,total_spend_micros,gpu_hours")
+
+	// Administrators credit a group, and the entry records which administrator did it.
+	const credits = "/api/v1/admin/billing/credits"
+	checkRequest(t, h, bear("POST", credits, "member", `{"group_id":"lab","entry_type":"grant","amount_micros":5}`), 403, "FORBIDDEN")
+	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"ghost","entry_type":"grant","amount_micros":5}`), 404, "group not found")
+	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"lab","entry_type":"grant","amount_micros":5,"note":"bonus"}`), 201,
+		`"group_id":"lab","tenant_id":"`+listing.Tenants[0].ID+`","entry_type":"grant","amount_micros":5,"balance_after_micros":30,"reference_id":"","note":"bonus","created_by":"admin"`)
+	checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"total":5`)
 }
 
 func TestBrowserOAuthAndCSRF(t *testing.T) {

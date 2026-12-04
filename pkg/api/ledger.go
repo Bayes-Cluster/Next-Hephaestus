@@ -9,9 +9,12 @@ type BillingLedger struct {
 	Total   int           `json:"total"`
 }
 
+// LedgerEntry is one movement of a group's balance. TenantID names the member whose usage or
+// action produced it and is empty when no member caused it.
 type LedgerEntry struct {
 	ID                 string    `json:"id"`
-	TenantID           string    `json:"tenant_id"`
+	GroupID            string    `json:"group_id"`
+	TenantID           string    `json:"tenant_id,omitempty"`
 	EntryType          string    `json:"entry_type"`
 	AmountMicros       int64     `json:"amount_micros"`
 	BalanceAfterMicros int64     `json:"balance_after_micros"`

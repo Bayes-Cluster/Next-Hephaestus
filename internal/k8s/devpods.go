@@ -43,9 +43,13 @@ const (
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
 
-func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
 	var prefetch []core.Secret
 	defer m.lockTenantStorage(ns, false)()
+	group, err := requestGroup(ctx)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
 	if req.Name == "" {
 		name, err := randomName("dev-")
 		if err != nil {
@@ -68,7 +72,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	datasets, err := m.jobs.datasets(ctx, groups, req.Datasets, req.Env)
+	datasets, err := m.jobs.datasets(ctx, req.Datasets, req.Env)
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -90,7 +94,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 		command = slices.Clone(img.DevPodCommand)
 	}
 	t := m.jobs.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
-	if err := m.storage.applyStorage(ctx, settings.Server, ns, groups, req.WorkloadStorage, f, false, &t.Spec, &prefetch); err != nil {
+	if err := m.storage.applyStorage(ctx, settings.Server, ns, req.WorkloadStorage, f, false, &t.Spec, &prefetch); err != nil {
 		return api.DevPodInfo{}, err
 	}
 	t.Spec.RestartPolicy = core.RestartPolicyAlways
@@ -109,7 +113,8 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 		t.Spec.Containers[0].Ports = append(t.Spec.Containers[0].Ports, core.ContainerPort{ContainerPort: int32(p)})
 	}
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
-	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name})
+	// The group label reaches the Pods, where metering reads it.
+	t.Labels = labels.Merge(selector, labels.Set{flavorLabel: f.Name, meterNameLabel: req.Name, groupLabel: group.ID})
 	t.Annotations = rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
 	// One timestamp anchors both the idle and runtime clocks.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -119,7 +124,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, groups []string, 
 		annotations[key] = value
 	}
 	d, err := m.client.AppsV1().Deployments(ns).Create(ctx, &apps.Deployment{
-		ObjectMeta: meta.ObjectMeta{Name: req.Name, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, queueLabel: f.LocalQueue}),
+		ObjectMeta: meta.ObjectMeta{Name: req.Name, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, groupLabel: group.ID, queueLabel: config.QueueName(group.ID)}),
 			Annotations: annotations},
 		Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(1)), Selector: &meta.LabelSelector{MatchLabels: selector},
 			Strategy: apps.DeploymentStrategy{Type: apps.RecreateDeploymentStrategyType}, Template: t},

@@ -27,9 +27,16 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := api.FlavorInfo{Name: "small", LocalQueue: "default", CPU: "1", Memory: "1Gi", HourlyRateMicros: ptr.To(int64(600)), SupportedKinds: []string{api.KindDevPod}}
+	f := api.FlavorInfo{Name: "small", CPU: "1", Memory: "1Gi", HourlyRateMicros: ptr.To(int64(600)), SupportedKinds: []string{api.KindDevPod}}
 	cfg := &config.Config{Flavors: []api.FlavorInfo{f}, Images: []config.Image{{Name: "studio", Image: "alpine:3"}}}
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Usage is billed to the group named on the Pod, whoever created the workload.
+	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", u.ID, "member"); err != nil {
 		t.Fatal(err)
 	}
 	client := fake.NewSimpleClientset()
@@ -37,7 +44,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	m.Jobs.dataStore = db
 	create := func(name string) {
 		t.Helper()
-		if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}); err != nil {
+		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,7 +86,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	if err := (billing.Engine{Store: db, Source: m.Observer, Config: cfg}).Tick(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	usage, err := db.Usage(ctx, u.ID, now, now.Add(time.Minute))
+	usage, err := db.Usage(ctx, "lab", now, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +96,10 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	}
 	if len(costs) != 3 || costs["existing"] != 10 || costs["new"] != 20 || costs["resized"] != 20 {
 		t.Fatalf("cost per minute = %v", costs)
+	}
+	for _, b := range usage {
+		if b.TenantID != u.ID || b.GroupID != "lab" {
+			t.Fatalf("bucket %+v is not attributed to its tenant and group", b)
+		}
 	}
 }

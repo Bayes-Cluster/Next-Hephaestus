@@ -95,8 +95,6 @@ git:
 
 tenant:
   auto_approve: true
-  group_cluster_queues: {}
-  group_cohorts: {}
   network_policy:
     enabled: false
     allowed_egress_cidrs: []
@@ -104,7 +102,7 @@ tenant:
     api_server_cidrs: []
     api_server_port: 443
   namespace_prefix: "u-"
-  default_local_queue: "default"
+  # Groups without a ClusterQueue binding route to this queue.
   default_cluster_queue: "default-cq"
   kueue_api_version: "kueue.x-k8s.io/v1beta1"
   max_storage: 200Gi
@@ -134,14 +132,12 @@ images:
 flavors:
   - name: "cpu-small"
     description: "2 vCPU / 4 GiB RAM (testing, preprocessing, lightweight scripts)"
-    local_queue: "default"
     cpu: "2"
     memory: "4Gi"
     supported_kinds: ["job", "jobset", "devpod", "workflow"]
 
   - name: "cpu-medium"
     description: "4 vCPU / 8 GiB RAM"
-    local_queue: "default"
     cpu: "4"
     memory: "8Gi"
     supported_kinds: ["job", "jobset", "devpod", "workflow"]
@@ -149,7 +145,6 @@ flavors:
   # Production GPU flavors (K8s 1.33 classic HAMi / K8s 1.36+ HAMi DRA compat):
   # - name: "vgpu-8g-25c"
   #   description: "HAMi vGPU slice: 8 GiB VRAM / 25% compute"
-  #   local_queue: "gpu-shared"
   #   cpu: "4"
   #   memory: "16Gi"
   #   gpu: 1
@@ -162,7 +157,6 @@ flavors:
   #
   # - name: "gpu-1x"
   #   description: "Exclusive single GPU (supports distributed JobSet)"
-  #   local_queue: "gpu-exclusive"
   #   cpu: "8"
   #   memory: "32Gi"
   #   gpu: 1
@@ -178,4 +172,5 @@ datasets:
     # Select a class supporting ReadOnlyMany, or configure a static CSI source.
     # Set datasets: [] when this example dataset is unavailable.
     storage_class: shared-readonly
+    # Platform groups that may mount it; "*" admits every group.
     allowed_groups: ["*"]

@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,11 +20,17 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
+
+// groupContext records the group that test submissions run under.
+func groupContext(ctx context.Context) context.Context {
+	return config.WithGroup(ctx, api.Group{ID: "lab"})
+}
 
 func TestListJobsFilters(t *testing.T) {
 	cfg := &config.Config{}
@@ -61,7 +68,7 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	}
 	cfg.Workload.FinishedTTLSeconds = 3600
 	cfg.StoragePool.SharedStorageClass = "shared"
-	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", LocalQueue: "gpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindJobSet}})
+	cfg.Flavors = append(cfg.Flavors, api.FlavorInfo{Name: "vgpu", CPU: "4", Memory: "16Gi", GPU: 1, GPUMemMiB: 8192, GPUCores: 25, SupportedKinds: []string{api.KindJobSet}})
 	client := fake.NewSimpleClientset(&core.PersistentVolumeClaim{
 		ObjectMeta: meta.ObjectMeta{Name: cfg.Tenant.Workspace.Name, Namespace: "u-alice"},
 		Spec:       core.PersistentVolumeClaimSpec{AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce}},
@@ -102,11 +109,11 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	} {
 		bad := req
 		bad.Kind, bad.ActiveDeadlineSeconds, bad.BackoffLimit = tc.kind, &tc.deadline, &tc.retries
-		if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, bad, ""); err == nil || !strings.Contains(err.Error(), tc.message) {
+		if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", bad, ""); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Fatalf("expected %q validation error, got %v", tc.message, err)
 		}
 	}
-	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, "oauth-token"); err != nil {
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", req, "oauth-token"); err != nil {
 		t.Fatal(err)
 	}
 	job, err := client.BatchV1().Jobs("u-alice").Get(ctx, "cpu", meta.GetOptions{})
@@ -162,19 +169,19 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	cfg.StoragePool.SharedStorageClass = ""
 	req.ActiveDeadlineSeconds, req.BackoffLimit = nil, nil
 	req.Replicas = ptr.To(int32(2))
-	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", req, ""); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
 		t.Fatalf("expected RWX guard for multiple replicas, got %v", err)
 	}
 	req.MountWorkspace = ptr.To(false)
 	req.Replicas = ptr.To(int32(0))
-	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err == nil {
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", req, ""); err == nil {
 		t.Fatal("accepted zero replicas")
 	}
 	req.Replicas = ptr.To(int32(2))
 	if _, err := db.ChangeRuntimeSetting(ctx, cfg, "admin", "workload.finished_ttl_seconds", []byte("7200")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Jobs.SubmitJob(ctx, "u-alice", nil, req, ""); err != nil {
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", req, ""); err != nil {
 		t.Fatal(err)
 	}
 	set, err := dyn.Resource(JobSets).Namespace("u-alice").Get(ctx, "distributed", meta.GetOptions{})
@@ -183,7 +190,7 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	}
 	replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
 	suspended, _, _ := unstructured.NestedBool(set.Object, "spec", "suspend")
-	if len(replicated) != 1 || !suspended || set.GetLabels()["kueue.x-k8s.io/queue-name"] != "gpu" {
+	if len(replicated) != 1 || !suspended || set.GetLabels()[queueLabel] != config.QueueName("lab") || set.GetLabels()[groupLabel] != "lab" {
 		t.Fatalf("unexpected JobSet spec: %+v", set.Object)
 	}
 	entry := replicated[0].(map[string]any)
@@ -262,5 +269,71 @@ func testGitRetryCheckouts(t *testing.T, command []string) {
 		if err := os.WriteFile(filepath.Join(source, "attempt-output"), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSubmissionRunsUnderTheRequestGroup(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = []config.Dataset{{DatasetInfo: api.DatasetInfo{Name: "demo-data", MountPath: "/data/demo-data"},
+		PVCName: "dataset-demo-data", StorageClass: "shared-readonly", AllowedGroups: []string{"research"}}}
+	client := fake.NewSimpleClientset()
+	m := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
+	ctx, ns := t.Context(), "u-alice"
+	req := api.SubmitJobRequest{Name: "cpu", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
+		Git: api.GitContext{RepoURL: cfg.Auth.IssuerURL + "/alice/demo.git", CommitSHA: strings.Repeat("a", 40)}}
+	// Without a group a workload has neither a queue nor a balance to bill.
+	if _, err := m.Jobs.SubmitJob(ctx, ns, req, ""); err == nil {
+		t.Fatal("accepted a submission without a group")
+	}
+	req.Datasets = []string{"demo-data"}
+	for _, g := range []api.Group{{ID: "lab"}, {ID: "lab", AllowedDatasets: []string{}, DatasetsOverridden: true}} {
+		if _, err := m.Jobs.SubmitJob(config.WithGroup(ctx, g), ns, req, ""); err == nil {
+			t.Fatalf("group %+v mounted a dataset outside its allowlist", g)
+		}
+	}
+	req.Name = "allowed"
+	if _, err := m.Jobs.SubmitJob(config.WithGroup(ctx, api.Group{ID: "research"}), ns, req, ""); err != nil {
+		t.Fatalf("configured dataset under an allowed group: %v", err)
+	}
+	req.Name, req.Datasets = "cpu", nil
+	under := config.WithGroup(ctx, api.Group{ID: "lab"})
+	if _, err := m.Jobs.SubmitJob(under, ns, req, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.CreateDevPod(under, ns, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := client.BatchV1().Jobs(ns).Get(ctx, "cpu", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := client.AppsV1().Deployments(ns).Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every flavor of the group is queued through the group's LocalQueue.
+	queue := config.QueueName("lab")
+	if job.Labels[queueLabel] != queue || job.Labels[groupLabel] != "lab" || job.Spec.Template.Labels[groupLabel] != "lab" ||
+		d.Labels[queueLabel] != queue || d.Labels[groupLabel] != "lab" || d.Spec.Template.Labels[groupLabel] != "lab" {
+		t.Fatalf("job labels = %v / %v, DevPod labels = %v / %v", job.Labels, job.Spec.Template.Labels, d.Labels, d.Spec.Template.Labels)
+	}
+	pod := func(name string, labels map[string]string) {
+		t.Helper()
+		p := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(name), Labels: labels},
+			Spec: job.Spec.Template.Spec, Status: core.PodStatus{Phase: core.PodRunning}}
+		if _, err := client.CoreV1().Pods(ns).Create(ctx, p, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pod("billed", job.Spec.Template.Labels)
+	legacy := maps.Clone(job.Spec.Template.Labels)
+	delete(legacy, groupLabel)
+	pod("legacy", legacy)
+	samples, err := m.Observer.BillingSamples(ctx)
+	if err != nil || len(samples) != 1 || samples[0].Namespace != ns || samples[0].GroupID != "lab" || samples[0].Bucket.WorkloadUID != "billed" {
+		t.Fatalf("samples = %+v, %v", samples, err)
 	}
 }

@@ -54,12 +54,8 @@ billing:
 tenant:
   auto_approve: false
   namespace_prefix: u-
-  default_local_queue: cpu
   default_cluster_queue: cpu-cq
   kueue_api_version: kueue.x-k8s.io/v1beta2
-  local_queues:
-    gpu-shared: gpu-shared-cq
-    gpu-exclusive: gpu-exclusive-cq
   network_policy:
     enabled: true
     # Set Pod, Service, node and internal ingress CIDRs for this cluster.
@@ -91,21 +87,18 @@ images:
     description: PyTorch CUDA 12.4 runtime
 flavors:
   - name: cpu-small
-    local_queue: cpu
     cpu: '2'
     memory: 4Gi
     max_shm_size: 1Gi
     max_scratch_size: 10Gi
     supported_kinds: [job, jobset, devpod, workflow]
   - name: cpu-medium
-    local_queue: cpu
     cpu: '4'
     memory: 8Gi
     max_shm_size: 2Gi
     max_scratch_size: 20Gi
     supported_kinds: [job, jobset, devpod, workflow]
   - name: gpu-quarter
-    local_queue: gpu-shared
     cpu: '4'
     memory: 16Gi
     gpu: 1
@@ -118,7 +111,6 @@ flavors:
       next-hephaestus.io/gpu-pool: shared
     supported_kinds: [job, devpod, workflow]
   - name: gpu-half
-    local_queue: gpu-shared
     cpu: '8'
     memory: 32Gi
     gpu: 1
@@ -131,7 +123,6 @@ flavors:
       next-hephaestus.io/gpu-pool: shared
     supported_kinds: [job, devpod, workflow]
   - name: gpu-1x
-    local_queue: gpu-exclusive
     cpu: '8'
     memory: 32Gi
     gpu: 1
@@ -142,7 +133,6 @@ flavors:
       next-hephaestus.io/gpu-pool: exclusive
     supported_kinds: [job, jobset, devpod, workflow]
   - name: gpu-4x
-    local_queue: gpu-exclusive
     cpu: '32'
     memory: 128Gi
     gpu: 4

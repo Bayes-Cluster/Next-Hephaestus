@@ -57,7 +57,7 @@ func TestSubmitGitCloneRoute(t *testing.T) {
 			const ns, token = "u-alice", "test-oauth"
 			req := api.SubmitJobRequest{Name: "git-route", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
 				Git: api.GitContext{RepoURL: tc.repo, CommitSHA: strings.Repeat("a", 40)}}
-			_, err := m.Jobs.SubmitJob(ctx, ns, nil, req, token, "cnb")
+			_, err := m.Jobs.SubmitJob(groupContext(ctx), ns, req, token, "cnb")
 			if tc.clone == "" {
 				if err == nil {
 					t.Fatal("accepted an invalid or unapproved clone URL")

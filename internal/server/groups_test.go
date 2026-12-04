@@ -58,9 +58,20 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("lead", http.MethodPost, all, `{"id":"lab"}`, forbidden, "administrator role required")
 	call("lead", http.MethodGet, all, "", forbidden, "administrator role required")
 	call("admin", http.MethodPost, all, `{"id":"Lab"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
-	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusCreated, `{"id":"lab","members":[]}`)
+	const (
+		newGroup   = `"cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
+		boundGroup = `"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
+	)
+	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusCreated, `{"id":"lab",`+newGroup+`"members":[]}`)
 	call("admin", http.MethodPost, all, `{"id":"lab"}`, http.StatusConflict, "ALREADY_EXISTS")
 	call("admin", http.MethodPost, all, `{"id":"research"}`, http.StatusCreated, "")
+
+	// Only platform admins bind a queue or set the dataset allowlist.
+	call("lead", http.MethodPatch, all+"/lab", `{"cluster_queue":"research-cq"}`, forbidden, "administrator role required")
+	call("admin", http.MethodPatch, all+"/ghost", `{"cluster_queue":"research-cq"}`, missing, "NOT_FOUND")
+	call("admin", http.MethodPatch, all+"/lab", `{"cohort":"Bad Name"}`, http.StatusBadRequest, "invalid queue or cohort name")
+	call("admin", http.MethodPatch, all+"/lab", `{"allowed_datasets":["unknown"]}`, http.StatusBadRequest, "unknown dataset")
+	call("admin", http.MethodPatch, all+"/lab", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[]}`, noContent, "")
 	for _, m := range [][3]string{{"lab", lead, "admin"}, {"lab", alice, "member"}, {"research", lead, "member"}} {
 		call("admin", http.MethodPut, member(m[0])+m[1], set(m[2]), noContent, "")
 	}
@@ -75,14 +86,16 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	// learn nothing about groups they do not belong to.
 	lab := `"members":[{"tenant_id":"` + alice + `","username":"alice","role":"member"},` +
 		`{"tenant_id":"` + lead + `","username":"lead","role":"admin"}]`
-	research := `{"id":"research","members":[{"tenant_id":"` + lead + `","username":"lead","role":"member"}]}`
+	research := `{"id":"research",` + newGroup + `"members":[{"tenant_id":"` + lead + `","username":"lead","role":"member"}]}`
 	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
 	call("admin", http.MethodGet, groups+"/lab", "", http.StatusOK, lab)
 	call("alice", http.MethodGet, groups+"/lab", "", forbidden, "group administrator role required")
 	call("lead", http.MethodGet, groups+"/research", "", forbidden, "group administrator role required")
 	call("bob", http.MethodGet, groups+"/lab", "", missing, "NOT_FOUND")
 	call("lead", http.MethodGet, groups+"/ghost", "", missing, "NOT_FOUND")
-	call("admin", http.MethodGet, all, "", http.StatusOK, `[{"id":"lab",`+lab+`},`+research+`]`)
+	call("admin", http.MethodGet, all, "", http.StatusOK, `[{"id":"lab",`+boundGroup+lab+`},`+research+`]`)
+	// A group administrator sees the balance and the bindings of the group it administers.
+	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `{"id":"lab",`+boundGroup+lab+`}`)
 
 	// Group admins exercise their role only inside their own group.
 	call("lead", http.MethodPut, member("lab")+bob, set("member"), noContent, "")
@@ -148,18 +161,19 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 		audit[entry{e.Actor, e.Action, e.Target, e.Detail}] = true
 	}
 	expected := map[entry]bool{
-		{"admin", "group.create", "lab", "{}"}:                                                    true,
-		{"admin", "group.create", "research", "{}"}:                                               true,
-		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:       true,
-		{"admin", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:     true,
-		{"admin", "group.member.set", "research", `{"tenant_id":"` + lead + `","role":"member"}`}: true,
-		{"admin", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"admin"}`}:      true,
-		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:        true,
-		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"admin"}`}:         true,
-		{"lead", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:      true,
-		{"bob", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"member"}`}:       true,
-		{"lead", "group.member.remove", "lab", `{"tenant_id":"` + bob + `"}`}:                     true,
-		{"carol", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:       true,
+		{"admin", "group.create", "lab", "{}"}:                                                                             true,
+		{"admin", "group.create", "research", "{}"}:                                                                        true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + lead + `","role":"admin"}`}:                                true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:                              true,
+		{"admin", "group.member.set", "research", `{"tenant_id":"` + lead + `","role":"member"}`}:                          true,
+		{"admin", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"admin"}`}:                               true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:                                 true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"admin"}`}:                                  true,
+		{"lead", "group.member.set", "lab", `{"tenant_id":"` + alice + `","role":"member"}`}:                               true,
+		{"bob", "group.member.set", "lab", `{"tenant_id":"` + carol + `","role":"member"}`}:                                true,
+		{"admin", "group.update", "lab", `{"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[]}`}: true,
+		{"lead", "group.member.remove", "lab", `{"tenant_id":"` + bob + `"}`}:                                              true,
+		{"carol", "group.member.set", "lab", `{"tenant_id":"` + bob + `","role":"member"}`}:                                true,
 	}
 	if page.Total != len(expected) || !reflect.DeepEqual(audit, expected) {
 		t.Fatalf("audit = %v, total = %d", audit, page.Total)

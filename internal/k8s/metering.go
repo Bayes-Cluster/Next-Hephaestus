@@ -79,6 +79,18 @@ func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error)
 		if name == "" || kind == "" {
 			continue
 		}
+		group := p.Labels[groupLabel]
+		if group == "" && m.dataStore != nil {
+			_, assigned, lookupErr := m.dataStore.LegacyWorkloadGroup(ctx, p.Namespace)
+			if lookupErr != nil {
+				err = errors.Join(err, fmt.Errorf("resolve legacy Pod %s/%s billing group: %w", p.Namespace, p.Name, lookupErr))
+				continue
+			}
+			group = assigned
+		}
+		if group == "" {
+			continue
+		}
 		card := cards[flavor]
 		if card == 0 {
 			card = m.cfg.Billing.CardMemoryMiB
@@ -109,7 +121,7 @@ func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error)
 			}
 		}
 		if valid {
-			out = append(out, billing.Sample{Namespace: p.Namespace, Bucket: b, RateVersion: p.Annotations[api.RateVersionAnnotation]})
+			out = append(out, billing.Sample{Namespace: p.Namespace, GroupID: group, Bucket: b, RateVersion: p.Annotations[api.RateVersionAnnotation]})
 		}
 	}
 	return out, err
@@ -137,6 +149,8 @@ func (m *Observer) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name,
 	return api.KindJob, owner.Name, labels[flavorLabel]
 }
 
+// ReconcileDevPodBilling puts DevPods of suspended groups on billing hold and turns the hold
+// of a recovered group into a manual stop.
 func (m *Observer) ReconcileDevPodBilling(ctx context.Context, db *store.Store, suspended []string) error {
 	list, err := m.client.AppsV1().Deployments(meta.NamespaceAll).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
@@ -144,28 +158,45 @@ func (m *Observer) ReconcileDevPodBilling(ctx context.Context, db *store.Store, 
 	}
 	for i := range list.Items {
 		d := &list.Items[i]
-		if d.DeletionTimestamp != nil || !slices.Contains(suspended, d.Namespace) && devStopReason(d) != stopBilling {
+		if d.DeletionTimestamp != nil {
+			continue
+		}
+		group := d.Labels[groupLabel]
+		if group == "" {
+			_, assigned, lookupErr := db.LegacyWorkloadGroup(ctx, d.Namespace)
+			if lookupErr != nil {
+				err = errors.Join(err, fmt.Errorf("resolve legacy DevPod %s/%s billing group: %w", d.Namespace, d.Name, lookupErr))
+				continue
+			}
+			group = assigned
+		}
+		held := slices.Contains(suspended, group)
+		if !held && devStopReason(d) != stopBilling {
 			continue
 		}
 		current, changeErr := m.devPods.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
-			t, e := db.TenantByNamespace(ctx, current.Namespace)
+			currentGroup := current.Labels[groupLabel]
+			if currentGroup == "" {
+				currentGroup = group
+			}
+			g, e := db.GroupByID(ctx, currentGroup)
 			if e != nil {
 				return false, e
 			}
-			switch {
-			case t.BillingState == "suspended":
-				if devStopReason(current) == stopBilling && current.Spec.Replicas != nil && *current.Spec.Replicas == 0 {
-					return false, nil
+			if g.BillingState != "suspended" {
+				if g.BalanceMicros >= 0 && devStopReason(current) == stopBilling {
+					setDevStopReason(current, stopManual)
+					return true, nil
 				}
-				if err := m.recordDevPodStop(ctx, db, current); err != nil {
-					return false, err
-				}
-				markDevPodStop(current, stopBilling)
-			case t.BalanceMicros >= 0 && devStopReason(current) == stopBilling:
-				setDevStopReason(current, stopManual)
-			default:
 				return false, nil
 			}
+			if devStopReason(current) == stopBilling && current.Spec.Replicas != nil && *current.Spec.Replicas == 0 {
+				return false, nil
+			}
+			if err := m.recordDevPodStop(ctx, db, current); err != nil {
+				return false, err
+			}
+			markDevPodStop(current, stopBilling)
 			return true, nil
 		})
 		if changeErr == nil {

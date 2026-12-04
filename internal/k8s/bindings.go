@@ -30,7 +30,7 @@ func artifactPath(kind, owner, name string, version int) string {
 	return path.Join(kind+"s", owner, name, fmt.Sprintf("v%d", version))
 }
 
-func (m *Storage) resolveBinding(ctx context.Context, ns string, groups []string, b api.DataBinding) (resolvedBinding, error) {
+func (m *Storage) resolveBinding(ctx context.Context, ns string, b api.DataBinding) (resolvedBinding, error) {
 	if b.Mode != "" && b.Mode != "ro" && b.Mode != "rw" {
 		return resolvedBinding{}, invalid("bind mode must be ro or rw")
 	}
@@ -66,7 +66,7 @@ func (m *Storage) resolveBinding(ctx context.Context, ns string, groups []string
 		return resolvedBinding{}, noWrites
 	}
 	if owner == "public" && n == 1 {
-		for _, d := range m.cfg.TenantDatasets(ctx, groups) {
+		for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {
 			if d.Name == name {
 				return resolvedBinding{claim: d.PVCName, ro: true, claimRO: true}, nil
 			}
@@ -104,7 +104,7 @@ func (m *Storage) retainRunDirectory(pod *core.PodSpec, dir string, git, multi b
 	}
 }
 
-func (m *Storage) addBindings(ctx context.Context, ns string, groups []string, bindings []api.DataBinding, paths map[string]bool, multi bool, pod *core.PodSpec) error {
+func (m *Storage) addBindings(ctx context.Context, ns string, bindings []api.DataBinding, paths map[string]bool, multi bool, pod *core.PodSpec) error {
 	for _, b := range bindings {
 		target := b.MountPath
 		if !path.IsAbs(target) || target == "/" || path.Clean(target) != target ||
@@ -116,7 +116,7 @@ func (m *Storage) addBindings(ctx context.Context, ns string, groups []string, b
 				return invalid("bind path %q overlaps another mount", target)
 			}
 		}
-		binding, err := m.resolveBinding(ctx, ns, groups, b)
+		binding, err := m.resolveBinding(ctx, ns, b)
 		if err != nil {
 			return err
 		}

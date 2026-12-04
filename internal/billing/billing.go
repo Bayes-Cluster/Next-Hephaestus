@@ -18,8 +18,13 @@ import (
 
 type Sample struct {
 	Namespace   string
+	GroupID     string
 	Bucket      api.UsageBucket
 	RateVersion string
+}
+
+type debtor struct {
+	tenant, group string
 }
 
 type Source interface {
@@ -91,7 +96,8 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 		err  error
 	}
 	rates := map[int64]rateResult{}
-	batches := make(map[string][]api.UsageBucket)
+	// Each batch meters one tenant's usage under one of its groups.
+	batches := make(map[debtor][]api.UsageBucket)
 	err = sampleErr
 	for _, sample := range samples {
 		id := byNamespace[sample.Namespace]
@@ -132,29 +138,30 @@ func (e Engine) Tick(ctx context.Context, now time.Time) error {
 			continue
 		}
 		b.CostMicros = amount
-		batches[id] = append(batches[id], b)
+		who := debtor{id, sample.GroupID}
+		batches[who] = append(batches[who], b)
 	}
 	const batchSize = 100
-	for id, buckets := range batches {
+	for who, buckets := range batches {
 		for start := 0; start < len(buckets); start += batchSize {
 			batch := buckets[start:min(start+batchSize, len(buckets))]
-			batchErr := e.Store.MeterBatch(ctx, id, batch, prepaid)
+			batchErr := e.Store.MeterBatch(ctx, who.tenant, who.group, batch, prepaid)
 			if batchErr == nil {
 				continue
 			}
 			err = errors.Join(err, batchErr)
 			if len(batch) > 1 && ctx.Err() == nil {
 				for _, b := range batch {
-					err = errors.Join(err, e.Store.Meter(ctx, id, b, prepaid))
+					err = errors.Join(err, e.Store.Meter(ctx, who.tenant, who.group, b, prepaid))
 				}
 			}
 		}
 	}
 	if prepaid {
-		namespaces, arrearsErr := e.Store.AdvanceArrears(ctx, now, time.Duration(cfg.GracePeriodMinutes)*time.Minute)
+		groups, arrearsErr := e.Store.AdvanceArrears(ctx, now, time.Duration(cfg.GracePeriodMinutes)*time.Minute)
 		err = errors.Join(err, arrearsErr)
 		if arrearsErr == nil {
-			err = errors.Join(err, e.Source.ReconcileDevPodBilling(ctx, e.Store, namespaces))
+			err = errors.Join(err, e.Source.ReconcileDevPodBilling(ctx, e.Store, groups))
 		}
 	}
 	return err

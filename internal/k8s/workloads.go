@@ -31,6 +31,7 @@ import (
 
 const (
 	queueLabel    = "kueue.x-k8s.io/queue-name"
+	groupLabel    = "next-hephaestus.io/group"
 	flavorLabel   = "next-hephaestus.io/flavor"
 	containerName = "workload"
 	jobSetKind    = "JobSet"
@@ -48,6 +49,16 @@ func invalid(format string, args ...any) error {
 	return api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf(format, args...)}
 }
 
+// requestGroup returns the group a submission runs and is billed under. Workloads without one
+// have neither a queue nor a balance.
+func requestGroup(ctx context.Context) (api.Group, error) {
+	g := config.Group(ctx)
+	if g.ID == "" {
+		return g, api.Error{Code: "FORBIDDEN", Message: "no group selected"}
+	}
+	return g, nil
+}
+
 func randomName(prefix string) (string, error) {
 	var b [10]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -56,9 +67,13 @@ func randomName(prefix string) (string, error) {
 	return fmt.Sprintf("%s%x", prefix, b), nil
 }
 
-func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
+func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJobRequest, token string, username ...string) (api.JobInfo, error) {
 	var prefetch []core.Secret
 	defer m.lockTenantStorage(namespace, false)()
+	group, err := requestGroup(ctx)
+	if err != nil {
+		return api.JobInfo{}, err
+	}
 	if req.Kind == "" {
 		req.Kind = api.KindJob
 	}
@@ -116,7 +131,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	selected, err := m.datasets(ctx, groups, req.Datasets, req.Env)
+	selected, err := m.datasets(ctx, req.Datasets, req.Env)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -135,7 +150,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 		// Retry Pods need a fresh checkout, while their run outputs share the PVC.
 		m.storage.retainRunDirectory(&template.Spec, dir, req.Git.RepoURL != "" && retries == 0, replicas > 1)
 	}
-	if err := m.storage.applyStorage(ctx, settings.Server, namespace, groups, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
+	if err := m.storage.applyStorage(ctx, settings.Server, namespace, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
 		return api.JobInfo{}, err
 	}
 
@@ -148,8 +163,9 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, groups []string,
 
 	kind := "Job"
 	version := "batch/v1"
-	labels := map[string]string{queueLabel: flavor.LocalQueue, flavorLabel: flavor.Name}
-	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name}
+	// The queue label sends every flavor of the group to its ClusterQueue.
+	labels := map[string]string{queueLabel: config.QueueName(group.ID), groupLabel: group.ID, flavorLabel: flavor.Name}
+	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name, groupLabel: group.ID}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
 	var object meta.Object
 	if req.Kind == api.KindJob {
@@ -291,9 +307,9 @@ func resolveImage(images []config.Image, name string, allowReference bool) (conf
 	return config.Image{}, invalid("invalid or unavailable image %q", name)
 }
 
-func (m *Jobs) datasets(ctx context.Context, groups, names []string, env map[string]string) ([]config.Dataset, error) {
+func (m *Jobs) datasets(ctx context.Context, names []string, env map[string]string) ([]config.Dataset, error) {
 	allowed := map[string]config.Dataset{}
-	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
+	for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {
 		allowed[d.Name] = d
 	}
 	selected := make([]config.Dataset, 0, len(names))

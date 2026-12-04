@@ -5,17 +5,22 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
 func (s server) usage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.doUsage(r.Context(), u)
+	ctx, err := s.groupRequest(r, u)
+	if err != nil {
+		return err
+	}
+	out, err := s.doUsage(ctx, u)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, error) {
-	quota, err := s.jobs.Observer.GetQuota(ctx, u.Namespace)
+	quota, err := s.jobs.Observer.GetQuota(ctx, u.Namespace, config.Group(ctx).ID)
 	if err != nil {
 		return *new(api.UsageSummary), err
 	}

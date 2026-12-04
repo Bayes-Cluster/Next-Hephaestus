@@ -42,6 +42,16 @@ func TestRemoteMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Tools act under the caller's default group unless the tool names another one.
+	if err := db.CreateGroup(t.Context(), "lab", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(t.Context(), alice.ID, "lab"); err != nil {
+		t.Fatal(err)
+	}
 	cookie, err := db.NewSession(t.Context(), alice.ID, nil, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -154,18 +164,22 @@ func TestRemoteMCP(t *testing.T) {
 	for _, tool := range []string{"submit_job", "submit_workflow"} {
 		t.Run(tool, func(t *testing.T) {
 			for _, tc := range []struct {
-				name, host, token     string
-				wantSecret, wantError bool
+				name, host, token, group string
+				wantSecret, wantError    bool
 			}{
-				{"private", "private.example.com", "fixture-repository-token", true, false},
-				{"no-token", "private.example.com", "", false, false},
-				{"public", "public.example.com", "fixture-repository-token", false, false},
-				{"denied", "unknown.example.com", "fixture-repository-token", false, true},
+				{"private", "private.example.com", "fixture-repository-token", "", true, false},
+				{"no-token", "private.example.com", "", "", false, false},
+				{"public", "public.example.com", "fixture-repository-token", "lab", false, false},
+				{"denied", "unknown.example.com", "fixture-repository-token", "", false, true},
+				{"other-group", "public.example.com", "fixture-repository-token", "research", false, true},
 			} {
 				gitToken.Store(&tc.token)
 				repo := "https://" + tc.host + "/alice/demo.git"
 				commit := strings.Repeat("a", 40)
 				args := map[string]any{"name": tc.name, "flavor": "cpu-small", "image": "pytorch-cpu"}
+				if tc.group != "" {
+					args["group"] = tc.group
+				}
 				if tool == "submit_job" {
 					args["kind"] = "job"
 					args["git"] = api.GitContext{RepoURL: repo, CommitSHA: commit}
@@ -202,6 +216,16 @@ func TestRemoteMCP(t *testing.T) {
 				}
 				if (found == 1) != tc.wantSecret || found > 1 {
 					t.Fatalf("%s: got %d Git credential Secrets, want credential %v", tc.name, found, tc.wantSecret)
+				}
+				if tc.wantError || tool != "submit_job" {
+					return
+				}
+				created, err := client.BatchV1().Jobs(alice.Namespace).Get(t.Context(), tc.name, meta.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if queue := created.Labels["kueue.x-k8s.io/queue-name"]; queue != config.QueueName("lab") {
+					t.Fatalf("%s: queued through %q, want the group queue %q", tc.name, queue, config.QueueName("lab"))
 				}
 			}
 		})

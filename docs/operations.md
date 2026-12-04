@@ -182,3 +182,27 @@ uses the existing short-lived Git Secret for eligible clones and mounts it in
 the clone init container.
 | No GPU usage or idle telemetry | Check DCGM/HAMi series labels and the Prometheus query endpoint. Allow a full metering minute with live Pods and compare the tenant billing breakdown. |
 | Control plane fails to roll out | Check Secret keys, PostgreSQL connectivity, migration logs, and OIDC discovery from the server Pod. |
+## Group billing schema and payment webhook replay
+
+Startup converts the tenant billing schema in one database transaction. It
+uses each tenant's valid default group or sole membership, or creates a
+private group for a tenant with no memberships. Resolve missing defaults
+for tenants in multiple groups and reconcile conflicting queue or dataset
+policies before starting the upgrade. The startup error identifies the
+tenant or group that requires attention.
+
+The conversion preserves payment identities and status. Replaying an
+already credited payment returns HTTP 204 without adding a ledger entry.
+Existing workloads retain their assigned paying group when the tenant
+changes their default group.
+
+For a confirmed payment awaiting settlement, keep the original provider URL
+`POST /api/v1/billing/webhooks/{provider}`, `external_id`, and `amount_micros`.
+Confirm the intended paying group and replace `tenant_id` with its `group_id`
+in the JSON body. Compute HMAC-SHA256 over the exact new body bytes with that
+provider's configured webhook secret and send the hex digest as
+`X-Heph-Signature`. Resend the callback for the same payment without charging
+the customer again. A successful callback or identical retry returns HTTP 204.
+A correctly signed tenant-only payload returns 400. Reusing its signature on
+the changed body returns 401. A conflicting amount or group for an existing
+provider and external ID returns 409.

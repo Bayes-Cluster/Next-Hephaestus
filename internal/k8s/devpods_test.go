@@ -2,7 +2,9 @@ package k8s
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -26,6 +28,93 @@ import (
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
+
+func TestLegacyDevPodBillingLifecycle(t *testing.T) {
+	ctx := t.Context()
+	dsn := filepath.Join(t.TempDir(), "devpod.db")
+	db := reopenStore(t, dsn)
+	defer db.Close()
+	raw, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	for _, stmt := range []string{
+		"INSERT INTO groups (id) VALUES ('lab'),('other')",
+		"INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at,default_group_id) VALUES ('alice','issuer','alice','','u-alice','local','active','member',1,'other')",
+		"INSERT INTO group_members VALUES ('lab','alice','member'),('other','alice','member')",
+		"INSERT INTO legacy_workload_groups VALUES ('alice','lab')",
+	} {
+		if _, err := raw.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Billing.Mode = "prepaid"
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const ns, name = "u-alice", "studio"
+	d := &apps.Deployment{
+		ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: maps.Clone(devSelector)},
+		Spec:       apps.DeploymentSpec{Replicas: ptr.To[int32](0), Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: map[string]string{devPodLabel: name}}}},
+	}
+	setDevStopReason(d, stopManual)
+	d.Labels[devPodLabel] = name
+	pod := &core.Pod{
+		ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: "studio-running", UID: "pod", Labels: map[string]string{
+			managedLabel: managedValue, kindLabel: api.KindDevPod, meterNameLabel: name, flavorLabel: "cpu-small",
+		}},
+		Status: core.PodStatus{Phase: core.PodRunning},
+	}
+	client := fake.NewSimpleClientset(d, pod)
+	m := New(client, nil, cfg)
+	m.DevPods.dataStore, m.Observer.dataStore = db, db
+	samples, err := m.Observer.BillingSamples(ctx)
+	if err != nil || len(samples) != 1 || samples[0].GroupID != "lab" {
+		t.Fatalf("legacy running pod samples = %+v, %v", samples, err)
+	}
+	if _, err := m.DevPods.StartDevPod(ctx, ns, name); err != nil {
+		t.Fatal(err)
+	}
+	current := studioDeployment(t, client, ns)
+	if current.Labels[groupLabel] != "lab" || current.Spec.Template.Labels[groupLabel] != "lab" || *current.Spec.Replicas != 1 {
+		t.Fatalf("legacy DevPod was not attributed and started: %+v", current)
+	}
+	if _, err := m.DevPods.CreateDevPod(config.WithGroup(ctx, api.Group{ID: "lab"}), ns, api.CreateDevPodRequest{
+		Name: "new-studio", Flavor: "cpu-small", Image: "pytorch-cpu",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "DELETE FROM group_members WHERE tenant_id='alice' AND group_id='lab'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, podName := range []string{name, "new-studio"} {
+		_, startErr := m.DevPods.StartDevPod(ctx, ns, podName)
+		_, resizeErr := m.DevPods.ResizeDevPod(ctx, ns, podName, "cpu-small")
+		_, updateErr := m.DevPods.UpdateDevPod(ctx, ns, podName, api.UpdateDevPodRequest{OnIdle: "off"})
+		_, _, openErr := m.DevPods.OpenDevPod(ctx, ns, podName, 0)
+		for operation, err := range map[string]error{"start": startErr, "resize": resizeErr, "policy update": updateErr, "open": openErr} {
+			var denied api.Error
+			if !errors.As(err, &denied) || denied.Code != "FORBIDDEN" {
+				t.Errorf("%s %s after revocation: %v", operation, podName, err)
+			}
+		}
+		if _, err := m.DevPods.StopDevPod(ctx, ns, podName); err != nil {
+			t.Fatal(err)
+		}
+		current, err := client.AppsV1().Deployments(ns).Get(ctx, podName, meta.GetOptions{})
+		if err != nil || current.Labels[groupLabel] != "lab" || current.Spec.Template.Labels[groupLabel] != "lab" {
+			t.Fatalf("%s billing assignment changed: %+v, %v", podName, current, err)
+		}
+		if err := m.DevPods.DeleteDevPod(ctx, ns, podName, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestDevPodListReadsWorkloadsOnce(t *testing.T) {
 	const ns = "test"
@@ -83,7 +172,7 @@ func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
 	req := api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", IdleTimeoutMinutes: 15}
-	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, req)
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, req)
 	if err != nil || created.OnIdle != "off" || created.IdleTimeoutMinutes != 0 {
 		t.Fatalf("create with idle off: %+v, %v", created, err)
 	}
@@ -148,7 +237,7 @@ func TestDevPodImageDefaults(t *testing.T) {
 			})
 			client := fake.NewSimpleClientset()
 			m := New(client, nil, cfg)
-			created, err := m.DevPods.CreateDevPod(t.Context(), "u-alice", nil, api.CreateDevPodRequest{
+			created, err := m.DevPods.CreateDevPod(groupContext(t.Context()), "u-alice", api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: tc.image, Ports: tc.ports,
 			})
 			if err != nil {
@@ -196,7 +285,7 @@ func TestDevPodReaperPolicies(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := context.Background()
-			created, err := m.DevPods.CreateDevPod(ctx, "u-alice", nil, api.CreateDevPodRequest{
+			created, err := m.DevPods.CreateDevPod(groupContext(ctx), "u-alice", api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: tc.action,
 				IdleTimeoutMinutes: 1, MaxRuntimeMinutes: tc.runtime,
 			})
@@ -231,10 +320,10 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
-	if _, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1}); err == nil {
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1}); err == nil {
 		t.Fatal("accepted a negative runtime limit")
 	}
-	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", MaxRuntimeMinutes: 1,
 	})
 	if err != nil || created.MaxRuntimeMinutes != 1 {
@@ -319,7 +408,7 @@ func TestDevPodRuntimeLimits(t *testing.T) {
 	cfg.Server.DevPodMaxRuntimeMinutes, cfg.Server.DevPodMaxRuntimeLimitMinutes = 30, 60
 	m := New(fake.NewSimpleClientset(), nil, cfg)
 	for _, tc := range []struct{ request, want int }{{0, 30}, {45, 45}, {600, 60}} {
-		created, err := m.DevPods.CreateDevPod(t.Context(), "u-alice", nil, api.CreateDevPodRequest{
+		created, err := m.DevPods.CreateDevPod(groupContext(t.Context()), "u-alice", api.CreateDevPodRequest{
 			Name: "studio-" + strconv.Itoa(tc.request), Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: tc.request,
 		})
 		if err != nil || created.MaxRuntimeMinutes != tc.want {
@@ -356,7 +445,7 @@ func TestDevPodReaperRecordsEvents(t *testing.T) {
 		{Name: "ephemeral", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1},
 		{Name: "longrun", Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: 1},
 	} {
-		if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, req); err != nil {
+		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, req); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -420,7 +509,7 @@ func newIdleDeleteDevPod(t *testing.T, dsn string) (*fake.Clientset, *Services, 
 	if err := db.SeedCatalog(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	created, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -522,7 +611,7 @@ func replaceStudio(t *testing.T, client *fake.Clientset, namespace, uid string) 
 func recreateStudio(t *testing.T, devPods *DevPods, namespace, uid string) {
 	t.Helper()
 	ctx := t.Context()
-	created, err := devPods.CreateDevPod(ctx, namespace, nil, api.CreateDevPodRequest{
+	created, err := devPods.CreateDevPod(groupContext(ctx), namespace, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: api.DevPodIdleOff})
 	if err != nil {
 		t.Fatal(err)
@@ -800,7 +889,7 @@ func TestDevPodIdleDeletedDevPodIsNotServed(t *testing.T) {
 	// Its name stays taken until the deletion is complete.
 	db := reopenStore(t, dsn)
 	m.DevPods.dataStore = db
-	if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); !apie.IsAlreadyExists(err) {
 		t.Fatalf("the name of a DevPod whose deletion is incomplete was reused: %v", err)
 	}
@@ -1106,7 +1195,7 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := context.Background()
 	ns := "u-alice"
-	created, err := m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888}, IdleTimeoutMinutes: 100})
 	if err != nil || created.Status != "Queued" || created.IdleTimeoutMinutes != 90 {
 		t.Fatalf("create DevPod = %+v, %v", created, err)

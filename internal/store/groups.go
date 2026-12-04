@@ -5,16 +5,41 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // membershipColumns selects a membership and whether it is the tenant's default group.
 const membershipColumns = `m.group_id,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
 
+// groupColumns selects a group's queue binding, dataset allowlist and billing state.
+const groupColumns = `g.id,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
+
 func scanMembership(row scanner) (m api.GroupMembership, err error) {
 	err = row.Scan(&m.ID, &m.Role, &m.Default)
 	return
+}
+
+func decodeGroup(g api.Group, datasets string, warning sql.NullInt64) (api.Group, error) {
+	if err := json.Unmarshal([]byte(datasets), &g.AllowedDatasets); err != nil {
+		return g, err
+	}
+	g.DatasetsOverridden = g.AllowedDatasets != nil
+	if g.AllowedDatasets == nil {
+		g.AllowedDatasets = []string{}
+	}
+	g.WarningSince = nullableTime(warning)
+	return g, nil
+}
+
+func scanGroup(row scanner) (api.Group, error) {
+	var g api.Group
+	var datasets string
+	var warning sql.NullInt64
+	if err := row.Scan(&g.ID, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
+		return g, err
+	}
+	return decodeGroup(g, datasets, warning)
 }
 
 func memberDetail(tenantID, role string) (string, error) {
@@ -26,7 +51,7 @@ func memberDetail(tenantID, role string) (string, error) {
 }
 
 func (s *Store) CreateGroup(ctx context.Context, id, actor string) error {
-	if id == "" || len(validation.IsDNS1123Label("lq-"+id)) != 0 {
+	if id == "" || !config.IsLabel(config.QueueName(id)) {
 		return api.Error{Code: "INVALID_ARGUMENT", Message: "group ID must be an RFC 1123 label of at most 60 characters"}
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
@@ -42,6 +67,42 @@ func (s *Store) CreateGroup(ctx context.Context, id, actor string) error {
 			return api.Error{Code: "ALREADY_EXISTS", Message: "group already exists"}
 		}
 		return s.audit(ctx, tx, actor, "group.create", id, "{}")
+	})
+}
+
+// UpdateGroup changes the queue binding, cohort or dataset allowlist of a group and audits the
+// change. A missing group returns sql.ErrNoRows.
+func (s *Store) UpdateGroup(ctx context.Context, id string, p api.GroupPatch, actor string) error {
+	var datasets *string
+	if p.ResetAllowedDatasets {
+		value := "null"
+		datasets = &value
+	} else if p.AllowedDatasets != nil {
+		data, err := json.Marshal(*p.AllowedDatasets)
+		if err != nil {
+			return err
+		}
+		value := string(data)
+		datasets = &value
+	}
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE groups SET cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
+			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), p.ClusterQueue, p.Cohort, datasets, id)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return sql.ErrNoRows
+		}
+		detail, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, actor, "group.update", id, string(detail))
 	})
 }
 
@@ -151,6 +212,39 @@ func (s *Store) GroupsForTenant(ctx context.Context, tenantID string) ([]api.Gro
 	return groups, rows.Err()
 }
 
+// TenantGroups returns the record of every group a tenant belongs to, ordered by ID.
+func (s *Store) TenantGroups(ctx context.Context, tenantID string) ([]api.Group, error) {
+	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT `+groupColumns+` FROM groups g
+		JOIN group_members m ON m.group_id=g.id WHERE m.tenant_id=? ORDER BY g.id`), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := []api.Group{}
+	for rows.Next() {
+		g, err := scanGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
+}
+
+// GroupByID returns one group's record without its members. A missing group returns sql.ErrNoRows.
+func (s *Store) GroupByID(ctx context.Context, id string) (api.Group, error) {
+	return scanGroup(s.db.QueryRowContext(ctx, s.bind(`SELECT `+groupColumns+` FROM groups g WHERE g.id=?`), id))
+}
+
+// SelectGroup returns the record of the group a tenant acts under. An empty groupID selects the
+// tenant's default group. A tenant without a default and a caller outside the group return
+// sql.ErrNoRows.
+func (s *Store) SelectGroup(ctx context.Context, tenantID, groupID string) (api.Group, error) {
+	return scanGroup(s.db.QueryRowContext(ctx, s.bind(`SELECT `+groupColumns+` FROM groups g
+		JOIN group_members m ON m.group_id=g.id JOIN tenants t ON t.id=m.tenant_id
+		WHERE t.id=? AND g.id=COALESCE(NULLIF(?,''),t.default_group_id)`), tenantID, groupID))
+}
+
 func (s *Store) SetDefaultGroup(ctx context.Context, tenantID, groupID string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		// Serialize default selection with membership removal for the same tenant.
@@ -171,24 +265,23 @@ func (s *Store) SetDefaultGroup(ctx context.Context, tenantID, groupID string) e
 	})
 }
 
-func (s *Store) ResolveGroup(ctx context.Context, tenantID, groupID string) (api.GroupMembership, error) {
-	// An empty groupID selects the tenant's default group.
-	return scanMembership(s.db.QueryRowContext(ctx, s.bind(`SELECT `+membershipColumns+` FROM group_members m
-		JOIN tenants t ON t.id=m.tenant_id WHERE t.id=? AND m.group_id=COALESCE(NULLIF(?,''),t.default_group_id)`),
-		tenantID, groupID))
-}
-
 // rosterQuery selects each group with the tenant, username and role of every member.
-const rosterQuery = `SELECT g.id,m.tenant_id,t.username,m.role FROM groups g
+const rosterQuery = `SELECT ` + groupColumns + `,m.tenant_id,t.username,m.role FROM groups g
 	LEFT JOIN group_members m ON m.group_id=g.id LEFT JOIN tenants t ON t.id=m.tenant_id`
 
 // roster assembles ordered roster rows into groups. The first row of each group carries no member.
 func roster(rows *sql.Rows) ([]api.Group, error) {
 	groups := []api.Group{}
 	for rows.Next() {
-		var group api.Group
+		var g api.Group
+		var datasets string
+		var warning sql.NullInt64
 		var member, username, role sql.NullString
-		if err := rows.Scan(&group.ID, &member, &username, &role); err != nil {
+		if err := rows.Scan(&g.ID, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
+			return nil, err
+		}
+		group, err := decodeGroup(g, datasets, warning)
+		if err != nil {
 			return nil, err
 		}
 		if len(groups) == 0 || groups[len(groups)-1].ID != group.ID {

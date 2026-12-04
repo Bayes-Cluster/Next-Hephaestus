@@ -50,9 +50,9 @@ func TestCatalogAdminCRUD(t *testing.T) {
 	checkRequest(t, h, req("GET", "/api/v1/images", ""), 200, "alpine:edge")
 	checkRequest(t, h, req("DELETE", "/api/v1/admin/images/studio", ""), 204, "")
 	checkRequest(t, h, req("GET", "/api/v1/images", ""), 200, "[]")
-	checkRequest(t, h, req("POST", "/api/v1/admin/flavors", `{"name":"small","local_queue":"default","cpu":"1","memory":"1Gi","supported_kinds":["job"],"hourly_rate_micros":600}`), 201, "small")
+	checkRequest(t, h, req("POST", "/api/v1/admin/flavors", `{"name":"small","cpu":"1","memory":"1Gi","supported_kinds":["job"],"hourly_rate_micros":600}`), 201, "small")
 	checkRequest(t, h, req("GET", "/api/v1/flavors", ""), 200, `"hourly_rate_micros":600`)
-	checkRequest(t, h, req("PUT", "/api/v1/admin/flavors/small", `{"local_queue":"default","cpu":"2","memory":"1Gi","supported_kinds":["job"],"hourly_rate_micros":1200}`), 200, "1200")
+	checkRequest(t, h, req("PUT", "/api/v1/admin/flavors/small", `{"cpu":"2","memory":"1Gi","supported_kinds":["job"],"hourly_rate_micros":1200}`), 200, "1200")
 	checkRequest(t, h, req("PUT", "/api/v1/admin/billing/rates", `{"currency":"USD","cpu_core_hour_micros":1800}`), 200, `"version":3`)
 	w := checkRequest(t, h, req("GET", "/api/v1/admin/billing/rates", ""), 200, `"history"`)
 	var rates struct {

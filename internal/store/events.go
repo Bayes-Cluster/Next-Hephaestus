@@ -75,21 +75,44 @@ func (s *Store) Events(ctx context.Context, tenantID string, after int64, limit 
 	return events, rows.Err()
 }
 
-func (s *Store) billingTransition(ctx context.Context, tx *sql.Tx, tenantID, state, key string, now time.Time) error {
-	event := api.PlatformEvent{ResourceKind: "billing", CreatedAt: now}
+// billingTransition records a group's billing state change for each of its members, since
+// every member shares the balance and receives the group's events.
+func (s *Store) billingTransition(ctx context.Context, tx *sql.Tx, groupID, state, key string, now time.Time) error {
+	event := api.PlatformEvent{ResourceKind: "billing", CreatedAt: now, ResourceName: groupID}
 	switch state {
 	case "warning":
 		event.Kind, event.Severity, event.Title = "billing.warning", "warning", "Balance below zero"
-		event.Message = "The tenant balance is negative."
+		event.Message = "The group balance is negative."
 	case "suspended":
 		event.Kind, event.Severity, event.Title = "billing.suspended", "error", "Compute suspended"
 		event.Message = "The arrears grace period has expired."
 	case "normal":
 		event.Kind, event.Severity, event.Title = "billing.recovered", "info", "Balance recovered"
-		event.Message = "The tenant balance is no longer negative."
+		event.Message = "The group balance is no longer negative."
 	}
 	if key == "" {
 		key = uuid.NewString()
 	}
-	return s.recordEvent(ctx, tx, tenantID, event.Kind+":"+tenantID+":"+key, event)
+	rows, err := tx.QueryContext(ctx, s.bind("SELECT tenant_id FROM group_members WHERE group_id=?"), groupID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var members []string
+	for rows.Next() {
+		var tenantID string
+		if err := rows.Scan(&tenantID); err != nil {
+			return err
+		}
+		members = append(members, tenantID)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, tenantID := range members {
+		if err := s.recordEvent(ctx, tx, tenantID, event.Kind+":"+groupID+":"+key+":"+tenantID, event); err != nil {
+			return err
+		}
+	}
+	return nil
 }

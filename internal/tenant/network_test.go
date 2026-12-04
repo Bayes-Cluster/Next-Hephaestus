@@ -4,13 +4,17 @@ import (
 	"context"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -99,44 +103,80 @@ func TestNetworkPolicyReconcilesEgressExclusions(t *testing.T) {
 	}
 }
 
-func TestOIDCGroupsSelectDedicatedQueueAndCohort(t *testing.T) {
+func TestGroupQueuesFollowTheirBindingAndCohort(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Datasets = nil
-	cfg.Tenant.GroupClusterQueues = map[string]string{"research": "research-cq", "z-team": "other-cq"}
-	cfg.Tenant.GroupCohorts = map[string]string{"research": "research-pool"}
-	cq := &unstructured.Unstructured{Object: map[string]any{
+	research := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "ClusterQueue",
-		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohort": "research-pool"},
+		"metadata": map[string]any{"name": "research-cq"}, "spec": map[string]any{"cohortName": "research-pool"},
 	}}
 	ctx := context.Background()
-	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), cq)
+	localQueues := KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		localQueues: "LocalQueueList",
+	}, research)
+	queues := dyn.Resource(localQueues)
 	r := New(fake.NewSimpleClientset(), dyn, cfg)
-	for _, tc := range []struct {
-		user    string
-		groups  []string
-		cluster string
-	}{
-		{"alice", []string{"z-team", "research"}, "research-cq"}, {"bob", []string{"unknown"}, cfg.Tenant.DefaultClusterQueue},
-	} {
-		ns, err := r.EnsureTenant(ctx, tc.user, tc.groups)
+	target := func(ns, name string) string {
+		t.Helper()
+		queue, err := queues.Namespace(ns).Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		lq, err := dyn.Resource(KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")).Namespace(ns).
-			Get(ctx, cfg.Tenant.DefaultLocalQueue, meta.GetOptions{})
-		if err != nil {
+		cluster, _, _ := unstructured.NestedString(queue.Object, "spec", "clusterQueue")
+		return cluster
+	}
+	// A bound group routes to its ClusterQueue and an unbound one to the platform default.
+	alice := []api.Group{{ID: "research", ClusterQueue: "research-cq", Cohort: "research-pool"}, {ID: "playground"}}
+	for range 2 {
+		if _, err := r.EnsureTenant(ctx, "alice", alice); err != nil {
 			t.Fatal(err)
-		}
-		target, _, _ := unstructured.NestedString(lq.Object, "spec", "clusterQueue")
-		if target != tc.cluster {
-			t.Errorf("queue for %s = %q, want %q", tc.user, target, tc.cluster)
 		}
 	}
-	cfg.Tenant.GroupCohorts["research"] = "wrong-pool"
-	if _, err := r.EnsureTenant(ctx, "alice", []string{"research"}); err == nil {
-		t.Fatal("accepted ClusterQueue outside its configured cohort")
+	for name, want := range map[string]string{"lq-research": "research-cq", "lq-playground": cfg.Tenant.DefaultClusterQueue} {
+		if got := target("u-alice", name); got != want {
+			t.Errorf("%s targets %q, want %q", name, got, want)
+		}
+	}
+	// A tenant outside every group gets no queue.
+	if _, err := r.EnsureTenant(ctx, "bob", nil); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := queues.Namespace("u-bob").List(ctx, meta.ListOptions{}); err != nil || len(list.Items) != 0 {
+		t.Fatalf("queues of a tenant without groups = %d, %v", len(list.Items), err)
+	}
+	// A ClusterQueue outside the group's cohort fails closed, and rebinding replaces the queue.
+	for _, cohort := range []string{"other-pool", "research-pool"} {
+		alice[0].Cohort = cohort
+		err := r.EnsureGroupQueue(ctx, "u-alice", alice[0])
+		if (err == nil) != (cohort == "research-pool") {
+			t.Fatalf("cohort %q: %v", cohort, err)
+		}
+	}
+	// An unbound group falls back to the platform default queue.
+	alice[0].ClusterQueue, alice[0].Cohort = "", ""
+	if _, err := r.EnsureTenant(ctx, "alice", alice); err != nil {
+		t.Fatal(err)
+	}
+	if got := target("u-alice", "lq-research"); got != cfg.Tenant.DefaultClusterQueue {
+		t.Fatalf("rebound queue targets %q", got)
+	}
+	// A queue that is still terminating is neither used nor replaced until it is gone.
+	expiring := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": cfg.Tenant.KueueAPIVersion, "kind": "LocalQueue",
+		"metadata": map[string]any{"name": "lq-research", "namespace": "u-carol", "deletionTimestamp": time.Now().UTC().Format(time.RFC3339)},
+		"spec":     map[string]any{"clusterQueue": "stale-cq"},
+	}}
+	if err := dyn.Tracker().Add(expiring); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EnsureGroupQueue(ctx, "u-carol", api.Group{ID: "research"}); err == nil || !strings.Contains(err.Error(), "is being deleted") {
+		t.Fatalf("accepted a terminating queue: %v", err)
+	}
+	if got := target("u-carol", "lq-research"); got != "stale-cq" {
+		t.Fatalf("terminating queue was replaced and now targets %q", got)
 	}
 }

@@ -72,7 +72,7 @@ func TestSubmitWorkflowKeepsDistinctStepMounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err = m.WorkflowService.SubmitWorkflow(ctx, ns, nil, api.SubmitWorkflowRequest{
+	_, err = m.WorkflowService.SubmitWorkflow(groupContext(ctx), ns, api.SubmitWorkflowRequest{
 		Name: "pipeline", Image: "pytorch-cpu",
 		WorkloadStorage: api.WorkloadStorage{MountWorkspace: ptr.To(false)},
 		Steps: []api.WorkflowStep{
@@ -118,7 +118,7 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 	ctx := context.Background()
 	git := api.SubmitWorkflowRequest{ManifestYAML: workflowManifestFixture, Flavor: "cpu-small", Datasets: []string{"demo-data"},
 		RepoURL: cfg.Auth.IssuerURL + "/team/repo", Commit: strings.Repeat("a", 40), Patch: "test patch"}
-	if _, err := m.WorkflowService.SubmitWorkflow(ctx, "u-alice", nil, git, "test-token"); err != nil {
+	if _, err := m.WorkflowService.SubmitWorkflow(groupContext(ctx), "u-alice", git, "test-token"); err != nil {
 		t.Fatal(err)
 	}
 	obj, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "analysis", meta.GetOptions{})
@@ -126,8 +126,8 @@ func TestSubmitWorkflowControlsPodAndNamespace(t *testing.T) {
 		t.Fatalf("workflow metadata = %+v, %v", obj, err)
 	}
 	podLabels, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "podMetadata", "labels")
-	if podLabels[queueLabel] != cfg.Tenant.DefaultLocalQueue {
-		t.Fatalf("pod queue labels = %v", podLabels)
+	if podLabels[queueLabel] != config.QueueName("lab") || podLabels[groupLabel] != "lab" || obj.GetLabels()[groupLabel] != "lab" {
+		t.Fatalf("pod queue labels = %v, workflow labels = %v", podLabels, obj.GetLabels())
 	}
 	templates, _, _ := unstructured.NestedSlice(obj.Object, "spec", "templates")
 	template := templates[0].(map[string]any)
@@ -266,7 +266,7 @@ func TestWorkflowRejectsUntrustedPodAndControllerFields(t *testing.T) {
 		{"extra document", workflowManifestFixture + "---\nkind: Pod\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := m.WorkflowService.SubmitWorkflow(context.Background(), "u-alice", nil,
+			_, err := m.WorkflowService.SubmitWorkflow(groupContext(context.Background()), "u-alice",
 				api.SubmitWorkflowRequest{ManifestYAML: tc.manifest, Flavor: "cpu-small"}, "")
 			var detail api.Error
 			if !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {

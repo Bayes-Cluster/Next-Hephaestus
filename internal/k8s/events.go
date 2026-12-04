@@ -45,7 +45,7 @@ func (m *Observer) recordDevPodStop(ctx context.Context, db *store.Store, d *app
 		event.Message = "The DevPod was stopped after reaching max_runtime_minutes."
 	case stopBilling:
 		event.Kind, event.Severity, event.Title = "devpod.billing_hold", "warning", "DevPod on billing hold"
-		event.Message = "The DevPod was stopped because the tenant's billing state is suspended."
+		event.Message = "The DevPod was stopped because its group is suspended for arrears."
 	default:
 		return nil
 	}

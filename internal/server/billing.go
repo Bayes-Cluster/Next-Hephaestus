@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
@@ -33,16 +34,17 @@ func (s server) currency() string {
 }
 
 func (s server) billingSummary(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	out, err := s.doBillingSummary(r.Context(), u)
+	ctx, err := s.groupRequest(r, u)
+	if err != nil {
+		return err
+	}
+	out, err := s.doBillingSummary(ctx)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
-func (s server) doBillingSummary(ctx context.Context, u api.UserInfo) (api.BillingSummary, error) {
-	breakdown, month, total, err := s.db.Spend(ctx, u.TenantID, monthStart(time.Now()))
-	if err != nil {
-		return *new(api.BillingSummary), err
-	}
-	t, err := s.db.Tenant(ctx, u.TenantID)
+func (s server) doBillingSummary(ctx context.Context) (api.BillingSummary, error) {
+	g := config.Group(ctx)
+	breakdown, month, total, err := s.db.Spend(ctx, g.ID, monthStart(time.Now()))
 	if err != nil {
 		return *new(api.BillingSummary), err
 	}
@@ -50,8 +52,8 @@ func (s server) doBillingSummary(ctx context.Context, u api.UserInfo) (api.Billi
 	if err != nil {
 		return *new(api.BillingSummary), err
 	}
-	return api.BillingSummary{Mode: s.billingMode(), Currency: rates.Currency, BillingState: t.BillingState,
-		BalanceMicros: t.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: t.WarningSince, Breakdown: breakdown}, nil
+	return api.BillingSummary{GroupID: g.ID, Mode: s.billingMode(), Currency: rates.Currency, BillingState: g.BillingState,
+		BalanceMicros: g.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: g.WarningSince, Breakdown: breakdown}, nil
 }
 
 func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -59,7 +61,11 @@ func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	if err != nil {
 		return err
 	}
-	entries, total, err := s.db.Ledger(r.Context(), u.TenantID, limit, offset)
+	ctx, err := s.groupRequest(r, u)
+	if err != nil {
+		return err
+	}
+	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, limit, offset)
 	if err == nil {
 		write(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
 	}
@@ -72,7 +78,14 @@ func csvWriter(w http.ResponseWriter, name string) *csv.Writer {
 	return csv.NewWriter(w)
 }
 
+var usageColumns = []string{"id", "tenant_id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"}
+
 func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	ctx, err := s.groupRequest(r, u)
+	if err != nil {
+		return err
+	}
+	group := config.Group(ctx).ID
 	now := time.Now().UTC()
 	from, to := monthStart(now), now
 	q := r.URL.Query()
@@ -99,10 +112,10 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		if aggregate != "daily" {
 			return invalid("aggregate must be daily")
 		}
-		days, err := s.db.DailyUsage(r.Context(), u.TenantID, from, to)
+		days, err := s.db.DailyUsage(ctx, group, from, to)
 		return storageResult(w, http.StatusOK, api.DailyBillingUsage{Daily: days}, err)
 	}
-	buckets, err := s.db.Usage(r.Context(), u.TenantID, from, to)
+	buckets, err := s.db.Usage(ctx, group, from, to)
 	if err != nil {
 		return err
 	}
@@ -111,9 +124,9 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		return nil
 	}
 	csv := csvWriter(w, "usage.csv")
-	_ = csv.Write([]string{"id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"})
+	_ = csv.Write(usageColumns)
 	for _, b := range buckets {
-		_ = csv.Write([]string{b.ID, csvText(b.WorkloadUID), csvText(b.WorkloadKind), csvText(b.WorkloadName), csvText(b.Flavor), b.BucketStart.Format(time.RFC3339),
+		_ = csv.Write([]string{b.ID, b.TenantID, csvText(b.WorkloadUID), csvText(b.WorkloadKind), csvText(b.WorkloadName), csvText(b.Flavor), b.BucketStart.Format(time.RFC3339),
 			strconv.FormatInt(b.CPUMillis, 10), strconv.FormatInt(b.MemoryMiB, 10), strconv.FormatFloat(b.VGPUFraction, 'f', -1, 64), strconv.FormatInt(b.CostMicros, 10), strconv.FormatFloat(b.StorageGiB, 'f', -1, 64)})
 	}
 	csv.Flush()
@@ -138,18 +151,18 @@ func (s server) webhook(w http.ResponseWriter, r *http.Request) error {
 	}
 	var in struct {
 		ExternalID string `json:"external_id"`
-		TenantID   string `json:"tenant_id"`
+		GroupID    string `json:"group_id"`
 		Amount     int64  `json:"amount_micros"`
 	}
-	if err := json.Unmarshal(body, &in); err != nil || in.ExternalID == "" || in.TenantID == "" || in.Amount <= 0 {
+	if err := json.Unmarshal(body, &in); err != nil || in.ExternalID == "" || in.GroupID == "" || in.Amount <= 0 {
 		return invalid("invalid payment order")
 	}
-	err = s.db.Settle(r.Context(), provider, in.ExternalID, in.TenantID, in.Amount)
+	err = s.db.Settle(r.Context(), provider, in.ExternalID, in.GroupID, in.Amount)
 	if errors.Is(err, store.ErrOrderConflict) {
 		return denied("CONFLICT", err.Error())
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return denied("NOT_FOUND", "tenant not found")
+		return denied("NOT_FOUND", "group not found")
 	}
 	if err != nil {
 		return err
@@ -158,47 +171,25 @@ func (s server) webhook(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-type tenantSpend struct {
-	TenantID     string  `json:"tenant_id"`
-	Username     string  `json:"username"`
-	Namespace    string  `json:"namespace"`
-	BillingState string  `json:"billing_state"`
-	Balance      int64   `json:"balance_micros"`
-	Month        int64   `json:"month_spend_micros"`
-	Total        int64   `json:"total_spend_micros"`
-	GPUHours     float64 `json:"gpu_hours"`
-}
-
 func (s server) adminBilling(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
 	format := r.URL.Query().Get("format")
 	if format != "" && format != "json" && format != "csv" {
 		return invalid("format must be json or csv")
 	}
-	tenants, err := s.db.Tenants(r.Context())
+	groups, err := s.db.GroupBillings(r.Context(), monthStart(time.Now()))
 	if err != nil {
 		return err
 	}
-	results := make([]tenantSpend, 0, len(tenants))
-	var month, total, balance int64
-	spends, err := s.db.TenantSpends(r.Context(), monthStart(time.Now()))
-	if err != nil {
-		return err
-	}
-	for _, t := range tenants {
-		spend := spends[t.ID]
-		row := tenantSpend{TenantID: t.ID, Username: t.Username, Namespace: t.Namespace, BillingState: t.BillingState,
-			Balance: t.BalanceMicros, Month: spend.Month, Total: spend.Total, GPUHours: spend.GPUHours}
-		month += spend.Month
-		total += spend.Total
-		balance += t.BalanceMicros
-		results = append(results, row)
+	var month, total, balance, topup int64
+	for _, g := range groups {
+		month, total, balance, topup = month+g.MonthSpendMicros, total+g.TotalSpendMicros, balance+g.BalanceMicros, topup+g.TopupMicros
 	}
 	if format == "csv" {
 		csv := csvWriter(w, "billing-summary.csv")
-		_ = csv.Write([]string{"tenant_id", "username", "namespace", "billing_state", "balance_micros", "month_spend_micros", "total_spend_micros", "gpu_hours"})
-		for _, t := range results {
-			_ = csv.Write([]string{t.TenantID, csvText(t.Username), csvText(t.Namespace), t.BillingState, strconv.FormatInt(t.Balance, 10), strconv.FormatInt(t.Month, 10),
-				strconv.FormatInt(t.Total, 10), strconv.FormatFloat(t.GPUHours, 'f', -1, 64)})
+		_ = csv.Write([]string{"group_id", "billing_state", "balance_micros", "topup_micros", "month_spend_micros", "total_spend_micros", "gpu_hours"})
+		for _, g := range groups {
+			_ = csv.Write([]string{g.ID, g.BillingState, strconv.FormatInt(g.BalanceMicros, 10), strconv.FormatInt(g.TopupMicros, 10),
+				strconv.FormatInt(g.MonthSpendMicros, 10), strconv.FormatInt(g.TotalSpendMicros, 10), strconv.FormatFloat(g.GPUHours, 'f', -1, 64)})
 		}
 		csv.Flush()
 		return nil
@@ -223,16 +214,16 @@ func (s server) adminBilling(w http.ResponseWriter, r *http.Request, _ api.UserI
 	}
 	slices.SortFunc(rateCard.FlavorRates, func(a, b flavorRate) int { return strings.Compare(a.Flavor, b.Flavor) })
 	write(w, http.StatusOK, map[string]any{"mode": s.billingMode(), "currency": active.Currency, "total_spend_micros": total, "month_spend_micros": month,
-		"total_balance_micros": balance, "rate_card": rateCard, "tenants": results})
+		"total_balance_micros": balance, "total_topup_micros": topup, "rate_card": rateCard, "groups": groups})
 	return nil
 }
 
 func (s server) credit(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	var in struct {
-		TenantID string `json:"tenant_id"`
-		Kind     string `json:"entry_type"`
-		Amount   int64  `json:"amount_micros"`
-		Note     string `json:"note"`
+		GroupID string `json:"group_id"`
+		Kind    string `json:"entry_type"`
+		Amount  int64  `json:"amount_micros"`
+		Note    string `json:"note"`
 	}
 	if err := readRequest(w, r, 64<<10, &in); err != nil {
 		return err
@@ -249,9 +240,9 @@ func (s server) credit(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	default:
 		return invalid("invalid ledger entry type")
 	}
-	e, err := s.db.Credit(r.Context(), in.TenantID, in.Kind, in.Amount, in.Note, u.Username)
+	e, err := s.db.Credit(r.Context(), in.GroupID, in.Kind, in.Amount, in.Note, u.Username, u.TenantID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return denied("NOT_FOUND", "tenant not found")
+		return denied("NOT_FOUND", "group not found")
 	}
 	if err == nil {
 		write(w, http.StatusCreated, e)

@@ -27,7 +27,7 @@ func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := t.Context()
 	const ns = "u-alice"
-	_, err = m.DevPods.CreateDevPod(ctx, ns, nil, api.CreateDevPodRequest{
+	_, err = m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888},
 	})
 	if err != nil {
@@ -94,11 +94,21 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset()
 	m := New(client, nil, cfg)
-	if _, err := m.DevPods.CreateDevPod(ctx, u.Namespace, nil, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+	for _, group := range []string{"lab", "other"} {
+		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Both DevPods belong to the same tenant, so only their groups can tell the hold apart.
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+		t.Fatal(err)
+	}
+	other := config.WithGroup(ctx, api.Group{ID: "other"})
+	if _, err := m.DevPods.CreateDevPod(other, u.Namespace, api.CreateDevPodRequest{Name: "other-studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
 		t.Fatal(err)
 	}
 	engine := billing.Engine{Store: db, Source: m.Observer, Config: cfg}
-	if _, err := db.Credit(ctx, u.ID, "adjustment", -10, "", "test"); err != nil {
+	if _, err := db.Credit(ctx, "lab", "adjustment", -10, "", "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	check := func(want string) {
@@ -106,23 +116,29 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 		if err := engine.Tick(ctx, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		d, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, "studio", meta.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ptr.Deref(d.Spec.Replicas, -1) != 0 || d.Annotations["next-hephaestus.io/stop-reason"] != want {
-			t.Fatalf("billing tick left replicas %v and reason %q, want zero and %q", d.Spec.Replicas, d.Annotations[stopReason], want)
+		for name, reason := range map[string]string{"studio": want, "other-studio": ""} {
+			d, err := client.AppsV1().Deployments(u.Namespace).Get(ctx, name, meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replicas := int32(0)
+			if reason == "" {
+				replicas = 1
+			}
+			if ptr.Deref(d.Spec.Replicas, -1) != replicas || d.Annotations[stopReason] != reason {
+				t.Fatalf("billing tick left %s with replicas %v and reason %q, want %d and %q", name, d.Spec.Replicas, d.Annotations[stopReason], replicas, reason)
+			}
 		}
 	}
 	check("billing_hold")
 	if out, err := m.DevPods.StopDevPod(ctx, u.Namespace, "studio"); err != nil || out.StopReason != "billing_hold" {
 		t.Fatalf("stop removed hold: %+v, %v", out, err)
 	}
-	if _, err := db.Credit(ctx, u.ID, "adjustment", 5, "", "test"); err != nil {
+	if _, err := db.Credit(ctx, "lab", "adjustment", 5, "", "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	check("billing_hold")
-	if _, err := db.Credit(ctx, u.ID, "adjustment", 5, "", "test"); err != nil {
+	if _, err := db.Credit(ctx, "lab", "adjustment", 5, "", "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	check("manual")

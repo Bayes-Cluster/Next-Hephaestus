@@ -69,15 +69,15 @@ func TestWorkloadStorageRejectsSingleWriterClaimsForMultipleReplicas(t *testing.
 	m := New(client, nil, cfg)
 	f := api.FlavorInfo{Memory: "4Gi"}
 	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}}
-	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, api.WorkloadStorage{}, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "mount_workspace") {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, api.WorkloadStorage{}, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "mount_workspace") {
 		t.Fatalf("workspace error = %v", err)
 	}
 	opts := api.WorkloadStorage{MountWorkspace: ptr.To(false), Mounts: []api.MountSpec{{Type: "vol", Name: "cache", MountPath: "/cache"}}}
-	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, opts, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, opts, f, true, &pod, nil); err == nil || !strings.Contains(err.Error(), "ReadWriteMany") {
 		t.Fatalf("user volume error = %v", err)
 	}
 	opts.Mounts, opts.SHMSize, opts.ScratchSize = nil, "1Gi", "2Gi"
-	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, nil, opts, f, true, &pod, nil); err != nil {
+	if err := m.Storage.applyStorage(t.Context(), m.Jobs.cfg.Server, ns, opts, f, true, &pod, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(pod.Volumes) != 2 || pod.Volumes[0].EmptyDir.Medium != core.StorageMediumMemory ||

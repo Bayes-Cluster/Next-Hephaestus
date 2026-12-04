@@ -202,26 +202,33 @@ func (s server) doImages(ctx context.Context, u api.UserInfo) ([]api.ImageInfo, 
 }
 
 func (s server) datasets(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	out, err := s.doDatasets(r.Context(), user)
+	ctx, err := s.groupRequest(r, user)
+	if err != nil {
+		return err
+	}
+	out, err := s.doDatasets(ctx)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
-func (s server) doDatasets(ctx context.Context, user api.UserInfo) ([]api.DatasetInfo, error) {
+func (s server) doDatasets(ctx context.Context) ([]api.DatasetInfo, error) {
 	values := []api.DatasetInfo{}
-	for _, d := range s.cfg.TenantDatasets(ctx, user.Groups) {
+	for _, d := range s.cfg.GroupDatasets(config.Group(ctx)) {
 		values = append(values, d.DatasetInfo)
 	}
 	return values, nil
 }
 
 func (s server) quota(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
-	out, err := s.doQuota(r.Context(), user)
+	ctx, err := s.groupRequest(r, user)
+	if err != nil {
+		return err
+	}
+	out, err := s.doQuota(ctx, user)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) doQuota(ctx context.Context, user api.UserInfo) (api.QuotaResponse, error) {
-	result, err := s.jobs.Observer.GetQuota(ctx, user.Namespace)
-	return result, err
+	return s.jobs.Observer.GetQuota(ctx, user.Namespace, config.Group(ctx).ID)
 }
 
 func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, _ string) error {
@@ -262,8 +269,12 @@ func (s server) submit(w http.ResponseWriter, r *http.Request, user api.UserInfo
 }
 
 func (s server) doSubmit(ctx context.Context, user api.UserInfo, req api.SubmitJobRequest, token, gitUsername string) (api.JobInfo, error) {
+	ctx, err := s.submitGroup(ctx, user, req.Group)
+	if err != nil {
+		return api.JobInfo{}, err
+	}
 	result, err := mutateTenantStorage(ctx, s, user.Namespace, func() (api.JobInfo, error) {
-		return s.jobs.Jobs.SubmitJob(ctx, user.Namespace, user.Groups, req, token, gitUsername)
+		return s.jobs.Jobs.SubmitJob(ctx, user.Namespace, req, token, gitUsername)
 	})
 	return result, err
 }

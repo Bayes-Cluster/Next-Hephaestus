@@ -66,17 +66,6 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	if _, err := db.Patch(ctx, "existing", api.TenantPatch{MaxStorage: ptr.To("5Gi"), MaxVolumes: ptr.To(0)}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	override, err := db.Patch(ctx, "existing", api.TenantPatch{AllowedDatasets: ptr.To([]string{})}, "admin")
-	if err != nil || !override.DatasetsOverridden || len(override.AllowedDatasets) != 0 {
-		t.Fatalf("explicit empty dataset override = %+v, %v", override, err)
-	}
-	unchanged, err := db.Patch(ctx, "existing", api.TenantPatch{Cohort: ptr.To("test")}, "admin")
-	if err != nil || !unchanged.DatasetsOverridden {
-		t.Fatalf("unrelated update = %+v, %v", unchanged, err)
-	}
-	if _, err := db.Patch(ctx, "existing", api.TenantPatch{ResetAllowedDatasets: true}, "admin"); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -86,9 +75,6 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	}
 	defer db.Close()
 	after, err := db.Tenant(ctx, "existing")
-	if after.DatasetsOverridden {
-		t.Fatal("dataset override persisted after reset")
-	}
 	if err != nil || after.MaxStorage != "5Gi" || after.MaxVolumes == nil || *after.MaxVolumes != 0 {
 		t.Fatalf("patched tenant = %v, %v", after, err)
 	}
@@ -97,7 +83,7 @@ func TestMigrateExistingTenantAndPersistStorageOverrides(t *testing.T) {
 	}
 }
 
-func TestSQLiteIdentityAndMetering(t *testing.T) {
+func TestSQLiteIdentityAndGroupMetering(t *testing.T) {
 	ctx := context.Background()
 	dsn := filepath.Join(t.TempDir(), "store.db")
 	db, err := Open(ctx, "sqlite", dsn)
@@ -123,29 +109,35 @@ func TestSQLiteIdentityAndMetering(t *testing.T) {
 	if len(first.AvatarSeed) != 32 || current.AvatarSeed != first.AvatarSeed {
 		t.Fatalf("identity upsert changed avatar seed %q to %q", first.AvatarSeed, current.AvatarSeed)
 	}
+	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", first.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
 	b := api.UsageBucket{WorkloadUID: "pod", BucketStart: time.Now().UTC().Truncate(time.Minute), CostMicros: 100}
 	for range 2 {
-		if err := db.Meter(ctx, first.ID, b, true); err != nil {
+		if err := db.Meter(ctx, first.ID, "lab", b, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	current, err = db.Tenant(ctx, first.ID)
-	if err != nil || current.BalanceMicros != -100 || current.BillingState != "warning" {
-		t.Fatal(current, err)
+	group, err := db.GroupByID(ctx, "lab")
+	if err != nil || group.BalanceMicros != -100 || group.BillingState != "warning" {
+		t.Fatal(group, err)
 	}
 	if _, err := db.AdvanceArrears(ctx, b.BucketStart.Add(time.Minute), 0); err != nil {
 		t.Fatal(err)
 	}
-	current, _ = db.Tenant(ctx, first.ID)
-	if current.BillingState != "suspended" {
-		t.Fatal(current)
+	group, _ = db.GroupByID(ctx, "lab")
+	if group.BillingState != "suspended" {
+		t.Fatal(group)
 	}
-	if _, err := db.Credit(ctx, first.ID, "grant", 100, "", "admin"); err != nil {
+	if _, err := db.Credit(ctx, "lab", "grant", 100, "", "admin", ""); err != nil {
 		t.Fatal(err)
 	}
-	current, _ = db.Tenant(ctx, first.ID)
-	if current.BillingState != "normal" || current.BalanceMicros != 0 {
-		t.Fatal(current)
+	group, _ = db.GroupByID(ctx, "lab")
+	if group.BillingState != "normal" || group.BalanceMicros != 0 {
+		t.Fatal(group)
 	}
 }
 
@@ -157,7 +149,7 @@ func TestVerifiedIdentityClaimsPreprovisionedTenant(t *testing.T) {
 	defer db.Close()
 	before, err := db.Preprovision(t.Context(), api.AdminTenantInfo{
 		Issuer: "issuer", Username: "alice", Email: "alice@example.com", Namespace: "u-alice", Role: "admin",
-	}, 125, "operator")
+	}, "operator")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +160,7 @@ func TestVerifiedIdentityClaimsPreprovisionedTenant(t *testing.T) {
 	}
 	user.Subject, user.EmailVerified = "verified", true
 	claimed, err := db.UpsertIdentity(t.Context(), user, false, false, nil)
-	if err != nil || claimed.ID != before.ID || claimed.Namespace != "u-alice" || claimed.Role != "admin" || claimed.BalanceMicros != 125 {
+	if err != nil || claimed.ID != before.ID || claimed.Namespace != "u-alice" || claimed.Role != "admin" {
 		t.Fatal(claimed, err)
 	}
 }

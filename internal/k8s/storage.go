@@ -17,7 +17,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, groups []string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
+func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
 	main := &pod.Containers[0]
 	for _, name := range opts.EnvSecrets {
 		secret, err := m.vaultSecret(ctx, ns, name)
@@ -114,7 +114,7 @@ func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns str
 			if !mount.ReadOnly {
 				return invalid("dataset mounts must be read-only")
 			}
-			datasets, err := m.jobs.datasets(ctx, groups, []string{mount.Name}, nil)
+			datasets, err := m.jobs.datasets(ctx, []string{mount.Name}, nil)
 			if err != nil {
 				return err
 			}
@@ -125,7 +125,7 @@ func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns str
 		digest := sha256.Sum256([]byte(claimName))
 		addClaim(fmt.Sprintf("claim-%x", digest[:20]), claimName, target, mount.ReadOnly)
 	}
-	return m.addBindings(ctx, ns, groups, opts.Bindings, paths, multi, pod)
+	return m.addBindings(ctx, ns, opts.Bindings, paths, multi, pod)
 }
 
 func bindingVolumeName(key string) string {

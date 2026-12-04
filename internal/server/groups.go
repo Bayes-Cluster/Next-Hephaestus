@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -28,6 +30,7 @@ func (s server) registerGroups(mux *routes) {
 	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{tenant}", protect(s.removeGroupMember))
 	mux.HandleFunc("GET /api/v1/admin/groups", protect(s.adminGroups))
 	mux.HandleFunc("POST /api/v1/admin/groups", protect(s.createGroup))
+	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(s.updateGroup))
 }
 
 func (s server) listGroups(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
@@ -96,6 +99,38 @@ func (s server) createGroup(w http.ResponseWriter, r *http.Request, u api.UserIn
 	if err := s.db.CreateGroup(r.Context(), req.ID, u.Username); err != nil {
 		return err
 	}
-	write(w, http.StatusCreated, api.Group{ID: req.ID, Members: []api.GroupMember{}})
+	write(w, http.StatusCreated, api.Group{ID: req.ID, AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}})
 	return nil
+}
+
+func (s server) validateGroupPatch(p api.GroupPatch) error {
+	if p.ResetAllowedDatasets && p.AllowedDatasets != nil {
+		return invalid("allowed_datasets and reset_allowed_datasets cannot be combined")
+	}
+	for _, name := range []*string{p.ClusterQueue, p.Cohort} {
+		if name != nil && *name != "" && !config.IsName(*name) {
+			return invalid("invalid queue or cohort name")
+		}
+	}
+	if p.AllowedDatasets != nil {
+		for _, name := range *p.AllowedDatasets {
+			if !slices.ContainsFunc(s.cfg.Datasets, func(d config.Dataset) bool { return d.Name == name }) {
+				return invalid("unknown dataset")
+			}
+		}
+	}
+	return nil
+}
+
+// updateGroup binds a group to another ClusterQueue, cohort or dataset allowlist. Members
+// pick the change up the next time their namespace is reconciled.
+func (s server) updateGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var patch api.GroupPatch
+	if err := readRequest(w, r, 64<<10, &patch); err != nil {
+		return err
+	}
+	if err := s.validateGroupPatch(patch); err != nil {
+		return err
+	}
+	return storageResult(w, http.StatusNoContent, nil, s.db.UpdateGroup(r.Context(), r.PathValue("id"), patch, u.Username))
 }

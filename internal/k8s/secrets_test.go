@@ -41,10 +41,10 @@ func TestVaultMetadataAndWorkloadInjection(t *testing.T) {
 	}
 	opts := api.WorkloadStorage{MountWorkspace: ptr.To(false), EnvSecrets: []string{"train"}}
 	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}, InitContainers: []core.Container{{Name: "git-clone"}}}
-	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, "u-bob", nil, opts, api.FlavorInfo{}, false, &pod, nil); err == nil {
+	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, "u-bob", opts, api.FlavorInfo{}, false, &pod, nil); err == nil {
 		t.Fatal("another tenant referenced the secret")
 	}
-	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, ns, nil, opts, api.FlavorInfo{}, false, &pod, nil); err != nil {
+	if err := m.Storage.applyStorage(ctx, m.Jobs.cfg.Server, ns, opts, api.FlavorInfo{}, false, &pod, nil); err != nil {
 		t.Fatal(err)
 	}
 	main, init := pod.Containers[0], pod.InitContainers[0]

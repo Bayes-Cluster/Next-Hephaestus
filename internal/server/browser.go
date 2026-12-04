@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -62,8 +63,7 @@ func (s server) user(t api.AdminTenantInfo, groups []string) api.UserInfo {
 		groups = []string{}
 	}
 	return api.UserInfo{ID: t.ID, AvatarState: t.AvatarState, Username: t.Username, Namespace: t.Namespace, Groups: groups, Email: t.Email,
-		Role: t.Role, Status: t.Status, AuthSource: t.AuthSource, BillingState: t.BillingState, BalanceMicros: t.BalanceMicros,
-		BillingMode: s.billingMode(), GiteaAuthSourcesURL: s.authSourcesURL(), TenantID: t.ID, Issuer: t.Issuer, Subject: t.Subject}
+		Role: t.Role, Status: t.Status, AuthSource: t.AuthSource, BillingMode: s.billingMode(), GiteaAuthSourcesURL: s.authSourcesURL(), TenantID: t.ID, Issuer: t.Issuer, Subject: t.Subject}
 }
 
 func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) error {
@@ -100,9 +100,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
 		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
 		!admin && !strings.HasPrefix(p, "/api/v1/billing/") && !strings.HasPrefix(p, "/api/v1/groups")
-	submit := r.Method == http.MethodPost && (p == "/api/v1/jobs" || p == "/api/v1/workflows" || p == "/api/v1/devpods" ||
-		r.Pattern == "POST /api/v1/artifacts/{id}/import")
-	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, submit, s.db == nil && p == "/api/v1/me")
+	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, s.db == nil && p == "/api/v1/me")
 	if err != nil {
 		return err
 	}
@@ -116,9 +114,9 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	return nil
 }
 
-func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, submit, provision bool) (context.Context, api.UserInfo, error) {
+func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, provision bool) (context.Context, api.UserInfo, error) {
 	if s.db == nil {
-		u.Role, u.Status, u.BillingState, u.BillingMode, u.AuthSource = "member", "active", "normal", s.billingMode(), "local"
+		u.Role, u.Status, u.BillingMode, u.AuthSource = "member", "active", s.billingMode(), "local"
 	}
 	if admin && u.Role != "admin" {
 		return ctx, u, denied("FORBIDDEN", "administrator role required")
@@ -127,9 +125,6 @@ func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.Admi
 		if err := tenantActive(u.Status); err != nil {
 			return ctx, u, err
 		}
-		if submit && s.billingMode() == "prepaid" && (u.BillingState == "suspended" || u.BillingState == "warning" && s.cfg.Billing.BlockDuringWarning) {
-			return ctx, u, denied("PAYMENT_REQUIRED", "tenant has an outstanding balance")
-		}
 	}
 	ctx = config.WithGovernance(ctx, t)
 	if compute || provision {
@@ -137,13 +132,58 @@ func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.Admi
 		if t.ID != "" {
 			name = strings.TrimPrefix(t.Namespace, "u-")
 		}
+		var groups []api.Group
 		var err error
-		u.Namespace, err = s.tenants.EnsureTenant(ctx, name, u.Groups)
-		if err != nil {
+		if s.db != nil {
+			if groups, err = s.db.TenantGroups(ctx, t.ID); err != nil {
+				return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
+			}
+		}
+		if u.Namespace, err = s.tenants.EnsureTenant(ctx, name, groups); err != nil {
 			return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
 		}
 	}
 	return ctx, u, nil
+}
+
+// withGroup records in the context the group a request acts under. An empty ID selects the
+// tenant's default group. A caller outside the group receives the same error as a missing group.
+func (s server) withGroup(ctx context.Context, u api.UserInfo, id string) (context.Context, error) {
+	if s.db == nil {
+		return ctx, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	g, err := s.db.SelectGroup(ctx, u.TenantID, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		if id == "" {
+			return ctx, denied("NOT_FOUND", "no default group")
+		}
+		return ctx, denied("NOT_FOUND", "group not found")
+	}
+	if err != nil {
+		return ctx, err
+	}
+	return config.WithGroup(ctx, g), nil
+}
+
+// groupRequest resolves the group a request names with `group`, or the caller's default group.
+func (s server) groupRequest(r *http.Request, u api.UserInfo) (context.Context, error) {
+	return s.withGroup(r.Context(), u, r.URL.Query().Get("group"))
+}
+
+// submitGroup selects the group a new workload is charged to and refuses the submission while
+// prepaid billing holds that group.
+func (s server) submitGroup(ctx context.Context, u api.UserInfo, id string) (context.Context, error) {
+	ctx, err := s.withGroup(ctx, u, id)
+	if err != nil {
+		return ctx, err
+	}
+	if state := config.Group(ctx).BillingState; s.billingMode() == "prepaid" && (state == "suspended" || state == "warning" && s.cfg.Billing.BlockDuringWarning) {
+		return ctx, denied("PAYMENT_REQUIRED", "group has an outstanding balance")
+	}
+	if err := s.tenants.EnsureGroupQueue(ctx, u.Namespace, config.Group(ctx)); err != nil {
+		return ctx, denied("UNAVAILABLE", "group queue is unavailable")
+	}
+	return ctx, nil
 }
 
 func (s server) auditWorkload(ctx context.Context, u api.UserInfo, method, path string) {

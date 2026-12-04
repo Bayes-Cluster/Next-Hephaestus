@@ -53,7 +53,7 @@ func TestEnsureTenantPreservesBoundWorkspaceSpecAndReservesStorage(t *testing.T)
 			Resources: core.VolumeResourceRequirements{Requests: core.ResourceList{core.ResourceStorage: resource.MustParse("25Gi")}}},
 		Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound},
 	})
-	cfg := &config.Config{Tenant: config.Tenant{DefaultLocalQueue: "default", DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
+	cfg := &config.Config{Tenant: config.Tenant{DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
 		Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "new-class", Size: "20Gi", AccessMode: "ReadWriteMany"}}}
 	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
 	if _, err := r.EnsureTenant(t.Context(), "alice", nil); err != nil {
@@ -79,17 +79,19 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	cfg := &config.Config{
-		Tenant: config.Tenant{NamespacePrefix: "u-", DefaultLocalQueue: "default", DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
+		Tenant: config.Tenant{NamespacePrefix: "u-", DefaultClusterQueue: "cpu", KueueAPIVersion: "kueue.x-k8s.io/v1beta2",
 			Workspace: config.Workspace{Name: "workspace-pvc", StorageClass: "shared", Size: "20Gi", AccessMode: "ReadWriteMany",
 				CSI: &config.StaticCSI{Driver: "csi.storage.example", MountOptions: []string{"subdir=/users/{namespace}"}}}},
 		Datasets: []config.Dataset{
 			{DatasetInfo: api.DatasetInfo{Name: "demo"}, PVCName: "dataset-demo", CSI: &config.StaticCSI{Driver: "csi.storage.example", MountOptions: []string{"subdir=/datasets/demo"}}, AllowedGroups: []string{"research"}},
 			{DatasetInfo: api.DatasetInfo{Name: "private"}, PVCName: "dataset-private", StorageClass: "shared", AllowedGroups: []string{"other"}},
+			{DatasetInfo: api.DatasetInfo{Name: "open"}, PVCName: "dataset-open", StorageClass: "shared", AllowedGroups: []string{"*"}},
 		},
 	}
 	r := New(client, dynamic, cfg)
+	groups := []api.Group{{ID: "research"}}
 	for i := 0; i < 2; i++ {
-		ns, err := r.EnsureTenant(ctx, "alice", []string{"research"})
+		ns, err := r.EnsureTenant(ctx, "alice", groups)
 		if ns != "u-alice" || err != nil {
 			t.Fatalf("EnsureTenant = %q, %v", ns, err)
 		}
@@ -99,10 +101,16 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 		t.Fatalf("namespace = %+v, %v", ns, err)
 	}
 	list, err := client.CoreV1().PersistentVolumeClaims("u-alice").List(ctx, metav1.ListOptions{})
-	if err != nil || len(list.Items) != 2 {
+	if err != nil || len(list.Items) != 3 {
 		t.Fatalf("claims = %+v, %v", list, err)
 	}
 	for _, claim := range list.Items {
+		if claim.Name == "dataset-private" {
+			t.Fatal("mounted a dataset outside the tenant's groups")
+		}
+		if claim.Spec.VolumeName == "" {
+			continue
+		}
 		pv, err := client.CoreV1().PersistentVolumes().Get(ctx, claim.Spec.VolumeName, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -114,9 +122,21 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 			t.Errorf("unsafe dataset binding: %+v", pv.Spec)
 		}
 	}
-	queue, err := dynamic.Resource(KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")).Namespace("u-alice").Get(ctx, "default", metav1.GetOptions{})
+	queues := dynamic.Resource(KueueResource(cfg.Tenant.KueueAPIVersion, "localqueues")).Namespace("u-alice")
+	queue, err := queues.Get(ctx, "lq-research", metav1.GetOptions{})
 	if err != nil || queue.GetAPIVersion() != "kueue.x-k8s.io/v1beta2" {
 		t.Fatalf("LocalQueue = %v, %v", queue, err)
+	}
+	// Every group adds its own queue and widens the namespace with its datasets.
+	groups = append(groups, api.Group{ID: "other", AllowedDatasets: []string{"private"}, DatasetsOverridden: true})
+	if _, err := r.EnsureTenant(ctx, "alice", groups); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = client.CoreV1().PersistentVolumeClaims("u-alice").List(ctx, metav1.ListOptions{}); err != nil || len(list.Items) != 4 {
+		t.Fatalf("claims with a second group = %d, %v", len(list.Items), err)
+	}
+	if _, err := queues.Get(ctx, "lq-other", metav1.GetOptions{}); err != nil {
+		t.Fatalf("second group queue: %v", err)
 	}
 	ns.Labels["next-hephaestus.io/tenant"] = "someone-else"
 	if _, err := client.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{}); err != nil {

@@ -69,6 +69,7 @@ func TestPhaseEndpoints(t *testing.T) {
 	if err := db.SeedCatalog(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
+	joinGroup(t, db, "alice", "lab")
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{Store: db})
 	flavor := api.FlavorInfo{Name: "new-flavor", IsolationProfile: "new-profile"}
 	if err := db.MutateFlavor(t.Context(), flavor, "create", "admin", api.RateCard{}); err != nil {
@@ -190,16 +191,19 @@ func TestDevPodWakePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	cfg.Tenant.AutoApprove = true
-	u, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
-	if err != nil {
+	if err := db.SeedCatalog(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
+	// The hold follows the group a DevPod was created under, read from its label.
+	u := joinGroup(t, db, "alice", "lab")
 	client := fake.NewSimpleClientset()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	manager := k8s.New(client, dyn, cfg)
+	if err := manager.Transfers.ConfigureData(db); err != nil {
+		t.Fatal(err)
+	}
 	h := New(cfg, v, tenant.New(client, dyn, cfg), manager, nil, nil, Options{Store: db})
-	if _, err := manager.DevPods.CreateDevPod(t.Context(), u.Namespace, nil, api.CreateDevPodRequest{
+	if _, err := manager.DevPods.CreateDevPod(config.WithGroup(t.Context(), api.Group{ID: "lab"}), u.Namespace, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888},
 	}); err != nil {
 		t.Fatal(err)
@@ -207,7 +211,7 @@ func TestDevPodWakePolicy(t *testing.T) {
 	deployments := client.AppsV1().Deployments(u.Namespace)
 	for _, state := range []string{"idle", "manual", "billing_hold", "legacy", "suspended", "warning"} {
 		if state == "suspended" {
-			if _, err := db.Credit(t.Context(), u.ID, "adjustment", -10, "", "test"); err != nil {
+			if _, err := db.Credit(t.Context(), "lab", "adjustment", -10, "", "test", ""); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.AdvanceArrears(t.Context(), u.CreatedAt.AddDate(1, 0, 0), 0); err != nil {
@@ -216,7 +220,7 @@ func TestDevPodWakePolicy(t *testing.T) {
 		}
 		if state == "warning" {
 			for _, amount := range []int64{10, -10} {
-				if _, err := db.Credit(t.Context(), u.ID, "adjustment", amount, "", "test"); err != nil {
+				if _, err := db.Credit(t.Context(), "lab", "adjustment", amount, "", "test", ""); err != nil {
 					t.Fatal(err)
 				}
 			}

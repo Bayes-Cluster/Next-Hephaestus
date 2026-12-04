@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
@@ -303,9 +304,11 @@ func admissionStatus(w unstructured.Unstructured) *api.AdmissionInfo {
 	return out
 }
 
-func (m *Observer) GetQuota(ctx context.Context, ns string) (api.QuotaResponse, error) {
+// GetQuota reports the LocalQueue of a group inside a tenant namespace and the ClusterQueue it
+// routes to.
+func (m *Observer) GetQuota(ctx context.Context, ns, group string) (api.QuotaResponse, error) {
 	t := m.cfg.Tenant
-	lq, err := m.dynamic.Resource(tenant.KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns).Get(ctx, t.DefaultLocalQueue, meta.GetOptions{})
+	lq, err := m.dynamic.Resource(tenant.KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns).Get(ctx, config.QueueName(group), meta.GetOptions{})
 	if err != nil {
 		return api.QuotaResponse{}, err
 	}

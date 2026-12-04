@@ -43,7 +43,11 @@ func (s server) registerArtifacts(mux *routes) {
 
 func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	kind := r.URL.Query().Get("type")
-	out, err := s.doListArtifacts(r.Context(), u, kind)
+	ctx, err := s.groupRequest(r, u)
+	if err != nil {
+		return err
+	}
+	out, err := s.doListArtifacts(ctx, u, kind)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
@@ -56,17 +60,21 @@ func (s server) doListArtifacts(ctx context.Context, u api.UserInfo, kind string
 		return *new([]api.Artifact), err
 	}
 	if kind != "model" {
-		items = append(items, s.jobs.Transfers.StaticArtifacts(ctx, u.Groups)...)
+		items = append(items, s.jobs.Transfers.StaticArtifacts(ctx)...)
 	}
 	return items, nil
 }
 
 func (s server) getArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	list, err := s.db.Artifacts(r.Context(), u.TenantID, "")
+	ctx, err := s.groupRequest(r, u)
 	if err != nil {
 		return err
 	}
-	list = append(list, s.jobs.Transfers.StaticArtifacts(r.Context(), u.Groups)...)
+	list, err := s.db.Artifacts(ctx, u.TenantID, "")
+	if err != nil {
+		return err
+	}
+	list = append(list, s.jobs.Transfers.StaticArtifacts(ctx)...)
 	i := slices.IndexFunc(list, func(a api.Artifact) bool { return a.ID == r.PathValue("id") })
 	if i < 0 {
 		return sql.ErrNoRows
@@ -150,8 +158,13 @@ func (s server) importArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
+// doImportArtifact queues the import Job under the caller's default group.
 func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error) {
 	if err := s.requireStoragePool(); err != nil {
+		return api.ArtifactImport{}, err
+	}
+	ctx, err := s.submitGroup(ctx, u, "")
+	if err != nil {
 		return api.ArtifactImport{}, err
 	}
 	v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, id, req.Version)

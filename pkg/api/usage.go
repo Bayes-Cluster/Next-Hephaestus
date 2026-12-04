@@ -18,8 +18,12 @@ type DailyUsage struct {
 	GPUHours   float64   `json:"gpu_hours"`
 }
 
+// UsageBucket is one minute of a workload. TenantID names the member that ran it and GroupID
+// the group that paid for it.
 type UsageBucket struct {
 	ID           string    `json:"id"`
+	TenantID     string    `json:"tenant_id,omitempty"`
+	GroupID      string    `json:"group_id,omitempty"`
 	WorkloadUID  string    `json:"workload_uid"`
 	WorkloadKind string    `json:"workload_kind"`
 	WorkloadName string    `json:"workload_name"`

@@ -136,7 +136,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	}
 	const sourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
 	job.Annotations = map[string]string{sourceAnnotation: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
-	job.Labels = map[string]string{queueLabel: m.cfg.Tenant.DefaultLocalQueue}
+	job.Labels = map[string]string{queueLabel: config.QueueName(config.Group(ctx).ID), groupLabel: config.Group(ctx).ID}
 	job.Spec.Suspend = ptr.To(true)
 	jobs := m.client.BatchV1().Jobs(ns)
 	_, err := jobs.Create(ctx, job, meta.CreateOptions{})
@@ -156,9 +156,9 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	return name, nil
 }
 
-func (m *Transfers) StaticArtifacts(ctx context.Context, groups []string) []api.Artifact {
+func (m *Transfers) StaticArtifacts(ctx context.Context) []api.Artifact {
 	out := []api.Artifact{}
-	for _, d := range m.cfg.TenantDatasets(ctx, groups) {
+	for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {
 		id := "static-" + d.Name
 		v := api.ArtifactVersion{ID: id + "-v1", ArtifactID: id, Owner: "public", Name: d.Name, Type: "dataset", Version: 1, Status: "approved"}
 		out = append(out, api.Artifact{ID: id, Owner: v.Owner, Name: d.Name, Type: v.Type, Versions: []api.ArtifactVersion{v}})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -64,7 +66,10 @@ func ensure[T any](ctx context.Context, client objects[T], name string, desired 
 	return current, err
 }
 
-func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups []string) (string, error) {
+// EnsureTenant makes a tenant's namespace ready for the groups it belongs to. Compute stays in
+// the personal namespace while each group adds a LocalQueue that routes to its ClusterQueue and
+// widens the dataset allowlist. A tenant outside every group gets no queue and no dataset.
+func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups []api.Group) (string, error) {
 	username, err := auth.SanitizeUsername(username)
 	ns := "u-" + username
 	if err != nil || !config.IsLabel(ns) {
@@ -83,67 +88,24 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 	if err := r.ensureNetworkPolicy(ctx, ns); err != nil {
 		return "", err
 	}
-	cluster, cohort, matched := t.QueueForGroups(groups)
-	governance := config.Governance(ctx)
-	if governance.ClusterQueue != "" {
-		cluster, matched = governance.ClusterQueue, true
-	}
-	if governance.Cohort != "" {
-		cohort, matched = governance.Cohort, true
-	}
-	if cohort != "" {
-		cq, err := r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "clusterqueues")).Get(ctx, cluster, meta.GetOptions{})
-		if err != nil {
-			return "", err
-		}
-		if Cohort(cq) != cohort {
-			return "", fmt.Errorf("ClusterQueue %q is outside configured cohort %q", cluster, cohort)
-		}
-	}
-	queues := map[string]string{t.DefaultLocalQueue: cluster}
-	for _, f := range r.cfg.Flavors {
-		if f.LocalQueue == t.DefaultLocalQueue {
-			continue
-		}
-		target := cluster
-		if configured := t.LocalQueues[f.LocalQueue]; !matched && configured != "" {
-			target = configured
-		}
-		queues[f.LocalQueue] = target
-	}
-	for local, cluster := range queues {
-		desired := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": t.KueueAPIVersion, "kind": "LocalQueue",
-			"metadata": map[string]any{"name": local, "namespace": ns},
-			"spec":     map[string]any{"clusterQueue": cluster},
-		}}
-		client := r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns)
-		queue, err := client.Get(ctx, local, meta.GetOptions{})
-		if apie.IsNotFound(err) {
-			queue, err = client.Create(ctx, desired, meta.CreateOptions{})
-			if apie.IsAlreadyExists(err) {
-				queue, err = client.Get(ctx, local, meta.GetOptions{})
-			}
-		}
-		if err != nil {
-			return "", err
-		}
-		target, _, _ := unstructured.NestedString(queue.Object, "spec", "clusterQueue")
-		if target != cluster && (governance.ClusterQueue != "" || governance.Cohort != "") && queue.GetDeletionTimestamp() == nil {
-			if err := unstructured.SetNestedField(queue.Object, cluster, "spec", "clusterQueue"); err != nil {
-				return "", err
-			}
-			if _, err := client.Update(ctx, queue, meta.UpdateOptions{}); err != nil {
-				return "", err
-			}
-			target = cluster
-		}
-		if target != cluster || queue.GetDeletionTimestamp() != nil {
-			return "", fmt.Errorf("LocalQueue %s/%s does not match configured ClusterQueue", ns, local)
+	for _, g := range groups {
+		if err := r.EnsureGroupQueue(ctx, ns, g); err != nil {
+			slog.WarnContext(ctx, "group queue reconciliation failed", "namespace", ns, "group", g.ID, "error", err)
 		}
 	}
 	ws := t.Workspace
-	datasets := r.cfg.TenantDatasets(ctx, groups)
+	allowed := map[string]bool{}
+	for _, g := range groups {
+		for _, d := range r.cfg.GroupDatasets(g) {
+			allowed[d.Name] = true
+		}
+	}
+	datasets := []config.Dataset{}
+	for _, d := range r.cfg.Datasets {
+		if allowed[d.Name] {
+			datasets = append(datasets, d)
+		}
+	}
 	if err := r.ensureStorageQuota(ctx, ns, ws, datasets); err != nil {
 		return "", err
 	}
@@ -170,6 +132,63 @@ func (r *Reconciler) EnsureTenant(ctx context.Context, username string, groups [
 		}
 	}
 	return ns, nil
+}
+
+type localQueues struct{ dynamic.ResourceInterface }
+
+func (q localQueues) Get(ctx context.Context, name string, opts meta.GetOptions) (*unstructured.Unstructured, error) {
+	return q.ResourceInterface.Get(ctx, name, opts)
+}
+
+func (q localQueues) Create(ctx context.Context, queue *unstructured.Unstructured, opts meta.CreateOptions) (*unstructured.Unstructured, error) {
+	return q.ResourceInterface.Create(ctx, queue, opts)
+}
+
+// EnsureGroupQueue points a group's LocalQueue at the group's ClusterQueue. A queue that still
+// targets an earlier binding is replaced, because Kueue cannot retarget one in place.
+func (r *Reconciler) EnsureGroupQueue(ctx context.Context, ns string, g api.Group) error {
+	t := r.cfg.Tenant
+	cluster := t.ClusterQueue(g.ClusterQueue)
+	if g.Cohort != "" {
+		cq, err := r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "clusterqueues")).Get(ctx, cluster, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if Cohort(cq) != g.Cohort {
+			return fmt.Errorf("ClusterQueue %q is outside the cohort %q configured for group %q", cluster, g.Cohort, g.ID)
+		}
+	}
+	name := config.QueueName(g.ID)
+	desired := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": t.KueueAPIVersion, "kind": "LocalQueue",
+		"metadata": map[string]any{"name": name, "namespace": ns},
+		"spec":     map[string]any{"clusterQueue": cluster},
+	}}
+	client := localQueues{r.dynamic.Resource(KueueResource(t.KueueAPIVersion, "localqueues")).Namespace(ns)}
+	queue, err := ensure(ctx, client, name, desired)
+	if err != nil {
+		return err
+	}
+	target, _, _ := unstructured.NestedString(queue.Object, "spec", "clusterQueue")
+	if target == cluster && queue.GetDeletionTimestamp() == nil {
+		return nil
+	}
+	if queue.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("LocalQueue %s/%s is being deleted", ns, name)
+	}
+	// The UID precondition leaves a queue that another request already replaced in place.
+	uid := queue.GetUID()
+	if err := client.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}}); err != nil && !apie.IsNotFound(err) && !apie.IsConflict(err) {
+		return err
+	}
+	if queue, err = ensure(ctx, client, name, desired); err != nil {
+		return err
+	}
+	target, _, _ = unstructured.NestedString(queue.Object, "spec", "clusterQueue")
+	if target != cluster || queue.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("LocalQueue %s/%s does not point at ClusterQueue %q", ns, name, cluster)
+	}
+	return nil
 }
 
 func Cohort(queue *unstructured.Unstructured) string {

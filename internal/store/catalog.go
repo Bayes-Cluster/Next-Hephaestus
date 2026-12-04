@@ -105,11 +105,11 @@ func loadCatalogRows[T any](ctx context.Context, tx *sql.Tx, query string, scan 
 	return values, rows.Err()
 }
 
-const flavorColumns = "name,description,local_queue,cpu,memory,gpu_count,gpu_memory_mb,gpu_cores_pct,gpu_resource,hourly_rate_micros,supported_kinds_json,max_shm_size,max_scratch_size,card_memory_mib,isolation_profile,runtime_class,node_selector_json,tolerations_json"
+const flavorColumns = "name,description,cpu,memory,gpu_count,gpu_memory_mb,gpu_cores_pct,gpu_resource,hourly_rate_micros,supported_kinds_json,max_shm_size,max_scratch_size,card_memory_mib,isolation_profile,runtime_class,node_selector_json,tolerations_json"
 
 func scanFlavor(row scanner) (f api.FlavorInfo, err error) {
 	var kinds, nodes, tolerations string
-	err = row.Scan(&f.Name, &f.Description, &f.LocalQueue, &f.CPU, &f.Memory, &f.GPU, &f.GPUMemMiB, &f.GPUCores, &f.MIGResource,
+	err = row.Scan(&f.Name, &f.Description, &f.CPU, &f.Memory, &f.GPU, &f.GPUMemMiB, &f.GPUCores, &f.MIGResource,
 		&f.HourlyRateMicros, &kinds, &f.MaxSHMSize, &f.MaxScratchSize, &f.CardMemoryMiB, &f.IsolationProfile, &f.RuntimeClass, &nodes, &tolerations)
 	if err == nil {
 		err = errors.Join(json.Unmarshal([]byte(kinds), &f.SupportedKinds), json.Unmarshal([]byte(nodes), &f.NodeSelector), json.Unmarshal([]byte(tolerations), &f.Tolerations))
@@ -150,12 +150,12 @@ func (s *Store) writeImage(ctx context.Context, tx *sql.Tx, img config.Image, op
 }
 
 func (s *Store) writeFlavor(ctx context.Context, tx *sql.Tx, f api.FlavorInfo, operation string, order int) error {
-	query := "INSERT INTO catalog_flavors (description,local_queue,cpu,memory,gpu_count,gpu_memory_mb,gpu_cores_pct,gpu_resource,hourly_rate_micros,supported_kinds_json,max_shm_size,max_scratch_size,card_memory_mib,isolation_profile,runtime_class,node_selector_json,tolerations_json,updated_at,name,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (name) DO NOTHING"
-	args := []any{f.Description, f.LocalQueue, f.CPU, f.Memory, f.GPU, f.GPUMemMiB, f.GPUCores, f.MIGResource, f.HourlyRateMicros,
+	query := "INSERT INTO catalog_flavors (description,cpu,memory,gpu_count,gpu_memory_mb,gpu_cores_pct,gpu_resource,hourly_rate_micros,supported_kinds_json,max_shm_size,max_scratch_size,card_memory_mib,isolation_profile,runtime_class,node_selector_json,tolerations_json,updated_at,name,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (name) DO NOTHING"
+	args := []any{f.Description, f.CPU, f.Memory, f.GPU, f.GPUMemMiB, f.GPUCores, f.MIGResource, f.HourlyRateMicros,
 		catalogJSON(f.SupportedKinds), f.MaxSHMSize, f.MaxScratchSize, f.CardMemoryMiB, f.IsolationProfile, f.RuntimeClass,
 		catalogJSON(f.NodeSelector), catalogJSON(f.Tolerations), time.Now().Unix(), f.Name}
 	if operation == "update" {
-		query = "UPDATE catalog_flavors SET description=?,local_queue=?,cpu=?,memory=?,gpu_count=?,gpu_memory_mb=?,gpu_cores_pct=?,gpu_resource=?,hourly_rate_micros=?,supported_kinds_json=?,max_shm_size=?,max_scratch_size=?,card_memory_mib=?,isolation_profile=?,runtime_class=?,node_selector_json=?,tolerations_json=?,updated_at=? WHERE name=?"
+		query = "UPDATE catalog_flavors SET description=?,cpu=?,memory=?,gpu_count=?,gpu_memory_mb=?,gpu_cores_pct=?,gpu_resource=?,hourly_rate_micros=?,supported_kinds_json=?,max_shm_size=?,max_scratch_size=?,card_memory_mib=?,isolation_profile=?,runtime_class=?,node_selector_json=?,tolerations_json=?,updated_at=? WHERE name=?"
 	} else {
 		args = append(args, order)
 	}

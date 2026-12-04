@@ -23,12 +23,12 @@ func TestImportReusesInternalJobForSameSource(t *testing.T) {
 	version := api.ArtifactVersion{ID: "fixture", Type: "dataset", Name: "training", Version: 1}
 	const name = "artifact-import-fixture"
 	for range 2 {
-		got, err := transfers.ImportArtifact(ctx, "alice", ns, "workspace:incoming", version)
+		got, err := transfers.ImportArtifact(groupContext(ctx), "alice", ns, "workspace:incoming", version)
 		if err != nil || got != name {
 			t.Fatalf("ImportArtifact = %q, %v, want %q", got, err, name)
 		}
 	}
-	_, err = transfers.ImportArtifact(ctx, "alice", ns, "workspace:different", version)
+	_, err = transfers.ImportArtifact(groupContext(ctx), "alice", ns, "workspace:different", version)
 	var detail api.Error
 	if !errors.As(err, &detail) || detail.Code != "CONFLICT" {
 		t.Fatalf("ImportArtifact from a different source = %v, want CONFLICT", err)
@@ -37,7 +37,7 @@ func TestImportReusesInternalJobForSameSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ptr.Deref(job.Spec.Suspend, false) || job.Labels[queueLabel] != cfg.Tenant.DefaultLocalQueue {
+	if !ptr.Deref(job.Spec.Suspend, false) || job.Labels[queueLabel] != config.QueueName("lab") || job.Labels[groupLabel] != "lab" {
 		t.Fatalf("import helper is not queued for admission: suspend = %v, labels = %v", job.Spec.Suspend, job.Labels)
 	}
 }

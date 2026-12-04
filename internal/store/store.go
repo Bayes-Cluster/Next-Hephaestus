@@ -60,6 +60,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateTenantColumns(ctx, tx, "tenant-default-group", "default_group_id TEXT REFERENCES groups(id)"); err != nil {
 			return err
 		}
+		if err := s.upgradeGroupBilling(ctx, tx); err != nil {
+			return fmt.Errorf("upgrade group billing: %w", err)
+		}
 		if err := migrateTenantColumns(ctx, tx, "tenant-storage", "max_storage TEXT NOT NULL DEFAULT ''", "max_volumes BIGINT"); err != nil {
 			return err
 		}
@@ -121,33 +124,25 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error 
 	return nil
 }
 
-const tenantFields = `id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,cluster_queue,cohort,allowed_datasets,isolation_profile,billing_state,balance_micros,warning_since,created_at,last_seen_at,max_storage,max_volumes,avatar_seed,avatar_source,avatar_gitea_synced,avatar_png<>'',
+const tenantFields = `id,issuer,COALESCE(subject,''),username,email,namespace,auth_source,gitea_source_id,status,role,isolation_profile,created_at,last_seen_at,max_storage,max_volumes,avatar_seed,avatar_source,avatar_gitea_synced,avatar_png<>'',
 	COALESCE((SELECT enabled FROM platform_settings WHERE name='approval_exempt:' || tenants.id), FALSE)`
 
 type scanner interface{ Scan(...any) error }
 
 func scanTenant(row scanner) (api.AdminTenantInfo, error) {
 	var t api.AdminTenantInfo
-	var datasets string
 	var created int64
-	var last, warning sql.NullInt64
+	var last sql.NullInt64
 	var hasAvatarPNG bool
-	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.ClusterQueue, &t.Cohort, &datasets, &t.IsolationProfile, &t.BillingState, &t.BalanceMicros, &warning, &created, &last, &t.MaxStorage, &t.MaxVolumes, &t.AvatarSeed, &t.AvatarSource, &t.AvatarGiteaSynced, &hasAvatarPNG, &t.PublicApprovalExempt)
+	err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Username, &t.Email, &t.Namespace, &t.AuthSource, &t.GiteaSourceID, &t.Status, &t.Role, &t.IsolationProfile, &created, &last, &t.MaxStorage, &t.MaxVolumes, &t.AvatarSeed, &t.AvatarSource, &t.AvatarGiteaSynced, &hasAvatarPNG, &t.PublicApprovalExempt)
 	if err != nil {
 		return t, err
-	}
-	if err := json.Unmarshal([]byte(datasets), &t.AllowedDatasets); err != nil {
-		return t, err
-	}
-	t.DatasetsOverridden = t.AllowedDatasets != nil
-	if t.AllowedDatasets == nil {
-		t.AllowedDatasets = []string{}
 	}
 	t.CreatedAt = time.Unix(created, 0).UTC()
 	if hasAvatarPNG && t.AvatarSource == "gravatar" {
 		t.AvatarURL = "/api/v1/tenants/" + t.ID + "/avatar"
 	}
-	t.LastSeenAt, t.WarningSince = nullableTime(last), nullableTime(warning)
+	t.LastSeenAt = nullableTime(last)
 	return t, nil
 }
 
@@ -256,25 +251,16 @@ func (s *Store) UpsertIdentity(ctx context.Context, u api.UserInfo, approve, adm
 	return
 }
 
-func (s *Store) Preprovision(ctx context.Context, t api.AdminTenantInfo, credit int64, actor string) (api.AdminTenantInfo, error) {
+func (s *Store) Preprovision(ctx context.Context, t api.AdminTenantInfo, actor string) (api.AdminTenantInfo, error) {
 	t.ID = uuid.NewString()
 	seed, err := newAvatarSeed()
 	if err != nil {
 		return t, err
 	}
-	datasets, err := json.Marshal(t.AllowedDatasets)
-	if err != nil {
-		return t, err
-	}
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, s.bind("INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,cluster_queue,cohort,allowed_datasets,created_at,avatar_seed) VALUES (?,?,?,?,?,'local','active',?,?,?,?,?,?)"), t.ID, t.Issuer, t.Username, t.Email, t.Namespace, t.Role, t.ClusterQueue, t.Cohort, string(datasets), time.Now().Unix(), seed)
+		_, err := tx.ExecContext(ctx, s.bind("INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at,avatar_seed) VALUES (?,?,?,?,?,'local','active',?,?,?)"), t.ID, t.Issuer, t.Username, t.Email, t.Namespace, t.Role, time.Now().Unix(), seed)
 		if err != nil {
 			return err
-		}
-		if credit > 0 {
-			if _, err := s.appendCredit(ctx, tx, t.ID, "grant", credit, "", "Initial credit", actor, time.Now()); err != nil {
-				return err
-			}
 		}
 		return s.audit(ctx, tx, actor, "user.create", t.ID, "{}")
 	})
@@ -298,22 +284,9 @@ func (s *Store) Patch(ctx context.Context, id string, p api.TenantPatch, actor s
 			}
 			revoke = p.Role != nil && *p.Role != role || p.Status != nil && *p.Status == "suspended" && status != "suspended"
 		}
-		var datasets *string
-		if p.ResetAllowedDatasets {
-			value := "null"
-			datasets = &value
-		} else if p.AllowedDatasets != nil {
-			data, err := json.Marshal(*p.AllowedDatasets)
-			if err != nil {
-				return err
-			}
-			value := string(data)
-			datasets = &value
-		}
-		_, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET status=COALESCE(?,status),role=COALESCE(?,role),cluster_queue=COALESCE(?,cluster_queue),
-			cohort=COALESCE(?,cohort),allowed_datasets=COALESCE(?,allowed_datasets),isolation_profile=COALESCE(?,isolation_profile),
+		_, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET status=COALESCE(?,status),role=COALESCE(?,role),isolation_profile=COALESCE(?,isolation_profile),
 			max_storage=COALESCE(?,max_storage),max_volumes=CASE WHEN ? THEN NULL ELSE COALESCE(?,max_volumes) END WHERE id=?`),
-			p.Status, p.Role, p.ClusterQueue, p.Cohort, datasets, p.IsolationProfile, p.MaxStorage, p.ResetMaxVolumes, p.MaxVolumes, id)
+			p.Status, p.Role, p.IsolationProfile, p.MaxStorage, p.ResetMaxVolumes, p.MaxVolumes, id)
 		if err != nil {
 			return err
 		}

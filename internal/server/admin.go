@@ -84,7 +84,7 @@ func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserI
 			}
 			if !matched {
 				tenants = append(tenants, api.AdminTenantInfo{Issuer: s.cfg.Auth.IssuerURL, Username: name, Email: user.Email, Namespace: "u-" + name,
-					AuthSource: source, GiteaSourceID: user.SourceID, Status: "pending_approval", Role: "member", BillingState: "normal", AllowedDatasets: []string{}})
+					AuthSource: source, GiteaSourceID: user.SourceID, Status: "pending_approval", Role: "member"})
 			}
 		}
 	}
@@ -96,9 +96,6 @@ func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserI
 }
 
 func (s server) validateTenantPatch(p api.TenantPatch) error {
-	if p.ResetAllowedDatasets && p.AllowedDatasets != nil {
-		return invalid("allowed_datasets and reset_allowed_datasets cannot be combined")
-	}
 	if p.MaxStorage != nil && *p.MaxStorage != "" {
 		if _, err := config.StorageQuantity(*p.MaxStorage); err != nil {
 			return invalid("max_storage must be a positive storage quantity or an empty string to reset")
@@ -113,20 +110,8 @@ func (s server) validateTenantPatch(p api.TenantPatch) error {
 	if p.Role != nil && !slices.Contains([]string{"admin", "member"}, *p.Role) {
 		return invalid("invalid tenant role")
 	}
-	for _, name := range []*string{p.ClusterQueue, p.Cohort} {
-		if name != nil && *name != "" && !config.IsName(*name) {
-			return invalid("invalid queue or cohort name")
-		}
-	}
 	if p.IsolationProfile != nil && !slices.Contains([]string{"", "shared-vgpu", "exclusive-gpu", "mig"}, *p.IsolationProfile) {
 		return invalid("invalid isolation profile")
-	}
-	if p.AllowedDatasets != nil {
-		for _, name := range *p.AllowedDatasets {
-			if !slices.ContainsFunc(s.cfg.Datasets, func(d config.Dataset) bool { return d.Name == name }) {
-				return invalid("unknown dataset")
-			}
-		}
 	}
 	return nil
 }
@@ -134,24 +119,20 @@ func (s server) validateTenantPatch(p api.TenantPatch) error {
 func (s server) createUser(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	var in struct {
 		directory.CreateUser
-		Role            string    `json:"role"`
-		ClusterQueue    string    `json:"cluster_queue"`
-		Cohort          string    `json:"cohort"`
-		AllowedDatasets *[]string `json:"allowed_datasets"`
-		Credit          int64     `json:"initial_credit_micros"`
+		Role string `json:"role"`
 	}
 	if err := readRequest(w, r, 64<<10, &in); err != nil {
 		return err
 	}
 	name, err := auth.SanitizeUsername(in.Username)
 	email, emailErr := mail.ParseAddress(in.Email)
-	if err != nil || emailErr != nil || email.Address != in.Email || in.Credit < 0 || s.directory != nil && in.Password == "" {
+	if err != nil || emailErr != nil || email.Address != in.Email || s.directory != nil && in.Password == "" {
 		return invalid("invalid local user fields")
 	}
 	if in.Role == "" {
 		in.Role = "member"
 	}
-	if err := s.validateTenantPatch(api.TenantPatch{Role: &in.Role, ClusterQueue: &in.ClusterQueue, Cohort: &in.Cohort, AllowedDatasets: in.AllowedDatasets}); err != nil {
+	if err := s.validateTenantPatch(api.TenantPatch{Role: &in.Role}); err != nil {
 		return err
 	}
 	current, err := s.db.Tenants(r.Context())
@@ -164,11 +145,7 @@ func (s server) createUser(w http.ResponseWriter, r *http.Request, u api.UserInf
 		}
 	}
 	in.Username = name
-	t := api.AdminTenantInfo{Issuer: s.cfg.Auth.IssuerURL, Username: name, Email: in.Email, Namespace: "u-" + name, Role: in.Role,
-		ClusterQueue: in.ClusterQueue, Cohort: in.Cohort}
-	if in.AllowedDatasets != nil {
-		t.AllowedDatasets = *in.AllowedDatasets
-	}
+	t := api.AdminTenantInfo{Issuer: s.cfg.Auth.IssuerURL, Username: name, Email: in.Email, Namespace: "u-" + name, Role: in.Role}
 	if s.directory != nil {
 		if _, err = s.directory.Create(r.Context(), in.CreateUser); err != nil {
 			if errors.Is(err, directory.ErrConflict) {
@@ -177,7 +154,7 @@ func (s server) createUser(w http.ResponseWriter, r *http.Request, u api.UserInf
 			return err
 		}
 	}
-	t, err = s.db.Preprovision(r.Context(), t, in.Credit, u.Username)
+	t, err = s.db.Preprovision(r.Context(), t, u.Username)
 	if err != nil {
 		return err
 	}

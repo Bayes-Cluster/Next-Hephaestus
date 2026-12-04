@@ -32,7 +32,7 @@ func TestTerminalRendering(t *testing.T) {
 		{"devpod metrics", devPodDetails{DevPodInfo: api.DevPodInfo{Name: "workspace"}, Metrics: api.WorkloadMetrics{Pods: []api.PodMetrics{{Pod: "workspace-0", Status: "Pending"}}}}, []string{"DevPod", "workspace", "Metrics", "Sampled", "workspace-0", "Pending"}},
 		{"job summary", api.JobInfo{Name: "example", Kind: "jobset", Status: "Queued"}, []string{"Job", "example", "jobset", "Status", "Queued"}},
 		{"job diagnostics", api.JobInfo{Admission: &api.AdmissionInfo{Reason: "Pending", Message: "waiting for quota"}, Pods: []api.PodStatusInfo{{Name: "worker", Phase: "Failed", Reason: "OOMKilled"}}}, []string{"Admission", "Pending", "waiting for quota", "Pods", "worker", "Failed", "OOMKilled"}},
-		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BalanceMicros: 10_000_000, BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "$10.00", "Billing Mode", "showback", "└"}},
+		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "Billing Mode", "showback", "└"}},
 		{"data", api.DataListing{Objects: []api.DataObject{{Path: "models/run.json", Size: 1229}}, Prefixes: []string{"models/archive/"}}, []string{"Type/Size", "models/run.json", "1.2 KiB", "models/archive/"}},
 		{"volume", api.VolumeInfo{Name: "workspace", Size: "20Gi", Phase: "Bound"}, []string{"Volume", "workspace", "20 GiB", "Bound", "Mounted By"}},
 		{"artifact", api.Artifact{Name: "training", Owner: "alice", Type: "dataset", Versions: []api.ArtifactVersion{{Version: 1, Status: "private"}}}, []string{"alice/training", "dataset", "v1", "private"}},

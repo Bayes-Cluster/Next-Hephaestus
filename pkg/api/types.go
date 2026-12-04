@@ -42,8 +42,6 @@ type UserInfo struct {
 	Role                string   `json:"role"`
 	Status              string   `json:"status"`
 	AuthSource          string   `json:"auth_source"`
-	BillingState        string   `json:"billing_state"`
-	BalanceMicros       int64    `json:"balance_micros"`
 	BillingMode         string   `json:"billing_mode"`
 	GiteaAuthSourcesURL string   `json:"gitea_auth_sources_url"`
 	Issuer              string   `json:"-"`
@@ -67,7 +65,6 @@ type FlavorInfo struct {
 	CardMemoryMiB    int64             `json:"card_memory_mib,omitempty" yaml:"card_memory_mib"`
 	Name             string            `json:"name" yaml:"name"`
 	Description      string            `json:"description,omitempty" yaml:"description"`
-	LocalQueue       string            `json:"local_queue" yaml:"local_queue"`
 	CPU              string            `json:"cpu" yaml:"cpu"`
 	Memory           string            `json:"memory" yaml:"memory"`
 	GPU              int               `json:"gpu,omitempty" yaml:"gpu"`
@@ -122,6 +119,7 @@ type SubmitJobRequest struct {
 	WorkloadStorage
 	ActiveDeadlineSeconds *int64            `json:"active_deadline_seconds,omitempty" jsonschema:"Job active deadline in seconds (minimum 1, starts on admission)"`
 	BackoffLimit          *int32            `json:"backoff_limit,omitempty" jsonschema:"Job retry limit (0 to 5, default 0)"`
+	Group                 string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 	Name                  string            `json:"name,omitempty"`
 	Kind                  string            `json:"kind"`
 	Flavor                string            `json:"flavor"`
@@ -178,6 +176,7 @@ type LogEvent struct {
 
 type CreateDevPodRequest struct {
 	WorkloadStorage
+	Group              string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 	Name               string            `json:"name,omitempty"`
 	Flavor             string            `json:"flavor"`
 	Image              string            `json:"image"`
@@ -227,6 +226,7 @@ type TerminalMessage struct {
 
 type SubmitWorkflowRequest struct {
 	WorkloadStorage
+	Group        string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 	Name         string            `json:"name,omitempty"`
 	ManifestYAML string            `json:"manifest_yaml,omitempty"`
 	Steps        []WorkflowStep    `json:"steps,omitempty"`

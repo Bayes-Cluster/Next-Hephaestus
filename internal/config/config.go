@@ -80,19 +80,15 @@ type Git struct {
 }
 
 type Tenant struct {
-	AutoApprove         bool              `yaml:"auto_approve"`
-	NamespacePrefix     string            `yaml:"namespace_prefix"`
-	DefaultLocalQueue   string            `yaml:"default_local_queue"`
-	DefaultClusterQueue string            `yaml:"default_cluster_queue"`
-	KueueAPIVersion     string            `yaml:"kueue_api_version"`
-	Workspace           Workspace         `yaml:"workspace_pvc"`
-	StorageClasses      []StorageClass    `yaml:"storage_classes"`
-	MaxStorage          string            `yaml:"max_storage"`
-	MaxVolumes          *int              `yaml:"max_volumes"`
-	LocalQueues         map[string]string `yaml:"local_queues"`
-	GroupClusterQueues  map[string]string `yaml:"group_cluster_queues"`
-	GroupCohorts        map[string]string `yaml:"group_cohorts"`
-	NetworkPolicy       NetworkPolicy     `yaml:"network_policy"`
+	AutoApprove         bool           `yaml:"auto_approve"`
+	NamespacePrefix     string         `yaml:"namespace_prefix"`
+	DefaultClusterQueue string         `yaml:"default_cluster_queue"`
+	KueueAPIVersion     string         `yaml:"kueue_api_version"`
+	Workspace           Workspace      `yaml:"workspace_pvc"`
+	StorageClasses      []StorageClass `yaml:"storage_classes"`
+	MaxStorage          string         `yaml:"max_storage"`
+	MaxVolumes          *int           `yaml:"max_volumes"`
+	NetworkPolicy       NetworkPolicy  `yaml:"network_policy"`
 }
 
 type NetworkPolicy struct {
@@ -103,19 +99,16 @@ type NetworkPolicy struct {
 	APIServerPort      int32    `yaml:"api_server_port"`
 }
 
-// QueueForGroups picks the first configured group in lexical order, independent
-// of the order of JWT claims. A cohort-only mapping validates the default queue.
-func (t Tenant) QueueForGroups(groups []string) (cluster, cohort string, matched bool) {
-	for _, group := range slices.Sorted(slices.Values(groups)) {
-		queue, cohort := t.GroupClusterQueues[group], t.GroupCohorts[group]
-		if queue != "" || cohort != "" {
-			if queue == "" {
-				queue = t.DefaultClusterQueue
-			}
-			return queue, cohort, true
-		}
+// QueueName returns the LocalQueue that routes a group's workloads inside a tenant namespace.
+func QueueName(group string) string { return "lq-" + group }
+
+// ClusterQueue returns the ClusterQueue a group is bound to. An unbound group uses the
+// configured platform default.
+func (t Tenant) ClusterQueue(binding string) string {
+	if binding == "" {
+		return t.DefaultClusterQueue
 	}
-	return t.DefaultClusterQueue, "", false
+	return binding
 }
 
 type Workspace struct {
@@ -196,7 +189,7 @@ func Decode(r io.Reader) (*Config, error) {
 			DevPodIdleTimeoutMinutes: 60, DevPodMaxIdleTimeoutMinutes: 1440, DevPodReaperInterval: time.Minute,
 			DevPodMaxRuntimeMinutes: 0, DevPodMaxRuntimeLimitMinutes: 1440},
 		Auth: Auth{GroupsClaim: "groups"},
-		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", DefaultLocalQueue: "default", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
+		Tenant: Tenant{AutoApprove: true, NamespacePrefix: "u-", KueueAPIVersion: "kueue.x-k8s.io/v1beta1",
 			Workspace:     Workspace{Name: "workspace-pvc", StorageClass: "local-path", Size: "50Gi"},
 			NetworkPolicy: NetworkPolicy{APIServerPort: 443}},
 	}
@@ -278,22 +271,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	t := c.Tenant
-	if t.NamespacePrefix != "u-" ||
-		!IsName(t.DefaultLocalQueue) || !IsName(t.DefaultClusterQueue) ||
+	if t.NamespacePrefix != "u-" || !IsName(t.DefaultClusterQueue) ||
 		(t.KueueAPIVersion != "kueue.x-k8s.io/v1beta1" && t.KueueAPIVersion != "kueue.x-k8s.io/v1beta2") {
-		return errors.New("invalid tenant namespace prefix, queues, or Kueue API version")
-	}
-	for local, cluster := range t.LocalQueues {
-		if !IsName(local) || !IsName(cluster) || local == t.DefaultLocalQueue {
-			return fmt.Errorf("invalid tenant.local_queues mapping %q", local)
-		}
-	}
-	for _, mappings := range []map[string]string{t.GroupClusterQueues, t.GroupCohorts} {
-		for group, target := range mappings {
-			if strings.TrimSpace(group) == "" || !IsName(target) {
-				return fmt.Errorf("invalid queue or cohort mapping for OIDC group %q", group)
-			}
-		}
+		return errors.New("invalid tenant namespace prefix, queue, or Kueue API version")
 	}
 	for _, cidrs := range [][]string{t.NetworkPolicy.AllowedEgressCIDRs, t.NetworkPolicy.ClusterCIDRs, t.NetworkPolicy.APIServerCIDRs} {
 		for _, cidr := range cidrs {
@@ -367,7 +347,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("invalid or duplicate dataset %q", d.Name)
 		}
 		for _, group := range d.AllowedGroups {
-			if strings.TrimSpace(group) == "" {
+			if group != "*" && !IsLabel(group) {
 				return fmt.Errorf("invalid allowed group in dataset %q", d.Name)
 			}
 		}
@@ -397,7 +377,7 @@ func ValidateFlavor(f api.FlavorInfo) error {
 	if f.CardMemoryMiB < 0 || f.HourlyRateMicros != nil && *f.HourlyRateMicros < 0 {
 		return fmt.Errorf("invalid billing settings for flavor %q", f.Name)
 	}
-	if !IsLabel(f.Name) || !IsName(f.LocalQueue) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||
+	if !IsLabel(f.Name) || !positiveQuantity(f.CPU) || !positiveQuantity(f.Memory) ||
 		f.GPU < 0 || f.GPUMemMiB < 0 || f.GPUCores < 0 || f.GPUCores > 100 || (f.GPU == 0 && (f.GPUMemMiB > 0 || f.GPUCores > 0)) || len(f.SupportedKinds) == 0 {
 		return fmt.Errorf("invalid flavor %q", f.Name)
 	}
@@ -444,24 +424,13 @@ func positiveQuantity(s string) bool {
 	return err == nil && q.Sign() > 0
 }
 
-func (c *Config) AuthorizedDatasets(groups []string) []Dataset {
+// authorizedDatasets returns the configured datasets whose allowlist names a group or everyone.
+func (c *Config) authorizedDatasets(group string) []Dataset {
 	allowed := make([]Dataset, 0, len(c.Datasets))
 	for _, dataset := range c.Datasets {
-		for _, group := range dataset.AllowedGroups {
-			if group == "*" || contains(groups, group) {
-				allowed = append(allowed, dataset)
-				break
-			}
+		if slices.Contains(dataset.AllowedGroups, "*") || slices.Contains(dataset.AllowedGroups, group) {
+			allowed = append(allowed, dataset)
 		}
 	}
 	return allowed
-}
-
-func contains(values []string, value string) bool {
-	for _, v := range values {
-		if v == value {
-			return true
-		}
-	}
-	return false
 }

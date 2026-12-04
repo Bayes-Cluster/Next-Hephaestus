@@ -227,10 +227,14 @@ func cyclic(graph map[string][]string) bool {
 	return false
 }
 
-func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups []string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
+func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api.SubmitWorkflowRequest, token string, username ...string) (api.WorkflowInfo, error) {
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
 	var prefetch []core.Secret
 	defer m.lockTenantStorage(ns, false)()
+	group, err := requestGroup(ctx)
+	if err != nil {
+		return api.WorkflowInfo{}, err
+	}
 	manifest, err := parseWorkflow(req)
 	if err != nil {
 		return api.WorkflowInfo{}, err
@@ -252,7 +256,7 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups 
 	if req.Flavor == "" {
 		for _, f := range catalog.Flavors {
 			profile := config.Governance(ctx).IsolationProfile
-			if f.LocalQueue == m.cfg.Tenant.DefaultLocalQueue && f.GPU == 0 && slices.Contains(f.SupportedKinds, api.KindWorkflow) &&
+			if f.GPU == 0 && slices.Contains(f.SupportedKinds, api.KindWorkflow) &&
 				(profile == "" || profile == f.IsolationProfile) {
 				req.Flavor = f.Name
 				break
@@ -305,14 +309,14 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups 
 					return api.WorkflowInfo{}, invalid("ARGO_ environment variables are reserved")
 				}
 			}
-			datasets, err := m.jobs.datasets(ctx, groups, req.Datasets, env)
+			datasets, err := m.jobs.datasets(ctx, req.Datasets, env)
 			if err != nil {
 				return api.WorkflowInfo{}, err
 			}
 			opts := req.WorkloadStorage
 			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
 			p := m.jobs.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
-			if err := m.storage.applyStorage(ctx, settings.Server, ns, groups, opts, f, false, &p, &prefetch); err != nil {
+			if err := m.storage.applyStorage(ctx, settings.Server, ns, opts, f, false, &p, &prefetch); err != nil {
 				return api.WorkflowInfo{}, err
 			}
 			main := p.Containers[0]
@@ -342,7 +346,9 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups 
 		volumeList = append(volumeList, raw)
 	}
 	withInputs := req.Patch != "" || token != "" || len(prefetch) > 0
-	podMetadata := map[string]any{"labels": map[string]any{queueLabel: f.LocalQueue, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: name}}
+	// Argo reads the queue from the Workflow and from every Pod it renders.
+	queue := config.QueueName(group.ID)
+	podMetadata := map[string]any{"labels": map[string]any{queueLabel: queue, groupLabel: group.ID, managedLabel: managedValue, kindLabel: api.KindWorkflow, flavorLabel: f.Name, meterNameLabel: name}}
 	rates := rateAnnotations(catalog.Version, f, m.cfg.Billing.CardMemoryMiB)
 	if rates != nil {
 		annotations := make(map[string]any, len(rates))
@@ -360,7 +366,7 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, groups 
 	obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": workflowVersion, "kind": "Workflow", "spec": spec}}
 	obj.SetName(name)
 	obj.SetNamespace(ns)
-	obj.SetLabels(map[string]string{queueLabel: f.LocalQueue, flavorLabel: f.Name, managedLabel: managedValue})
+	obj.SetLabels(map[string]string{queueLabel: queue, groupLabel: group.ID, flavorLabel: f.Name, managedLabel: managedValue})
 	obj.SetAnnotations(rates)
 	client := m.dynamic.Resource(Workflows).Namespace(ns)
 	obj, err = client.Create(ctx, obj, meta.CreateOptions{})

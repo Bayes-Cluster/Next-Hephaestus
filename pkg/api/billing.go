@@ -14,6 +14,7 @@ type BillingBreakdown struct {
 }
 
 type BillingSummary struct {
+	GroupID          string             `json:"group_id"`
 	Mode             string             `json:"mode"`
 	Currency         string             `json:"currency"`
 	BillingState     string             `json:"billing_state"`
@@ -22,6 +23,17 @@ type BillingSummary struct {
 	TotalSpendMicros int64              `json:"total_spend_micros"`
 	WarningSince     *time.Time         `json:"warning_since"`
 	Breakdown        []BillingBreakdown `json:"breakdown"`
+}
+
+// GroupBilling is one group's standing in the admin billing summary.
+type GroupBilling struct {
+	ID               string  `json:"group_id"`
+	BillingState     string  `json:"billing_state"`
+	BalanceMicros    int64   `json:"balance_micros"`
+	TopupMicros      int64   `json:"topup_micros"`
+	MonthSpendMicros int64   `json:"month_spend_micros"`
+	TotalSpendMicros int64   `json:"total_spend_micros"`
+	GPUHours         float64 `json:"gpu_hours"`
 }
 
 type UnitRates struct {

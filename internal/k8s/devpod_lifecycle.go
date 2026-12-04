@@ -2,37 +2,68 @@ package k8s
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 )
 
+func (m *DevPods) authorizeDevPodGroup(ctx context.Context, d *apps.Deployment) (api.Group, error) {
+	if m.dataStore == nil {
+		return api.Group{}, nil
+	}
+	groupID := d.Labels[groupLabel]
+	var tenantID string
+	if groupID == "" {
+		var err error
+		tenantID, groupID, err = m.dataStore.LegacyWorkloadGroup(ctx, d.Namespace)
+		if err != nil {
+			return api.Group{}, fmt.Errorf("resolve legacy DevPod %s/%s billing group: %w", d.Namespace, d.Name, err)
+		}
+	} else {
+		tenant, err := m.dataStore.TenantByNamespace(ctx, d.Namespace)
+		if err != nil {
+			return api.Group{}, err
+		}
+		tenantID = tenant.ID
+	}
+	group, err := m.dataStore.SelectGroup(ctx, tenantID, groupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Group{}, api.Error{Code: "FORBIDDEN", Message: "Tenant has no membership in this DevPod's billing group."}
+	}
+	if err == nil && d.Labels[groupLabel] == "" {
+		d.Labels[groupLabel] = groupID
+		if d.Spec.Template.Labels == nil {
+			d.Spec.Template.Labels = map[string]string{}
+		}
+		d.Spec.Template.Labels[groupLabel] = groupID
+	}
+	return group, err
+}
+
 func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) error {
-	hold := api.Error{Code: "BILLING_HOLD", Message: "DevPod is on billing hold. Restore your prepaid balance to resume."}
+	g, err := m.authorizeDevPodGroup(ctx, d)
+	if err != nil {
+		return err
+	}
+	hold := api.Error{Code: "BILLING_HOLD", Message: "DevPod is on billing hold. Restore the group balance to resume."}
 	if devStopReason(d) == stopBilling {
 		return hold
 	}
-	if m.cfg.Billing.Mode != "prepaid" {
+	if m.cfg.Billing.Mode != "prepaid" || m.dataStore == nil {
 		return nil
 	}
-	t := config.Governance(ctx)
-	if m.dataStore != nil {
-		var err error
-		t, err = m.dataStore.TenantByNamespace(ctx, d.Namespace)
-		if err != nil {
-			return err
-		}
-	}
-	if t.BillingState == "suspended" {
+	if g.BillingState == "suspended" {
 		return hold
 	}
-	if resize && t.BalanceMicros < 0 {
-		return api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore your prepaid balance before resizing this DevPod."}
+	if resize && g.BalanceMicros < 0 {
+		return api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore the group balance before resizing this DevPod."}
 	}
 	return nil
 }
@@ -69,6 +100,11 @@ func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 		return api.DevPodInfo{}, invalid("provide flavor, on_idle, idle_timeout_minutes, or max_runtime_minutes")
 	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
+		if req.Flavor == "" {
+			if _, err := m.authorizeDevPodGroup(ctx, d); err != nil {
+				return false, err
+			}
+		}
 		if req.OnIdle != "" || req.IdleTimeoutMinutes != nil || req.MaxRuntimeMinutes != nil {
 			info := devInfo(d)
 			action, minutes := info.OnIdle, info.IdleTimeoutMinutes
@@ -137,7 +173,7 @@ func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 	spec.NodeSelector = resized.NodeSelector
 	spec.Tolerations = resized.Tolerations
 	spec.RuntimeClassName = resized.RuntimeClassName
-	d.Labels[flavorLabel], d.Labels[queueLabel] = f.Name, f.LocalQueue
+	d.Labels[flavorLabel] = f.Name
 	if d.Spec.Template.Labels == nil {
 		d.Spec.Template.Labels = map[string]string{}
 	}

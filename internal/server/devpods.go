@@ -28,8 +28,12 @@ func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserI
 }
 
 func (s server) doCreateDevPod(ctx context.Context, u api.UserInfo, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+	ctx, err := s.submitGroup(ctx, u, req.Group)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
 	result, err := mutateTenantStorage(ctx, s, u.Namespace, func() (api.DevPodInfo, error) {
-		return s.jobs.DevPods.CreateDevPod(ctx, u.Namespace, u.Groups, req)
+		return s.jobs.DevPods.CreateDevPod(ctx, u.Namespace, req)
 	})
 	return result, err
 }
