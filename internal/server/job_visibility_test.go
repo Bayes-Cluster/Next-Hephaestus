@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
@@ -33,25 +34,32 @@ func TestUserJobVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Datasets = nil
-	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice", "bob-token": "bob"}
 	verifier, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
 		t.Fatal(err)
 	}
 	db := phase4Store(t)
-	joinGroup(t, db, "alice", group)
+	alice := joinGroup(t, db, "alice", group)
+	bob := joinGroup(t, db, "bob", "other")
+	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "other", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, group, bob.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
 	job := func(name string, labels map[string]string) *batch.Job {
 		return &batch.Job{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(name), Labels: labels},
 			Status: batch.JobStatus{Active: 1}}
 	}
-	userLabels := map[string]string{"next-hephaestus.io/flavor": "cpu-small"}
+	userLabels := map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": group}
 	userJob := job("train", userLabels)
 	finished := job("finished", userLabels)
 	finished.Status = batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}}
 	exportJob := job("heph-export-fixture-1", nil)
 	importJob := job("artifact-import-fixture", map[string]string{"kueue.x-k8s.io/queue-name": config.QueueName(group)})
 	child := job("distributed-worker-0", userLabels)
-	child.OwnerReferences = []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "distributed", UID: "distributed", Controller: ptr.To(true)}}
+	child.OwnerReferences = []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "distributed", UID: "distributed-uid", Controller: ptr.To(true)}}
 	pod := func(j *batch.Job) *core.Pod {
 		return &core.Pod{ObjectMeta: meta.ObjectMeta{Name: j.Name + "-pod", Namespace: ns,
 			OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: j.Name, UID: j.UID, Controller: ptr.To(true)}}},
@@ -73,6 +81,9 @@ func TestUserJobVisibility(t *testing.T) {
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
 	}, set, cluster, localQueue(cfg.Tenant.KueueAPIVersion, ns, group, cfg.Tenant.DefaultClusterQueue))
 	logs := logSource(func(_ context.Context, _ string, pod string, _ core.PodLogOptions) (io.ReadCloser, error) {
+		if pod == "finished-pod" {
+			return io.NopCloser(strings.NewReader("live retry\n")), nil
+		}
 		t.Errorf("opened logs for hidden Pod %s", pod)
 		return nil, fmt.Errorf("unexpected log request")
 	})
@@ -112,6 +123,61 @@ func TestUserJobVisibility(t *testing.T) {
 	})
 	request(t, "GET", "/api/v1/jobs/distributed", 200, worker.Name)
 	request(t, "GET", "/api/v1/jobs/finished/wait?timeout_seconds=1", 200, "Succeeded")
+	t.Run("JobLogArchive", func(t *testing.T) {
+		ctx := t.Context()
+		job := api.JobRecord{UID: string(finished.UID), Name: finished.Name, Namespace: ns, TenantID: alice.ID, Group: group, Kind: api.KindJob, Terminal: true, Status: "Succeeded"}
+		if err := db.RecordJob(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordJobLog(ctx, job.UID, "finished-pod-uid", "finished-pod", "init", false, "OOMKilled", []byte("2026-12-02T12:00:00Z archived diagnostic\n")); err != nil {
+			t.Fatal(err)
+		}
+		path := "/api/v1/jobs/finished/logs?group=lab"
+		request(t, "GET", path, 200, "archived diagnostic")
+		retry := pod(finished)
+		retry.UID = "retry-uid"
+		if _, err := client.CoreV1().Pods(ns).Create(ctx, retry, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordJobLog(ctx, job.UID, "old-retry", "earlier-pod", "main", false, "", []byte("earlier failed retry\n")); err != nil {
+			t.Fatal(err)
+		}
+		w := request(t, "GET", path, 200, "finished-pod/retry-uid")
+		for _, want := range []string{"live retry", "archived diagnostic", "finished-pod/finished-pod-uid", "earlier failed retry"} {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("missing %q in %s", want, w.Body)
+			}
+		}
+		request(t, "GET", path+"&pod=finished-pod&pod_uid=finished-pod-uid", 200, "archived diagnostic")
+		request(t, "GET", path+"&pod=finished-pod&pod_uid=retry-uid", 200, "live retry")
+		client.ClearActions()
+		request(t, "GET", "/api/v1/jobs/finished/logs?group=other", 404, "NOT_FOUND")
+		for _, action := range client.Actions() {
+			if action.GetResource().Resource == "pods" {
+				t.Fatal("wrong group queried Pods")
+			}
+		}
+		other := finished.DeepCopy()
+		other.Labels["next-hephaestus.io/group"] = "other"
+		if _, err := client.BatchV1().Jobs(ns).Update(ctx, other, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		client.ClearActions()
+		request(t, "GET", path, 200, "archived diagnostic")
+		for _, action := range client.Actions() {
+			if action.GetResource().Resource == "pods" {
+				t.Fatal("archive fallback queried cross-group Pods")
+			}
+		}
+		if err := client.BatchV1().Jobs(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		request(t, "GET", path+"&uid="+job.UID, 200, "OOMKilled")
+		request(t, "GET", path+"&uid=other", 404, "NOT_FOUND")
+		r := httptest.NewRequest("GET", path+"&uid="+job.UID, nil)
+		r.Header.Set("Authorization", "Bearer bob-token")
+		checkRequest(t, h, r, 404, "NOT_FOUND")
+	})
 	for _, hidden := range []*batch.Job{exportJob, importJob, child} {
 		t.Run(hidden.Name, func(t *testing.T) {
 			path := "/api/v1/jobs/" + hidden.Name

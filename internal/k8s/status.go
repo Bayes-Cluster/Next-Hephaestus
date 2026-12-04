@@ -156,9 +156,23 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptio
 }
 
 func (m *Jobs) GetJob(ctx context.Context, ns, name string) (api.JobInfo, error) {
+	return m.getJob(ctx, ns, name, "", "", false)
+}
+
+func (m *Jobs) GetGroupJob(ctx context.Context, ns, name, group, uid string) (api.JobInfo, error) {
+	return m.getJob(ctx, ns, name, group, uid, true)
+}
+
+func (m *Jobs) getJob(ctx context.Context, ns, name, group, uid string, scoped bool) (api.JobInfo, error) {
 	w, err := m.getObject(ctx, ns, name)
 	if err != nil {
 		return api.JobInfo{}, err
+	}
+	if uid != "" && string(w.object.GetUID()) != uid {
+		return api.JobInfo{}, apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
+	}
+	if scoped && w.object.GetLabels()[groupLabel] != group {
+		return api.JobInfo{}, apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
 	}
 	jobs, err := m.enrich(ctx, ns, []workload{w})
 	if err != nil {
@@ -203,13 +217,29 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 		return nil, err
 	}
 	podByOwner := map[ownerKey][]api.PodStatusInfo{}
-	podsBySet := map[string][]api.PodStatusInfo{}
-	for _, p := range pods.Items {
-		if set := p.Labels[jobSetLabel]; set != "" {
-			podsBySet[set] = append(podsBySet[set], podStatus(p))
+	setOwners := map[types.UID]types.UID{}
+	for _, w := range jobs {
+		if w.kind != api.KindJobSet {
 			continue
 		}
+		children, err := m.listJobs(ctx, ns, meta.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range children.Items {
+			if jobSetChild(&child) {
+				setOwners[child.UID] = meta.GetControllerOf(&child).UID
+			}
+		}
+		break
+	}
+	podsBySet := map[types.UID][]api.PodStatusInfo{}
+	for _, p := range pods.Items {
 		if owner := meta.GetControllerOf(&p); owner != nil {
+			if set := setOwners[owner.UID]; owner.Kind == "Job" && set != "" {
+				podsBySet[set] = append(podsBySet[set], podStatus(p))
+				continue
+			}
 			key := ownerKey{owner.Kind, owner.Name, owner.UID}
 			podByOwner[key] = append(podByOwner[key], podStatus(p))
 		}
@@ -231,7 +261,7 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 		key := ownerKey{kind, j.Name, w.object.GetUID()}
 		list := podByOwner[key]
 		if w.kind == api.KindJobSet {
-			list = podsBySet[j.Name]
+			list = podsBySet[w.object.GetUID()]
 			for _, pod := range list {
 				if j.Status == "Pending" && pod.Phase == string(core.PodRunning) {
 					j.Status = "Running"
@@ -255,7 +285,7 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 }
 
 func podStatus(p core.Pod) api.PodStatusInfo {
-	result := api.PodStatusInfo{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Annotations["batch.kubernetes.io/job-completion-index"]}
+	result := api.PodStatusInfo{Name: p.Name, UID: string(p.UID), Phase: string(p.Status.Phase), Reason: p.Status.Reason, Replica: p.Annotations["batch.kubernetes.io/job-completion-index"]}
 	main := containerName
 	if len(p.Spec.Containers) == 1 {
 		main = p.Spec.Containers[0].Name

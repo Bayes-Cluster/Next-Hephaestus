@@ -311,18 +311,22 @@ func (s server) jobLogs(w http.ResponseWriter, r *http.Request, user api.UserInf
 	q := r.URL.Query()
 	pod := q.Get("pod")
 	records := q.Get("format") == "records"
-	if records && (pod == "" || q.Has("tail_lines")) {
+	if records && (pod == "" && q.Get("pod_uid") == "" || q.Has("tail_lines")) {
 		return invalid("record logs require one pod and no tail_lines")
 	}
-	pods, err := s.jobLogPods(r.Context(), user, r.PathValue("name"), pod)
+	pods, source, err := s.resolveJobLogs(r, user)
 	if err != nil {
 		return err
 	}
 	if records {
+		if len(pods) != 1 {
+			return invalid("record logs require one Pod UID")
+		}
 		stream, release := s.streamRequest(r)
 		defer release()
-		return proxy.WriteLogRecords(w, stream, s.logs, user.Namespace, pod, follow, q.Get("cursor"))
+		return proxy.WriteLogRecords(w, stream, source, user.Namespace, pods[0], follow, q.Get("cursor"))
 	}
+	s.logs = source
 	return s.writeLogs(w, r, user.Namespace, pods, proxy.DevContainer, follow, tail)
 }
 

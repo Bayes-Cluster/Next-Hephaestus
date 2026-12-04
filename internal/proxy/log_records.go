@@ -38,6 +38,18 @@ func (l KubernetesLogs) logFinished(ctx context.Context, ns, name string) bool {
 	return false
 }
 
+func LogFinished(ctx context.Context, source Source, ns, pod string) bool {
+	if source, ok := source.(interface {
+		LogFinished(context.Context, string, string) bool
+	}); ok {
+		return source.LogFinished(ctx, ns, pod)
+	}
+	status, ok := source.(interface {
+		logFinished(context.Context, string, string) bool
+	})
+	return ok && status.logFinished(ctx, ns, pod)
+}
+
 // WriteLogRecords streams resumable records for one job Pod.
 func WriteLogRecords(w http.ResponseWriter, r *http.Request, source Source, ns, pod string, follow bool, cursor string) error {
 	opts := core.PodLogOptions{Container: DevContainer, Follow: follow, Timestamps: true}
@@ -180,10 +192,7 @@ func WriteLogRecords(w http.ResponseWriter, r *http.Request, source Source, ns, 
 	}
 	if follow {
 		// A clean EOF can mask a kubelet copy error. Stop following only after termination.
-		status, ok := source.(interface {
-			logFinished(context.Context, string, string) bool
-		})
-		if !ok || ctx.Err() != nil || !status.logFinished(ctx, ns, pod) {
+		if ctx.Err() != nil || !LogFinished(ctx, source, ns, pod) {
 			return nil
 		}
 	}

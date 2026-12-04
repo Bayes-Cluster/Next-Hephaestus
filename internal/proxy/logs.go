@@ -11,6 +11,9 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -19,6 +22,33 @@ type Source interface {
 }
 
 type KubernetesLogs struct{ Client kubernetes.Interface }
+
+func (l KubernetesLogs) OpenPodUID(ctx context.Context, ns, pod, uid string, opts core.PodLogOptions) (io.ReadCloser, error) {
+	pods := l.Client.CoreV1().Pods(ns)
+	check := func() (*core.Pod, error) {
+		p, err := pods.Get(ctx, pod, meta.GetOptions{})
+		if err == nil && string(p.UID) != uid {
+			return nil, apie.NewNotFound(schema.GroupResource{Resource: "pods"}, pod)
+		}
+		return p, err
+	}
+	p, err := check()
+	if err != nil {
+		return nil, err
+	}
+	if opts.Container == DevContainer {
+		opts.Container = workloadContainerName(p)
+	}
+	stream, err := pods.GetLogs(pod, &opts).Stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := check(); err != nil {
+		stream.Close()
+		return nil, err
+	}
+	return stream, nil
+}
 
 func (l KubernetesLogs) Open(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 	if opts.Container == DevContainer {

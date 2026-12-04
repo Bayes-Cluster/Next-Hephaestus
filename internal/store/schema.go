@@ -115,6 +115,11 @@ var migrations = []string{
 		created_at BIGINT NOT NULL, terminal BOOLEAN NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS job_history_scope ON job_history (tenant_id,group_id,created_at,uid)`,
+	`CREATE TABLE IF NOT EXISTS job_logs (
+		job_uid TEXT NOT NULL, pod_uid TEXT NOT NULL, pod_name TEXT NOT NULL,
+		container TEXT NOT NULL, previous BOOLEAN NOT NULL, reason TEXT NOT NULL, data BYTEA NOT NULL,
+		PRIMARY KEY (job_uid,pod_uid,container,previous)
+	)`,
 }
 
 func (s *Store) migrateEvents(ctx context.Context, tx *sql.Tx) error {

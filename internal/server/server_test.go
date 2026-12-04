@@ -90,8 +90,8 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset(
 		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid",
-			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small"}}},
-		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
+			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"}}},
+		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", UID: "alice-pod-uid", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
 			{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)},
 		}}},
 		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unrelated", Namespace: "u-alice"}},
@@ -116,7 +116,10 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 		}
 		return io.NopCloser(strings.NewReader("training\n")), nil
 	})
-	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil)
+	db := phase4Store(t)
+	joinGroup(t, db, "alice", "lab")
+	joinGroup(t, db, "bob", "other")
+	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{Store: db})
 	for _, test := range []struct {
 		method, path, token, body string
 		status                    int

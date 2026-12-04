@@ -161,6 +161,7 @@ type AdmissionInfo struct {
 }
 
 type PodStatusInfo struct {
+	UID      string `json:"uid,omitempty"`
 	Name     string `json:"name"`
 	Phase    string `json:"phase"`
 	Replica  string `json:"replica,omitempty"`

@@ -12,7 +12,38 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	restfake "k8s.io/client-go/rest/fake"
 )
+
+func TestFollowRejectsReplacedPodBeforeExposingLogs(t *testing.T) {
+	uid := "expected"
+	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://kubernetes.test"}, restfake.CreateHTTPClient(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if strings.HasSuffix(r.URL.Path, "/log") {
+			uid = "replacement"
+			if r.URL.Query().Get("follow") != "true" {
+				t.Error("follow option lost")
+			}
+			_, _ = io.WriteString(w, "replacement secret\n")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"metadata":{"uid":"`+uid+`"}}`)
+		}
+		return w.Result(), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := (KubernetesLogs{Client: client}).OpenPodUID(t.Context(), "ns", "pod", "expected", core.PodLogOptions{Follow: true})
+	if stream != nil {
+		stream.Close()
+	}
+	if err == nil || stream != nil || uid != "replacement" {
+		t.Fatalf("replacement accepted: stream=%v err=%v uid=%q", stream, err, uid)
+	}
+}
 
 type blockedLogs struct {
 	started chan struct{}

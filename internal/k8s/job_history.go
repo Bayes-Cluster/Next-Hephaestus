@@ -133,6 +133,18 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 						}
 					}
 					terminal := item.Status.Phase == core.PodSucceeded || item.Status.Phase == core.PodFailed
+					if !deleted && (terminal || item.DeletionTimestamp != nil) {
+						if stamp := item.DeletionTimestamp; stamp != nil && item.Spec.NodeName != "" && !terminal && time.Now().Before(stamp.Add(historyPodWait)) {
+							return errWaitingForPodExit
+						}
+						if err := m.archiveJobPod(ctx, item, owner); err != nil {
+							if item.DeletionTimestamp == nil || time.Now().Before(item.DeletionTimestamp.Add(historyPodWait)) {
+								e := historyEvidence{Namespace: ns, UID: uid, Owner: parent, Pod: true, Created: item.CreationTimestamp.Time, Exit: status.ExitCode}
+								return errors.Join(err, m.writeHistoryEvidence(ctx, e))
+							}
+							slog.Warn("Pod log archive deadline reached", "uid", uid, "error", err)
+						}
+					}
 					if terminal && status.ExitCode != nil {
 						return m.saveDeletingHistory(ctx, obj, historyEvidence{Namespace: ns, UID: uid, Owner: parent, Pod: true, Created: item.CreationTimestamp.Time, Exit: status.ExitCode}, deleted)
 					} else if deleted || item.DeletionTimestamp != nil || item.Labels[kindLabel] == api.KindDevPod {
