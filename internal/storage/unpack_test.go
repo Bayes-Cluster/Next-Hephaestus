@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"encoding/binary"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,42 +380,126 @@ func TestUnpackLimits(t *testing.T) {
 	}
 }
 
-func TestUnpackScratchOwnership(t *testing.T) {
+func TestUnpackWorkDirectory(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "models", "m")
-	dead, live, other := filepath.Join(parent, ".unpack-v1-deadbeef"), filepath.Join(parent, ".unpack-v1-cafebabe"), filepath.Join(parent, ".unpack-v2-feedface")
-	for _, scratch := range []string{dead, live, other} {
-		if err := os.MkdirAll(filepath.Join(scratch, "data"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(scratch, "data", "partial"), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(parent), "upload"), build(t, "zip", []member{{name: "weights", body: "w"}}), 0600); err != nil {
+	if err := os.MkdirAll(parent, 0700); err != nil {
 		t.Fatal(err)
 	}
-	upload, target := filepath.Join(filepath.Dir(parent), "upload"), filepath.Join(parent, "v1")
-	unlock, err := lockDir(live)
+	upload := filepath.Join(filepath.Dir(parent), "upload")
+	if err := os.WriteFile(upload, build(t, "zip", []member{{name: "weights", body: "w"}}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, other := filepath.Join(parent, ".unpack-v1"), filepath.Join(parent, ".unpack-v1-debug")
+	for _, dir := range []string{work, other} {
+		if err := os.MkdirAll(filepath.Join(dir, "data"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "data", "partial"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(parent, "v1")
+	left := filepath.Join(work, "data", "partial")
+	// The lock of a running attempt is taken before anything in its directory is inspected.
+	unlock, err := lockDir(work)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A directory still held by a running helper is left alone and stops this attempt.
 	if err := unpack(t.Context(), upload, target, testLimits); err == nil || !strings.Contains(err.Error(), "in progress") {
 		t.Fatalf("attempt beside a running helper = %v", err)
 	}
-	if !slices.Equal(names(filepath.Join(live, "data")), []string{"partial"}) {
-		t.Fatalf("running helper's scratch changed: %v", names(live))
-	}
-	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("published beside a running helper: %v", err)
+	if _, err := os.Stat(left); err != nil {
+		t.Fatalf("running helper's work changed: %v", err)
 	}
 	unlock()
-	// Once its helper is gone, the next attempt removes it and publishes.
+	// A volume without advisory directory locks gets no unpack at all.
+	supported := flock
+	flock = func(int, int) error { return unix.ENOLCK }
+	t.Cleanup(func() { flock = supported })
+	if err := unpack(t.Context(), upload, target, testLimits); err == nil || !strings.Contains(err.Error(), "needs an advisory directory lock") {
+		t.Fatalf("volume without directory locks = %v", err)
+	}
+	if _, err := os.Stat(left); err != nil {
+		t.Fatalf("refused attempt touched the work directory: %v", err)
+	}
+	flock = supported
+	// The next attempt clears the work of its own version and leaves a neighbouring version alone.
 	if err := unpack(t.Context(), upload, target, testLimits); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(names(parent), []string{".unpack-v2-feedface", "v1"}) {
-		t.Fatalf("scratch after retry = %v", names(parent))
+	if !slices.Equal(names(parent), []string{".unpack-v1-debug", "v1"}) || !slices.Equal(names(filepath.Join(other, "data")), []string{"partial"}) {
+		t.Fatalf("work after retry = %v, %v", names(parent), names(other))
+	}
+}
+
+func TestUnpackRejectsStaleLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "work")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	supported := flock
+	t.Cleanup(func() { flock = supported })
+	flock = func(fd, how int) error {
+		if err := os.Rename(dir, dir+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return supported(fd, how)
+	}
+	if unlock, err := lockDir(dir); !errors.Is(err, os.ErrNotExist) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatalf("lock on replaced directory = %v", err)
+	}
+}
+
+func TestUnpackSimultaneousAttempts(t *testing.T) {
+	dir := t.TempDir()
+	members := []member{}
+	for i := range 200 {
+		members = append(members, member{name: fmt.Sprintf("model/shard-%03d", i), body: "weights"})
+	}
+	archive := build(t, "tar.gz", members)
+	upload, target := filepath.Join(dir, "upload"), filepath.Join(dir, "models", "m", "v1")
+	if err := os.WriteFile(upload, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Every attempt starts at the same moment, so several may have looked for the
+	// work directory before any of them created it.
+	const attempts = 8
+	var ready sync.WaitGroup
+	start := make(chan struct{})
+	results := make(chan error, attempts)
+	for range attempts {
+		ready.Add(1)
+		go func() {
+			ready.Done()
+			<-start
+			results <- unpack(t.Context(), upload, target, testLimits)
+		}()
+	}
+	ready.Wait()
+	close(start)
+	succeeded := 0
+	for range attempts {
+		err := <-results
+		switch {
+		case err == nil:
+			succeeded++
+		case strings.Contains(err.Error(), "in progress"), strings.Contains(err.Error(), "already contains files"):
+		default:
+			t.Fatalf("attempt = %v", err)
+		}
+	}
+	want := map[string]string{"./": "0755", "model/": "0755"}
+	for _, m := range members {
+		want[m.name] = "0644 weights"
+	}
+	if succeeded != 1 || !maps.Equal(listing(t, target), want) || !slices.Equal(names(filepath.Dir(target)), []string{"v1"}) {
+		t.Fatalf("succeeded = %d, scratch = %v", succeeded, names(filepath.Dir(target)))
 	}
 }
 
@@ -677,7 +763,11 @@ func TestUnpackCountsEachOutputEntryOnce(t *testing.T) {
 
 func TestPublishPreservesDestination(t *testing.T) {
 	dir := t.TempDir()
-	staging, target := filepath.Join(dir, "data"), filepath.Join(dir, "v1")
+	work := filepath.Join(dir, ".unpack-v1")
+	staging, target, previous := filepath.Join(work, "data"), filepath.Join(dir, "v1"), filepath.Join(work, "previous")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(target, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -685,18 +775,23 @@ func TestPublishPreservesDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := publish(filepath.Join(dir, "missing"), target); err == nil {
+	if err := publish(filepath.Join(work, "missing"), target, previous); err == nil {
 		t.Fatal("published a missing tree")
 	}
-	if after, err := os.Stat(target); err != nil || !os.SameFile(before, after) {
+	// The same empty directory is in place whether rename refused it and the swap was undone or not.
+	after, err := os.Stat(target)
+	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("empty destination lost: %v", err)
+	}
+	if _, err := os.Lstat(previous); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous destination left behind: %v", err)
 	}
 	// A destination that received a file while the tree was extracted is left as it is.
 	kept := filepath.Join(target, "kept")
 	if err := os.WriteFile(kept, []byte("kept"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := publish(staging, target); err == nil || !strings.Contains(err.Error(), "already contains files") {
+	if err := publish(staging, target, previous); err == nil || !strings.Contains(err.Error(), "already contains files") {
 		t.Fatalf("populated destination = %v", err)
 	}
 	if data, err := os.ReadFile(kept); err != nil || string(data) != "kept" {
@@ -710,12 +805,258 @@ func TestPublishPreservesDestination(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staging, "model", "weights"), []byte("w"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := publish(staging, target); err != nil {
+	if err := publish(staging, target, previous); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"./": "0755", "model/": "0755", "model/weights": "0644 w"}
-	if got := listing(t, target); !maps.Equal(got, want) || len(names(staging+".previous")) != 0 {
+	if got := listing(t, target); !maps.Equal(got, want) {
 		t.Fatalf("tree = %v, want %v", got, want)
+	}
+	if _, err := os.Lstat(previous); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous destination left behind: %v", err)
+	}
+}
+
+func TestSwapKeepsPreviousDestination(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, ".unpack-v1")
+	staging, target, previous := filepath.Join(work, "data"), filepath.Join(dir, "v1"), filepath.Join(work, "previous")
+	tree := func() {
+		if err := os.MkdirAll(filepath.Join(staging, "model"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(staging, "model", "weights"), []byte("w"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := func() os.FileInfo {
+		if err := os.Mkdir(target, 0755); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	// The empty destination steps aside for the tree.
+	old := empty()
+	tree()
+	if err := swap(staging, target, previous); err != nil {
+		t.Fatal(err)
+	}
+	if got := listing(t, target); !maps.Equal(got, map[string]string{"./": "0755", "model/": "0755", "model/weights": "0644 w"}) {
+		t.Fatalf("tree = %v", got)
+	}
+	if moved, err := os.Stat(previous); err != nil || !os.SameFile(old, moved) {
+		t.Fatalf("previous destination = %v, %v", moved, err)
+	}
+	// When the tree does not arrive, the same destination returns.
+	for _, dir := range []string{target, previous} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old = empty()
+	if err := swap(filepath.Join(work, "missing"), target, previous); err == nil {
+		t.Fatal("swapped in a missing tree")
+	}
+	if back, err := os.Stat(target); err != nil || !os.SameFile(old, back) {
+		t.Fatalf("destination not put back: %v", err)
+	}
+	if _, err := os.Lstat(previous); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous destination left behind: %v", err)
+	}
+	// When it cannot return, it stays where the next attempt finds it.
+	if err := os.Mkdir(previous, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "file"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := undoSwap(previous, target); err == nil || !strings.Contains(err.Error(), "kept at "+previous) {
+		t.Fatalf("failed undo = %v", err)
+	}
+	if info, err := os.Stat(previous); err != nil || !info.IsDir() {
+		t.Fatalf("previous destination lost on a failed undo: %v", err)
+	}
+}
+
+func TestSettlePreviousDestination(t *testing.T) {
+	target, previous := filepath.Join(t.TempDir(), "v1"), filepath.Join(t.TempDir(), "work", "previous")
+	if err := settlePrevious(target, previous); err != nil {
+		t.Fatalf("nothing to settle: %v", err)
+	}
+	// The tree never arrived: the previous destination returns.
+	if err := os.MkdirAll(previous, 0755); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Stat(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settlePrevious(target, previous); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := os.Stat(target); err != nil || !os.SameFile(old, back) {
+		t.Fatalf("previous destination not restored: %v", err)
+	}
+	// The tree is in place: the previous destination is dropped.
+	if err := os.Mkdir(previous, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "model"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := settlePrevious(target, previous); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(previous); !errors.Is(err, os.ErrNotExist) || len(names(target)) != 1 {
+		t.Fatalf("previous destination = %v, tree = %v", err, names(target))
+	}
+}
+
+func TestUnpackSettlesInterruptedSwap(t *testing.T) {
+	dir := t.TempDir()
+	upload := filepath.Join(dir, "upload")
+	if err := os.WriteFile(upload, build(t, "zip", []member{{name: "weights", body: "w"}}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(dir, "models", "m")
+	target, previous := filepath.Join(parent, "v1"), filepath.Join(parent, ".unpack-v1", "previous")
+	// The attempt stopped after the empty destination moved aside and before the tree arrived.
+	if err := os.MkdirAll(filepath.Join(parent, ".unpack-v1", "data", "leftover"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(previous, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpack(t.Context(), upload, target, testLimits); err != nil {
+		t.Fatalf("attempt after an interrupted swap: %v", err)
+	}
+	if got := listing(t, target); !maps.Equal(got, map[string]string{"./": "0755", "weights": "0644 w"}) || !slices.Equal(names(parent), []string{"v1"}) {
+		t.Fatalf("tree = %v, work = %v", got, names(parent))
+	}
+	// The attempt stopped after the tree arrived: the next one drops what it left and leaves the version alone.
+	if err := os.MkdirAll(previous, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpack(t.Context(), upload, target, testLimits); err == nil || !strings.Contains(err.Error(), "already contains files") {
+		t.Fatalf("second attempt = %v", err)
+	}
+	if !slices.Equal(names(parent), []string{"v1"}) {
+		t.Fatalf("work after a finished swap = %v", names(parent))
+	}
+}
+
+// rawEntry writes a one-entry zip with explicit header fields, for directory
+// entries that no sound writer produces. The entry is the directory "dir/".
+type rawEntry struct {
+	method, flags uint16
+	checksum      uint32 // CRC-32 in both headers
+	stored        []byte // stored bytes
+	claimed       uint32 // uncompressed size in both headers
+	descriptor    []byte // data descriptor that follows the stored bytes
+}
+
+func (e rawEntry) bytes() []byte {
+	var b bytes.Buffer
+	word := func(values ...uint32) {
+		for _, value := range values {
+			_ = binary.Write(&b, binary.LittleEndian, value)
+		}
+	}
+	half := func(values ...uint16) {
+		for _, value := range values {
+			_ = binary.Write(&b, binary.LittleEndian, value)
+		}
+	}
+	const name = "dir/"
+	word(0x04034b50)
+	half(20, e.flags, e.method, 0, 0x21)
+	word(e.checksum, uint32(len(e.stored)), e.claimed)
+	half(uint16(len(name)), 0)
+	b.WriteString(name)
+	b.Write(e.stored)
+	b.Write(e.descriptor)
+	directory := b.Len()
+	word(0x02014b50)
+	half(3<<8|20, 20, e.flags, e.method, 0, 0x21)
+	word(e.checksum, uint32(len(e.stored)), e.claimed)
+	half(uint16(len(name)), 0, 0, 0, 0)
+	word(uint32(unix.S_IFDIR|0755)<<16, 0)
+	b.WriteString(name)
+	directorySize := b.Len() - directory
+	word(0x06054b50)
+	half(0, 0, 1, 1)
+	word(uint32(directorySize), uint32(directory))
+	half(0)
+	return b.Bytes()
+}
+
+func littleEndian(values ...uint32) []byte {
+	var b bytes.Buffer
+	for _, value := range values {
+		_ = binary.Write(&b, binary.LittleEndian, value)
+	}
+	return b.Bytes()
+}
+
+func deflateBytes(t *testing.T, plain []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w, err := flate.NewWriter(&b, flate.DefaultCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestUnpackChecksStoredDirectories(t *testing.T) {
+	// Python and Java writers store a directory as the Deflate stream of no bytes.
+	empty := []byte{0x03, 0x00}
+	for name, archive := range map[string][]byte{
+		"stored without data":     rawEntry{}.bytes(),
+		"deflate empty stream":    rawEntry{method: zip.Deflate, stored: empty}.bytes(),
+		"deflate empty block":     rawEntry{method: zip.Deflate, stored: []byte{1, 0, 0, 0xff, 0xff}}.bytes(),
+		"descriptor":              rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0x08074b50, 0, 2, 0)}.bytes(),
+		"descriptor unsigned":     rawEntry{flags: 0x8, descriptor: littleEndian(0, 0, 0)}.bytes(),
+		"descriptor without data": rawEntry{flags: 0x8, descriptor: littleEndian(0x08074b50, 0, 0, 0)}.bytes(),
+	} {
+		target, err := unpackBytes(t, archive, testLimits)
+		if info, stat := os.Stat(filepath.Join(target, "dir")); err != nil || stat != nil || !info.IsDir() {
+			t.Fatalf("%s: directory = %v, %v, %v", name, info, err, stat)
+		}
+	}
+	for _, tc := range []struct {
+		name, want string
+		entry      rawEntry
+	}{
+		{"checksum of data", "declares a checksum of data", rawEntry{checksum: 1}},
+		{"declared size", "carries data", rawEntry{claimed: 1}},
+		{"stored bytes", "carries data", rawEntry{stored: []byte("abc")}},
+		{"stream of data", "carries data", rawEntry{method: zip.Deflate, stored: deflateBytes(t, []byte("hello"))}},
+		{"trailing bytes", "carries data", rawEntry{method: zip.Deflate, stored: append(empty, 0)}},
+		{"cut stream", "unexpected EOF", rawEntry{method: zip.Deflate, stored: empty[:1]}},
+		{"missing stream", "not a valid zip file", rawEntry{method: zip.Deflate}},
+		{"descriptor checksum", "another checksum", rawEntry{method: zip.Deflate, flags: 0x8, stored: empty, descriptor: littleEndian(0x08074b50, 7, 2, 0)}},
+		{"unknown method", "algorithm", rawEntry{method: 12, stored: []byte("x")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, err := unpackBytes(t, tc.entry.bytes(), testLimits)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("unpack = %v, want an error containing %q", err, tc.want)
+			}
+			if _, stat := os.Lstat(target); !errors.Is(stat, os.ErrNotExist) || len(names(filepath.Dir(target))) != 0 {
+				t.Fatalf("published: %v, work %v", stat, names(filepath.Dir(target)))
+			}
+		})
 	}
 }
 

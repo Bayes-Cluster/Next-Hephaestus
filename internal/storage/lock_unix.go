@@ -9,24 +9,38 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lockDir takes an exclusive non-blocking advisory lock on a directory and
-// returns what releases it. The kernel drops the lock when the holder exits,
-// so a held lock means a running helper.
+// flock is the lock call of the kernel; a test replaces it to model a volume
+// that has no advisory locks.
+var flock = unix.Flock
+
+// lockDir takes an exclusive non-blocking advisory lock on an existing
+// directory and returns what releases it. The lock follows the open
+// description, so it conflicts with every other holder, in this or another
+// process, and the kernel drops it when the holder exits.
 func lockDir(dir string) (func(), error) {
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: dir, Err: err}
 	}
-	err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-	switch {
-	case errors.Is(err, unix.EWOULDBLOCK), errors.Is(err, unix.EAGAIN):
-		err = errLockHeld
-	case errors.Is(err, unix.ENOLCK), errors.Is(err, unix.EOPNOTSUPP), errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL):
-		err = errNoDirLocks
-	}
-	if err != nil {
+	if err = flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		unix.Close(fd)
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			err = errLockHeld
+		}
 		return nil, &os.PathError{Op: "flock", Path: dir, Err: err}
 	}
-	return func() { unix.Close(fd) }, nil
+	file := os.NewFile(uintptr(fd), dir)
+	held, err := file.Stat()
+	if err == nil {
+		var current os.FileInfo
+		current, err = os.Lstat(dir)
+		if err == nil && !os.SameFile(held, current) {
+			err = os.ErrNotExist
+		}
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return func() { file.Close() }, nil
 }
