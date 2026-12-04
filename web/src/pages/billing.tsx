@@ -1,12 +1,11 @@
 import { lazy, Suspense, useState } from "react"
 import { CircleDollarSign, Coins, Download, Gauge, Pencil, Wallet } from "lucide-react"
-import { Choice, FormDialog, formText, GridTable, GroupName, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
-import { Alert, AlertTitle } from "@/components/ui/alert"
+import { Choice, FormDialog, formText, GroupName, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
-import { Progress } from "@/components/ui/progress"
-import { TableCell, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
-import { amountInput, date, formatCredits, humanize, maxMicros, number, parseAmount, parseCredits } from "@/lib/format"
+import { amountInput, formatCredits, formatDate, humanize, maxMicros, number, parseAmount, parseCredits } from "@/lib/format"
 import type { AdminBilling, BillingSummary, DailyBillingUsage, LedgerEntry, Page } from "@/lib/types"
 import type { PageProps } from "./overview"
 import type { DailyUsage } from "./billing-usage-chart"
@@ -18,6 +17,25 @@ function ExportCSV({ href }: { href: string }) {
 const usagePath = "/api/v1/billing/usage"
 const dayMilliseconds = 24 * 60 * 60 * 1000
 const DailyUsageChart = lazy(() => import("./billing-usage-chart"))
+const usageColumn = dataTableColumns<NonNullable<BillingSummary["breakdown"]>[number] & { currency: string }>()
+const usageColumns = usageColumn.columns([
+  usageColumn.accessor("flavor", { header: "Flavor" }),
+  usageColumn.accessor("kind", { header: "Kind" }),
+  usageColumn.accessor("cpu_core_hours", { header: "CPU core-hours", cell: ({ getValue }) => number(getValue()), meta: { align: "right" } }),
+  usageColumn.accessor("memory_gib_hours", { header: "Memory GiB-hours", cell: ({ getValue }) => number(getValue()), meta: { align: "right" } }),
+  usageColumn.accessor("gpu_hours", { header: "GPU-hours", cell: ({ getValue }) => number(getValue()), meta: { align: "right" } }),
+  usageColumn.accessor("cost_micros", { header: "Cost", cell: ({ getValue, row }) => formatCredits(getValue(), row.original.currency), meta: { align: "right" } }),
+])
+
+const ledgerColumn = dataTableColumns<LedgerEntry & { currency?: string }>()
+const ledgerColumns = ledgerColumn.columns([
+  ledgerColumn.accessor("created_at", { header: "Date", cell: ({ getValue }) => formatDate(getValue()), meta: { className: numeric } }),
+  ledgerColumn.accessor("entry_type", { header: "Type", cell: ({ getValue }) => humanize(getValue()) }),
+  ledgerColumn.accessor("username", { header: "Member", cell: ({ getValue }) => getValue()?.trim() || "—" }),
+  ledgerColumn.accessor("amount_micros", { header: "Amount", cell: ({ getValue, row }) => formatCredits(getValue(), row.original.currency), meta: { align: "right" } }),
+  ledgerColumn.accessor("balance_after_micros", { header: "Balance after", cell: ({ getValue, row }) => formatCredits(getValue(), row.original.currency), meta: { align: "right" } }),
+  ledgerColumn.accessor("note", { header: "Note", cell: ({ getValue }) => getValue() || "—", meta: { className: "max-w-96 whitespace-normal" } }),
+])
 
 async function getDailyUsage(path: string, signal: AbortSignal) {
   const { daily = [] } = await get<DailyBillingUsage>(path, signal)
@@ -40,63 +58,57 @@ export function Billing({ group }: PageProps) {
   const ledger = useGroupQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`, group)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
-  const costs = [...(data?.breakdown ?? [])]
-    .filter(({ cost_micros }) => Number.isFinite(cost_micros) && cost_micros >= 0)
-    .sort((a, b) => b.cost_micros - a.cost_micros)
-  const maxCost = costs[0]?.cost_micros ?? 0
+  const compactCredits = (micros?: number) => formatCredits(micros, data?.currency, { compact: true })
+  const gpuHours = usage.data?.reduce((total, day) => total + day.gpuHours, 0)
+  const [metric, setMetric] = useState("costMicros")
+  const spend = metric === "costMicros"
   return <>
     <QueryState query={summary}>
-      <MetricCards metrics={[
-        { label: "Credit Balance", value: formatCredits(data?.balance_micros, data?.currency, { compact: true }), icon: <Wallet /> },
-        { label: "Monthly Spend", value: formatCredits(data?.month_spend_micros, data?.currency, { compact: true }), icon: <Coins /> },
-      ]} />
-      <Alert>
-        <Gauge />
-        <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} />
-          {data?.group_id && <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{data.display_name}</span><span className="font-mono">{data.group_id}</span>
-          </span>}
-        </AlertTitle>
-      </Alert>
+      <div className="@container">
+        <dl className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
+          {[
+            { label: "Group Balance", value: compactCredits(data?.balance_micros), detail: data?.display_name },
+            { label: "Monthly Spend", value: compactCredits(data?.month_spend_micros) },
+            { label: "GPU Hours", value: gpuHours === undefined ? "—" : `${number(gpuHours)} h` },
+            { label: "Billing Mode", value: data?.mode ? humanize(data.mode) : "—", detail: <Status value={data?.billing_state} /> },
+          ].map(({ label, value, detail }) => <div key={label} className="min-w-0 space-y-1 rounded-lg border bg-card p-4">
+            <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+            <dd className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+            {detail && <dd className="break-words text-xs text-muted-foreground">{detail}</dd>}
+          </div>)}
+        </dl>
+      </div>
     </QueryState>
-    <Section title="Usage this month (UTC)">
-      <QueryState query={usage}>
-        {usage.data?.length ? <Suspense fallback={<p role="status" className="py-5 text-sm text-muted-foreground">Loading…</p>}>
-          <div className="@container">
-            <div className="grid gap-3 @3xl:grid-cols-2">
-              <DailyUsageChart title="Daily spend" data={usage.data} metric="costMicros" color="var(--chart-1)" formatValue={credits} />
-              <DailyUsageChart title="Daily GPU-hours" data={usage.data} metric="gpuHours" color="var(--chart-2)" formatValue={number} />
-            </div>
-          </div>
-        </Suspense> : <p className="rounded-lg border px-4 py-5 text-sm text-muted-foreground">No daily usage this month.</p>}
+    <Tabs value={metric} onValueChange={setMetric} className="min-w-0 rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Daily Usage This Month (UTC)</h2>
+        <TabsList aria-label="Usage metric">
+          <TabsTrigger value="costMicros">Spend</TabsTrigger>
+          <TabsTrigger value="gpuHours">GPU-h</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value={metric}>
+        <QueryState query={usage}>
+          {usage.data?.length ? <Suspense fallback={<div role="status" className="h-56 animate-pulse rounded-md bg-muted" aria-label="Loading daily usage" />}>
+            <DailyUsageChart key={metric} title={spend ? "Daily spend" : "Daily GPU-hours"} data={usage.data}
+              metric={spend ? "costMicros" : "gpuHours"} color={spend ? "var(--chart-1)" : "var(--chart-2)"}
+              formatTick={spend ? compactCredits : number}
+              formatValue={spend ? credits : (value) => `${number(value)} GPU-h`} />
+          </Suspense> : <p className="py-5 text-sm text-muted-foreground">No daily usage this month.</p>}
+        </QueryState>
+      </TabsContent>
+    </Tabs>
+    <Section title="Usage breakdown" actions={<ExportCSV href={withGroup(`${usagePath}?format=csv`, group)} />}>
+      <QueryState query={summary}>
+        <DataTable columns={usageColumns} data={data?.breakdown?.map((entry) => ({ ...entry, currency: data.currency }))} empty="No metered usage" />
       </QueryState>
     </Section>
-    <Section title="Usage breakdown" actions={<ExportCSV href={withGroup(`${usagePath}?format=csv`, group)} />}>
-      {costs.length > 0 && <ul aria-label="Cost by flavor and kind" className="grid gap-3">
-        {costs.map(({ flavor, kind, cost_micros }) => <li key={`${flavor}/${kind}`} className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap justify-between gap-x-3 text-sm [overflow-wrap:anywhere]">
-            <span className="min-w-0">{flavor} · {kind}</span>
-            <span className={numeric}>{credits(cost_micros)}</span>
-          </div>
-          <Progress aria-hidden="true" value={maxCost > 0 ? 100 * cost_micros / maxCost : 0} />
-        </li>)}
-      </ul>}
-      {data && <GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
-          {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
-            <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
-            <TableCell className={numeric}>{number(entry.cpu_core_hours)}</TableCell><TableCell className={numeric}>{number(entry.memory_gib_hours)}</TableCell>
-            <TableCell className={numeric}>{number(entry.gpu_hours)}</TableCell><TableCell className={numeric}>{credits(entry.cost_micros)}</TableCell>
-          </TableRow>) : null}
-        </GridTable>}
-    </Section>
     <Section title="Ledger">
-        <QueryState query={ledger}><GridTable columns={["Date", "Type", "Member", "Amount", "Balance after", "Note"]} empty="No ledger entries">
-          {ledger.data?.entries?.length ? ledger.data.entries.map((entry, index) => <TableRow key={entry.id ?? index}>
-            <TableCell>{date(entry.created_at)}</TableCell><TableCell>{humanize(entry.entry_type)}</TableCell><TableCell>{entry.tenant_id || "—"}</TableCell>
-            <TableCell className={numeric}>{credits(entry.amount_micros)}</TableCell><TableCell className={numeric}>{credits(entry.balance_after_micros)}</TableCell>
-            <TableCell className="max-w-96 whitespace-normal">{entry.note || "—"}</TableCell>
-          </TableRow>) : null}
-        </GridTable><Pagination offset={offset} total={ledger.data?.total ?? 0} onChange={setOffset} /></QueryState>
+      <QueryState query={ledger}>
+        <DataTable columns={ledgerColumns} data={ledger.data?.entries?.map((entry) => ({ ...entry, currency: data?.currency }))}
+          empty="No ledger entries" pageSize={pageSize}
+          page={{ index: offset / pageSize, total: ledger.data?.total ?? 0, onChange: (page) => setOffset(page * pageSize) }} />
+      </QueryState>
     </Section>
   </>
 }
@@ -117,6 +129,45 @@ type RateVersion = Record<RateField, number> & {
 }
 const rateFields = Object.keys(rateLabels) as RateField[]
 
+const rateColumn = dataTableColumns<{ unit: string; rate: string }>()
+const rateColumns = rateColumn.columns([
+  rateColumn.accessor("unit", { header: "Unit" }),
+  rateColumn.accessor("rate", { header: "Rate", meta: { align: "right", className: numeric } }),
+])
+
+const historyColumn = dataTableColumns<RateVersion>()
+const historyColumns = historyColumn.columns([
+  historyColumn.accessor("version", { header: "Version", meta: { className: numeric } }),
+  historyColumn.accessor("created_at", { header: "Date", cell: ({ getValue }) => formatDate(getValue()), meta: { className: numeric } }),
+  ...rateFields.map((key) => historyColumn.accessor(key, {
+    header: rateLabels[key], meta: { align: "right", className: numeric },
+    cell: ({ row, getValue }) => formatCredits(getValue(), row.original.currency),
+  })),
+  historyColumn.display({ id: "flavor_rates", header: "Flavor rates / hour", cell: ({ row }) => {
+    const { flavor_rates, currency } = row.original
+    const rates = Object.entries(flavor_rates ?? {}).flatMap(([name, micros]) =>
+      micros === null ? [] : <div key={name}>{name} <span className={numeric}>{formatCredits(micros, currency)}</span></div>,
+    )
+    return rates.length ? rates : "—"
+  } }),
+])
+
+const groupColumn = dataTableColumns<NonNullable<AdminBilling["groups"]>[number] & { currency: string }>()
+const groupColumns = groupColumn.columns([
+  groupColumn.accessor("display_name", {
+    header: "Group", meta: { className: "font-medium" },
+    cell: ({ row, getValue }) => <GroupName name={getValue()} id={row.original.group_id} />,
+  }),
+  groupColumn.accessor("billing_state", { header: "Billing state", cell: ({ getValue }) => <Status value={getValue()} /> }),
+  ...([
+    ["balance_micros", "Balance"], ["topup_micros", "Top-ups"],
+    ["month_spend_micros", "Monthly spend"], ["total_spend_micros", "Total spend"],
+  ] as const).map(([key, header]) => groupColumn.accessor(key, {
+    header, meta: { align: "right", className: numeric },
+    cell: ({ row, getValue }) => formatCredits(getValue(), row.original.currency),
+  })),
+])
+
 function EditRates({ current, onClose, refresh }: { current: RateVersion; onClose: () => void; refresh: () => void }) {
   return <FormDialog title="Update rate card" description="Save a new rate version." submit="Publish rates" onClose={onClose}
     onSubmit={async (form) => {
@@ -135,7 +186,7 @@ function EditRates({ current, onClose, refresh }: { current: RateVersion; onClos
       refresh()
     }}>
     <TextField label="Currency" name="currency" required pattern="[A-Z]{3}" defaultValue={current.currency} />
-    {rateFields.map((key) => <TextField key={key} label={`${rateLabels[key]} (${current.currency}/h)`} name={key} inputMode="decimal" required
+    {rateFields.map((key) => <TextField key={key} label={`${rateLabels[key]} (${current.currency}/${key === "storage_gib_day_micros" ? "day" : "h"})`} name={key} inputMode="decimal" required
       defaultValue={amountInput(current[key])} />)}
   </FormDialog>
 }
@@ -166,7 +217,6 @@ export function BillingAdmin({ refresh }: PageProps) {
   const [selected, setSelected] = useState<string>()
   const [editingRates, setEditingRates] = useState(false)
   const data = summary.data
-  const credits = (micros?: number) => formatCredits(micros, data?.currency)
   const groups = data?.groups ?? []
   // Groups may share a display name, so the ID tells the options apart.
   const options = groups.map((group) => ({ value: group.group_id, label: `${group.display_name} (${group.group_id})` }))
@@ -187,34 +237,20 @@ export function BillingAdmin({ refresh }: PageProps) {
       <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}
         actions={rateCard && <Button size="sm" variant="outline" onClick={() => setEditingRates(true)}><Pencil />Edit rates</Button>}>
         <QueryState query={rates}>
-          <GridTable columns={["Unit", "Rate"]} empty="No rates configured">
-            {rateCard && rateFields.map((key) => <TableRow key={key}><TableCell>{rateLabels[key]}</TableCell><TableCell className={numeric}>{formatCredits(rateCard[key], rateCard.currency)}</TableCell></TableRow>)}
-          </GridTable>
+          <DataTable columns={rateColumns} enableSorting={false} empty="No rates configured"
+            data={rateCard && rateFields.map((key) => ({ unit: rateLabels[key], rate: formatCredits(rateCard[key], rateCard.currency) }))} />
           <Section title="Rate history">
-            <GridTable columns={["Version", "Date", ...rateFields.map((key) => rateLabels[key]), "Flavor rates / hour"]} empty="No rate history">
-              {rateHistory.length ? rateHistory.map((version) => {
-                const flavorRates = Object.entries(version.flavor_rates ?? {}).flatMap(([name, micros]) =>
-                  micros === null ? [] : <div key={name}>{name} <span className={numeric}>{formatCredits(micros, version.currency)}</span></div>,
-                )
-                return <TableRow key={version.version}>
-                  <TableCell className={numeric}>{version.version}</TableCell>
-                  <TableCell>{date(version.created_at)}</TableCell>
-                  {rateFields.map((key) => <TableCell key={key} className={numeric}>{formatCredits(version[key], version.currency)}</TableCell>)}
-                  <TableCell>{flavorRates.length ? flavorRates : "—"}</TableCell>
-                </TableRow>
-              }) : null}
-            </GridTable>
+            <DataTable columns={historyColumns} data={rateHistory} enableSorting={false} empty="No rate history" />
           </Section>
         </QueryState>
       </Section>
-      <Section title="Group balances"><GridTable columns={["Group", "Billing state", "Balance", "Top-ups", "Monthly spend", "Total spend", "Actions"]} empty="No group balances">
-        {groups.length ? groups.map((group) => <TableRow key={group.group_id}>
-          <TableCell className="font-medium"><GroupName name={group.display_name} id={group.group_id} /></TableCell><TableCell><Status value={group.billing_state} /></TableCell>
-          <TableCell className={numeric}>{credits(group.balance_micros)}</TableCell><TableCell className={numeric}>{credits(group.topup_micros)}</TableCell>
-          <TableCell className={numeric}>{credits(group.month_spend_micros)}</TableCell><TableCell className={numeric}>{credits(group.total_spend_micros)}</TableCell>
-          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${group.display_name} (${group.group_id})`} onClick={() => setSelected(group.group_id)}>Grant credits</Button></TableCell>
-        </TableRow>) : null}
-      </GridTable></Section>
+      <Section title="Group balances">
+        <DataTable columns={groupColumns} data={data?.groups?.map((group) => ({ ...group, currency: data.currency }))}
+          enableSorting={false} empty="No group balances" rowId={(group) => group.group_id}
+          actions={{ render: (group) => <Button variant="outline" size="sm"
+            aria-label={`Grant credits to ${group.display_name} (${group.group_id})`}
+            onClick={() => setSelected(group.group_id)}>Grant credits</Button> }} />
+      </Section>
     </QueryState>
     {selected !== undefined && <CreditDialog selected={selected} groups={options} currency={data?.currency} onClose={() => setSelected(undefined)} refresh={refresh} />}
     {editingRates && rateCard && <EditRates current={rateCard} onClose={() => setEditingRates(false)} refresh={refresh} />}

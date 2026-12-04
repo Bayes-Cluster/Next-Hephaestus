@@ -15,6 +15,7 @@ type LedgerEntry struct {
 	ID                 string    `json:"id"`
 	GroupID            string    `json:"group_id"`
 	TenantID           string    `json:"tenant_id,omitempty"`
+	Username           string    `json:"username,omitempty"`
 	EntryType          string    `json:"entry_type"`
 	AmountMicros       int64     `json:"amount_micros"`
 	BalanceAfterMicros int64     `json:"balance_after_micros"`

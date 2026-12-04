@@ -40,7 +40,11 @@ const storageClasses = [
   { name: "shared", access_modes: ["ReadWriteMany", "ReadOnlyMany"], allow_expansion: true, default: false, description: "Shared file storage" },
 ]
 // Routes every mock answers unless a test overrides them.
-const candidates: Record<string, unknown> = { "/api/v1/admin/options": adminOptions, "/api/v1/storage-classes": storageClasses }
+const candidates: Record<string, unknown> = {
+  "/api/v1/admin/options": adminOptions,
+  "/api/v1/storage-classes": storageClasses,
+  "/api/v1/billing/ledger": { entries: [], total: 0 },
+}
 // choose picks an option of a select. The option list opens from the keyboard.
 async function choose(combobox: HTMLElement, name: string) {
   fireEvent.keyDown(combobox, { key: "Enter" })
@@ -833,7 +837,7 @@ test("secrets keep failures free of values and cancel without changing the list"
   expect(fetch.mock.calls.filter(([path]) => path === secretsPath)).toHaveLength(2)
 })
 
-test("billing ranks usage costs and scales each bar to the largest charge", async () => {
+test("billing presents each usage cost once", async () => {
   history.replaceState({}, "", "/billing")
   mockAPI(member, {
     [scoped("/api/v1/billing/summary")]: { currency: "USD", breakdown: [
@@ -843,10 +847,9 @@ test("billing ranks usage costs and scales each bar to the largest charge", asyn
     ] },
   })
   render(<App />)
-  const costs = await screen.findByRole("list", { name: "Cost by flavor and kind" })
-  const rows = within(costs).getAllByRole("listitem")
-  expect(rows.map((row) => row.querySelector("[data-slot=progress]")?.getAttribute("data-value"))).toEqual(["100", "25", "0"])
-  expect(rows[0]).toHaveTextContent("h100")
+  const charge = await screen.findByRole("row", { name: /^h100 job/ })
+  expect(within(charge).getByText("$8.00")).toBeVisible()
+  expect(screen.getAllByText(/^h100\b/)).toHaveLength(1)
 })
 
 test("billing trends request daily usage and display GPU-hours from the API", async () => {
@@ -868,13 +871,12 @@ test("billing trends request daily usage and display GPU-hours from the API", as
   try {
     render(<App />)
     const spend = await screen.findByRole("figure", { name: "Daily spend" })
-    const gpu = screen.getByRole("figure", { name: "Daily GPU-hours" })
-    for (const figure of [spend, gpu]) {
-      const chart = await within(figure).findByRole("application")
-      fireEvent.focus(chart)
-    }
+    fireEvent.focus(await within(spend).findByRole("application"))
     expect(await within(spend).findByText("$3.750001")).toBeVisible()
-    expect(await within(gpu).findByText("0.038")).toBeVisible()
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "GPU-h" }), { button: 0 })
+    const gpu = await screen.findByRole("figure", { name: "Daily GPU-hours" })
+    fireEvent.focus(await within(gpu).findByRole("application"))
+    expect(await within(gpu).findByText("0.038 GPU-h")).toBeVisible()
     fireEvent.keyDown(within(gpu).getByRole("application"), { key: "ArrowRight" })
     expect(await within(gpu).findByText("Apr 2, 2026 (UTC)")).toBeVisible()
     fireEvent.keyDown(within(gpu).getByRole("application"), { key: "ArrowRight" })
@@ -3692,14 +3694,14 @@ test("rate editing echoes each rate as an amount and sends integer micros", asyn
   expect(dialog.getByLabelText("CPU core-hour (USD/h)")).toHaveValue("0.025")
   expect(dialog.getByLabelText("Memory GiB-hour (USD/h)")).toHaveValue("0.0125")
   expect(dialog.getByLabelText("GPU-hour (USD/h)")).toHaveValue("2")
-  expect(dialog.getByLabelText("Storage GiB-day (USD/h)")).toHaveValue("0")
+  expect(dialog.getByLabelText("Storage GiB-day (USD/day)")).toHaveValue("0")
   fireEvent.change(dialog.getByLabelText("GPU-hour (USD/h)"), { target: { value: "0.0000001" } })
-  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/h)"), { target: { value: "-1" } })
+  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/day)"), { target: { value: "-1" } })
   fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
   expect(await dialog.findByRole("alert")).toHaveTextContent("Enter each rate as a non-negative amount with at most six decimal places.")
   expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
   fireEvent.change(dialog.getByLabelText("GPU-hour (USD/h)"), { target: { value: "1.750001" } })
-  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/h)"), { target: { value: "0.000001" } })
+  fireEvent.change(dialog.getByLabelText("Storage GiB-day (USD/day)"), { target: { value: "0.000001" } })
   fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/rates", expect.objectContaining({
     method: "PUT",
@@ -3951,7 +3953,7 @@ test("Billing names its group and the member behind each ledger entry", async ()
   mockAPI(member, {
     [scoped("/api/v1/billing/summary")]: { group_id: "lab", display_name: "Lab", currency: "USD", balance_micros: 11_750_000 },
     [scoped("/api/v1/billing/ledger?limit=50&offset=0")]: { total: 2, entries: [
-      { id: "2", tenant_id: "lee", entry_type: "charge", amount_micros: -250_000, balance_after_micros: 11_750_000, created_at: "2026-12-03T00:00:00Z" },
+      { id: "2", tenant_id: "opaque-id", username: "lee", entry_type: "charge", amount_micros: -250_000, balance_after_micros: 11_750_000, created_at: "2026-12-03T00:00:00Z" },
       { id: "1", entry_type: "grant", amount_micros: 12_000_000, balance_after_micros: 12_000_000, note: "Research allocation", created_at: "2026-12-01T00:00:00Z" },
     ] },
   })
@@ -3963,9 +3965,10 @@ test("Billing names its group and the member behind each ledger entry", async ()
   const grant = within(screen.getByRole("row", { name: /^Dec 1.*Grant —/ }))
   expect(grant.getByText("$12.00", { selector: "td:nth-child(4)" })).toBeVisible()
   expect(grant.getByText("$12.00", { selector: "td:nth-child(5)" })).toBeVisible()
-  // The group is named by its display name, above the ID that addresses it.
-  expect(within(screen.getByRole("alert")).getByText("Lab")).toBeVisible()
-  expect(within(screen.getByRole("alert")).getByText("lab")).toBeVisible()
+  for (const label of ["Group Balance", "Monthly Spend", "GPU Hours", "Billing Mode"]) {
+    expect(screen.getByText(label)).toBeVisible()
+  }
+  expect(screen.queryByText("opaque-id")).toBeNull()
 })
 
 test("the group switcher scopes every group page and remembers the selection", async () => {
@@ -3999,7 +4002,7 @@ test("the group switcher scopes every group page and remembers the selection", a
   expect(screen.queryByText("Lab second page")).toBeNull()
   expect(screen.queryByText("51–51 / 51")).toBeNull()
   expect(await screen.findByText("Research first page")).toBeVisible()
-  expect(screen.getByText("1–1 / 1")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/billing/ledger?limit=50&offset=50&group=research")
   finishResearch(Response.json({ group_id: "research", display_name: "Research", currency: "USD", balance_micros: 42_500_000 }))
   expect((await screen.findAllByText("$42.50")).length).toBeGreaterThan(0)
