@@ -2409,6 +2409,50 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
+test("Artifacts upload an archive directly and retry confirmation without another PUT", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const base = "/api/v1/artifacts/training/uploads"
+  const objectURL = "https://s3.example.test/archive"
+  const confirm = vi.fn()
+    .mockImplementationOnce(() => Response.json({ message: "Confirm again" }, { status: 503 }))
+    .mockImplementationOnce(() => Response.json({ job: "import-upload" }, { status: 202 }))
+  const open = vi.fn()
+  const header = vi.fn()
+  const send = vi.fn()
+  let finishUpload: () => void = () => { throw new Error("Upload did not start") }
+  vi.stubGlobal("XMLHttpRequest", class {
+    open = open
+    setRequestHeader = header
+    status = 200
+    upload: { onprogress?: (event: { loaded: number }) => void } = {}
+    onload?: () => void
+    send(file: File) {
+      send(file)
+      this.upload.onprogress?.({ loaded: 2 })
+      finishUpload = () => this.onload?.()
+    }
+  })
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [`POST ${base}`]: () => Response.json({ id: "upload", url: objectURL, headers: { "If-None-Match": ["*"], "Content-Length": ["4"] }, expires_at: "2099-01-01T00:00:00Z" }),
+    [`POST ${base}/upload`]: confirm,
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Upload archive" }))
+  const file = new File(["data"], "model.zip")
+  fireEvent.change(screen.getByLabelText("Archive"), { target: { files: [file] } })
+  fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "0.5")
+  expect(open).toHaveBeenCalledWith("PUT", objectURL)
+  expect(header.mock.calls).toEqual([["If-None-Match", "*"]])
+  finishUpload()
+  expect(await screen.findByText("Confirm again")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Confirm import" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenCalledExactlyOnceWith(file)
+})
+
 test("Artifacts listing pages on the server and sends its visibility filter", async () => {
   history.replaceState({}, "", "/artifacts")
   const row = (id: string) => ({ id, name: id, owner: "riley", versions: [{ id: `${id}-v1`, version: 1, status: "private" }] })

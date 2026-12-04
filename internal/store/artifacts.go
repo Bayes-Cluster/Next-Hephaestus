@@ -259,7 +259,7 @@ type ArtifactImport struct {
 
 func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source"+artifactVersionJoin+
-		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' ORDER BY a.owner,a.name,v.version"))
+		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' AND i.source<>'archive-pending' ORDER BY a.owner,a.name,v.version"))
 	if err != nil {
 		return nil, err
 	}
@@ -279,11 +279,19 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 
 // FinishArtifactImport records how the import Job of a version that is still importing ended.
 func (s *Store) FinishArtifactImport(ctx context.Context, versionID string, success bool, failure string) error {
+	return s.finishArtifactImport(ctx, versionID, "", success, failure)
+}
+
+func (s *Store) FinishArtifactImportSource(ctx context.Context, versionID, source string, success bool, failure string) error {
+	return s.finishArtifactImport(ctx, versionID, source, success, failure)
+}
+
+func (s *Store) finishArtifactImport(ctx context.Context, versionID, source string, success bool, failure string) error {
 	status := "imported"
 	if !success {
 		status = "failed"
 	}
-	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing'"), status, failure, versionID)
+	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing' AND (?='' OR source=?)"), status, failure, versionID, source, source)
 	return err
 }
 
@@ -442,7 +450,7 @@ func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.A
 }
 func (s *Store) ArtifactBinding(ctx context.Context, namespace, owner, name string, version int, private bool) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" JOIN tenants t ON t.id=a.tenant_id WHERE NOT a.deleted AND a.name=? AND v.version=?"+
+		" JOIN tenants t ON t.id=a.tenant_id WHERE NOT a.deleted AND a.name=? AND v.version=? AND (i.status IS NULL OR i.status='imported')"+
 		" AND ((? AND t.namespace=? AND a.owner NOT LIKE 'group/%') OR (NOT ? AND a.owner=? AND v.status='approved'"+
 		" AND "+strings.Replace(artifactGroupAccess, "m.tenant_id=?", "m.tenant_id=(SELECT id FROM tenants WHERE namespace=?)", 1)+"))"),
 		name, version, private, namespace, private, owner, namespace))

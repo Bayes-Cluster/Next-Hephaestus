@@ -214,6 +214,8 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))
 	case len(args) == 3 && args[0] == "unpack":
 		return storage.Unpack(ctx, args[1], args[2])
+	case len(args) == 3 && args[0] == "unpack-archive-object":
+		return storage.UnpackArchiveObject(ctx, args[1], args[2])
 	default:
 		return errors.New("invalid storage helper arguments")
 	}

@@ -36,8 +36,7 @@ type ArtifactVersion struct {
 	Import *ArtifactImportState `json:"import,omitempty"`
 }
 
-// ArtifactImportState reports the transfer Job that copies a finished job's run directory into
-// a private version.
+// ArtifactImportState reports the transfer into a private version.
 type ArtifactImportState struct {
 	Status string `json:"status" jsonschema:"importing, imported or failed"`
 	Error  string `json:"error,omitempty"`

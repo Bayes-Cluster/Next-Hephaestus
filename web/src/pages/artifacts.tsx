@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { Check, Plus, X } from "lucide-react"
+import { Check, Plus, Upload, X } from "lucide-react"
 import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -15,6 +15,7 @@ type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
+  import?: { status: string; error?: string }
 }
 
 type Artifact = {
@@ -28,10 +29,72 @@ type Artifact = {
 type Settings = { require_public_approval: boolean }
 type ArtifactDialog = { action: "create"; group?: string }
   | { action: "import"; artifact: Artifact; version: number; group?: string }
+  | { action: "upload"; artifact: Artifact; version: number; group?: string }
   | { action: "delete"; artifact: Artifact }
 
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
+
+type UploadTransfer = { id: string; url: string; headers: Record<string, string[]>; expires_at: string }
+
+function putArchive(transfer: UploadTransfer, file: File, progress: (value: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open("PUT", transfer.url)
+    for (const [name, values] of Object.entries(transfer.headers)) {
+      // The browser supplies Content-Length for a File body.
+      if (name.toLowerCase() !== "content-length") xhr.setRequestHeader(name, values.join(", "))
+    }
+    xhr.upload.onprogress = (event) => progress(event.loaded / file.size)
+    xhr.onerror = () => reject(new Error("Archive upload failed."))
+    xhr.onload = () => {
+      if ((xhr.status >= 200 && xhr.status < 300) || xhr.status === 412) resolve()
+      else reject(new Error(`Archive upload failed (${xhr.status}).`))
+    }
+    xhr.send(file)
+  })
+}
+
+function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
+  target: Extract<ArtifactDialog, { action: "upload" }>
+  onClose: () => void
+  onCloseAutoFocus: (event: Event) => void
+  refresh: () => void
+}) {
+  const [progress, setProgress] = useState<number>()
+  const [file, setFile] = useState<File>()
+  const session = useRef<{ transfer: UploadTransfer; uploaded: boolean }>(undefined)
+  const path = resource("artifacts", target.artifact.id) + "/uploads"
+
+  async function upload() {
+    if (!file || file.size === 0 || !/\.(tar\.gz|zip)$/i.test(file.name)) {
+      throw new Error("Select a non-empty .tar.gz or .zip file.")
+    }
+    if (!session.current || (!session.current.uploaded && Date.parse(session.current.transfer.expires_at) <= Date.now())) {
+      const response = await mutate(path, "POST", { version: target.version, group: target.group, size: file.size })
+      session.current = { transfer: await response.json(), uploaded: false }
+    }
+    const current = session.current
+    if (!current.uploaded) {
+      setProgress(0)
+      await putArchive(current.transfer, file, setProgress)
+      current.uploaded = true
+      setProgress(1)
+    }
+    await mutate(path + "/" + encodeURIComponent(current.transfer.id), "POST")
+    refresh()
+  }
+
+  return <FormDialog title="Upload archive" description={`${target.artifact.name} v${target.version}`}
+    submit={session.current?.uploaded ? "Confirm import" : "Upload and import"} onSubmit={upload}
+    onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
+    <label className="grid gap-1 text-sm">
+      Archive
+      <input type="file" accept=".tar.gz,.zip" disabled={!!session.current} onChange={(event) => setFile(event.currentTarget.files?.[0])} />
+    </label>
+    {progress !== undefined && <progress className="w-full" value={progress} max={1} aria-label="Archive upload progress" />}
+  </FormDialog>
+}
 
 export function Artifacts({ refresh, group, scope }: PageProps) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
@@ -44,7 +107,9 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
   const dialogTrigger = useRef<HTMLButtonElement>(null)
   const query = new URLSearchParams({ type: kind, limit: String(pageSize), offset: String(offset) })
   if (filter !== "All") query.set("visibility", filter.toLowerCase())
-  const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group)
+  const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group, undefined, {
+    refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => v.import?.status === "importing")) ? 3000 : false,
+  })
 
   async function save(path: string, method: "POST" | "DELETE", data?: object) {
     setError("")
@@ -99,11 +164,16 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           <GridTable columns={["Name", "Owner", "Version", "Status", "Actions"]} empty={kind === "dataset" ? "No datasets" : "No models"}>
             {rows?.length ? rows.map(({ a, v, index, groupOwned }) => <TableRow key={v.id}>
               <TableCell className="font-medium">{a.name}</TableCell><TableCell>{a.owner}{groupOwned && <span className="ml-2 text-xs text-muted-foreground">Group</span>}</TableCell>
-              <TableCell>v{v.version}</TableCell><TableCell><Status value={v.status} /></TableCell>
+              <TableCell>v{v.version}</TableCell><TableCell>
+                <Status value={v.status === "private" && v.import ? v.import.status : v.status} />
+                {v.import?.error && <p className="mt-1 max-w-xs break-words text-xs text-destructive">{v.import.error}</p>}
+              </TableCell>
               <TableCell>{a.owned && <div className="flex flex-wrap justify-end gap-1">
-                {v.status === "private" && <Button size="sm" variant="outline" disabled={busy}
+                {v.status === "private" && (!v.import || v.import.status === "failed") && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> Upload archive</Button>}
+                {v.status === "private" && !v.import && <Button size="sm" variant="outline" disabled={busy}
                   onClick={(event) => openDialog({ action: "import", artifact: a, version: v.version, group }, event.currentTarget)}>Import</Button>}
-                {(v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy}
+                {(v.status === "private" || v.status === "rejected") && <Button size="sm" variant="outline" disabled={busy || (!!v.import && v.import.status !== "imported")}
                   onClick={() => void update(resource("artifacts", a.id) + "/publish", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</Button>}
                 {index === a.versions.length - 1 && <>
                   <Button size="sm" variant="outline" disabled={busy}
@@ -136,6 +206,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", { version: dialog.version, source: form.get("source"), group: dialog.group })}>
       <TextField label="Import source" name="source" placeholder="workspace:path" required />
     </FormDialog>}
+    {dialog?.action === "upload" && <ArchiveUploadDialog target={dialog} {...dialogControls} refresh={refresh} />}
     {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
       submit="Delete" destructive {...dialogControls} onSubmit={async () => {
         await save(resource("artifacts", dialog.artifact.id), "DELETE")

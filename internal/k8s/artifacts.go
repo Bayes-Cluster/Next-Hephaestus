@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -50,6 +52,11 @@ func (m *Transfers) RunArtifactTransfers(ctx context.Context, reconciler *tenant
 				slog.Error("reconcile artifact import", "version_id", imp.ID, "error", err)
 			}
 		}
+		if m.objectStorage != nil {
+			if err := m.cleanArtifactUploads(ctx); err != nil {
+				slog.Error("clean artifact uploads", "error", err)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -58,12 +65,39 @@ func (m *Transfers) RunArtifactTransfers(ctx context.Context, reconciler *tenant
 	}
 }
 
+func (m *Transfers) cleanArtifactUploads(ctx context.Context) error {
+	uploads, err := m.dataStore.ExpiredArtifactUploads(ctx)
+	if err != nil {
+		return err
+	}
+	for _, upload := range uploads {
+		err := m.objectStorage.DeleteArtifactUpload(ctx, upload.TenantID, upload.ID)
+		if err == nil {
+			err = m.dataStore.CleanArtifactUpload(ctx, upload.ID)
+		}
+		if err != nil {
+			slog.Error("delete artifact upload", "upload_id", upload.ID, "error", err)
+		}
+	}
+	return nil
+}
+
+func ArchiveImportJob(uploadID string) string { return ArtifactImportJob(uploadID) }
+
 // reconcileArtifactImport queues the import Job of a version that is still importing whenever the
 // Job is missing, so a save needs no memory of the request, and records the Job's outcome.
 func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.ArtifactImport) error {
-	job, err := m.client.BatchV1().Jobs(imp.Namespace).Get(ctx, ArtifactImportJob(imp.ID), meta.GetOptions{})
+	name := ArtifactImportJob(imp.ID)
+	if spec, ok := strings.CutPrefix(imp.Source, "archive:"); ok {
+		var object storage.ArchiveObject
+		if err := json.Unmarshal([]byte(spec), &object); err != nil {
+			return err
+		}
+		name = ArchiveImportJob(object.UploadID)
+	}
+	job, err := m.client.BatchV1().Jobs(imp.Namespace).Get(ctx, name, meta.GetOptions{})
 	if apie.IsNotFound(err) {
-		_, err := m.ImportArtifact(config.WithGroup(ctx, api.Group{ID: imp.Group}), imp.TenantID, imp.Namespace, imp.Source, imp.ArtifactVersion)
+		_, err := m.importArtifact(config.WithGroup(ctx, api.Group{ID: imp.Group}), imp.TenantID, imp.Namespace, imp.Source, imp.ArtifactVersion, true)
 		return err
 	}
 	if err != nil {
@@ -71,7 +105,7 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 	}
 	if job.Labels[groupLabel] != imp.Group || job.Annotations[importSourceAnnotation] != sourceDigest(imp.Source) {
 		// Another import holds the Job name of this version, so the Job's outcome is not this import's.
-		return m.dataStore.FinishArtifactImport(ctx, imp.ID, false, "another import supplies this version's transfer Job")
+		return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, "another import supplies this version's transfer Job")
 	}
 	for _, c := range job.Status.Conditions {
 		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
@@ -81,7 +115,7 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 					return err
 				}
 			}
-			return m.dataStore.FinishArtifactImport(ctx, imp.ID, c.Type == batch.JobComplete, failure)
+			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, c.Type == batch.JobComplete, failure)
 		}
 	}
 	return nil
@@ -201,11 +235,34 @@ func relativeDirectory(dir string) bool {
 }
 
 func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
+	return m.importArtifact(ctx, tenantID, ns, source, version, false)
+}
+
+func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion, recorded bool) (string, error) {
 	name := ArtifactImportJob(version.ID)
 	var job *batch.Job
 	target := privateArtifactPath(version)
 	output := artifactClaim{"output", tenant.PrivateArtifacts, "/private", target, false}
 	switch {
+	case recorded && strings.HasPrefix(source, "archive:"):
+		if m.objectStorage == nil {
+			return "", invalid("platform object storage is disabled")
+		}
+		var object storage.ArchiveObject
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(source, "archive:")), &object); err != nil {
+			return "", err
+		}
+		name = ArchiveImportJob(object.UploadID)
+		read, err := m.objectStorage.PresignArchiveRead(ctx, tenantID, object)
+		if err != nil {
+			return "", err
+		}
+		spec, err := json.Marshal(storage.ArchiveRead{URL: read.URL, ETag: object.ETag, Size: object.Size})
+		if err != nil {
+			return "", err
+		}
+		output.subPath = ""
+		job = m.artifactJob(ns, name, []string{"unpack-archive-object", string(spec), path.Join("/private", target)}, output)
 	case strings.HasPrefix(source, "ext-s3://"):
 		spec, env, err := m.externalTransfer(ctx, tenantID, ns, strings.TrimPrefix(source, "ext-s3://"))
 		if err != nil {

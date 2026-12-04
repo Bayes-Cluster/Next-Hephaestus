@@ -127,6 +127,12 @@ var migrations = []string{
 		created_at BIGINT NOT NULL, UNIQUE (tenant_id,idempotency_key)
 	)`,
 	`CREATE INDEX IF NOT EXISTS artifact_imports_status ON artifact_imports (status)`,
+	`CREATE TABLE IF NOT EXISTS artifact_uploads (
+		id TEXT PRIMARY KEY, version_id TEXT NOT NULL REFERENCES artifact_versions(id),
+		tenant_id TEXT NOT NULL REFERENCES tenants(id), group_id TEXT NOT NULL,
+		size_bytes BIGINT NOT NULL, expires BIGINT NOT NULL,
+		confirmed BOOLEAN NOT NULL DEFAULT FALSE, cleaned BOOLEAN NOT NULL DEFAULT FALSE
+	)`,
 	`CREATE TABLE IF NOT EXISTS api_tokens (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope_json TEXT NOT NULL,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -250,6 +251,10 @@ func (s *S3) Presign(ctx context.Context, id, object, method string, internal bo
 	if key == root || strings.HasSuffix(object, "/") {
 		return api.PresignedTransfer{}, api.Error{Code: "INVALID_ARGUMENT", Message: "object path required"}
 	}
+	return s.presignKey(ctx, key, method, internal, TransferLifetime, nil, nil)
+}
+
+func (s *S3) presignKey(ctx context.Context, key, method string, internal bool, lifetime time.Duration, query url.Values, headers http.Header) (api.PresignedTransfer, error) {
 	if err := s.EnsureBucket(ctx); err != nil {
 		return api.PresignedTransfer{}, err
 	}
@@ -257,12 +262,15 @@ func (s *S3) Presign(ctx context.Context, id, object, method string, internal bo
 	if internal {
 		client = s.internal
 	}
-	expires := time.Now().UTC().Add(TransferLifetime)
-	u, err := client.Presign(ctx, method, s.bucket, key, TransferLifetime, nil)
+	expires := time.Now().UTC().Add(lifetime)
+	u, err := client.PresignHeader(ctx, method, s.bucket, key, lifetime, query, headers)
 	if err != nil {
 		return api.PresignedTransfer{}, err
 	}
-	return api.PresignedTransfer{URL: u.String(), Headers: map[string][]string{}, ExpiresAt: expires}, nil
+	if headers == nil {
+		headers = http.Header{}
+	}
+	return api.PresignedTransfer{URL: u.String(), Headers: headers, ExpiresAt: expires}, nil
 }
 
 func (s *S3) Delete(ctx context.Context, id, object string, recursive bool) error {

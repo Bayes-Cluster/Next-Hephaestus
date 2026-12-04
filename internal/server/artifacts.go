@@ -22,6 +22,8 @@ func (s server) registerArtifacts(mux *routes) {
 		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
 		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
 		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
+		"POST /api/v1/artifacts/{id}/uploads":               s.startArtifactUpload,
+		"POST /api/v1/artifacts/{id}/uploads/{upload}":      s.confirmArtifactUpload,
 		"POST /api/v1/job-history/{uid}/artifact":           s.saveJobArtifact,
 		"DELETE /api/v1/artifacts/{id}":                     s.deleteArtifact,
 		"GET /api/v1/admin/artifacts/pending":               s.pendingArtifacts,

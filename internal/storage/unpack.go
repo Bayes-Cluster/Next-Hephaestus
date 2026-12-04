@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -45,6 +46,10 @@ func Unpack(ctx context.Context, source, target string) error {
 }
 
 func unpack(ctx context.Context, source, target string, limits UnpackLimits) error {
+	return unpackSource(ctx, source, target, limits, nil)
+}
+
+func unpackSource(ctx context.Context, source, target string, limits UnpackLimits, read *ArchiveRead) error {
 	target = filepath.Clean(target)
 	parent := filepath.Dir(target)
 	if err := os.MkdirAll(parent, 0755); err != nil {
@@ -70,7 +75,7 @@ func unpack(ctx context.Context, source, target string, limits UnpackLimits) err
 	if err := vacant(target); err != nil {
 		return err
 	}
-	archive, err := openArchive(ctx, source, work, limits.ArchiveBytes)
+	archive, err := openArchive(ctx, source, work, limits.ArchiveBytes, read)
 	if err != nil {
 		return err
 	}
@@ -138,9 +143,12 @@ func publish(staging, target, previous string) error {
 
 // openArchive returns the archive as a file, downloading it into dir when
 // source is a URL. Messages omit the URL, which carries its own signature.
-func openArchive(ctx context.Context, source, dir string, max int64) (*os.File, error) {
+func openArchive(ctx context.Context, source, dir string, max int64, read *ArchiveRead) (*os.File, error) {
 	tooLarge := fmt.Errorf("archive is larger than %d bytes", max)
 	if !strings.HasPrefix(source, "http://") && !strings.HasPrefix(source, "https://") {
+		if read != nil {
+			return nil, errors.New("invalid archive URL")
+		}
 		file, err := os.Open(source)
 		if err != nil {
 			return nil, err
@@ -160,6 +168,10 @@ func openArchive(ctx context.Context, source, dir string, max int64) (*os.File, 
 	if err != nil {
 		return nil, errors.New("invalid archive URL")
 	}
+	if read != nil {
+		request.Header.Set("If-Match", strconv.Quote(read.ETag))
+		max = read.Size
+	}
 	response, err := DirectHTTP.Do(request)
 	if err != nil {
 		// Drop the *url.Error wrapper, which prints the signed URL.
@@ -175,6 +187,9 @@ func openArchive(ctx context.Context, source, dir string, max int64) (*os.File, 
 	if response.ContentLength > max {
 		return nil, tooLarge
 	}
+	if read != nil && response.Header.Get("ETag") != strconv.Quote(read.ETag) {
+		return nil, errors.New("archive identity changed")
+	}
 	file, err := os.OpenFile(filepath.Join(dir, "archive"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, err
@@ -182,6 +197,9 @@ func openArchive(ctx context.Context, source, dir string, max int64) (*os.File, 
 	n, err := io.Copy(file, io.LimitReader(response.Body, max+1))
 	if err == nil && n > max {
 		err = tooLarge
+	}
+	if err == nil && read != nil && n != read.Size {
+		err = errors.New("archive size changed")
 	}
 	if err == nil {
 		_, err = file.Seek(0, io.SeekStart)
