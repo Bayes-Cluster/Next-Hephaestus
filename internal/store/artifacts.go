@@ -377,6 +377,12 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 
 // Artifact returns by ID one artifact the caller may read, inside or outside the listing of
 // any one group, or sql.ErrNoRows.
+func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string) (api.ArtifactVersion, error) {
+	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
+		" WHERE v.id=? AND "+readableArtifact+" AND (a.tenant_id=? OR v.status='approved')"),
+		id, tenantID, tenantID, tenantID))
+}
+
 func (s *Store) Artifact(ctx context.Context, tenantID, id string) (api.Artifact, error) {
 	a, err := scanArtifact(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactFields+",a.tenant_id FROM artifacts a WHERE a.id=? AND "+readableArtifact),
 		id, tenantID, tenantID), tenantID)

@@ -16,11 +16,13 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestSaveJobArtifact(t *testing.T) {
@@ -73,6 +75,49 @@ func TestSaveJobArtifact(t *testing.T) {
 	}
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	t.Run("browse retained output", func(t *testing.T) {
+		request := func(who, uri string, status int) {
+			t.Helper()
+			r := httptest.NewRequest("GET", uri, nil)
+			r.Header.Set("Authorization", "Bearer "+who+"-token")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != status {
+				t.Errorf("%s %s = %d %s, want %d", who, uri, w.Code, w.Body, status)
+			}
+		}
+		const uri = "/api/v1/job-history/"
+		request("carol", uri+"finished/files?group=lab", http.StatusNotFound)
+		request("alice", uri+"bare/files?group=lab", http.StatusNotFound)
+		request("alice", uri+"finished/files?group=lab&path=../rerun", http.StatusBadRequest)
+		_, version, err := db.CreateArtifact(ctx, alice.ID, "alice", "model", "browse-fixture", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request("carol", "/api/v1/artifact-versions/"+version.ID+"/files?group=lab", http.StatusNotFound)
+		client.ClearActions()
+		client.PrependReactor("create", "jobs", func(action ktesting.Action) (bool, runtime.Object, error) {
+			job := action.(ktesting.CreateAction).GetObject().(*batch.Job)
+			if strings.HasPrefix(job.Name, "browse-") {
+				return true, nil, errors.New("fixture: helper unavailable")
+			}
+			return false, nil, nil
+		})
+		request("alice", uri+"finished/files?group=lab", http.StatusServiceUnavailable)
+		found := false
+		for _, action := range client.Actions() {
+			if !action.Matches("create", "jobs") {
+				continue
+			}
+			job := action.(ktesting.CreateAction).GetObject().(*batch.Job)
+			spec := job.Spec.Template.Spec
+			found = slices.Contains(spec.Containers[0].Args, "runs/train/finished") &&
+				spec.Containers[0].VolumeMounts[0].ReadOnly && spec.Volumes[0].PersistentVolumeClaim.ReadOnly
+		}
+		if !found {
+			t.Fatal("historical Job did not address its run directory through a read-only helper")
+		}
+	})
 	const endpoint = "/api/v1/job-history/"
 	const weights = `{"name":"weights","type":"model","idempotency_key":"`
 	post := func(who, uid, at, body string) *httptest.ResponseRecorder {
