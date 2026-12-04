@@ -2173,17 +2173,23 @@ test("a job without archived logs says so instead of failing", async () => {
 })
 
 test("retained Job files preview after cleanup", async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  const preview = "<b>hello</b>\n  world\n"
   mockAPI(member, {
     "GET /api/v1/jobs/train?uid=old": instanceChanged,
     [scoped("/api/v1/job-history/old")]: archivedTrain,
     [scoped("/api/v1/job-history/old/files")]: { entries: [{ name: "README.md", size: 12 }] },
-    [scoped("/api/v1/job-history/old/files?path=README.md&preview=true")]: { text: "<b>hello</b>" },
+    [scoped("/api/v1/job-history/old/files?path=README.md&preview=true")]: { text: preview },
   })
   history.replaceState({}, "", "/workloads/jobs/train?uid=old")
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Browse output" }))
   fireEvent.click(await screen.findByRole("button", { name: "README.md" }))
-  expect(await screen.findByText("<b>hello</b>")).toHaveProperty("tagName", "PRE")
+  expect(await screen.findByText("<b>hello</b> world")).toHaveProperty("tagName", "PRE")
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }))
+  expect(writeText).toHaveBeenCalledWith(preview)
+  expect(await screen.findByText("Copied")).toBeVisible()
 })
 
 test("a live job without Pods or archived logs reports the missing archive", async () => {
@@ -2913,13 +2919,27 @@ test("Artifact files navigate folders and paginate", async () => {
     [scoped(files + "?path=empty")]: { entries: [] },
     [scoped(files + "?path=restricted")]: () => Response.json({ message: "Access denied" }, { status: 403 }),
     [scoped(files + "?path=data")]: { entries: [{ name: "large.json", size: 32769 }], next: 50 },
-    [scoped(files + "?path=data&offset=50")]: { entries: [{ name: "small.json", size: 2 }] },
+    [scoped(files + "?path=data&offset=50")]: { entries: [
+      { name: "small.json", size: 2 }, { name: "empty.txt", size: 0 }, { name: "missing.txt", size: 10 },
+    ] },
     [scoped(files + "?path=data%2Fsmall.json&preview=true")]: { text: "{}" },
+    [scoped(files + "?path=data%2Fempty.txt&preview=true")]: { text: "" },
+    [scoped(files + "?path=data%2Fmissing.txt&preview=true")]: () => Response.json({ message: "File unavailable" }, { status: 404 }),
   })
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Browse" }))
   expect(await screen.findByRole("dialog", { name: "weights v3 files" })).toBeVisible()
-  fireEvent.click(await screen.findByRole("button", { name: "empty" }))
+  const fileList = screen.getByRole("region", { name: "File list" })
+  async function activate(name: string) {
+    const button = await within(screen.getByRole("dialog", { name: "weights v3 files" })).findByRole("button", { name })
+    button.focus()
+    fileList.scrollTop = 40
+    // Native keyboard activation dispatches a click with detail 0.
+    fireEvent.click(button, { detail: 0 })
+    expect(fileList).toHaveFocus()
+    expect(fileList.scrollTop).toBe(0)
+  }
+  await activate("empty")
   expect(await screen.findByText("No files")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Root" }))
   fireEvent.click(await screen.findByRole("button", { name: "restricted" }))
@@ -2929,9 +2949,18 @@ test("Artifact files navigate folders and paginate", async () => {
   expect(await screen.findByText("32 KiB")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "large.json" }))
   expect(screen.getByRole("alert")).toHaveTextContent("32 KiB")
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  await activate("Next page")
   fireEvent.click(await screen.findByRole("button", { name: "small.json" }))
   expect(await screen.findByText("{}")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled()
+  fireEvent.click(screen.getByRole("button", { name: "empty.txt" }))
+  expect(await screen.findByText("Empty file")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled()
+  fireEvent.click(screen.getByRole("button", { name: "missing.txt" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("File unavailable")
+  expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled()
+  await activate("Previous page")
+  expect(await screen.findByRole("button", { name: "large.json" })).toBeVisible()
 })
 
 test.each([["devpods", "Create DevPod"], ["jobs", "Create Job"]])(
