@@ -1966,7 +1966,7 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
     const uid = archived ? "old" : "new"
     const bindings = [{ type: "artifact", source: "group/lab/weights@v2", mount_path: "/weights", mode: "ro" }]
     const clone_config = {
-      image: "pytorch", command: ["python", "train.py"], bindings,
+      image: "pytorch", command: ["python", "", "  train.py  ", "line 1\nline 2"], bindings,
       name: "train", group: "other", env: { TOKEN: "runtime-value" },
       env_secrets: ["runtime-secret"], git: { token: "runtime-token" },
     }
@@ -1977,7 +1977,12 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
       [scoped("/api/v1/job-history/old")]: { ...archivedTrain, kind: "job", flavor, clone_config },
       "/api/v1/images": scenario === "missing image" ? [] : [{ name: "pytorch", image: "heph/pytorch:latest" }],
       "/api/v1/flavors": scenario === "missing flavor" ? [] : [{ name: flavor, supported_kinds: ["job"] }],
-      [scoped("/api/v1/artifacts?limit=100")]: { artifacts: scenario === "missing artifact" ? [] : [
+      [scoped("/api/v1/artifacts?limit=100")]: { total: 101, artifacts: Array.from({ length: 100 }, (_, index) => ({
+        owner: "group/lab", name: `dataset-${index}`, versions: [{ version: 1, status: "approved" }],
+      })) },
+      [scoped("/api/v1/artifacts?limit=100&offset=100")]: { total: 101, artifacts: scenario === "missing artifact" ? [
+        { owner: "group/lab", name: "weights", versions: [{ version: 1, status: "approved" }] },
+      ] : [
         { owner: "group/lab", name: "weights", versions: [{ version: 2, status: "approved" }] },
       ] },
       "POST /api/v1/jobs": () => Response.json({ ...liveTrain, name: "train-copy", uid: "copy" }, { status: 201 }),
@@ -1988,11 +1993,11 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
     fireEvent.click(await drawer.findByRole("button", { name: "Clone" }))
     const form = within(await screen.findByRole("dialog", { name: "Create Job" }))
     expect(form.getByLabelText("Name")).toHaveValue("")
-    expect(form.getByLabelText("Command arguments (one per line)")).toHaveValue("python\ntrain.py")
+    expect(form.getByLabelText("Command arguments (one per line)")).toHaveValue(clone_config.command.join("\n"))
     expect(form.getByLabelText("Mount path")).toHaveValue("/weights")
     const posts = () => fetch.mock.calls.filter(([path, init]) => path === "/api/v1/jobs" && init?.method === "POST")
     if (scenario.startsWith("missing")) {
-      await waitFor(() => expect(fetch.mock.calls.some(([path]) => path === scoped("/api/v1/artifacts?limit=100"))).toBe(true))
+      await waitFor(() => expect(fetch.mock.calls.some(([path]) => path === scoped("/api/v1/artifacts?limit=100&offset=100"))).toBe(true))
       fireEvent.click(form.getByRole("button", { name: "Create Job" }))
       expect(await form.findByRole("alert")).toHaveTextContent(scenario === "missing artifact" ? "Select an artifact or dataset" : "Select an image and flavor")
       expect(posts()).toHaveLength(0)
@@ -2004,7 +2009,7 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
     await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs/train-copy?uid=copy&group=lab"))
     expect(posts().map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{
       group: "lab", name: "train-copy", kind: "job", image: "pytorch", flavor,
-      command: ["python", "train.py"], bindings,
+      command: clone_config.command, bindings,
     }])
   },
 )

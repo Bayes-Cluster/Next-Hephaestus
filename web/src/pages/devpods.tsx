@@ -18,11 +18,18 @@ const selectClassName = "h-9 w-full rounded-md border border-input bg-background
 export function CreateDevPod({ group, onCreated, initial }: { group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  const created = useRef(false)
   return <>
-    <Button ref={button} size="sm" onClick={() => setOpen(true)}>{initial ? "Clone" : <><Plus />Create DevPod</>}</Button>
-    {open && <CreateDevPodDialog group={group} initial={initial} onCreated={onCreated} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
+    <Button ref={button} size="sm" onClick={() => {
+      created.current = false
+      setOpen(true)
+    }}>{initial ? "Clone" : <><Plus />Create DevPod</>}</Button>
+    {open && <CreateDevPodDialog group={group} initial={initial} onCreated={(pod) => {
+      created.current = true
+      onCreated(pod)
+    }} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
       event.preventDefault()
-      button.current?.focus()
+      if (!created.current) button.current?.focus()
     }} />}
   </>
 }
