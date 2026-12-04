@@ -1738,9 +1738,9 @@ test("Artifacts tabs switch from datasets to models", async () => {
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "Group", exact: true }))
+  fireEvent.click(screen.getByRole("button", { name: "Group" }))
   expect(await screen.findByText("No datasets")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "All", exact: true }))
+  fireEvent.click(screen.getByRole("button", { name: "All" }))
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Model" }), { button: 0, ctrlKey: false })
   expect(screen.getByRole("tabpanel", { name: "Model" })).toBeVisible()
   expect(await screen.findByText("weights")).toBeVisible()
@@ -1846,7 +1846,7 @@ test("Artifacts import retains its original group when the selected group change
   }
   const view = (group: string) => <QueryClientProvider client={client}><View group={group} /></QueryClientProvider>
   const { rerender } = render(view("lab"))
-  fireEvent.click(await screen.findByRole("button", { name: "Import", exact: true }))
+  fireEvent.click(await screen.findByRole("button", { name: "Import" }))
   rerender(view("research"))
   expect(await screen.findByText("Research data")).toBeInTheDocument()
   expect(screen.getByText("Lab data v1")).toBeVisible()
