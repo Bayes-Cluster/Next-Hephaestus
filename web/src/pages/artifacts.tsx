@@ -50,7 +50,12 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
   const [tag, setTag] = useState("")
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
   const [filter, setFilter] = useState<typeof filters[number]>("All")
-  const [offset, setOffset] = useState(0)
+  const [page, setPage] = useState({ group, offset: 0 })
+  const offset = page.group === group ? page.offset : 0
+  if (page.group !== group) setPage({ group, offset: 0 })
+  function setOffset(offset: number) {
+    setPage({ group, offset })
+  }
   const [dialog, setDialog] = useState<ArtifactDialog>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")

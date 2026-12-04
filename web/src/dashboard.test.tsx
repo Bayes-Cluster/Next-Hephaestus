@@ -2524,6 +2524,28 @@ test("Artifacts listing pages on the server and sends its visibility filter", as
   expect(screen.getByText("1–1 / 1")).toBeVisible()
 })
 
+test("Artifacts starts on the first page when switching groups", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const path = "/api/v1/artifacts?type=dataset&limit=50"
+  const row = (name: string) => ({ id: name, name, owner: "riley", versions: [] })
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": [...memberships, { id: "research", display_name: "Research", role: "member" }],
+    [scoped(path + "&offset=0")]: { artifacts: [row("Lab first")], total: 51 },
+    [scoped(path + "&offset=50")]: { artifacts: [row("Lab second")], total: 51 },
+    [path + "&offset=0&group=research"]: { artifacts: [row("Research only")], total: 1 },
+    [path + "&offset=50&group=research"]: { artifacts: [], total: 1 },
+  })
+  render(<App />)
+  await screen.findByText("Lab first")
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByText("51–51 / 51")).toBeVisible()
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group Lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Research research" }))
+  expect(await screen.findByText("Research only")).toBeVisible()
+  expect(screen.getByText("1–1 / 1")).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain(path + "&offset=50&group=research")
+})
+
 test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts"
