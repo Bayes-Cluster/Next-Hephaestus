@@ -22,6 +22,16 @@ type ArtifactVersion struct {
 	Type       string `json:"type"`
 	Version    int    `json:"version"`
 	Status     string `json:"status"`
+
+	Import *ArtifactImportState `json:"import,omitempty"`
+}
+
+// ArtifactImportState reports the transfer Job that copies a finished job's run directory into
+// a private version.
+type ArtifactImportState struct {
+	Status string `json:"status" jsonschema:"importing, imported or failed"`
+	Error  string `json:"error,omitempty"`
+	JobUID string `json:"job_uid,omitempty"`
 }
 
 type CreateArtifactRequest struct {
@@ -38,6 +48,13 @@ type ImportArtifactRequest struct {
 	Version int    `json:"version"`
 	Source  string `json:"source"`
 	Group   string `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
+}
+
+// SaveJobArtifactRequest stores the run directory of the finished job named in the URL as the
+// next version of an artifact.
+type SaveJobArtifactRequest struct {
+	CreateArtifactRequest
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"Unique per request. A retry with the same key returns the version the first request stored"`
 }
 
 type ArtifactImport struct {

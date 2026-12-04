@@ -5,22 +5,35 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
 )
 
-const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status"
-const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id"
+// Each version is read with the import recorded for it, when it has one.
+const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,i.status,i.error,i.job_uid"
+const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id LEFT JOIN artifact_imports i ON i.version_id=v.id"
 
 // Group ownership is encoded in the owner namespace as group/<id>.
 const artifactGroupAccess = `(owner NOT LIKE 'group/%' OR EXISTS (
 	SELECT 1 FROM group_members m WHERE owner=('group/' || m.group_id) AND m.tenant_id=?
 ))`
 
+type importColumns struct{ status, message, job sql.NullString }
+
+func (c importColumns) state() *api.ArtifactImportState {
+	if !c.status.Valid {
+		return nil
+	}
+	return &api.ArtifactImportState{Status: c.status.String, Error: c.message.String, JobUID: c.job.String}
+}
+
 func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
-	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status)
+	var i importColumns
+	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job)
+	v.Import = i.state()
 	return v, err
 }
 
@@ -28,18 +41,28 @@ func (s *Store) CreateArtifact(ctx context.Context, tenantID, owner, kind, name 
 	a := api.Artifact{ID: uuid.NewString(), Owner: owner, Name: name, Type: kind}
 	v := api.ArtifactVersion{ID: uuid.NewString(), ArtifactID: a.ID, Owner: owner, Name: name, Type: kind, Version: 1, Status: "private"}
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifacts(id,tenant_id,owner,name,type)
-			SELECT ?,?,?,?,? WHERE NOT ? OR EXISTS (SELECT 1 FROM group_members WHERE group_id=? AND tenant_id=?)
-			ON CONFLICT(owner,name) DO NOTHING`), a.ID, tenantID, owner, name, kind,
-			strings.HasPrefix(owner, "group/"), strings.TrimPrefix(owner, "group/"), tenantID)
-		if err := artifactChanged(result, err, "artifact name is already reserved"); err != nil {
+		if err := s.insertArtifact(ctx, tx, a, tenantID); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.bind("INSERT INTO artifact_versions(id,artifact_id,version,status) VALUES(?,?,1,'private')"), v.ID, a.ID)
-		return err
+		return s.insertArtifactVersion(ctx, tx, v.ID, a.ID, 1)
 	})
 	a.Versions = []api.ArtifactVersion{v}
 	return a, v, err
+}
+
+// insertArtifact registers an artifact. A group artifact requires the caller's membership, and a
+// deleted artifact keeps its name reserved.
+func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a api.Artifact, tenantID string) error {
+	result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifacts(id,tenant_id,owner,name,type)
+		SELECT ?,?,?,?,? WHERE NOT ? OR EXISTS (SELECT 1 FROM group_members WHERE group_id=? AND tenant_id=?)
+		ON CONFLICT(owner,name) DO NOTHING`), a.ID, tenantID, a.Owner, a.Name, a.Type,
+		strings.HasPrefix(a.Owner, "group/"), strings.TrimPrefix(a.Owner, "group/"), tenantID)
+	return artifactChanged(result, err, "artifact name is already reserved")
+}
+
+func (s *Store) insertArtifactVersion(ctx context.Context, tx *sql.Tx, id, artifactID string, version int) error {
+	_, err := tx.ExecContext(ctx, s.bind("INSERT INTO artifact_versions(id,artifact_id,version,status) VALUES(?,?,?,'private')"), id, artifactID, version)
+	return err
 }
 
 func artifactChanged(result sql.Result, err error, message string) error {
@@ -56,26 +79,175 @@ func artifactChanged(result sql.Result, err error, message string) error {
 func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		// Serialize version allocation and deletion on the artifact row.
-		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), id, tenantID, tenantID)
-		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
-			return err
-		}
-		v, err = scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id=? ORDER BY v.version DESC LIMIT 1"), id))
-		if err != nil {
-			return err
-		}
-		v.ID, v.Version, v.Status = uuid.NewString(), v.Version+1, "private"
-		_, err = tx.ExecContext(ctx, s.bind("INSERT INTO artifact_versions(id,artifact_id,version,status) VALUES(?,?,?,'private')"), v.ID, id, v.Version)
+		next, err := s.nextArtifactVersion(ctx, tx, tenantID, id, uuid.NewString())
+		v = next
 		return err
 	})
 	return v, err
 }
 
+// nextArtifactVersion allocates the version after the latest one. The update serializes version
+// allocation and deletion on the artifact row and admits only the tenant that created the artifact.
+func (s *Store) nextArtifactVersion(ctx context.Context, tx *sql.Tx, tenantID, id, newID string) (api.ArtifactVersion, error) {
+	result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), id, tenantID, tenantID)
+	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
+		return api.ArtifactVersion{}, err
+	}
+	v, err := scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id=? ORDER BY v.version DESC LIMIT 1"), id))
+	if err != nil {
+		return api.ArtifactVersion{}, err
+	}
+	v.ID, v.Version, v.Status, v.Import = newID, v.Version+1, "private", nil
+	return v, s.insertArtifactVersion(ctx, tx, v.ID, id, v.Version)
+}
+
+// JobArtifactSave stores the run directory a finished job retained as a new artifact version.
+type JobArtifactSave struct {
+	TenantID, Key, JobUID, Group, Owner, Type, Name, Source string
+}
+
+// SavedJobArtifact returns the version stored under the idempotency key of a save. A key reused
+// for another job or artifact is a conflict.
+func (s *Store) SavedJobArtifact(ctx context.Context, save JobArtifactSave) (api.ArtifactVersion, bool, error) {
+	v, err := scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
+		" WHERE i.tenant_id=? AND i.idempotency_key=?"), save.TenantID, save.Key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.ArtifactVersion{}, false, nil
+	}
+	if err != nil {
+		return api.ArtifactVersion{}, false, err
+	}
+	if v.Owner != save.Owner || v.Name != save.Name || v.Type != save.Type || v.Import.JobUID != save.JobUID {
+		return api.ArtifactVersion{}, true, api.Error{Code: "CONFLICT", Message: "idempotency key is already used for another save"}
+	}
+	return v, true, nil
+}
+
+var (
+	errArtifactSaveClaimed = errors.New("a concurrent save claimed the idempotency key")
+	errArtifactRegistered  = errors.New("a concurrent save registered the artifact")
+)
+
+// SaveJobArtifact allocates the next version of the caller's artifact, creating the artifact with
+// version 1 when its owner has no artifact of that name, and records the import its transfer Job
+// runs. Only the tenant that created an artifact adds versions to it. A retry or a concurrent
+// duplicate that claimed the idempotency key first returns the version that request stored.
+func (s *Store) SaveJobArtifact(ctx context.Context, save JobArtifactSave) (api.ArtifactVersion, error) {
+	v := api.ArtifactVersion{ID: uuid.NewString(), Owner: save.Owner, Name: save.Name, Type: save.Type, Status: "private"}
+	var err error
+	// A concurrent save may register the artifact first; the next attempt adds a version to it.
+	for range 3 {
+		err = s.transaction(ctx, func(tx *sql.Tx) error { return s.saveJobArtifact(ctx, tx, &v, save) })
+		if !errors.Is(err, errArtifactRegistered) {
+			break
+		}
+	}
+	if err == nil {
+		v.Import = &api.ArtifactImportState{Status: "importing", JobUID: save.JobUID}
+		return v, nil
+	}
+	if !errors.Is(err, errArtifactSaveClaimed) {
+		return api.ArtifactVersion{}, err
+	}
+	// The save that claimed the key committed before this transaction rolled back.
+	stored, found, err := s.SavedJobArtifact(ctx, save)
+	if err == nil && !found {
+		err = errArtifactSaveClaimed
+	}
+	return stored, err
+}
+
+func (s *Store) saveJobArtifact(ctx context.Context, tx *sql.Tx, v *api.ArtifactVersion, save JobArtifactSave) error {
+	var artifactID, creator, kind string
+	err := tx.QueryRowContext(ctx, s.bind("SELECT id,tenant_id,type FROM artifacts WHERE owner=? AND name=?"), save.Owner, save.Name).Scan(&artifactID, &creator, &kind)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		artifactID = uuid.NewString()
+		if err := s.insertArtifact(ctx, tx, api.Artifact{ID: artifactID, Owner: save.Owner, Name: save.Name, Type: save.Type}, save.TenantID); err != nil {
+			if s.artifactRegistered(ctx, tx, save) {
+				return errArtifactRegistered
+			}
+			return err
+		}
+		v.ArtifactID, v.Version = artifactID, 1
+		err = s.insertArtifactVersion(ctx, tx, v.ID, artifactID, 1)
+	case err != nil:
+		return err
+	case kind != save.Type:
+		return api.Error{Code: "CONFLICT", Message: "artifact name is already reserved"}
+	case creator != save.TenantID:
+		return api.Error{Code: "FORBIDDEN", Message: "artifact " + save.Owner + "/" + save.Name + " is not writable by this tenant"}
+	default:
+		*v, err = s.nextArtifactVersion(ctx, tx, save.TenantID, artifactID, v.ID)
+	}
+	if err != nil {
+		return err
+	}
+	// The claim comes last so that it rolls back with a failed allocation and the key stays usable.
+	result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifact_imports
+		(version_id,tenant_id,group_id,source,job_uid,idempotency_key,status,created_at)
+		VALUES (?,?,?,?,?,?,'importing',?) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`),
+		v.ID, save.TenantID, save.Group, save.Source, save.JobUID, save.Key, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		return errArtifactSaveClaimed
+	}
+	return err
+}
+
+// artifactRegistered reports whether a committed artifact already holds the name a save names.
+func (s *Store) artifactRegistered(ctx context.Context, tx *sql.Tx, save JobArtifactSave) bool {
+	var id string
+	return tx.QueryRowContext(ctx, s.bind("SELECT id FROM artifacts WHERE owner=? AND name=?"), save.Owner, save.Name).Scan(&id) == nil
+}
+
+// ArtifactImport is an import whose transfer Job the reconciler drives.
+type ArtifactImport struct {
+	api.ArtifactVersion
+	TenantID  string
+	Namespace string
+	Group     string
+	Source    string
+}
+
+func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source"+artifactVersionJoin+
+		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' ORDER BY a.owner,a.name,v.version"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ArtifactImport{}
+	for rows.Next() {
+		var c ArtifactImport
+		var i importColumns
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
+			&c.TenantID, &c.Namespace, &c.Group, &c.Source); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// FinishArtifactImport records how the import Job of a version that is still importing ended.
+func (s *Store) FinishArtifactImport(ctx context.Context, versionID string, success bool, failure string) error {
+	status := "imported"
+	if !success {
+		status = "failed"
+	}
+	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing'"), status, failure, versionID)
+	return err
+}
+
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND ((tenant_id=? AND `+artifactGroupAccess+`) OR ?) AND NOT deleted
-		AND NOT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=artifacts.id AND status='copying')`), id, tenantID, tenantID, admin)
-	return artifactChanged(result, err, "artifact is unavailable or has a copy in progress")
+		AND NOT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=artifacts.id AND status='copying')
+		AND NOT EXISTS (SELECT 1 FROM artifact_imports i JOIN artifact_versions v ON v.id=i.version_id
+			WHERE v.artifact_id=artifacts.id AND i.status='importing')`), id, tenantID, tenantID, admin)
+	return artifactChanged(result, err, "artifact is unavailable or has a transfer in progress")
 }
 
 func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Artifact, error) {
@@ -90,9 +262,11 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Art
 	for rows.Next() {
 		var v api.ArtifactVersion
 		var ownerTenant string
-		if err := rows.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &ownerTenant); err != nil {
+		var i importColumns
+		if err := rows.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job, &ownerTenant); err != nil {
 			return nil, err
 		}
+		v.Import = i.state()
 		if len(out) == 0 || out[len(out)-1].ID != v.ArtifactID {
 			out = append(out, api.Artifact{ID: v.ArtifactID, Owner: v.Owner, Owned: ownerTenant == tenantID, Name: v.Name, Type: v.Type})
 		}
@@ -160,6 +334,14 @@ func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, ver
 		v, err = scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id=? AND v.version=?"), id, version))
 		if err != nil || v.Status == "pending_approval" || v.Status == "copying" || v.Status == "approved" {
 			return err
+		}
+		// The publication Job reads the private directory, which holds complete data only after its import succeeded.
+		if v.Import != nil && v.Import.Status != "imported" {
+			message := "the version's import is still running"
+			if v.Import.Status == "failed" {
+				message = "the version's import failed"
+			}
+			return api.Error{Code: "CONFLICT", Message: message}
 		}
 		if strings.HasPrefix(v.Owner, "group/") {
 			v.Status = "copying"
@@ -230,9 +412,12 @@ func (s *Store) ArtifactCopies(ctx context.Context, status string) ([]ArtifactCo
 	out := []ArtifactCopy{}
 	for rows.Next() {
 		var c ArtifactCopy
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &c.Namespace, &c.Predecessor, &c.Attempt); err != nil {
+		var i importColumns
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job,
+			&c.Namespace, &c.Predecessor, &c.Attempt); err != nil {
 			return nil, err
 		}
+		c.Import = i.state()
 		out = append(out, c)
 	}
 	return out, rows.Err()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -21,6 +22,7 @@ func (s server) registerArtifacts(mux *routes) {
 		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
 		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
 		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
+		"POST /api/v1/job-history/{uid}/artifact":           s.saveJobArtifact,
 		"DELETE /api/v1/artifacts/{id}":                     s.deleteArtifact,
 		"GET /api/v1/admin/artifacts/pending":               s.pendingArtifacts,
 		"POST /api/v1/admin/artifacts/{id}/approve":         s.decideArtifact(api.ApprovalDecision{Approve: true}),
@@ -182,6 +184,72 @@ func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string,
 	}
 	name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
 	return api.ArtifactImport{Job: name, Version: v}, err
+}
+
+func (s server) saveJobArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var req api.SaveJobArtifactRequest
+	if err := readRequest(w, r, 16<<10, &req); err != nil {
+		return err
+	}
+	out, err := s.doSaveJobArtifact(r.Context(), u, r.URL.Query().Get("group"), r.PathValue("uid"), req)
+	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+// doSaveJobArtifact stores the run directory that a finished job of the caller's tenant retained
+// as the next version of the caller's artifact, creating the artifact when needed. The transfer
+// reconciler queues the copy, so the version reports an import until its Job ends. A retry that
+// presents the idempotency key of an earlier save gets the version that save stored.
+func (s server) doSaveJobArtifact(ctx context.Context, u api.UserInfo, group, uid string, req api.SaveJobArtifactRequest) (api.ArtifactImport, error) {
+	if err := s.requireStoragePool(); err != nil {
+		return api.ArtifactImport{}, err
+	}
+	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
+		return api.ArtifactImport{}, invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
+	}
+	if !validIdempotencyKey(req.IdempotencyKey) {
+		return api.ArtifactImport{}, invalid("idempotency_key must be 1 to 128 letters, digits or one of -_.:")
+	}
+	// The import is charged to the group the job ran under, which is also the only group that may own the artifact.
+	ctx, err := s.submitGroup(ctx, u, group)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	group = config.Group(ctx).ID
+	if req.GroupID != "" && req.GroupID != group {
+		return api.ArtifactImport{}, invalid("group_id must name the job's group")
+	}
+	owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
+	if req.GroupID != "" {
+		owner = "group/" + group
+	}
+	save := store.JobArtifactSave{TenantID: u.TenantID, Key: req.IdempotencyKey, JobUID: uid, Group: group, Owner: owner, Type: req.Type, Name: req.Name}
+	if v, found, err := s.db.SavedJobArtifact(ctx, save); found || err != nil {
+		return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+	}
+	jobs, err := s.db.JobHistory(ctx, u.TenantID, group, uid)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	// A job UID addresses one run of a name that later runs may reuse.
+	if len(jobs) != 1 || jobs[0].Namespace != u.Namespace {
+		return api.ArtifactImport{}, denied("NOT_FOUND", "job not found")
+	}
+	if !jobs[0].Terminal {
+		return api.ArtifactImport{}, denied("CONFLICT", "job has not finished")
+	}
+	save.Source, err = s.jobs.Transfers.WorkspaceSource(ctx, u.Namespace, jobs[0].RunDirectory)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	v, err := s.db.SaveJobArtifact(ctx, save)
+	return api.ArtifactImport{Job: k8s.ArtifactImportJob(v.ID), Version: v}, err
+}
+
+// validIdempotencyKey admits the opaque tokens clients generate for a request, such as a UUID.
+func validIdempotencyKey(key string) bool {
+	return key != "" && len(key) <= 128 && strings.IndexFunc(key, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:", r)
+	}) < 0
 }
 
 func (s server) deleteArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
