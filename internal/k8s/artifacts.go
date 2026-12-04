@@ -66,6 +66,10 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 	if err != nil {
 		return err
 	}
+	if job.Labels[groupLabel] != imp.Group || job.Annotations[importSourceAnnotation] != sourceDigest(imp.Source) {
+		// Another import holds the Job name of this version, so the Job's outcome is not this import's.
+		return m.dataStore.FinishArtifactImport(ctx, imp.ID, false, "another import supplies this version's transfer Job")
+	}
 	for _, c := range job.Status.Conditions {
 		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
 			var failure string
@@ -170,6 +174,12 @@ func (m *Transfers) artifactJob(ns, name string, args []string, claims ...artifa
 // ArtifactImportJob names the Job that copies an import into a version.
 func ArtifactImportJob(versionID string) string { return "artifact-import-" + versionID }
 
+// A transfer Job carries the digest of its import's source, which tells apart the imports that
+// may queue a Job of the same name.
+const importSourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
+
+func sourceDigest(source string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(source))) }
+
 // WorkspaceSource returns the import source for a run directory a job retained on the workspace
 // claim. The claim must exist: without it the import Job could never start.
 func (m *Transfers) WorkspaceSource(ctx context.Context, ns, dir string) (string, error) {
@@ -211,8 +221,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	default:
 		return "", invalid("source must be workspace:relative/path or ext-s3://source/prefix")
 	}
-	const sourceAnnotation = "next-hephaestus.io/artifact-import-source-sha256"
-	job.Annotations = map[string]string{sourceAnnotation: fmt.Sprintf("%x", sha256.Sum256([]byte(source)))}
+	job.Annotations = map[string]string{importSourceAnnotation: sourceDigest(source)}
 	job.Labels = map[string]string{queueLabel: config.QueueName(config.Group(ctx).ID), groupLabel: config.Group(ctx).ID}
 	// Imports use unit rates for their fixed resource requests.
 	job.Spec.Template.Labels = map[string]string{
@@ -229,7 +238,7 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 		if existing.Labels[groupLabel] != job.Labels[groupLabel] {
 			return "", api.Error{Code: "CONFLICT", Message: "this version already has an import under another group"}
 		}
-		if existing.Annotations[sourceAnnotation] == job.Annotations[sourceAnnotation] {
+		if existing.Annotations[importSourceAnnotation] == job.Annotations[importSourceAnnotation] {
 			return name, nil
 		}
 		return "", api.Error{Code: "CONFLICT", Message: "this version already has an import from another source"}

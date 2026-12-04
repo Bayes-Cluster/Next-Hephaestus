@@ -42,6 +42,10 @@ helper did not, such as a deadline. A version whose import has not succeeded
 cannot be published, and an artifact with an import in progress cannot be
 deleted.
 
+A saved version takes no other import. `POST /api/v1/artifacts/{id}/import`
+answers `409 CONFLICT` for it, and an import whose transfer Job another import
+holds ends as `failed` instead of adopting that Job's result.
+
 A job that has not finished answers `409 CONFLICT`. A job without a retained
 run directory, a job of another tenant, or a missing workspace claim answers
 `404 NOT_FOUND`.

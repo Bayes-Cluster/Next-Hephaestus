@@ -122,6 +122,15 @@ func TestSaveJobArtifact(t *testing.T) {
 		t.Fatalf("listing after the first save = %+v", listed)
 	}
 
+	// Only the recorded import fills a saved version: a manual import cannot supply its transfer Job.
+	manual := httptest.NewRequest("POST", "/api/v1/artifacts/"+first.ArtifactID+"/import?group="+group, strings.NewReader(`{"version":1,"source":"workspace:other"}`))
+	manual.Header.Set("Authorization", "Bearer alice-token")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, manual)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "saved job") {
+		t.Fatalf("manual import of a saved version = %d %s, want 409", w.Code, w.Body)
+	}
+
 	// A retry and concurrent duplicates with the same key return that version.
 	for range 2 {
 		if again := saved(post("alice", "finished", group, weights+`first"}`)); again.Version.ID != first.ID {

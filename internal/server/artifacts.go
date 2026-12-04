@@ -182,6 +182,11 @@ func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string,
 	if group, ok := strings.CutPrefix(v.Owner, "group/"); ok && group != config.Group(ctx).ID {
 		return api.ArtifactImport{}, denied("NOT_FOUND", "artifact is unavailable in the selected group")
 	}
+	// The transfer Job is named after the version. A version a saved job fills is completed by
+	// its recorded import alone, so no other import may take that Job first.
+	if v.Import != nil {
+		return api.ArtifactImport{}, denied("CONFLICT", "this version is filled by the import of a saved job")
+	}
 	name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
 	return api.ArtifactImport{Job: name, Version: v}, err
 }

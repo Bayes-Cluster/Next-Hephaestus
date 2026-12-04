@@ -435,4 +435,18 @@ func TestArtifactImportReconcile(t *testing.T) {
 	if args := job.Spec.Template.Spec.Containers[0].Args; args[3] != "runs/train/group" || args[4] != "/private/group/lab/models/shared/v1" {
 		t.Fatalf("group import args = %v", args)
 	}
+
+	// A Job that another import queued under the name of a saved version never counts as the save's.
+	taken, pending := save("taken", "alice", "weights")
+	if _, err := leader.Transfers.ImportArtifact(ctx, alice.ID, alice.Namespace, "workspace:elsewhere", taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Transfers.reconcileArtifactImport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state := importOf(taken.ID); !reflect.DeepEqual(state, &api.ArtifactImportState{
+		Status: "failed", Error: "another import supplies this version's transfer Job", JobUID: "job-taken",
+	}) {
+		t.Fatalf("import whose Job another import supplied = %+v", state)
+	}
 }
