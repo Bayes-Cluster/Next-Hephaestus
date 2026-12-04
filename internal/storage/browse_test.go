@@ -33,6 +33,24 @@ func TestBrowse(t *testing.T) {
 	}
 }
 
+func TestBrowseHardLinks(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "fixture.txt")
+	if err := os.WriteFile(file, []byte("synthetic fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(file, filepath.Join(root, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	page, err := Browse(root, ".", "", false, 0)
+	if err != nil || len(page.Entries) != 0 {
+		t.Fatalf("listing returned multiply linked files: %+v, %v", page, err)
+	}
+	if _, err := Browse(root, ".", "fixture.txt", true, 0); err == nil {
+		t.Fatal("preview accepted a multiply linked file")
+	}
+}
+
 func TestBrowseLimits(t *testing.T) {
 	root := t.TempDir()
 	for i := range browseScanLimit + 1 {

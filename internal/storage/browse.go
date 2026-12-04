@@ -57,6 +57,13 @@ func Browse(mount, base, p string, preview bool, offset int) (api.BrowseResult, 
 		if !info.Mode().IsRegular() {
 			return out, api.Error{Code: "INVALID_ARGUMENT", Message: "preview requires a regular file"}
 		}
+		var stat unix.Stat_t
+		if err := unix.Fstat(int(f.Fd()), &stat); err != nil {
+			return out, err
+		}
+		if stat.Nlink != 1 {
+			return out, api.Error{Code: "NOT_FOUND", Message: "requested path is unavailable"}
+		}
 		if info.Size() > browsePreviewLimit {
 			return out, api.Error{Code: "INVALID_ARGUMENT", Message: "file exceeds the 32 KiB preview limit"}
 		}
@@ -88,7 +95,7 @@ func Browse(mount, base, p string, preview bool, offset int) (api.BrowseResult, 
 			continue
 		}
 		kind := entry.Mode & unix.S_IFMT
-		if kind != unix.S_IFDIR && kind != unix.S_IFREG {
+		if kind != unix.S_IFDIR && (kind != unix.S_IFREG || entry.Nlink != 1) {
 			continue
 		}
 		if len(out.Entries) == browsePageSize {

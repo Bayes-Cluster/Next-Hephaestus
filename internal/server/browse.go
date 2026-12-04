@@ -1,17 +1,39 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
+
+var browseSlots = make(chan struct{}, 4)
+
+func withBrowseBudget(next handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+		select {
+		case browseSlots <- struct{}{}:
+			defer func() { <-browseSlots }()
+		default:
+			return denied("UNAVAILABLE", "file browsing is busy")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		err := next(w, r.WithContext(ctx), u, token)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return denied("UNAVAILABLE", "file browsing timed out")
+		}
+		return err
+	}
+}
 
 func browseQuery(r *http.Request) (string, bool, int, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)

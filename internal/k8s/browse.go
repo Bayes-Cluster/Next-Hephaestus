@@ -43,21 +43,11 @@ func (m *Transfers) BrowseRun(ctx context.Context, ns, dir, p string, preview bo
 	return m.browse(ctx, ns, m.cfg.Tenant.Workspace.Name, strings.TrimPrefix(source, "workspace:"), p, preview, offset)
 }
 
-var browseSlots = make(chan struct{}, 4)
-
 func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, preview bool, offset int) (api.BrowseResult, error) {
 	var out api.BrowseResult
 	if err := storage.ValidateBrowse(p, preview, offset); err != nil {
 		return out, err
 	}
-	select {
-	case browseSlots <- struct{}{}:
-		defer func() { <-browseSlots }()
-	default:
-		return out, api.Error{Code: "UNAVAILABLE", Message: "file browsing is busy"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
 	name := "browse-" + uuid.NewString()
 	spec := m.artifactJob(ns, name, []string{"browse", "/source", strings.ReplaceAll(base, "$", "$$"), strings.ReplaceAll(p, "$", "$$"), strconv.FormatBool(preview), strconv.Itoa(offset)},
 		artifactClaim{name: "source", claim: claim, mount: "/source", readOnly: true})
