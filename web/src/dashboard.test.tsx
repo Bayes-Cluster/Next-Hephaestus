@@ -2578,7 +2578,7 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
-test("Artifacts retry temporary confirmation errors and upload again after expiry", async () => {
+test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation retries", async (format) => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts/training/uploads"
   const objectURL = "https://s3.example.test/archive"
@@ -2593,23 +2593,28 @@ test("Artifacts retry temporary confirmation errors and upload again after expir
   const header = vi.fn()
   const send = vi.fn()
   let finishUpload: () => void = () => { throw new Error("Upload did not start") }
+  let failUpload: () => void = () => { throw new Error("Upload did not start") }
   vi.stubGlobal("XMLHttpRequest", class {
     open = open
     setRequestHeader = header
     status = 200
     upload: { onprogress?: (event: { loaded: number }) => void } = {}
     onload?: () => void
+    onerror?: () => void
     send(file: File) {
       send(file)
       this.upload.onprogress?.({ loaded: 2 })
       finishUpload = () => this.onload?.()
+      failUpload = () => this.onerror?.()
     }
   })
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
     [scoped("/api/v1/artifacts/training")]: () => Response.json({
       id: "training", name: "training", owner: "riley", owned: true,
-      versions: [{ id: "v1", version: 1, status: "private", import: importStatus && { status: importStatus } }],
+      versions: [{ id: "v1", version: 1, status: "private", import: importStatus && {
+        status: importStatus, error: importStatus === "failed" ? "Invalid archive contents" : undefined,
+      } }],
     }),
     [scoped("/api/v1/artifact-versions/v1/files")]: { entries: [{ name: "model.json", size: 2 }] },
     [`POST ${base}`]: start,
@@ -2622,25 +2627,39 @@ test("Artifacts retry temporary confirmation errors and upload again after expir
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "training" }))
   fireEvent.click(await screen.findByRole("button", { name: "Upload archive" }))
-  const file = new File(["data"], "model.zip")
+  const file = new File(["data"], `model.${format}`)
   fireEvent.change(screen.getByLabelText("Archive"), { target: { files: [file] } })
   fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
   expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "0.5")
   expect(open).toHaveBeenCalledWith("PUT", objectURL)
   expect(header.mock.calls).toEqual([["If-None-Match", "*"]])
+  failUpload()
+  expect(await screen.findByText("Archive upload failed.")).toBeVisible()
+  expect(screen.getByLabelText("Archive")).toBeDisabled()
+  fireEvent.click(screen.getByRole("button", { name: "Retry upload" }))
+  expect(send.mock.calls).toEqual([[file], [file]])
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(confirm).not.toHaveBeenCalled()
   finishUpload()
   expect(await screen.findByText("Confirm again")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Confirm import" }))
   expect(await screen.findByText("Upload expired")).toBeVisible()
   expect(confirm).toHaveBeenCalledTimes(2)
-  expect(send).toHaveBeenCalledExactlyOnceWith(file)
+  expect(send).toHaveBeenCalledTimes(2)
   fireEvent.click(screen.getByRole("button", { name: "Upload and import" }))
-  await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3))
   finishUpload()
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(start).toHaveBeenCalledTimes(2)
   expect(await screen.findByText(/^importing$/i)).toBeVisible()
   expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull()
+  if (format === "tar.gz") {
+    importStatus = "failed"
+    expect(await screen.findByText("Invalid archive contents", {}, { timeout: 5000 })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Retry archive import" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull()
+    return
+  }
   importStatus = "imported"
   fireEvent.click(await screen.findByRole("button", { name: "Browse files" }, { timeout: 5000 }))
   expect(await screen.findByText("model.json")).toBeVisible()

@@ -59,8 +59,9 @@ function putArchive(transfer: UploadTransfer, file: File, progress: (value: numb
       // The browser supplies Content-Length for a File body.
       if (name.toLowerCase() !== "content-length") xhr.setRequestHeader(name, values.join(", "))
     }
-    xhr.upload.onprogress = (event) => progress(event.loaded / file.size)
+    xhr.upload.onprogress = (event) => progress(Math.min(1, event.loaded / file.size))
     xhr.onerror = () => reject(new Error("Archive upload failed."))
+    xhr.onabort = xhr.onerror
     xhr.onload = () => {
       if ((xhr.status >= 200 && xhr.status < 300) || xhr.status === 412) resolve()
       else reject(new Error(`Archive upload failed (${xhr.status}).`))
@@ -73,14 +74,26 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   target: Extract<ArtifactDialog, { action: "upload" }>
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
-  refresh: () => void
+  refresh: () => Promise<void>
 }) {
   const [progress, setProgress] = useState<number>()
   const [file, setFile] = useState<File>()
+  const submitting = useRef(false)
   const session = useRef<{ transfer: UploadTransfer; uploaded: boolean }>(undefined)
   const path = resource("artifacts", target.artifact.id) + "/uploads"
 
   async function upload() {
+    if (submitting.current) return false as const
+    submitting.current = true
+    try {
+      await uploadAndConfirm()
+      await refresh()
+    } finally {
+      submitting.current = false
+    }
+  }
+
+  async function uploadAndConfirm() {
     if (!file || file.size === 0 || !/\.(tar\.gz|zip)$/i.test(file.name)) {
       throw new Error("Select a non-empty .tar.gz or .zip file.")
     }
@@ -104,11 +117,11 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
       }
       throw error
     }
-    refresh()
   }
 
   return <FormDialog title="Upload archive" description={`${target.artifact.name} v${target.version}`}
-    submit={session.current?.uploaded ? "Confirm import" : "Upload and import"} onSubmit={upload}
+    submit={session.current?.uploaded ? "Confirm import" : session.current ? "Retry upload" : "Upload and import"}
+    submitDisabled={!file} onSubmit={upload}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
     <label className="grid gap-1 text-sm">
       Archive
@@ -254,7 +267,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
                   </Button>
                 })}
                 {a.owned && v.status === "private" && (!v.import || v.import.status === "failed") && <Button size="sm" variant="outline" disabled={busy}
-                  onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> Upload archive</Button>}
+                  onClick={(event) => openDialog({ action: "upload", artifact: a, version: v.version, group }, event.currentTarget)}><Upload /> {v.import ? "Retry archive import" : "Upload archive"}</Button>}
                 {a.owned && v.import?.status === "recovery_paused" && <Button size="sm" variant="outline" disabled={busy}
                   onClick={() => void update(resource("artifacts", a.id) + "/retry-recovery", "Recovery restarted", { version: v.version, group })}><RotateCw /> Retry recovery</Button>}
                 {a.owned && v.status === "private" && !v.import && <Button size="sm" variant="outline" disabled={busy}
@@ -285,7 +298,10 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
       onSubmit={(form) => save(resource("artifacts", dialog.artifact.id) + "/import", "POST", "Import started", { version: dialog.version, source: form.get("source"), group: dialog.group })}>
       <TextField label="Import source" name="source" placeholder="workspace:path" required />
     </FormDialog>}
-    {dialog?.action === "upload" && <ArchiveUploadDialog target={dialog} {...dialogControls} refresh={refresh} />}
+    {dialog?.action === "upload" && <ArchiveUploadDialog target={dialog} {...dialogControls} refresh={async () => {
+      await detail.refetch()
+      refresh()
+    }} />}
     {dialog?.action === "delete" && <FormDialog title={`Delete ${dialog.artifact.name}?`} description="All versions will be deleted."
       submit="Delete" destructive {...dialogControls} onSubmit={async () => {
         await save(resource("artifacts", dialog.artifact.id), "DELETE", "Artifact deleted")
