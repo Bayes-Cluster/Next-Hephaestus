@@ -1125,10 +1125,14 @@ func TestUnpackLocatesDirectoryLocalHeader(t *testing.T) {
 	endRecord := slices.Clone(archive[end:])
 	le.PutUint32(endRecord[16:], 0xffffffff)
 	for name, fixture := range map[string][]byte{
-		"archive prefix":   append([]byte("PKprefix"), archive...),
-		"ZIP64 end record": bytes.Join([][]byte{archive[:end], extended, locator, endRecord}, nil),
+		"archive prefix":     append([]byte("PKprefix"), archive...),
+		"zero base fallback": bytes.Join([][]byte{archive[:end], []byte("padding"), archive[end:]}, nil),
+		"ZIP64 end record":   bytes.Join([][]byte{archive[:end], extended, locator, endRecord}, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
+			if _, err := zip.NewReader(bytes.NewReader(fixture), int64(len(fixture))); err != nil {
+				t.Fatalf("archive/zip rejected fixture: %v", err)
+			}
 			target, err := unpackBytes(t, fixture, testLimits)
 			if err != nil {
 				t.Fatal(err)

@@ -56,7 +56,21 @@ func openZIPDirectoryIndex(source io.ReaderAt, size int64, commentLength int) (*
 			return nil, zip.ErrFormat
 		}
 		start := end - int64(length)
-		return &zipDirectoryIndex{source: source, base: start - int64(relative), start: start, nextOffset: start, end: end}, nil
+		base := start - int64(relative)
+		// archive/zip accepts a directory at its recorded offset when
+		// padding before the end record makes the inferred base positive.
+		if base > 0 {
+			var header [46]byte
+			if _, err := source.ReadAt(header[:], int64(relative)); err == nil && le.Uint32(header[:]) == 0x02014b50 {
+				recordSize := uint64(len(header)) + uint64(le.Uint16(header[28:])) +
+					uint64(le.Uint16(header[30:])) + uint64(le.Uint16(header[32:]))
+				if recordSize <= length {
+					base, start = 0, int64(relative)
+					end = start + int64(length)
+				}
+			}
+		}
+		return &zipDirectoryIndex{source: source, base: base, start: start, nextOffset: start, end: end}, nil
 	}
 	return nil, zip.ErrFormat
 }
