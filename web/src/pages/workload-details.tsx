@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Copy, FileText, Square, Trash2 } from "lucide-react"
+import { Copy, FileText, Save, Square, Trash2 } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
-import { copyWithToast, FormDialog, QueryState, Status } from "@/components/dashboard"
+import { copyWithToast, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { WorkloadLogs } from "@/components/workload-logs"
-import { get, mutate, useQuery, withGroup } from "@/lib/api"
+import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -40,6 +40,8 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: J
         <DetailField label="Reason">{archived.reason}</DetailField>
         <DetailField label="Run directory">{archived.runDirectory && `/workspace/${archived.runDirectory}`}</DetailField>
       </dl>
+      {archived.terminal && archived.runDirectory &&
+        <SaveJobArtifact key={JSON.stringify([archived.uid, archived.group])} job={archived} />}
       <WorkloadLogs endpoint={`${path}/logs?${new URLSearchParams({ uid: archived.uid, ...(archived.group && { group: archived.group }) })}`}
         missing="No archived logs" />
     </>}</WorkloadDetail>
@@ -78,6 +80,60 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: J
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} missing="No archived logs" />
   </>}</WorkloadDetail>
+}
+
+type SavedVersion = {
+  id: string; artifact_id: string; name: string; owner: string; version: number
+  import?: { status: string; error?: string }
+}
+
+function SaveJobArtifact({ job }: { job: JobRecord }) {
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [saved, setSaved] = useState<SavedVersion>()
+  const requestKeys = useRef(new Map<string, string>())
+  const artifactPath = (id: string) => withGroup(resource("artifacts", id), job.group)
+  const detail = useQuery<{ versions: SavedVersion[] }>(artifactPath(saved?.artifact_id ?? ""), get, {
+    enabled: Boolean(saved),
+    refetchInterval: (query) => {
+      const status = query.state.data?.versions.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
+      return status === "importing" ? 2000 : false
+    },
+  })
+  const version = detail.data?.versions.find((version) => version.id === saved?.id) ?? saved
+
+  return <div className="space-y-2">
+    <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Save />Save as artifact</Button>
+    {version && <p role="status" className="text-sm wrap-anywhere">
+      {version.owner}/{version.name} v{version.version} · {version.import?.status}
+    </p>}
+    {version?.import?.error && <p role="alert" className="text-sm text-destructive">{version.import.error}</p>}
+    {detail.error && <p role="alert" className="text-sm text-destructive">{detail.error}</p>}
+    {open && <FormDialog title="Save as artifact" submit="Save" onClose={() => setOpen(false)} onSubmit={async (form) => {
+      const body = { name: formText(form, "name"), type: formText(form, "type"), group_id: formText(form, "owner") }
+      const signature = JSON.stringify(body)
+      const key = requestKeys.current.get(signature) ?? crypto.randomUUID()
+      requestKeys.current.set(signature, key)
+      const response = await mutate(withGroup(`${resource("job-history", job.uid)}/artifact`, job.group),
+        "POST", { ...body, idempotency_key: key })
+      const result: { version: SavedVersion } = await response.json()
+      requestKeys.current.delete(signature)
+      setSaved(result.version)
+      void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
+    }}>
+      <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
+      <label className="grid gap-2 text-sm">Type
+        <select name="type" className="h-9 rounded-md border bg-background px-3">
+          <option value="dataset">Dataset</option><option value="model">Model</option>
+        </select>
+      </label>
+      <label className="grid gap-2 text-sm">Owner
+        <select name="owner" className="h-9 rounded-md border bg-background px-3">
+          <option value="">Personal</option><option value={job.group}>{job.group}</option>
+        </select>
+      </label>
+    </FormDialog>}
+  </div>
 }
 
 function CopyLogPath({ path, pod }: { path: string; pod: string }) {

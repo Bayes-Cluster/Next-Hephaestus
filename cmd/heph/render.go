@@ -115,7 +115,7 @@ func (r terminalRenderer) write(value any) error {
 		rows := rowsFor(v.Artifacts, func(a api.Artifact) []string {
 			versions := make([]string, 0, len(a.Versions))
 			for _, version := range a.Versions {
-				versions = append(versions, fmt.Sprintf("v%d %s", version.Version, version.Status))
+				versions = append(versions, fmt.Sprintf("v%d %s", version.Version, versionState(version)))
 			}
 			return []string{a.Owner + "/" + a.Name, a.Type, strings.Join(versions, ", "), strings.Join(a.Tags, ", "), a.ID}
 		})
@@ -193,15 +193,32 @@ func (r terminalRenderer) write(value any) error {
 	case api.Artifact:
 		fields := []string{"Name", v.Owner + "/" + v.Name, "Type", v.Type, "ID", v.ID, "Description", v.Description, "Tags", strings.Join(v.Tags, ", ")}
 		for _, version := range v.Versions {
-			fields = append(fields, fmt.Sprintf("v%d", version.Version), version.Status)
+			fields = append(fields, fmt.Sprintf("v%d", version.Version), versionState(version))
+			if version.Import != nil && version.Import.Error != "" {
+				fields = append(fields, fmt.Sprintf("v%d Error", version.Version), version.Import.Error)
+			}
 		}
 		output = r.card("Artifact", fields...)
 	case api.ArtifactVersion:
-		output = r.card("Artifact Version", "Name", v.Owner+"/"+v.Name, "Type", v.Type,
-			"Version", fmt.Sprintf("v%d", v.Version), "Status", v.Status, "ID", v.ID)
+		fields := []string{"Name", v.Owner + "/" + v.Name, "Type", v.Type,
+			"Version", fmt.Sprintf("v%d", v.Version), "Status", v.Status, "ID", v.ID}
+		if v.Import != nil {
+			fields = append(fields, "Import", v.Import.Status)
+			if v.Import.Error != "" {
+				fields = append(fields, "Error", v.Import.Error)
+			}
+		}
+		output = r.card("Artifact Version", fields...)
 	case api.ArtifactImport:
-		output = r.card("Artifact Import", "Name", v.Version.Owner+"/"+v.Version.Name,
-			"Version", fmt.Sprintf("v%d", v.Version.Version), "Job", v.Job)
+		fields := []string{"Name", v.Version.Owner + "/" + v.Version.Name,
+			"Version", fmt.Sprintf("v%d", v.Version.Version), "Artifact ID", v.Version.ArtifactID, "Job", v.Job}
+		if v.Version.Import != nil {
+			fields = append(fields, "Import", v.Version.Import.Status)
+			if v.Version.Import.Error != "" {
+				fields = append(fields, "Error", v.Version.Import.Error)
+			}
+		}
+		output = r.card("Artifact Import", fields...)
 	case api.SecretInfo:
 		output = r.card("Secret", "Name", v.Name, "Keys", strings.Join(v.Keys, ", "), "Updated", r.age(v.UpdatedAt))
 	case api.DataExport:
@@ -378,7 +395,7 @@ func (r terminalRenderer) card(title string, fields ...string) string {
 	for i := 0; i < len(fields); i += 2 {
 		label, value := fields[i], tableCell(fields[i+1])
 		switch label {
-		case "State", "Phase", "Status":
+		case "State", "Phase", "Status", "Import":
 			value = r.badge(value)
 		}
 		rows = append(rows, []string{r.heading(label), value})
@@ -437,6 +454,15 @@ func rowsFor[T any](items []T, row func(T) []string) [][]string {
 		rows = append(rows, row(item))
 	}
 	return rows
+}
+
+// versionState describes a version and, while a saved import has not succeeded, how it goes. The
+// import's error is a card field of 'heph artifact get', not a table cell.
+func versionState(v api.ArtifactVersion) string {
+	if v.Import == nil {
+		return v.Status
+	}
+	return fmt.Sprintf("%s (import %s)", v.Status, v.Import.Status)
 }
 
 func flavorRow(f api.FlavorInfo) []string {

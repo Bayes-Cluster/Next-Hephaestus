@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -226,3 +227,109 @@ func TestArtifactPreRun(t *testing.T) {
 		})
 	}
 }
+
+// The save addresses a run by its job UID: the endpoint is the job history, so a save works after
+// the Pods of the run are gone. Retrying the command re-sends the request that was made, whose
+// derived idempotency key is the same, and the server answers with the version that request stored.
+func TestArtifactSaveCommand(t *testing.T) {
+	type call struct{ target, body string }
+	var calls []call
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	saved := map[string]int{}
+	http.DefaultTransport = artifactTestTransport(func(r *http.Request) (*http.Response, error) {
+		var body []byte
+		if r.Body != nil {
+			body, _ = io.ReadAll(r.Body)
+		}
+		calls = append(calls, call{r.Method + " " + r.URL.RequestURI(), string(body)})
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		var req api.SaveJobArtifactRequest
+		_ = json.Unmarshal(body, &req)
+		if r.Method == "POST" && r.URL.Path == "/api/v1/job-history/5c1f-run/artifact" {
+			if saved[req.IdempotencyKey] == 0 {
+				saved[req.IdempotencyKey] = len(saved) + 1
+			}
+			w.WriteHeader(http.StatusAccepted)
+			version := saved[req.IdempotencyKey]
+			_ = json.NewEncoder(w).Encode(api.ArtifactImport{
+				Job: "artifact-import",
+				Version: api.ArtifactVersion{ArtifactID: "weights-id", Owner: "alice", Name: "weights", Version: version,
+					Import: &api.ArtifactImportState{Status: "importing"}},
+			})
+			return w.Result(), nil
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		return w.Result(), nil
+	})
+	c, err := heph.NewClient("http://fixture.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// run executes one save and returns the idempotency key it sent.
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		calls = nil
+		cmd := artifactCommand(func() (*heph.Client, error) { return c, nil })
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		cmd.SetArgs(append([]string{"save", "5c1f-run"}, args...))
+		err := cmd.Execute()
+		if len(calls) > 1 {
+			t.Fatalf("requests = %+v, want at most one", calls)
+		}
+		if len(calls) == 0 {
+			return "", err
+		}
+		if calls[0].target != "POST /api/v1/job-history/5c1f-run/artifact?group=lab" {
+			t.Fatalf("request = %s, want the save under the job's group", calls[0].target)
+		}
+		var req api.SaveJobArtifactRequest
+		if err := json.Unmarshal([]byte(calls[0].body), &req); err != nil {
+			t.Fatalf("request body %s: %v", calls[0].body, err)
+		}
+		if err == nil && (!strings.Contains(output.String(), "weights-id") || !strings.Contains(output.String(), "importing")) {
+			t.Fatalf("save output = %q", output.String())
+		}
+		return req.IdempotencyKey, err
+	}
+
+	// The first save of a cleaned-up run stores the run directory as version 1.
+	if _, err := run("--name", "weights", "--type", "model", "--group", "lab", "--description", "Run 5c1f"); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if calls[0].body != `{"name":"weights","type":"model","description":"Run 5c1f","idempotency_key":"`+derivedKey+`"}` {
+		t.Fatalf("first save body = %s", calls[0].body)
+	}
+
+	// Retrying the same command reaches the original save.
+	key, err := run("--name", "weights", "--type", "model", "--group", "lab", "--description", "Run 5c1f")
+	if err != nil || key != derivedKey || len(saved) != 1 {
+		t.Fatalf("retry = %q, %v, want the same key %q", key, err, derivedKey)
+	}
+
+	// An explicit key replaces the derived one, and a group-owned save is another request.
+	if key, err = run("--name", "weights", "--type", "model", "--group", "lab", "--idempotency-key", "second-copy"); err != nil || key != "second-copy" {
+		t.Fatalf("explicit key = %q, %v", key, err)
+	}
+	if key, err = run("--name", "weights", "--type", "model", "--group", "lab", "--group-owned"); err != nil || key == derivedKey {
+		t.Fatalf("group-owned key = %q, %v, want another request", key, err)
+	}
+
+	// Refusals before any request: a save without a name, a group-owned artifact without its
+	// group, and a blank group.
+	if _, err := run("--type", "model"); err == nil || !strings.Contains(err.Error(), `"name"`) || len(calls) != 0 {
+		t.Fatalf("missing name = %v, calls %+v", err, calls)
+	}
+	if _, err := run("--name", "w", "--group-owned"); err == nil || err.Error() != "--group-owned requires --group" || len(calls) != 0 {
+		t.Fatalf("group-owned without group = %v, calls %+v", err, calls)
+	}
+	if _, err := run("--name", "w", "--group", " \t "); err == nil || err.Error() != "--group must not be empty or whitespace" || len(calls) != 0 {
+		t.Fatalf("blank group = %v, calls %+v", err, calls)
+	}
+}
+
+// derivedKey is what the save above derives: a hex digest that fits the server's idempotency key
+// rule without the user ever seeing it.
+var derivedKey = saveJobKey("5c1f-run", "lab", api.SaveJobArtifactRequest{CreateArtifactRequest: api.CreateArtifactRequest{Name: "weights", Type: "model"}})
