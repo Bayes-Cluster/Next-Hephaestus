@@ -71,9 +71,12 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := meta.Now()
+	clone := api.WorkloadCloneConfig{Image: "pytorch-cpu", Command: []string{"python", "train.py"},
+		Bindings: []api.DataBinding{{Type: "artifact", Source: "group/lab/weights@v2", MountPath: "/weights", Mode: "ro"}}}
 	job := &batch.Job{
 		ObjectMeta: meta.ObjectMeta{Name: "training", Namespace: u.Namespace, UID: "original", DeletionTimestamp: &now,
-			Finalizers: []string{historyFinalizer}, Labels: map[string]string{groupLabel: "lab", flavorLabel: "small"}},
+			Finalizers: []string{historyFinalizer}, Labels: map[string]string{groupLabel: "lab", flavorLabel: "small"},
+			Annotations: map[string]string{cloneConfigAnnotation: encodeCloneConfig(clone)}},
 		Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}},
 	}
 	pod := &core.Pod{
@@ -134,6 +137,9 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 			}
 			if *rows[0].ExitCode != 0 {
 				t.Fatalf("replayed exit code: %d", *rows[0].ExitCode)
+			}
+			if rows[0].CloneConfig == nil || encodeCloneConfig(*rows[0].CloneConfig) != encodeCloneConfig(clone) {
+				t.Fatalf("archived clone config = %+v", rows[0].CloneConfig)
 			}
 			return
 		}

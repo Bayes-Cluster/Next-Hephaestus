@@ -62,23 +62,25 @@ type AvatarState struct {
 }
 
 type FlavorInfo struct {
-	MaxSHMSize       string            `json:"max_shm_size,omitempty" yaml:"max_shm_size"`
-	MaxScratchSize   string            `json:"max_scratch_size,omitempty" yaml:"max_scratch_size"`
-	HourlyRateMicros *int64            `json:"hourly_rate_micros,omitempty" yaml:"hourly_rate_micros"`
-	CardMemoryMiB    int64             `json:"card_memory_mib,omitempty" yaml:"card_memory_mib"`
-	Name             string            `json:"name" yaml:"name"`
-	Description      string            `json:"description,omitempty" yaml:"description"`
-	CPU              string            `json:"cpu" yaml:"cpu"`
-	Memory           string            `json:"memory" yaml:"memory"`
-	GPU              int               `json:"gpu,omitempty" yaml:"gpu"`
-	GPUMemMiB        int               `json:"gpu_mem_mib,omitempty" yaml:"gpu_mem_mib"`
-	GPUCores         int               `json:"gpu_cores,omitempty" yaml:"gpu_cores"`
-	SupportedKinds   []string          `json:"supported_kinds" yaml:"supported_kinds"`
-	IsolationProfile string            `json:"isolation_profile,omitempty" yaml:"isolation_profile"`
-	RuntimeClass     string            `json:"runtime_class,omitempty" yaml:"runtime_class"`
-	NodeSelector     map[string]string `json:"node_selector,omitempty" yaml:"node_selector"`
-	Tolerations      []Toleration      `json:"tolerations,omitempty" yaml:"tolerations"`
-	MIGResource      string            `json:"mig_resource,omitempty" yaml:"mig_resource"`
+	EstimatedHourlyRateMicros *int64            `json:"estimated_hourly_rate_micros,omitempty" yaml:"-"`
+	RateCurrency              string            `json:"rate_currency,omitempty" yaml:"-"`
+	MaxSHMSize                string            `json:"max_shm_size,omitempty" yaml:"max_shm_size"`
+	MaxScratchSize            string            `json:"max_scratch_size,omitempty" yaml:"max_scratch_size"`
+	HourlyRateMicros          *int64            `json:"hourly_rate_micros,omitempty" yaml:"hourly_rate_micros"`
+	CardMemoryMiB             int64             `json:"card_memory_mib,omitempty" yaml:"card_memory_mib"`
+	Name                      string            `json:"name" yaml:"name"`
+	Description               string            `json:"description,omitempty" yaml:"description"`
+	CPU                       string            `json:"cpu" yaml:"cpu"`
+	Memory                    string            `json:"memory" yaml:"memory"`
+	GPU                       int               `json:"gpu,omitempty" yaml:"gpu"`
+	GPUMemMiB                 int               `json:"gpu_mem_mib,omitempty" yaml:"gpu_mem_mib"`
+	GPUCores                  int               `json:"gpu_cores,omitempty" yaml:"gpu_cores"`
+	SupportedKinds            []string          `json:"supported_kinds" yaml:"supported_kinds"`
+	IsolationProfile          string            `json:"isolation_profile,omitempty" yaml:"isolation_profile"`
+	RuntimeClass              string            `json:"runtime_class,omitempty" yaml:"runtime_class"`
+	NodeSelector              map[string]string `json:"node_selector,omitempty" yaml:"node_selector"`
+	Tolerations               []Toleration      `json:"tolerations,omitempty" yaml:"tolerations"`
+	MIGResource               string            `json:"mig_resource,omitempty" yaml:"mig_resource"`
 }
 
 // IsolationProfiles are the GPU isolation profiles a flavor can be restricted to. A tenant
@@ -144,23 +146,32 @@ type GitContext struct {
 	Patch     string `json:"patch,omitempty"`
 }
 
+type WorkloadCloneConfig struct {
+	Image    string        `json:"image"`
+	Command  []string      `json:"command,omitempty"`
+	Bindings []DataBinding `json:"bindings,omitempty"`
+	Datasets []string      `json:"datasets,omitempty"`
+	Replicas *int32        `json:"replicas,omitempty"`
+}
+
 type JobInfo struct {
-	Cursor     string          `json:"cursor,omitempty"`
-	Group      string          `json:"group,omitempty"`
-	Historical bool            `json:"historical,omitempty"`
-	ExitCode   *int32          `json:"exit_code,omitempty"`
-	StartedAt  *time.Time      `json:"started_at,omitempty"`
-	FinishedAt *time.Time      `json:"finished_at,omitempty"`
-	Reason     string          `json:"reason,omitempty"`
-	Name       string          `json:"name"`
-	UID        string          `json:"uid"`
-	Kind       string          `json:"kind"`
-	Flavor     string          `json:"flavor,omitempty"`
-	Queue      string          `json:"queue,omitempty"`
-	Status     string          `json:"status"`
-	CreatedAt  *time.Time      `json:"created_at,omitempty"`
-	Pods       []PodStatusInfo `json:"pods"`
-	Admission  *AdmissionInfo  `json:"admission,omitempty"`
+	CloneConfig *WorkloadCloneConfig `json:"clone_config,omitempty"`
+	Cursor      string               `json:"cursor,omitempty"`
+	Group       string               `json:"group,omitempty"`
+	Historical  bool                 `json:"historical,omitempty"`
+	ExitCode    *int32               `json:"exit_code,omitempty"`
+	StartedAt   *time.Time           `json:"started_at,omitempty"`
+	FinishedAt  *time.Time           `json:"finished_at,omitempty"`
+	Reason      string               `json:"reason,omitempty"`
+	Name        string               `json:"name"`
+	UID         string               `json:"uid"`
+	Kind        string               `json:"kind"`
+	Flavor      string               `json:"flavor,omitempty"`
+	Queue       string               `json:"queue,omitempty"`
+	Status      string               `json:"status"`
+	CreatedAt   *time.Time           `json:"created_at,omitempty"`
+	Pods        []PodStatusInfo      `json:"pods"`
+	Admission   *AdmissionInfo       `json:"admission,omitempty"`
 }
 
 func (j JobInfo) Terminal() bool {
@@ -205,23 +216,24 @@ type CreateDevPodRequest struct {
 }
 
 type DevPodInfo struct {
-	Group              string         `json:"-"`
-	Name               string         `json:"name"`
-	UID                string         `json:"uid"`
-	Flavor             string         `json:"flavor"`
-	Image              string         `json:"image"`
-	Queue              string         `json:"queue"`
-	Status             string         `json:"status"`
-	StopReason         string         `json:"stop_reason"`
-	PodName            string         `json:"pod_name"`
-	Ports              []int          `json:"ports"`
-	CreatedAt          time.Time      `json:"created_at"`
-	LastActiveAt       time.Time      `json:"last_active_at"`
-	StartedAt          time.Time      `json:"started_at"`
-	OnIdle             string         `json:"on_idle,omitempty"`
-	IdleTimeoutMinutes int            `json:"idle_timeout_minutes"`
-	MaxRuntimeMinutes  int            `json:"max_runtime_minutes"`
-	Admission          *AdmissionInfo `json:"admission,omitempty"`
+	CloneConfig        *WorkloadCloneConfig `json:"clone_config,omitempty"`
+	Group              string               `json:"-"`
+	Name               string               `json:"name"`
+	UID                string               `json:"uid"`
+	Flavor             string               `json:"flavor"`
+	Image              string               `json:"image"`
+	Queue              string               `json:"queue"`
+	Status             string               `json:"status"`
+	StopReason         string               `json:"stop_reason"`
+	PodName            string               `json:"pod_name"`
+	Ports              []int                `json:"ports"`
+	CreatedAt          time.Time            `json:"created_at"`
+	LastActiveAt       time.Time            `json:"last_active_at"`
+	StartedAt          time.Time            `json:"started_at"`
+	OnIdle             string               `json:"on_idle,omitempty"`
+	IdleTimeoutMinutes int                  `json:"idle_timeout_minutes"`
+	MaxRuntimeMinutes  int                  `json:"max_runtime_minutes"`
+	Admission          *AdmissionInfo       `json:"admission,omitempty"`
 }
 
 // TerminalMessage carries base64-encoded terminal bytes or a window size.

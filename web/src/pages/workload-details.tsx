@@ -9,6 +9,7 @@ import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
+import { CreateJob } from "./workload-create"
 
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
@@ -17,9 +18,10 @@ type JobDetailProps = DetailProps & {
   onJobRemoved: JobRemoval; expectedUID?: string; group?: string
   /** True until the group the dashboard acts under is known. */
   pending?: boolean
+  onCreated: (job: JobInfo) => void
 }
 
-export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: JobDetailProps) {
+export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
   const live = useQuery<JobInfo>(path + suffix)
   // The pinned instance is read from history once it left the cluster or another job took its name.
@@ -30,6 +32,9 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: J
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) => <>
+      {archived.clone_config
+        ? <CreateJob group={group} initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />
+        : <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
       <dl className="grid gap-3 sm:grid-cols-2">
         <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
         <DetailField label="Flavor">{archived.flavor}</DetailField>
@@ -49,6 +54,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending }: J
   return <WorkloadDetail<JobInfo> path={path} query={live} showLogs={false}>{(job) => expectedUID && job.uid !== expectedUID
     ? <p role="alert">Job instance changed</p> : <>
     <JobAction key={job.uid} path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
+    {job.clone_config && <CreateJob group={group} initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
       <DetailField label="Kueue admission">

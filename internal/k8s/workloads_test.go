@@ -124,6 +124,10 @@ func TestSubmitCPUAndJobSet(t *testing.T) {
 	if got := ptr.Deref(job.Spec.TTLSecondsAfterFinished, -1); got != 3600 {
 		t.Fatalf("batch Job TTL = %d, want 3600", got)
 	}
+	wantClone := api.WorkloadCloneConfig{Image: req.Image, Command: req.Command, Datasets: req.Datasets}
+	if got := job.Annotations[cloneConfigAnnotation]; got != encodeCloneConfig(wantClone) {
+		t.Fatal("job clone annotation differs from reusable configuration")
+	}
 	if !ptr.Deref(job.Spec.Suspend, false) || ptr.Deref(job.Spec.ActiveDeadlineSeconds, 0) != 600 || ptr.Deref(job.Spec.BackoffLimit, -1) != 5 {
 		t.Fatalf("unexpected Job execution policy: %+v", job.Spec)
 	}

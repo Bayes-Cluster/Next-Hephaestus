@@ -11,26 +11,34 @@ import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtim
 import { number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { DetailField, WorkloadDetail } from "./workload-details"
+import { BindingFields, FlavorField, readBindings } from "./workload-create"
 
 const selectClassName = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
-export function CreateDevPod({ group }: { group?: string }) {
+export function CreateDevPod({ group, onCreated, initial }: { group?: string; onCreated: (pod: DevPodInfo) => void; initial?: DevPodInfo }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  const created = useRef(false)
   return <>
-    <Button ref={button} size="sm" onClick={() => setOpen(true)}><Plus />Create DevPod</Button>
-    {open && <CreateDevPodDialog group={group} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
+    <Button ref={button} size="sm" onClick={() => {
+      created.current = false
+      setOpen(true)
+    }}>{initial ? "Clone" : <><Plus />Create DevPod</>}</Button>
+    {open && <CreateDevPodDialog group={group} initial={initial} onCreated={(pod) => {
+      created.current = true
+      onCreated(pod)
+    }} onClose={() => setOpen(false)} onCloseAutoFocus={(event) => {
       event.preventDefault()
-      button.current?.focus()
+      if (!created.current) button.current?.focus()
     }} />}
   </>
 }
 
-function CreateDevPodDialog({ group, onClose, onCloseAutoFocus }: { group?: string; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
+function CreateDevPodDialog({ group, initial, onCreated, onClose, onCloseAutoFocus }: { group?: string; initial?: DevPodInfo; onCreated: (pod: DevPodInfo) => void; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
   const flavors = useDevPodFlavors()
-  const [policy, setPolicy] = useState(defaultPolicy)
+  const [policy, setPolicy] = useState(() => initial ? policyOf(initial) : defaultPolicy)
   return <FormDialog title="Create DevPod" submit="Create DevPod" onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}
     onSubmit={async (form) => {
       const name = formText(form, "name")
@@ -44,22 +52,25 @@ function CreateDevPodDialog({ group, onClose, onCloseAutoFocus }: { group?: stri
       }
       const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
       const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
+      const bindings = readBindings(form)
       const response = await mutate(devPodsPath, "POST", {
-        ...(group && { group }), ...(name && { name }), image, flavor, ...(ports.length > 0 && { ports }),
+        ...(group && { group }), ...(name && { name }), image, flavor, ...(bindings.length > 0 && { bindings }), ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
         ...(maxRuntime && { max_runtime_minutes: maxRuntime }),
       })
       const pod: DevPodInfo = await response.json()
       await updateDevPodInventory(client, pod, false)
+      onCreated(pod)
     }}>
     <TextField label="Name" name="name" placeholder="Auto-generated" />
     <QueryState query={images}>
-      <Combobox name="image" label="Image" options={(images.data ?? []).map((image) => ({ value: image.name, description: image.image, keywords: [image.image] }))} />
+      <Combobox name="image" label="Image" defaultValue={initial?.clone_config?.image ?? images.data?.find((item) => item.name === initial?.image || item.image === initial?.image)?.name} options={(images.data ?? []).map((image) => ({ value: image.name, description: image.image, keywords: [image.image] }))} />
     </QueryState>
     <QueryState query={flavors}>
-      <Combobox name="flavor" label="Flavor" options={flavors.data?.map(flavorOption) ?? []} />
+      <FlavorField flavors={flavors.data ?? []} initial={initial?.flavor} />
     </QueryState>
-    <TextField label="Ports" name="ports" placeholder="Image defaults, or e.g. 8888, 8080" />
+    <TextField label="Ports" name="ports" defaultValue={initial?.ports?.join(", ")} placeholder="Image defaults, or e.g. 8888, 8080" />
+    <BindingFields group={group} initial={initial?.clone_config?.bindings} datasetNames={initial?.clone_config?.datasets} />
     <PolicyFields policy={policy} onChange={setPolicy} />
   </FormDialog>
 }
@@ -89,7 +100,7 @@ const flavorOption = (flavor: FlavorInfo) => ({
   value: flavor.name, description: [flavor.cpu && `${flavor.cpu} CPU`, flavor.memory, flavor.gpu && `${flavor.gpu} GPU`].filter(Boolean).join(" / "),
 })
 
-export function DevPodDetail({ path }: { path: string }) {
+export function DevPodDetail({ path, group, onCreated }: { path: string; group?: string; onCreated: (pod: DevPodInfo) => void }) {
   const [deleted, setDeleted] = useState(false)
   const query = useQuery<DevPodInfo>(path)
   const now = useMinuteClock()
@@ -97,6 +108,7 @@ export function DevPodDetail({ path }: { path: string }) {
 
   return <WorkloadDetail<DevPodInfo> path={path} query={query}
     statusDetail={query.data?.stop_reason ? <Status value={query.data.stop_reason} /> : undefined}>{(pod) => <>
+    <CreateDevPod group={group} initial={pod} onCreated={onCreated} />
     <DevPodActions key={pod.uid} pod={pod} path={path} onDeleted={() => setDeleted(true)} />
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Image">{pod.image}</DetailField>

@@ -66,6 +66,9 @@ export interface QueueInfo {
 export interface Quota { local_queue: QueueInfo; cluster_queue: QueueInfo }
 
 export interface FlavorInfo {
+  estimated_hourly_rate_micros?: number
+  rate_currency?: string
+  card_memory_mib?: number
   name: string
   hourly_rate_micros?: number
   description?: string
@@ -85,7 +88,16 @@ export interface AdmissionInfo {
   reason?: string
   message?: string
 }
+export interface CloneConfig {
+  image: string
+  command?: string[]
+  bindings?: { type: string; source: string; mount_path: string; mode?: string }[]
+  datasets?: string[]
+  replicas?: number
+}
+
 export interface JobInfo {
+  clone_config?: CloneConfig
   cursor?: string
   group?: string
   historical?: boolean
@@ -106,6 +118,7 @@ export interface JobInfo {
 export const workloadTypes: Record<string, string> = { job: "Job", jobset: "JobSet", devpod: "DevPod", workflow: "Workflow" }
 /** The durable record of one workload UID, as `GET /api/v1/job-history/{uid}` returns it. */
 export interface JobRecord {
+  clone_config?: CloneConfig
   uid: string
   group: string
   name: string
@@ -135,6 +148,7 @@ export interface WorkloadMetrics {
   }[]
 }
 export interface DevPodInfo {
+  clone_config?: CloneConfig
   name: string
   uid: string
   flavor: string
