@@ -59,7 +59,7 @@ func (m *Transfers) reconcileArtifactCopy(ctx context.Context, reconciler *tenan
 		if err != nil || !ready {
 			return err
 		}
-		source := artifactPath(copy.Type, "", copy.Name, copy.Version)
+		source := privateArtifactPath(copy.ArtifactVersion)
 		target := path.Join("/public", artifactPath(copy.Type, copy.Owner, copy.Name, copy.Version))
 		previous := ""
 		if copy.Predecessor > 0 {
@@ -113,7 +113,7 @@ func (m *Transfers) artifactJob(ns, name string, args []string, claims ...artifa
 func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source string, version api.ArtifactVersion) (string, error) {
 	name := "artifact-import-" + version.ID
 	var job *batch.Job
-	target := artifactPath(version.Type, "", version.Name, version.Version)
+	target := privateArtifactPath(version)
 	output := artifactClaim{"output", tenant.PrivateArtifacts, "/private", target, false}
 	switch {
 	case strings.HasPrefix(source, "ext-s3://"):

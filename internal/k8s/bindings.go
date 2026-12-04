@@ -27,14 +27,25 @@ type resolvedBinding struct {
 }
 
 func artifactPath(kind, owner, name string, version int) string {
+	if strings.HasPrefix(owner, "group/") {
+		return path.Join(owner, kind+"s", name, fmt.Sprintf("v%d", version))
+	}
 	return path.Join(kind+"s", owner, name, fmt.Sprintf("v%d", version))
+}
+
+func privateArtifactPath(v api.ArtifactVersion) string {
+	owner := ""
+	if strings.HasPrefix(v.Owner, "group/") {
+		owner = v.Owner
+	}
+	return artifactPath(v.Type, owner, v.Name, v.Version)
 }
 
 func (m *Storage) resolveBinding(ctx context.Context, ns string, b api.DataBinding) (resolvedBinding, error) {
 	if b.Mode != "" && b.Mode != "ro" && b.Mode != "rw" {
 		return resolvedBinding{}, invalid("bind mode must be ro or rw")
 	}
-	noWrites := api.Error{Code: "FORBIDDEN", Message: "public artifacts and run directories are read-only"}
+	noWrites := api.Error{Code: "FORBIDDEN", Message: "shared artifacts and run directories are read-only"}
 	if b.Type == "run" {
 		if b.Mode == "rw" {
 			return resolvedBinding{}, noWrites
@@ -56,6 +67,13 @@ func (m *Storage) resolveBinding(ctx context.Context, ns string, b api.DataBindi
 		return resolvedBinding{}, invalid("unknown binding type %q", b.Type)
 	}
 	owner, ref, _ := strings.Cut(b.Source, "/")
+	group := ""
+	if owner == "group" && strings.Contains(ref, "/") {
+		group, ref, _ = strings.Cut(ref, "/")
+		if !config.ValidGroupID(group) {
+			return resolvedBinding{}, invalid("invalid artifact group")
+		}
+	}
 	name, version, _ := strings.Cut(ref, "@v")
 	n, err := strconv.Atoi(version)
 	if !config.IsLabel(owner) || !config.IsLabel(name) || err != nil || n < 1 || strconv.Itoa(n) != version {
@@ -64,6 +82,12 @@ func (m *Storage) resolveBinding(ctx context.Context, ns string, b api.DataBindi
 	private := owner == "me"
 	if !private && b.Mode == "rw" {
 		return resolvedBinding{}, noWrites
+	}
+	if group != "" {
+		if group != config.Group(ctx).ID {
+			return resolvedBinding{}, api.Error{Code: "NOT_FOUND", Message: "artifact is unavailable"}
+		}
+		owner = "group/" + group
 	}
 	if owner == "public" && n == 1 {
 		for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {

@@ -77,6 +77,65 @@ func localQueue(version, namespace, group, clusterQueue string) *unstructured.Un
 	}}
 }
 
+func TestGroupArtifactAPI(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StoragePool.SharedStorageClass = "shared"
+	db := phase4Store(t)
+	alice := joinGroup(t, db, "alice", "-lab")
+	bob := joinGroup(t, db, "bob", "other")
+	carol := joinGroup(t, db, "carol", "third")
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "-lab", carol.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth.AdminUsernames = []string{"alice", "bob"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-alice": "alice", "fixture-bob": "bob"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	post := func(path, user, body string) *http.Request {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer fixture-"+user)
+		return r
+	}
+	const endpoint = "/api/v1/artifacts"
+	const body = `{"group_id":"-lab","name":"data","type":"dataset"}`
+	checkRequest(t, h, post(endpoint, "bob", body), 404, "group not found")
+	checkRequest(t, h, post(endpoint, "alice", `{"group":"-lab","name":"data","type":"dataset"}`), 400, "group")
+	w := checkRequest(t, h, post(endpoint, "alice", body), 201, `"owner":"group/-lab"`)
+	var a api.Artifact
+	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || len(a.Versions) != 1 || a.Versions[0].Status != "private" {
+		t.Fatalf("create = %+v, %v", a, err)
+	}
+	checkListing := func(id string, want int) {
+		t.Helper()
+		items, err := db.Artifacts(ctx, id, "dataset")
+		if err != nil || len(items) != want {
+			t.Fatalf("listing for %s = %+v, %v, want %d", id, items, err, want)
+		}
+	}
+	checkListing(carol.ID, 0)
+	publish := endpoint + "/" + a.ID + "/publish"
+	checkRequest(t, h, post(publish, "bob", `{"version":1}`), 409, "artifact is unavailable")
+	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 202, `"status":"copying"`)
+	if err := db.RemoveGroupMember(ctx, api.UserInfo{Role: "admin"}, "-lab", alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 409, "artifact is unavailable")
+	if err := db.FinishArtifactCopy(ctx, a.Versions[0].ID, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	checkListing(carol.ID, 1)
+	checkListing(bob.ID, 0)
+}
+
 func TestArtifactImportGroup(t *testing.T) {
 	ctx := t.Context()
 	cfg, err := config.Load("../../configs/server.example.yaml")

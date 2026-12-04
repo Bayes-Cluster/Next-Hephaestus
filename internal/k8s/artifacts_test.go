@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,6 +17,85 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
+
+func TestGroupArtifactBinding(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin := api.UserInfo{Role: "admin"}
+	if err := db.CreateGroup(ctx, "-lab", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	var users []api.AdminTenantInfo
+	for _, name := range []string{"alice", "bob"} {
+		u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: name, Username: name}, true, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetGroupMember(ctx, admin, "-lab", u.ID, "member"); err != nil {
+			t.Fatal(err)
+		}
+		users = append(users, u)
+	}
+	alice, bob := users[0], users[1]
+	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/-lab", "model", "weights")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RequestPublication(ctx, bob.ID, a.ID, 1, true, true); err == nil {
+		t.Fatal("admin member could publish another member's group artifact")
+	}
+	v, err := db.RequestPublication(ctx, alice.ID, a.ID, 1, true, true)
+	if err != nil || v.Status != "copying" {
+		t.Fatalf("publish = %+v, %v", v, err)
+	}
+	if err := db.FinishArtifactCopy(ctx, v.ID, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StoragePool.SharedStorageClass = "shared"
+	storage := Storage{dependencies: &dependencies{cfg: cfg, dataStore: db}}
+	groupCtx := config.WithGroup(ctx, api.Group{ID: "-lab"})
+	b, err := api.ParseBinding("artifact:group/-lab/weights@v1:/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := core.PodSpec{Containers: []core.Container{{Name: "main"}}}
+	if err := storage.addBindings(groupCtx, bob.Namespace, []api.DataBinding{b}, map[string]bool{}, false, &pod); err != nil {
+		t.Fatal(err)
+	}
+	mount, claim := pod.Containers[0].VolumeMounts[0], pod.Volumes[0].PersistentVolumeClaim
+	if !mount.ReadOnly || mount.SubPath != "group/-lab/models/weights/v1" || !claim.ReadOnly || claim.ClaimName != tenant.PublicArtifactsRO {
+		t.Fatalf("mount = %+v, claim = %+v", mount, claim)
+	}
+	if _, err := storage.resolveBinding(config.WithGroup(ctx, api.Group{ID: "other"}), bob.Namespace, b); err == nil {
+		t.Fatal("cross-group binding succeeded")
+	}
+	for _, bad := range []api.DataBinding{
+		{Type: "artifact", Source: "group/../weights@v1", MountPath: "/model"},
+		{Type: "artifact", Source: b.Source, MountPath: "/model/../other"},
+		{Type: "artifact", Source: b.Source, MountPath: "/model", Mode: "rw"},
+	} {
+		if err := storage.addBindings(groupCtx, bob.Namespace, []api.DataBinding{bad}, map[string]bool{}, false, &pod); err == nil {
+			t.Fatalf("accepted binding %+v", bad)
+		}
+	}
+	if err := db.RemoveGroupMember(ctx, admin, "-lab", bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.resolveBinding(groupCtx, bob.Namespace, b); err == nil {
+		t.Fatal("former member could bind")
+	}
+	if _, err := db.ArtifactBinding(ctx, bob.Namespace, "group/-lab", "weights", 1, false); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("former member lookup = %v", err)
+	}
+}
 
 func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 	ctx := t.Context()

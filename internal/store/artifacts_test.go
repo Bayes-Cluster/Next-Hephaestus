@@ -33,7 +33,7 @@ func TestArtifactPublicationPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		v, err := db.RequestPublication(ctx, owner.ID, a.ID, n, true)
+		v, err := db.RequestPublication(ctx, "another-admin", a.ID, n, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +58,7 @@ func TestArtifactPublicationPolicy(t *testing.T) {
 	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.RequestPublication(ctx, owner.ID, a.ID, copy.Version, true); err != nil {
+	if _, err := db.RequestPublication(ctx, owner.ID, a.ID, copy.Version, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, true); err != nil {

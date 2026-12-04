@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
@@ -11,6 +12,11 @@ import (
 
 const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status"
 const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id"
+
+// Group ownership is encoded in the owner namespace as group/<id>.
+const artifactGroupAccess = `(owner NOT LIKE 'group/%' OR EXISTS (
+	SELECT 1 FROM group_members m WHERE owner=('group/' || m.group_id) AND m.tenant_id=?
+))`
 
 func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
@@ -22,7 +28,10 @@ func (s *Store) CreateArtifact(ctx context.Context, tenantID, owner, kind, name 
 	a := api.Artifact{ID: uuid.NewString(), Owner: owner, Name: name, Type: kind}
 	v := api.ArtifactVersion{ID: uuid.NewString(), ArtifactID: a.ID, Owner: owner, Name: name, Type: kind, Version: 1, Status: "private"}
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind("INSERT INTO artifacts(id,tenant_id,owner,name,type) VALUES(?,?,?,?,?) ON CONFLICT(owner,name) DO NOTHING"), a.ID, tenantID, owner, name, kind)
+		result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifacts(id,tenant_id,owner,name,type)
+			SELECT ?,?,?,?,? WHERE NOT ? OR EXISTS (SELECT 1 FROM group_members WHERE group_id=? AND tenant_id=?)
+			ON CONFLICT(owner,name) DO NOTHING`), a.ID, tenantID, owner, name, kind,
+			strings.HasPrefix(owner, "group/"), strings.TrimPrefix(owner, "group/"), tenantID)
 		if err := artifactChanged(result, err, "artifact name is already reserved"); err != nil {
 			return err
 		}
@@ -48,7 +57,7 @@ func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (ap
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Serialize version allocation and deletion on the artifact row.
-		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted"), id, tenantID)
+		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), id, tenantID, tenantID)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
@@ -64,14 +73,15 @@ func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (ap
 }
 
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
-	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND (tenant_id=? OR ?) AND NOT deleted
-		AND NOT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=artifacts.id AND status='copying')`), id, tenantID, admin)
+	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND ((tenant_id=? AND `+artifactGroupAccess+`) OR ?) AND NOT deleted
+		AND NOT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=artifacts.id AND status='copying')`), id, tenantID, tenantID, admin)
 	return artifactChanged(result, err, "artifact is unavailable or has a copy in progress")
 }
 
 func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Artifact, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",a.tenant_id"+artifactVersionJoin+
-		" WHERE NOT a.deleted AND (a.tenant_id=? OR v.status='approved') AND (?='' OR a.type=?) ORDER BY a.owner,a.name,a.id,v.version"), tenantID, kind, kind)
+		" WHERE NOT a.deleted AND (a.tenant_id=? OR v.status='approved') AND "+artifactGroupAccess+
+		" AND (?='' OR a.type=?) ORDER BY a.owner,a.name,a.id,v.version"), tenantID, tenantID, kind, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -95,13 +105,14 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, kind string) ([]api.Art
 func (s *Store) ArtifactBinding(ctx context.Context, namespace, owner, name string, version int, private bool) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
 		" JOIN tenants t ON t.id=a.tenant_id WHERE NOT a.deleted AND a.name=? AND v.version=?"+
-		" AND ((? AND t.namespace=?) OR (NOT ? AND a.owner=? AND v.status='approved'))"),
-		name, version, private, namespace, private, owner))
+		" AND ((? AND t.namespace=? AND a.owner NOT LIKE 'group/%') OR (NOT ? AND a.owner=? AND v.status='approved'"+
+		" AND "+strings.Replace(artifactGroupAccess, "m.tenant_id=?", "m.tenant_id=(SELECT id FROM tenants WHERE namespace=?)", 1)+"))"),
+		name, version, private, namespace, private, owner, namespace))
 }
 
 func (s *Store) PrivateArtifactVersion(ctx context.Context, tenantID, id string, version int) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" WHERE NOT a.deleted AND a.tenant_id=? AND a.id=? AND v.version=? AND v.status='private'"), tenantID, id, version))
+		" WHERE NOT a.deleted AND a.tenant_id=? AND a.id=? AND v.version=? AND v.status='private' AND "+artifactGroupAccess), tenantID, id, version, tenantID))
 }
 
 func (s *Store) PublicApproval(ctx context.Context, fallback bool) (bool, error) {
@@ -134,10 +145,11 @@ func (s *Store) setApprovalSetting(ctx context.Context, key string, enabled bool
 	})
 }
 
-func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, version int, fallback bool) (api.ArtifactVersion, error) {
+func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, version int, fallback, admin bool) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND (tenant_id=? OR ?='') AND NOT deleted"), id, tenantID, tenantID)
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=FALSE WHERE id=? AND NOT deleted
+			AND ((tenant_id=? AND `+artifactGroupAccess+`) OR (? AND owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
@@ -148,6 +160,10 @@ func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, ver
 		v, err = scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id=? AND v.version=?"), id, version))
 		if err != nil || v.Status == "pending_approval" || v.Status == "copying" || v.Status == "approved" {
 			return err
+		}
+		if strings.HasPrefix(v.Owner, "group/") {
+			v.Status = "copying"
+			return s.setPublication(ctx, tx, v)
 		}
 		var exempt bool
 		err = tx.QueryRowContext(ctx, s.bind(`SELECT p.enabled FROM platform_settings p JOIN artifacts a

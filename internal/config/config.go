@@ -102,6 +102,8 @@ type NetworkPolicy struct {
 // QueueName returns the LocalQueue that routes a group's workloads inside a tenant namespace.
 func QueueName(group string) string { return "lq-" + group }
 
+func ValidGroupID(id string) bool { return id != "" && IsLabel(QueueName(id)) }
+
 // ClusterQueue returns the ClusterQueue a group is bound to. An unbound group uses the
 // configured platform default.
 func (t Tenant) ClusterQueue(binding string) string {

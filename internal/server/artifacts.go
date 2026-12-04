@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
@@ -106,7 +108,14 @@ func (s server) doCreateArtifact(ctx context.Context, u api.UserInfo, req api.Cr
 	if !k8s.ValidArtifactName(req.Name) || !k8s.ValidArtifactType(req.Type) {
 		return *new(api.Artifact), invalid("artifact name must be an RFC 1123 label and type must be dataset or model")
 	}
-	a, _, err := s.db.CreateArtifact(ctx, u.TenantID, s.jobs.Transfers.ArtifactOwner(u.Namespace), req.Type, req.Name)
+	owner := s.jobs.Transfers.ArtifactOwner(u.Namespace)
+	if req.GroupID != "" {
+		if _, err := s.withGroup(ctx, u, req.GroupID); err != nil {
+			return api.Artifact{}, err
+		}
+		owner = "group/" + req.GroupID
+	}
+	a, _, err := s.db.CreateArtifact(ctx, u.TenantID, owner, req.Type, req.Name)
 	return a, err
 }
 
@@ -139,10 +148,7 @@ func (s server) doPublishArtifact(ctx context.Context, u api.UserInfo, id string
 	if req.Version < 1 {
 		return *new(api.ArtifactVersion), invalid("version must be positive")
 	}
-	if u.Role == "admin" {
-		u.TenantID = ""
-	}
-	v, err := s.db.RequestPublication(ctx, u.TenantID, id, req.Version, s.cfg.StoragePool.ApprovalRequired())
+	v, err := s.db.RequestPublication(ctx, u.TenantID, id, req.Version, s.cfg.StoragePool.ApprovalRequired(), u.Role == "admin")
 	return v, err
 }
 
@@ -170,6 +176,9 @@ func (s server) doImportArtifact(ctx context.Context, u api.UserInfo, id string,
 	v, err := s.db.PrivateArtifactVersion(ctx, u.TenantID, id, req.Version)
 	if err != nil {
 		return api.ArtifactImport{}, err
+	}
+	if group, ok := strings.CutPrefix(v.Owner, "group/"); ok && group != config.Group(ctx).ID {
+		return api.ArtifactImport{}, denied("NOT_FOUND", "artifact is unavailable in the selected group")
 	}
 	name, err := s.jobs.Transfers.ImportArtifact(ctx, u.TenantID, u.Namespace, req.Source, v)
 	return api.ArtifactImport{Job: name, Version: v}, err

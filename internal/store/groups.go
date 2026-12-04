@@ -51,7 +51,7 @@ func memberDetail(tenantID, role string) (string, error) {
 }
 
 func (s *Store) CreateGroup(ctx context.Context, id, actor string) error {
-	if id == "" || !config.IsLabel(config.QueueName(id)) {
+	if !config.ValidGroupID(id) {
 		return api.Error{Code: "INVALID_ARGUMENT", Message: "group ID must be an RFC 1123 label of at most 60 characters"}
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {

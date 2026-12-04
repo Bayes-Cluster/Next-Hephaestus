@@ -25,8 +25,9 @@ type ArtifactVersion struct {
 }
 
 type CreateArtifactRequest struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	GroupID string `json:"group_id,omitempty"`
 }
 
 type PublishArtifactRequest struct {
@@ -62,7 +63,7 @@ type DataBinding struct {
 func ParseBinding(raw string) (DataBinding, error) {
 	parts := strings.Split(raw, ":")
 	if (len(parts) != 3 && len(parts) != 4) || (parts[0] != "artifact" && parts[0] != "run") {
-		return DataBinding{}, fmt.Errorf("expected artifact:owner/name@vN:/path[:ro|:rw] or run:name:/path:ro")
+		return DataBinding{}, fmt.Errorf("expected artifact:owner/name@vN:/path[:ro|:rw], artifact:group/group-id/name@vN:/path, or run:name:/path:ro")
 	}
 	b := DataBinding{Type: parts[0], Source: parts[1], MountPath: parts[2]}
 	if len(parts) == 4 {
