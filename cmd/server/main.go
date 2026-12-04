@@ -191,6 +191,8 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
+	case len(args) == 3 && args[0] == "read-tfevents":
+		return readTFEvents(ctx, args[1], args[2], os.Stdout)
 	case len(args) == 2 && args[0] == "install-log-helper":
 		return installLogHelper(args[1])
 	case len(args) == 1 && args[0] == "wait":
