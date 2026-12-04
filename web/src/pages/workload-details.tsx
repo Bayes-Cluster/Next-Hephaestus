@@ -92,7 +92,8 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
   const [open, setOpen] = useState(false)
   const [saved, setSaved] = useState<SavedVersion>()
   const requestKeys = useRef(new Map<string, string>())
-  const detail = useQuery<{ versions: SavedVersion[] }>(resource("artifacts", saved?.artifact_id ?? ""), get, {
+  const artifactPath = (id: string) => withGroup(resource("artifacts", id), job.group)
+  const detail = useQuery<{ versions: SavedVersion[] }>(artifactPath(saved?.artifact_id ?? ""), get, {
     enabled: Boolean(saved),
     refetchInterval: (query) => {
       const status = query.state.data?.versions.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
@@ -118,7 +119,7 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
       const result: { version: SavedVersion } = await response.json()
       requestKeys.current.delete(signature)
       setSaved(result.version)
-      void client.invalidateQueries({ queryKey: ["api", resource("artifacts", result.version.artifact_id)], exact: true })
+      void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
     }}>
       <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
       <label className="grid gap-2 text-sm">Type

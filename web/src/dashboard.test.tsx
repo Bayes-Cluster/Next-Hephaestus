@@ -1872,11 +1872,12 @@ const logsRoute = "/api/v1/jobs/train/logs?group=lab&tail_lines=100"
 const instanceChanged = () => Response.json({ error: { code: "CONFLICT", message: "Job instance changed" } }, { status: 409 })
 const search = () => Object.fromEntries(new URLSearchParams(location.search))
 
-test.each(["imported", "failed"])("a cleaned-up job retries by UID and shows an %s import", async (status) => {
+test.each(["imported", "failed"])("a cleaned-up job without a default group retries by UID and polls until %s", async (status) => {
   const bodies: unknown[] = []
   const version = { id: "v2", artifact_id: "a1", name: "weights", owner: "riley", version: 2, import: { status: "importing" } }
   let reads = 0
-  mockAPI(member, {
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships.map((group) => ({ ...group, default: false })),
     "GET /api/v1/jobs/train?uid=old": instanceChanged,
     [scoped("/api/v1/job-history/old")]: archivedTrain,
     "POST /api/v1/job-history/old/artifact?group=lab": (init?: RequestInit) => {
@@ -1884,7 +1885,8 @@ test.each(["imported", "failed"])("a cleaned-up job retries by UID and shows an 
       return bodies.length === 1 ? Response.json({ error: { message: "Connection interrupted" } }, { status: 503 })
         : Response.json({ version }, { status: 202 })
     },
-    "/api/v1/artifacts/a1": () => Response.json({ versions: [reads++ === 0 ? version : {
+    "/api/v1/artifacts/a1": () => Response.json({ error: { message: "Group required" } }, { status: 400 }),
+    "/api/v1/artifacts/a1?group=lab": () => Response.json({ versions: [reads++ === 0 ? version : {
       ...version, import: { status, ...(status === "failed" && { error: "Workspace copy failed" }) },
     }] }),
   })
@@ -1898,6 +1900,8 @@ test.each(["imported", "failed"])("a cleaned-up job retries by UID and shows an 
   expect(await screen.findByText("riley/weights v2 · importing")).toBeVisible()
   expect(await screen.findByText(`riley/weights v2 · ${status}`, {}, { timeout: 4000 })).toBeVisible()
   if (status === "failed") expect(screen.getByText("Workspace copy failed")).toBeVisible()
+  expect(reads).toBeGreaterThanOrEqual(2)
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/artifacts/a1")
   expect(bodies).toHaveLength(2)
   expect(bodies[0]).toEqual(expect.objectContaining({ name: "weights", idempotency_key: expect.any(String) }))
   expect(bodies[1]).toEqual(bodies[0])
