@@ -368,6 +368,9 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 	obj.SetNamespace(ns)
 	obj.SetLabels(map[string]string{queueLabel: queue, groupLabel: group.ID, flavorLabel: f.Name, managedLabel: managedValue})
 	obj.SetAnnotations(rates)
+	if m.historyStore != nil {
+		obj.SetFinalizers([]string{historyFinalizer})
+	}
 	client := m.dynamic.Resource(Workflows).Namespace(ns)
 	obj, err = client.Create(ctx, obj, meta.CreateOptions{})
 	if err != nil {
@@ -401,6 +404,7 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 			})
 		}
 	}
+	m.recordJob(ctx, obj, false)
 	return workflowInfo(obj, nil), nil
 }
 

@@ -196,6 +196,7 @@ func (m *Observer) ReconcileDevPodBilling(ctx context.Context, db *store.Store, 
 			if err := m.recordDevPodStop(ctx, db, current); err != nil {
 				return false, err
 			}
+			m.devPods.bindStoppingPod(ctx, current)
 			markDevPodStop(current, stopBilling)
 			return true, nil
 		})

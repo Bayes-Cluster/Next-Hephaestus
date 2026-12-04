@@ -98,6 +98,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	p := r.URL.Path
 	admin := strings.HasPrefix(p, "/api/v1/admin/")
 	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
+		r.Pattern != "GET /api/v1/job-history" && r.Pattern != "GET /api/v1/job-history/{uid}" &&
 		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
 		!admin && !strings.HasPrefix(p, "/api/v1/billing/") && !strings.HasPrefix(p, "/api/v1/groups")
 	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, s.db == nil && p == "/api/v1/me")

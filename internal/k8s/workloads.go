@@ -167,6 +167,10 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	labels := map[string]string{queueLabel: config.QueueName(group.ID), groupLabel: group.ID, flavorLabel: flavor.Name}
 	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name, groupLabel: group.ID}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
+	if m.historyStore != nil {
+		metadata.Finalizers = []string{historyFinalizer}
+		template.Finalizers = metadata.Finalizers
+	}
 	var object meta.Object
 	if req.Kind == api.KindJob {
 		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
@@ -197,6 +201,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 			return m.deleteObject(cleanup, namespace, req.Name, req.Kind, object.GetUID())
 		})
 	}
+	m.recordJob(ctx, object, false)
 	return jobInfo(object, req.Kind, "Queued"), nil
 }
 
@@ -216,6 +221,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	})
 	container.Env = append(container.Env, env...)
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&batch.JobTemplateSpec{
+		ObjectMeta: meta.ObjectMeta{Finalizers: metadata.Finalizers},
 		Spec: batch.JobSpec{
 			Template: template, Parallelism: &replicas, Completions: &replicas,
 			CompletionMode: ptr.To(batch.IndexedCompletion), BackoffLimit: ptr.To(int32(0)),
@@ -240,6 +246,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	set.SetNamespace(metadata.Namespace)
 	set.SetLabels(metadata.Labels)
 	set.SetAnnotations(metadata.Annotations)
+	set.SetFinalizers(metadata.Finalizers)
 	return set, nil
 }
 

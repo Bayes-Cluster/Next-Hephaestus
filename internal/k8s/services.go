@@ -6,6 +6,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -15,6 +16,8 @@ type dependencies struct {
 	dynamic        dynamic.Interface
 	cfg            *config.Config
 	dataStore      *store.Store
+	historyStore   *store.Store
+	enqueueHistory func(api.JobRecord)
 	storageLocksMu sync.Mutex
 	storageLocks   map[string]*tenantStorageLock
 	workloadCache  *workloadCache

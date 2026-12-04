@@ -6,6 +6,25 @@ import (
 )
 
 var migrations = []string{
+	`CREATE TABLE IF NOT EXISTS job_history_pod_evidence (
+		uid TEXT PRIMARY KEY, namespace TEXT NOT NULL, owner_uid TEXT NOT NULL,
+		created_at BIGINT NOT NULL, exit_code INTEGER
+	)`,
+	`CREATE INDEX IF NOT EXISTS job_history_pod_owner ON job_history_pod_evidence (owner_uid,created_at)`,
+	`CREATE TABLE IF NOT EXISTS job_history_starts (uid TEXT PRIMARY KEY, started_at BIGINT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS job_history_owners (
+		uid TEXT PRIMARY KEY, namespace TEXT NOT NULL, owner_uid TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS job_history_owner ON job_history_owners (namespace,owner_uid)`,
+	`CREATE TABLE IF NOT EXISTS job_history_exits (
+		uid TEXT PRIMARY KEY, namespace TEXT NOT NULL, owner_uid TEXT NOT NULL, exit_code INTEGER NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS job_history_exit_owner ON job_history_exits (namespace,owner_uid)`,
+	`CREATE TABLE IF NOT EXISTS job_history (
+		uid TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, group_id TEXT NOT NULL,
+		created_at BIGINT NOT NULL, terminal BOOLEAN NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS job_history_scope ON job_history (tenant_id,group_id,created_at,uid)`,
 	`CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT,
   username TEXT NOT NULL, email TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE,

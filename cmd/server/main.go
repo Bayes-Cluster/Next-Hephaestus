@@ -104,7 +104,6 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err != nil {
 		return err
 	}
-	manager.Observer.StartWorkloadCache(servingCtx)
 	if cfg.Storage.Driver == "sqlite" && cfg.Storage.DSN != ":memory:" && !strings.HasPrefix(cfg.Storage.DSN, "file:") {
 		if err := os.MkdirAll(filepath.Dir(cfg.Storage.DSN), 0700); err != nil {
 			return fmt.Errorf("create SQLite directory: %w", err)
@@ -115,6 +114,10 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer db.Close()
+	if err := manager.Observer.ConfigureJobHistory(servingCtx, db); err != nil {
+		return err
+	}
+	manager.Observer.StartWorkloadCache(servingCtx)
 	listenerCtx, stopListener := context.WithCancel(ctx)
 	listenerDone := make(chan struct{})
 	go func() {

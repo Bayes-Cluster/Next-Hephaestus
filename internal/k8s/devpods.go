@@ -11,6 +11,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
@@ -123,9 +124,20 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	for key, value := range t.Annotations {
 		annotations[key] = value
 	}
+	var finalizers []string
+	if m.historyStore != nil {
+		finalizers = []string{historyFinalizer}
+		t.Finalizers = finalizers
+		key := uuid.NewString()
+		if t.Annotations == nil {
+			t.Annotations = map[string]string{}
+		}
+		t.Annotations[historyOwnerKey] = key
+		annotations[historyOwnerKey] = key
+	}
 	d, err := m.client.AppsV1().Deployments(ns).Create(ctx, &apps.Deployment{
-		ObjectMeta: meta.ObjectMeta{Name: req.Name, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, groupLabel: group.ID, queueLabel: config.QueueName(group.ID)}),
-			Annotations: annotations},
+		ObjectMeta: meta.ObjectMeta{Name: req.Name, Namespace: ns, Labels: labels.Merge(selector, labels.Set{flavorLabel: f.Name, groupLabel: group.ID, queueLabel: config.QueueName(group.ID)}),
+			Annotations: annotations, Finalizers: finalizers},
 		Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(1)), Selector: &meta.LabelSelector{MatchLabels: selector},
 			Strategy: apps.DeploymentStrategy{Type: apps.RecreateDeploymentStrategyType}, Template: t},
 	}, meta.CreateOptions{})
@@ -137,6 +149,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 			return m.client.AppsV1().Deployments(ns).Delete(cleanup, d.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID}})
 		})
 	}
+	m.recordJob(ctx, d, false)
 	return devInfo(d), nil
 }
 
@@ -280,7 +293,7 @@ func (m *DevPods) describeDevPod(ctx context.Context, d *apps.Deployment, admiss
 	if out.Status == "Stopped" {
 		return out, nil
 	}
-	pod, err := m.findDevPod(ctx, d, admissions != nil)
+	pod, err := m.findDevPod(ctx, d, admissions != nil, false)
 	if err != nil {
 		return out, err
 	}
@@ -335,10 +348,10 @@ func (m *DevPods) DevPodLogPods(ctx context.Context, ns, name string) ([]string,
 }
 
 func (m *DevPods) currentDevPod(ctx context.Context, d *apps.Deployment) (*core.Pod, error) {
-	return m.findDevPod(ctx, d, false)
+	return m.findDevPod(ctx, d, false, false)
 }
 
-func (m *DevPods) findDevPod(ctx context.Context, d *apps.Deployment, cached bool) (*core.Pod, error) {
+func (m *DevPods) findDevPod(ctx context.Context, d *apps.Deployment, cached, requireUniqueActive bool) (*core.Pod, error) {
 	opts := meta.ListOptions{LabelSelector: labels.Set{devPodLabel: d.Name}.String()}
 	listSets := m.listReplicaSets
 	listPods := m.listPods
@@ -361,10 +374,16 @@ func (m *DevPods) findDevPod(ctx context.Context, d *apps.Deployment, cached boo
 	var pod *core.Pod
 	for i := range pods.Items {
 		p := &pods.Items[i]
+		if requireUniqueActive && (p.Status.Phase == core.PodFailed || p.Status.Phase == core.PodSucceeded) {
+			continue
+		}
 		if p.DeletionTimestamp != nil || !slices.ContainsFunc(sets.Items, func(rs apps.ReplicaSet) bool {
 			return meta.IsControlledBy(p, &rs) && meta.IsControlledBy(&rs, d)
 		}) {
 			continue
+		}
+		if requireUniqueActive && pod != nil {
+			return nil, nil
 		}
 		if pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp) {
 			pod = p
@@ -471,13 +490,36 @@ func devStopReason(d *apps.Deployment) string {
 	return stopManual
 }
 
+const historyStoppedAt = "next-hephaestus.io/stopped-at"
+const historyStoppedPod = "next-hephaestus.io/stopped-pod-uid"
+
+func (m *DevPods) bindStoppingPod(ctx context.Context, d *apps.Deployment) {
+	if m.historyStore == nil || devStopReason(d) != "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	delete(d.Annotations, historyStoppedPod)
+	if pod, err := m.findDevPod(ctx, d, false, true); err == nil && pod != nil {
+		if d.Annotations == nil {
+			d.Annotations = map[string]string{}
+		}
+		d.Annotations[historyStoppedPod] = string(pod.UID)
+	}
+}
+
 func setDevStopReason(d *apps.Deployment, reason string) {
 	if d.Annotations == nil {
 		d.Annotations = map[string]string{}
 	}
+	if reason != "" && d.Annotations[stopReason] != reason {
+		d.Annotations[historyStoppedAt] = time.Now().UTC().Format(time.RFC3339Nano)
+		d.Annotations[historyStoppedAt+"-reason"] = reason
+	}
 	d.Annotations[stopReason] = reason
 	d.Spec.Replicas = ptr.To(int32(0))
 	if reason == "" {
+		delete(d.Annotations, historyStoppedPod)
 		d.Spec.Replicas = ptr.To(int32(1))
 	}
 }

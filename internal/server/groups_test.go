@@ -86,6 +86,15 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("lead", http.MethodGet, groups, "", http.StatusOK, memberships)
 	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","role":"member","default":false}]`)
 
+	if err := db.RecordJob(t.Context(), api.JobRecord{UID: "history-uid", TenantID: lead, Group: "lab", Name: "training"}); err != nil {
+		t.Fatal(err)
+	}
+	const history = "/api/v1/job-history/history-uid?group="
+	call("lead", http.MethodGet, history+"lab", "", http.StatusOK, "history-uid")
+	call("alice", http.MethodGet, history+"lab", "", missing, "job not found")
+	call("lead", http.MethodGet, history+"research", "", missing, "job not found")
+	call("alice", http.MethodGet, history+"research", "", missing, "group not found")
+
 	// Platform admins and the group's own admins inspect membership. Other callers
 	// learn nothing about groups they do not belong to.
 	lab := `"members":[{"tenant_id":"` + alice + `","username":"alice","role":"member"},` +

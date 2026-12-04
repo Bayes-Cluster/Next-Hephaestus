@@ -73,6 +73,7 @@ func (m *DevPods) StopDevPod(ctx context.Context, ns, name string) (api.DevPodIn
 		if devStopReason(d) == stopBilling {
 			return false, nil
 		}
+		m.bindStoppingPod(ctx, d)
 		setDevStopReason(d, stopManual)
 		return true, nil
 	})

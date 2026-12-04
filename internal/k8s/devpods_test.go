@@ -29,6 +29,49 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+func TestBindStoppingPodSelectsUniqueActiveOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name, failedName, activeName, want string
+	}{
+		{"failed first", "a-failed", "b-running", "replacement"},
+		{"active first", "b-failed", "a-running", "replacement"},
+		{"failed only", "a-failed", "", ""},
+		{"multiple active", "", "b-running", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "ns", UID: "deployment"}}
+			rs := &apps.ReplicaSet{ObjectMeta: meta.ObjectMeta{Name: "rs", Namespace: d.Namespace, UID: "rs",
+				Labels: map[string]string{devPodLabel: d.Name}, OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
+			now := meta.Now()
+			pod := func(name string, uid types.UID, phase core.PodPhase) *core.Pod {
+				return &core.Pod{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: d.Namespace, UID: uid, CreationTimestamp: now,
+					Labels: map[string]string{devPodLabel: d.Name}, OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(rs, apps.SchemeGroupVersion.WithKind("ReplicaSet"))}},
+					Status: core.PodStatus{Phase: phase}}
+			}
+			deleting := pod("deleting", "deleting", core.PodRunning)
+			deleting.DeletionTimestamp = &now
+			foreign := pod("foreign", "foreign", core.PodRunning)
+			foreign.OwnerReferences[0].UID = "old-rs"
+			objects := []runtime.Object{rs, deleting, foreign}
+			if tc.failedName != "" {
+				objects = append(objects, pod(tc.failedName, "failed", core.PodFailed))
+			}
+			if tc.activeName != "" {
+				objects = append(objects, pod(tc.activeName, "replacement", core.PodRunning))
+			}
+			if tc.name == "multiple active" {
+				objects = append(objects, pod("other", "other", core.PodRunning))
+			}
+			m := New(fake.NewSimpleClientset(objects...), nil, &config.Config{}).DevPods
+			m.historyStore = &store.Store{}
+			m.bindStoppingPod(t.Context(), d)
+			if got := d.Annotations[historyStoppedPod]; got != tc.want {
+				t.Fatalf("bound Pod UID = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLegacyDevPodBillingLifecycle(t *testing.T) {
 	ctx := t.Context()
 	dsn := filepath.Join(t.TempDir(), "devpod.db")

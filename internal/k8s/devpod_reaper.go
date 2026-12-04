@@ -64,6 +64,7 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 		// The runtime limit is a hard stop: it applies while the DevPod is busy and
 		// whatever the idle policy or metric availability is.
 		if info.StopReason == "" && reachedRuntimeLimit(d, info, now) {
+			m.bindStoppingPod(ctx, d)
 			markDevPodStop(d, stopRuntime)
 			if current := m.updateReapedDevPod(ctx, d); current != nil {
 				if _, flushErr := m.observer.flushDevPodStop(ctx, m.dataStore, current); flushErr != nil && !apie.IsConflict(flushErr) && !apie.IsNotFound(flushErr) {
@@ -124,6 +125,7 @@ func (m *DevPods) ReapIdleDevPods(ctx context.Context, now time.Time) error {
 			err = errors.Join(err, m.deleteIdleDevPod(ctx, d))
 			continue
 		}
+		m.bindStoppingPod(ctx, d)
 		markDevPodStop(d, stopIdle)
 		current := m.updateReapedDevPod(ctx, d)
 		if current != nil {
@@ -150,6 +152,7 @@ func reachedRuntimeLimit(d *apps.Deployment, info api.DevPodInfo, now time.Time)
 // devpod.idle_deleted therefore never describes a DevPod that survived, and never
 // dies with the leader that deleted it.
 func (m *DevPods) deleteIdleDevPod(ctx context.Context, d *apps.Deployment) error {
+	m.bindStoppingPod(ctx, d)
 	markDevPodStop(d, stopDeleted)
 	current, err := m.client.AppsV1().Deployments(d.Namespace).Update(ctx, d, meta.UpdateOptions{})
 	switch {

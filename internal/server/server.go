@@ -70,6 +70,8 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("GET /api/v1/datasets", s.protected(s.datasets))
 	mux.HandleFunc("GET /api/v1/quota", s.protected(s.quota))
 	mux.HandleFunc("GET /api/v1/jobs", s.protected(s.list))
+	mux.HandleFunc("GET /api/v1/job-history", s.protected(s.jobHistory))
+	mux.HandleFunc("GET /api/v1/job-history/{uid}", s.protected(s.jobHistory))
 	mux.HandleFunc("POST /api/v1/jobs", s.protected(s.submit))
 	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protected(s.get))
 	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))

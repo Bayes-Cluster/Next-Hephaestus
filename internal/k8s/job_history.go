@@ -1,0 +1,412 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
+)
+
+const historyFinalizer = "next-hephaestus.io/job-history"
+const historyOwnerKey = "next-hephaestus.io/history-owner"
+const historyPodWait = 2 * time.Minute
+
+var errWaitingForPodExit = errors.New("waiting for deleting Pod to report termination")
+
+func (m *dependencies) acknowledgeHistory(ctx context.Context, obj meta.Object) error {
+	if obj.GetDeletionTimestamp() == nil || !slices.Contains(obj.GetFinalizers(), historyFinalizer) {
+		return nil
+	}
+	finalizers := slices.DeleteFunc(slices.Clone(obj.GetFinalizers()), func(s string) bool { return s == historyFinalizer })
+	return m.patchHistoryFinalizers(ctx, obj, finalizers)
+}
+
+func (m *dependencies) patchHistoryFinalizers(ctx context.Context, obj meta.Object, finalizers []string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
+		"uid": obj.GetUID(), "resourceVersion": obj.GetResourceVersion(), "finalizers": finalizers,
+	}})
+	if err != nil {
+		return err
+	}
+	ns, name := obj.GetNamespace(), obj.GetName()
+	switch item := obj.(type) {
+	case *core.Pod:
+		_, err = m.client.CoreV1().Pods(ns).Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	case *batch.Job:
+		_, err = m.client.BatchV1().Jobs(ns).Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	case *apps.Deployment:
+		_, err = m.client.AppsV1().Deployments(ns).Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	case *apps.ReplicaSet:
+		_, err = m.client.AppsV1().ReplicaSets(ns).Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	case *unstructured.Unstructured:
+		resource := Workflows
+		if item.GetKind() == jobSetKind {
+			resource = JobSets
+		}
+		_, err = m.dynamic.Resource(resource).Namespace(ns).Patch(ctx, name, types.MergePatchType, patch, meta.PatchOptions{})
+	}
+	// A changed object is handled by the next informer observation.
+	if apie.IsNotFound(err) || apie.IsConflict(err) || apie.IsInvalid(err) {
+		return nil
+	}
+	return err
+}
+
+func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) error {
+	m.historyStore = db
+	go m.replayJobHistory(ctx)
+	type snapshot struct {
+		uid   string
+		write func(context.Context) error
+	}
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[*snapshot]())
+	m.enqueueHistory = func(job api.JobRecord) {
+		queue.Add(&snapshot{job.UID, func(ctx context.Context) error { return m.persistJobHistory(ctx, job) }})
+	}
+	go func() {
+		<-ctx.Done()
+		queue.ShutDown()
+	}()
+	go func() {
+		for {
+			job, stopped := queue.Get()
+			if stopped {
+				return
+			}
+			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+			err := job.write(attempt)
+			cancel()
+			if err != nil {
+				slog.Error("record job history", "uid", job.uid, "error", err)
+				queue.AddRateLimited(job)
+			} else {
+				queue.Forget(job)
+			}
+			queue.Done(job)
+		}
+	}()
+	c := m.workloadCache
+	for _, informer := range []cache.SharedIndexInformer{c.pods, c.jobs, c.replicas} {
+		observe := func(raw any, deleted bool) {
+			if tombstone, ok := raw.(cache.DeletedFinalStateUnknown); ok {
+				raw = tombstone.Obj
+				deleted = true
+			}
+			obj, ok := raw.(meta.Object)
+			if !ok || obj.GetUID() == "" {
+				return
+			}
+			owner := meta.GetControllerOf(obj)
+			if owner == nil || owner.UID == "" {
+				return
+			}
+			ns, uid, parent := obj.GetNamespace(), string(obj.GetUID()), string(owner.UID)
+			switch item := raw.(type) {
+			case *core.Pod:
+				if item.Labels[managedLabel] != managedValue {
+					return
+				}
+				status := podStatus(*item)
+				if key := item.Annotations[historyOwnerKey]; key != "" && item.Labels[kindLabel] == api.KindDevPod {
+					parent = key
+				}
+				queue.Add(&snapshot{uid, func(ctx context.Context) error {
+					if owner.Kind == "Workflow" && obj.GetDeletionTimestamp() == nil && !slices.Contains(obj.GetFinalizers(), historyFinalizer) {
+						if err := m.patchHistoryFinalizers(ctx, obj, append(slices.Clone(obj.GetFinalizers()), historyFinalizer)); err != nil {
+							return err
+						}
+					}
+					terminal := item.Status.Phase == core.PodSucceeded || item.Status.Phase == core.PodFailed
+					if terminal && status.ExitCode != nil {
+						return m.saveDeletingHistory(ctx, obj, historyEvidence{Namespace: ns, UID: uid, Owner: parent, Pod: true, Created: item.CreationTimestamp.Time, Exit: status.ExitCode}, deleted)
+					} else if deleted || item.DeletionTimestamp != nil || item.Labels[kindLabel] == api.KindDevPod {
+						if stamp := item.DeletionTimestamp; !deleted && stamp != nil && item.Spec.NodeName != "" && !terminal && time.Now().Before(stamp.Add(historyPodWait)) {
+							return errWaitingForPodExit
+						}
+						return m.saveDeletingHistory(ctx, obj, historyEvidence{Namespace: ns, UID: uid, Owner: parent, Pod: true, Created: item.CreationTimestamp.Time}, deleted)
+					}
+					return m.acknowledgeHistory(ctx, obj)
+				}})
+			case *batch.Job, *apps.ReplicaSet:
+				if owner.Kind != jobSetKind && owner.Kind != "Deployment" {
+					return
+				}
+				queue.Add(&snapshot{uid, func(ctx context.Context) error {
+					if rs, ok := item.(*apps.ReplicaSet); ok && rs.Spec.Template.Labels[kindLabel] == api.KindDevPod &&
+						obj.GetDeletionTimestamp() == nil && !slices.Contains(obj.GetFinalizers(), historyFinalizer) {
+						if err := m.patchHistoryFinalizers(ctx, obj, append(slices.Clone(obj.GetFinalizers()), historyFinalizer)); err != nil {
+							return err
+						}
+					}
+					e := historyEvidence{Namespace: ns, UID: uid, Owner: parent}
+					if child, ok := item.(*batch.Job); ok && child.Status.StartTime != nil {
+						e.Start = &child.Status.StartTime.Time
+					}
+					return m.saveDeletingHistory(ctx, obj, e, deleted)
+				}})
+			}
+		}
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(obj any) { observe(obj, false) }, UpdateFunc: func(old, next any) {
+				if old.(meta.Object).GetUID() != next.(meta.Object).GetUID() {
+					observe(old, true)
+				}
+				observe(next, false)
+			}, DeleteFunc: func(obj any) { observe(obj, true) },
+		}); err != nil {
+			return err
+		}
+	}
+	for _, informer := range []cache.SharedIndexInformer{c.jobs, c.deployments, c.resources[JobSets], c.resources[Workflows]} {
+		if informer == nil {
+			continue
+		}
+		observe := func(obj any, deleted bool) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			if object, ok := obj.(meta.Object); ok {
+				job, ok := jobRecord(object, deleted || object.GetDeletionTimestamp() != nil)
+				if !ok {
+					return
+				}
+				queue.Add(&snapshot{job.UID, func(ctx context.Context) error {
+					return m.saveDeletingHistory(ctx, object, historyEvidence{Job: &job}, deleted)
+				}})
+			}
+		}
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(obj any) { observe(obj, false) },
+			UpdateFunc: func(old, next any) {
+				if old.(meta.Object).GetUID() != next.(meta.Object).GetUID() {
+					observe(old, true)
+				}
+				observe(next, false)
+			},
+			DeleteFunc: func(obj any) { observe(obj, true) },
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *dependencies) recordJob(ctx context.Context, object meta.Object, deleted bool) {
+	if m.historyStore == nil {
+		return
+	}
+	job, ok := jobRecord(object, deleted)
+	if !ok {
+		return
+	}
+	job.InitialSnapshot = true
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if job.Terminal {
+		job.ExitCode = m.historyExitCode(ctx, object, job)
+	}
+	if err := m.persistJobHistory(ctx, job); err != nil {
+		m.enqueueHistory(job)
+	}
+}
+
+func (m *dependencies) persistJobHistory(ctx context.Context, job api.JobRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tenant, err := m.historyStore.TenantByNamespace(ctx, job.Namespace)
+	if err != nil {
+		return err
+	}
+	job.TenantID = tenant.ID
+	return m.historyStore.RecordJob(ctx, job)
+}
+
+func (m *dependencies) historyExitCode(ctx context.Context, object meta.Object, job api.JobRecord) *int32 {
+	owners := map[types.UID]bool{object.GetUID(): true}
+	opts := meta.ListOptions{LabelSelector: labels.Set{meterNameLabel: job.Name}.String()}
+	switch job.Kind {
+	case api.KindJobSet:
+		children, err := m.listJobs(ctx, job.Namespace, meta.ListOptions{})
+		if err == nil {
+			for _, child := range children.Items {
+				if jobSetChild(&child) && meta.IsControlledBy(&child, object) {
+					owners[child.UID] = true
+				}
+			}
+		}
+	case api.KindDevPod:
+		children, err := m.listReplicaSets(ctx, job.Namespace, meta.ListOptions{})
+		if err == nil {
+			for _, child := range children.Items {
+				if meta.IsControlledBy(&child, object) {
+					owners[child.UID] = true
+				}
+			}
+		}
+	}
+	pods, err := m.listPods(ctx, job.Namespace, opts)
+	if err != nil {
+		return nil
+	}
+	var chosen *core.Pod
+	var exit *int32
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		owner := meta.GetControllerOf(pod)
+		if owner == nil || !owners[owner.UID] {
+			continue
+		}
+		code := podStatus(*pod).ExitCode
+		if code == nil || (job.Status == "Succeeded" && *code != 0) {
+			continue
+		}
+		if chosen == nil || (*code != 0 && *exit == 0) ||
+			((*code == 0) == (*exit == 0) && (chosen.CreationTimestamp.Before(&pod.CreationTimestamp) ||
+				(chosen.CreationTimestamp.Equal(&pod.CreationTimestamp) && chosen.Name < pod.Name))) {
+			chosen, exit = pod, code
+		}
+	}
+	return exit
+}
+
+func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
+	labels := object.GetLabels()
+	job := api.JobRecord{
+		ObservedAt: time.Now().UTC(),
+		UID:        string(object.GetUID()), Namespace: object.GetNamespace(), Name: object.GetName(),
+		Group: labels[groupLabel], Flavor: labels[flavorLabel], Revision: object.GetResourceVersion(),
+		CreatedAt: object.GetCreationTimestamp().Time, RunDirectory: object.GetAnnotations()[runDirectoryAnnotation],
+	}
+	switch obj := object.(type) {
+	case *batch.Job:
+		if !isUserJob(obj) {
+			return job, false
+		}
+		job.Kind, job.Status = api.KindJob, describeJob(obj).status
+		if job.Status == "Pending" && obj.Spec.Suspend != nil && *obj.Spec.Suspend {
+			job.Status = "Queued"
+		}
+		if obj.Status.StartTime != nil {
+			job.StartedAt = &obj.Status.StartTime.Time
+		}
+		for _, c := range obj.Status.Conditions {
+			if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+				job.Reason, job.FinishedAt = c.Reason, &c.LastTransitionTime.Time
+				break
+			}
+		}
+	case *apps.Deployment:
+		if labels[managedLabel] != managedValue || labels[kindLabel] != api.KindDevPod {
+			return job, false
+		}
+		info := devInfo(obj)
+		job.Kind, job.Status, job.Reason = api.KindDevPod, info.Status, info.StopReason
+		job.PodOwnerKey = obj.Annotations[historyOwnerKey]
+		job.StoppedPodUID = obj.Annotations[historyStoppedPod]
+		if info.StopReason == "" && obj.Status.ReadyReplicas > 0 && obj.Status.ObservedGeneration >= obj.Generation {
+			job.Status = "Running"
+		}
+		if !info.StartedAt.IsZero() {
+			job.StartedAt = &info.StartedAt
+		}
+		if info.StopReason != "" {
+			job.FinishedAt = historyTime(obj.Annotations[historyStoppedAt])
+		}
+		job.LastStoppedAt = historyTime(obj.Annotations[historyStoppedAt])
+		job.LastStopReason = obj.Annotations[historyStoppedAt+"-reason"]
+	case *unstructured.Unstructured:
+		if labels[managedLabel] != managedValue {
+			return job, false
+		}
+		switch obj.GetKind() {
+		case jobSetKind:
+			job.Kind, job.Status = api.KindJobSet, describeJobSet(obj).status
+			replicas, _, _ := unstructured.NestedSlice(obj.Object, "status", "replicatedJobsStatus")
+			for _, raw := range replicas {
+				replica, _ := raw.(map[string]any)
+				active, _ := replica["active"].(int64)
+				if active > 0 && job.Status == "Pending" {
+					job.Status = "Running"
+				}
+			}
+			conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+			for _, raw := range conditions {
+				c, _ := raw.(map[string]any)
+				if c["status"] == "True" && (c["type"] == "Completed" || c["type"] == "Failed") {
+					job.Reason, _ = c["reason"].(string)
+					stamp, _ := c["lastTransitionTime"].(string)
+					job.FinishedAt = historyTime(stamp)
+					break
+				}
+			}
+		case "Workflow":
+			info := workflowInfo(obj, nil)
+			job.Kind, job.Status, job.FinishedAt = api.KindWorkflow, info.Status, info.FinishedAt
+			job.Reason, _, _ = unstructured.NestedString(obj.Object, "status", "message")
+			if nodes, _, _ := unstructured.NestedMap(obj.Object, "status", "nodes"); job.Status == "Succeeded" || job.Status == "Failed" || job.Status == "Error" {
+				for _, raw := range nodes {
+					node, _ := raw.(map[string]any)
+					if node["type"] != "Pod" {
+						continue
+					}
+					value, _, _ := unstructured.NestedString(node, "outputs", "exitCode")
+					if n, err := strconv.ParseInt(value, 10, 32); err == nil {
+						code := int32(n)
+						if job.Status == "Succeeded" && code != 0 {
+							continue
+						}
+						if job.ExitCode == nil || code > *job.ExitCode {
+							job.ExitCode = &code
+						}
+					}
+				}
+			}
+		default:
+			return job, false
+		}
+		stamp, _, _ := unstructured.NestedString(obj.Object, "status", "startedAt")
+		job.StartedAt = historyTime(stamp)
+	default:
+		return job, false
+	}
+	job.Terminal = job.Status == "Succeeded" || job.Status == "Failed" || job.Status == "Error"
+	if deleted {
+		stamp := time.Now().UTC()
+		if ts := object.GetDeletionTimestamp(); ts != nil {
+			stamp = ts.Time
+		}
+		job.DeletedAt = &stamp
+	}
+	if deleted && !job.Terminal {
+		job.Status, job.Terminal = "Deleted", true
+		if job.Reason == "" {
+			job.Reason = "ObjectDeleted"
+		}
+		job.FinishedAt = job.DeletedAt
+	}
+	return job, job.UID != "" && job.Group != ""
+}
+
+func historyTime(value string) *time.Time {
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || t.IsZero() {
+		return nil
+	}
+	return &t
+}
