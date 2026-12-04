@@ -189,8 +189,7 @@ test("node cards count each GPU model instead of adopting the first device's", (
   const card = screen.getByRole("listitem")
   const groups = within(card).getAllByText(/^\d+ × /)
   expect(groups.map((group) => group.textContent)).toEqual(["1 × NVIDIA L40S-48GB", "2 × NVIDIA A100-SXM4-80GB"])
-  // A model name stays on one line; only the groups wrap.
-  for (const group of groups) expect(group).toHaveClass("whitespace-nowrap")
+  for (const group of groups) expect(group).toHaveClass("inline-block", "max-w-full")
   expect(within(card).getByText("2 of 3 free")).toBeVisible()
   expect(within(card).getByText("80 / 208 GiB reserved · Util 0%")).toBeVisible()
   // Only here, where the node holds several models, does a device name its own.

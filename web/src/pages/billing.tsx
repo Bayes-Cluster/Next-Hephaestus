@@ -3,6 +3,7 @@ import { CircleDollarSign, Coins, Download, Gauge, Pencil, Wallet } from "lucide
 import { Choice, FormDialog, formText, GridTable, GroupName, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { amountInput, date, formatCredits, humanize, maxMicros, number, parseAmount, parseCredits } from "@/lib/format"
@@ -39,6 +40,10 @@ export function Billing({ group }: PageProps) {
   const ledger = useGroupQuery<Page<LedgerEntry>>(`/api/v1/billing/ledger?limit=${pageSize}&offset=${offset}`, group)
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
+  const costs = [...(data?.breakdown ?? [])]
+    .filter(({ cost_micros }) => Number.isFinite(cost_micros) && cost_micros >= 0)
+    .sort((a, b) => b.cost_micros - a.cost_micros)
+  const maxCost = costs[0]?.cost_micros ?? 0
   return <>
     <QueryState query={summary}>
       <MetricCards metrics={[
@@ -67,6 +72,15 @@ export function Billing({ group }: PageProps) {
       </QueryState>
     </Section>
     <Section title="Usage breakdown" actions={<ExportCSV href={withGroup(`${usagePath}?format=csv`, group)} />}>
+      {costs.length > 0 && <ul aria-label="Cost by flavor and kind" className="grid gap-3">
+        {costs.map(({ flavor, kind, cost_micros }) => <li key={`${flavor}/${kind}`} className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap justify-between gap-x-3 text-sm [overflow-wrap:anywhere]">
+            <span className="min-w-0">{flavor} · {kind}</span>
+            <span className={numeric}>{credits(cost_micros)}</span>
+          </div>
+          <Progress aria-hidden="true" value={maxCost > 0 ? 100 * cost_micros / maxCost : 0} />
+        </li>)}
+      </ul>}
       {data && <GridTable columns={["Flavor", "Kind", "CPU core-hours", "Memory GiB-hours", "GPU-hours", "Cost"]} empty="No metered usage">
           {data?.breakdown?.length ? data.breakdown.map((entry) => <TableRow key={`${entry.flavor}/${entry.kind}`}>
             <TableCell>{entry.flavor}</TableCell><TableCell>{entry.kind}</TableCell>
