@@ -83,6 +83,33 @@ func TestExampleAndInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestRateMicrosCap(t *testing.T) {
+	data, err := os.ReadFile("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, micros string
+		valid        bool
+	}{
+		{"largest integer a browser keeps exact", "9007199254740991", true},
+		{"above it", "9007199254740992", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A unit rate and a flavor's rate come from the configuration under the same limit
+			// the API enforces.
+			unit := bytes.Replace(data, []byte("    gpu_hour_micros: 0\n"), []byte("    gpu_hour_micros: "+tc.micros+"\n"), 1)
+			if _, err := Decode(bytes.NewReader(unit)); (err == nil) != tc.valid {
+				t.Fatalf("unit rate %s, valid = %t, got %v", tc.micros, tc.valid, err)
+			}
+			flavor := bytes.Replace(data, []byte("    cpu: \"2\"\n"), []byte("    cpu: \"2\"\n    hourly_rate_micros: "+tc.micros+"\n"), 1)
+			if _, err := Decode(bytes.NewReader(flavor)); (err == nil) != tc.valid {
+				t.Fatalf("flavor rate %s, valid = %t, got %v", tc.micros, tc.valid, err)
+			}
+		})
+	}
+}
+
 func TestImageDefaultPorts(t *testing.T) {
 	data, err := os.ReadFile("../../configs/server.example.yaml")
 	if err != nil {

@@ -140,43 +140,62 @@ export function Choice({ label, options, value, onChange, name }: {
   </>}</Field>
 }
 
-// A unit spells a Kubernetes quantity suffix together with the size of one of it.
-export type Unit = { value: string; label: string; scale: number; integer?: boolean }
-export const cpuUnits: Unit[] = [{ value: "", label: "Cores", scale: 1 }, { value: "m", label: "Millicores", scale: 1e-3, integer: true }]
+// A unit spells a Kubernetes quantity suffix together with the size of one of it. The unit
+// without a suffix is the base one: cores or bytes.
+export type Unit = { value: string; label: string; scale: number }
+export const cpuUnits: Unit[] = [{ value: "", label: "Cores", scale: 1 }, { value: "m", label: "Millicores", scale: 1e-3 }]
 export const memoryUnits: Unit[] = [
   { value: "Gi", label: "GiB", scale: 2 ** 30 }, { value: "Mi", label: "MiB", scale: 2 ** 20 }, { value: "Ti", label: "TiB", scale: 2 ** 40 },
+  { value: "", label: "Bytes", scale: 1 },
 ]
 const decimal = /^\d+(\.\d+)?$/
 
 // splitQuantity spells a stored quantity as a number and one of the units. A value that already
 // uses a unit keeps its digits. Any other is converted to the largest unit that holds it whole,
-// or else to the smallest one.
+// or else to the base unit, so that the number shown is the quantity and not an approximation
+// of it.
 function splitQuantity(value: string | undefined, units: readonly Unit[]): [string, Unit] {
-  const plain = units.find((unit) => unit.value === "")
-  if (value && plain && decimal.test(value)) return [value, plain]
+  const base = units.find((unit) => unit.value === "")
+  if (value && base && decimal.test(value)) return [value, base]
   for (const unit of units) {
     const number = value?.slice(0, -unit.value.length) ?? ""
     if (unit.value && value?.endsWith(unit.value) && decimal.test(number)) return [number, unit]
   }
   const total = value ? quantity(value) : NaN
-  if (!Number.isFinite(total) || total <= 0) return ["", units[0]]
-  const bySize = [...units].sort((a, b) => b.scale - a.scale)
-  const unit = bySize.find((unit) => Number.isInteger(total / unit.scale)) ?? bySize[bySize.length - 1]
-  return [String(Number((total / unit.scale).toPrecision(15))), unit]
+  if (!base || !Number.isFinite(total) || total <= 0) return ["", units[0]]
+  const unit = [...units].sort((a, b) => b.scale - a.scale).find((unit) => Number.isInteger(total / unit.scale)) ?? base
+  return [plainNumber(total / unit.scale), unit]
+}
+
+// plainNumber spells a value as a decimal without an exponent, which a quantity cannot carry.
+function plainNumber(value: number) {
+  const [digits, exponent] = value.toPrecision(15).split("e")
+  const point = digits.indexOf(".") + Number(exponent ?? 0)
+  const whole = digits.replace(".", "")
+  const text = point <= 0 ? `0.${"0".repeat(-point)}${whole}`
+    : whole.length <= point ? whole.padEnd(point, "0") : `${whole.slice(0, point)}.${whole.slice(point)}`
+  return text.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "")
 }
 
 // QuantityField edits a Kubernetes quantity as a number and a unit, such as 10 GiB or 500
-// millicores. Changing the unit changes only the unit; the number stays as typed.
+// millicores. Changing the unit changes only the unit; the number stays as typed. A quantity
+// that was saved before is sent as it was saved until the number or the unit is edited, so that
+// a spelling the units do not offer, such as 1e-6 cores or 1 byte, survives unchanged.
 export function QuantityField({ label, name, units, defaultValue, required }: {
   label: string; name: string; units: readonly Unit[]; defaultValue?: string; required?: boolean
 }) {
   const [initial] = useState(() => splitQuantity(defaultValue, units))
   const [selected, setUnit] = useState(initial[1])
+  const [edited, setEdited] = useState(false)
   return <Field label={label}>{(id) => <div className="flex gap-2">
     <input type="hidden" name={`${name}_unit`} value={selected.value} />
-    <Input id={id} name={name} type="number" inputMode="decimal" step={selected.integer ? 1 : "any"} min={0} required={required}
-      defaultValue={initial[0]} className="min-w-0 flex-1" />
-    <Select value={selected.label} onValueChange={(label) => setUnit(units.find((unit) => unit.label === label) ?? selected)}>
+    <input type="hidden" name={`${name}_saved`} value={edited ? "" : defaultValue ?? ""} />
+    <Input id={id} name={`${name}_number`} type="text" inputMode="decimal" pattern={decimal.source} title="A number such as 10 or 0.5"
+      required={required} defaultValue={initial[0]} className="min-w-0 flex-1" onChange={() => setEdited(true)} />
+    <Select value={selected.label} onValueChange={(label) => {
+      setUnit(units.find((unit) => unit.label === label) ?? selected)
+      setEdited(true)
+    }}>
       <SelectTrigger aria-label={`${label} unit`} className="w-32"><SelectValue /></SelectTrigger>
       <SelectContent>{units.map((unit) => <SelectItem key={unit.label} value={unit.label}>{unit.label}</SelectItem>)}</SelectContent>
     </Select>
@@ -184,14 +203,17 @@ export function QuantityField({ label, name, units, defaultValue, required }: {
 }
 
 // quantityText reads a QuantityField as the quantity string the API takes, or "" when the
-// number was left out.
+// number was cleared. A quantity that was not edited is sent as it was saved.
 export function quantityText(form: FormData, name: string) {
-  const number = formText(form, name)
-  return number ? number + String(form.get(`${name}_unit`) ?? "") : ""
+  const number = formText(form, `${name}_number`)
+  if (!number) return ""
+  return String(form.get(`${name}_saved`) ?? "") || number + String(form.get(`${name}_unit`) ?? "")
 }
 
-export function FormDialog({ title, description, submit, destructive, submitDisabled, onClose, onCloseAutoFocus, onSubmit, children }: {
+export function FormDialog({ title, description, submit, destructive, submitDisabled, wide, onClose, onCloseAutoFocus, onSubmit, children }: {
   title: string; description?: string; submit: string; destructive?: boolean; submitDisabled?: boolean
+  // wide gives a form with side-by-side fields the room to show a number next to its unit.
+  wide?: boolean
   onCloseAutoFocus?: (event: Event) => void
   onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
@@ -214,7 +236,7 @@ export function FormDialog({ title, description, submit, destructive, submitDisa
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus} {...(!description && { "aria-describedby": undefined })}>
+    <DialogContent className={cn("max-h-[90dvh] overflow-y-auto", wide && "sm:max-w-2xl")} onCloseAutoFocus={onCloseAutoFocus} {...(!description && { "aria-describedby": undefined })}>
       <DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader>
       <form className="grid gap-4" onSubmit={submitForm}>
         <fieldset disabled={busy} className="grid min-w-0 gap-4">{children}</fieldset>

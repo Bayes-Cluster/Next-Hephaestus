@@ -5,7 +5,7 @@ import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
-import { amountInput, date, formatCredits, humanize, number, parseAmount, parseCredits } from "@/lib/format"
+import { amountInput, date, formatCredits, humanize, maxMicros, number, parseAmount, parseCredits } from "@/lib/format"
 import type { AdminBilling, BillingSummary, DailyBillingUsage, LedgerEntry, Page } from "@/lib/types"
 import type { PageProps } from "./overview"
 import type { DailyUsage } from "./billing-usage-chart"
@@ -106,6 +106,11 @@ const rateFields = Object.keys(rateLabels) as RateField[]
 function EditRates({ current, onClose, refresh }: { current: RateVersion; onClose: () => void; refresh: () => void }) {
   return <FormDialog title="Update rate card" description="Save a new rate version." submit="Publish rates" onClose={onClose}
     onSubmit={async (form) => {
+      // A rate saved above maxMicros arrives from the browser rounded. Publishing it as shown
+      // would round it for good, so it has to be entered again.
+      if (rateFields.some((key) => current[key] > maxMicros && formText(form, key) === amountInput(current[key]))) {
+        throw new Error(`A saved rate is larger than ${amountInput(maxMicros)}, the largest the console keeps exact. Enter it again to publish.`)
+      }
       // A rate is typed as a decimal amount and sent as integer micros, exactly as it is kept.
       const rates = Object.fromEntries(rateFields.map((key) => {
         const micros = parseAmount(formText(form, key))

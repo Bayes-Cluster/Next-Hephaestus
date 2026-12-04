@@ -171,9 +171,12 @@ func (s server) updateRates(w http.ResponseWriter, r *http.Request, u api.UserIn
 	if err := readRequest(w, r, 64<<10, &v); err != nil {
 		return err
 	}
-	if len(v.Currency) != 3 || strings.IndexFunc(v.Currency, func(r rune) bool { return r < 'A' || r > 'Z' }) >= 0 ||
-		v.CPUCoreHourMicros < 0 || v.MemoryGiBHourMicros < 0 || v.GPUHourMicros < 0 || v.StorageGiBDayMicros < 0 {
-		return invalid("currency must be a three-letter uppercase code and rates must be non-negative")
+	if len(v.Currency) != 3 || strings.IndexFunc(v.Currency, func(r rune) bool { return r < 'A' || r > 'Z' }) >= 0 {
+		return invalid("currency must be a three-letter uppercase code")
+	}
+	// A larger rate is still an int64, but the console would round it before it came back.
+	if !v.UnitRates.WithinRange() {
+		return invalid(fmt.Sprintf("rates must be between 0 and %d micros, the largest amount the console keeps exact", api.MaxRateMicros))
 	}
 	next, err := s.db.UpdateRates(r.Context(), v, u.Username)
 	if err != nil {

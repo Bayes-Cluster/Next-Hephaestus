@@ -20,6 +20,11 @@ export function parseCredits(input: string) {
   return Number.isSafeInteger(amount) ? (parts[1] ? -amount : amount) : null
 }
 
+// maxMicros is the largest amount a rate may hold, and the largest integer micros a browser
+// keeps exact. The API refuses a larger rate for the same reason, so a rate never loses digits
+// on its way through the console.
+export const maxMicros = Number.MAX_SAFE_INTEGER
+
 // parseAmount reads a rate as integer micros. The text is a decimal amount of at most six
 // places without a sign, an exponent or digit grouping, so that what is typed is what is kept.
 export function parseAmount(input: string) {

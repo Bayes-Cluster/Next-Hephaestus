@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { mutate, resource, useQuery } from "@/lib/api"
-import { amountInput, formatCredits, parseAmount, quantity } from "@/lib/format"
+import { amountInput, formatCredits, maxMicros, parseAmount, quantity } from "@/lib/format"
 import { candidateOptions, useAdminOptions } from "@/lib/options"
 import type { AdminBilling, FlavorInfo, ImageInfo } from "@/lib/types"
 import type { PageProps } from "./overview"
@@ -93,16 +93,15 @@ function optionalInteger(form: FormData, key: string) {
   return number
 }
 
-// nodeSelector reads the label rows. A row left empty is skipped, and a row with only one of
-// the two is refused: a node selector label needs a key as much as a value.
+// nodeSelector reads the label rows. A row whose key was left out was not filled in and is left
+// out. A label may be saved with an empty value, which Kubernetes accepts.
 function nodeSelector(form: FormData) {
   const column = (name: string) => form.getAll(name).map(String).map((value) => value.trim())
   const keys = column("selector_key")
   const values = column("selector_value")
   const labels: Record<string, string> = {}
   keys.forEach((key, index) => {
-    if (!key && !values[index]) return
-    if (!key || !values[index]) throw new CatalogFieldError("node_selector", "Enter both a key and a value.")
+    if (!key) return
     if (Object.hasOwn(labels, key)) throw new CatalogFieldError("node_selector", `Enter the label ${key} once.`)
     labels[key] = values[index]
   })
@@ -133,30 +132,32 @@ function tolerationRows(form: FormData) {
 }
 
 // Scheduling edits the node selector labels and the tolerations of a flavor as rows instead of
-// the JSON objects the API takes.
+// the JSON objects the API takes. Every row carries an identity of its own: without one, React
+// hands the inputs of a removed row to the row that takes its place, and a save would submit a
+// label or a toleration that was just deleted.
+let lastRow = 0
+const nextRow = () => ++lastRow
 function Scheduling({ flavor, fieldError }: { flavor?: CatalogFlavor; fieldError: (name: string) => string | undefined }) {
-  const saved = (flavor?.tolerations ?? []).filter(isToleration)
-  const [labels, setLabels] = useState(() => Object.entries(flavor?.node_selector ?? {}).map(([key, value]) => ({ key, value })))
-  const [tolerations, setTolerations] = useState<Toleration[]>(saved)
+  const [labels, setLabels] = useState(() => Object.entries(flavor?.node_selector ?? {}).map(([key, value]) => ({ id: nextRow(), key, value })))
+  const [tolerations, setTolerations] = useState(() => (flavor?.tolerations ?? []).filter(isToleration).map((toleration) => ({ id: nextRow(), toleration })))
   const problem = (name: string) => fieldError(name) && <p role="alert" className="text-sm text-destructive">{fieldError(name)}</p>
   return <div className="grid gap-3">
     <div className="grid gap-2">
       <span className="text-sm font-medium">Node selector</span>
-      {labels.map((label, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+      {labels.map((label) => <div key={label.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
         <div className="grid grid-cols-2 gap-2">
           <Input name="selector_key" aria-label="Label key" placeholder="Key" defaultValue={label.key} />
           <Input name="selector_value" aria-label="Label value" placeholder="Value" defaultValue={label.value} />
         </div>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove label" onClick={() => setLabels(labels.filter((_, i) => i !== index))}><X /></Button>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove label" onClick={() => setLabels(labels.filter((row) => row !== label))}><X /></Button>
       </div>)}
-      <div><Button type="button" size="sm" variant="outline" onClick={() => setLabels([...labels, { key: "", value: "" }])}><Plus />Add label</Button></div>
+      <div><Button type="button" size="sm" variant="outline" onClick={() => setLabels([...labels, { id: nextRow(), key: "", value: "" }])}><Plus />Add label</Button></div>
       {problem("node_selector")}
     </div>
     <div className="grid gap-2">
       <span className="text-sm font-medium">Tolerations</span>
-      {tolerations.map((toleration, index) => <TolerationRow key={index} initial={toleration}
-        onRemove={() => setTolerations(tolerations.filter((_, i) => i !== index))} />)}
-      <div><Button type="button" size="sm" variant="outline" onClick={() => setTolerations([...tolerations, { key: "" }])}><Plus />Add toleration</Button></div>
+      {tolerations.map((row) => <TolerationRow key={row.id} initial={row.toleration} onRemove={() => setTolerations(tolerations.filter((other) => other !== row))} />)}
+      <div><Button type="button" size="sm" variant="outline" onClick={() => setTolerations([...tolerations, { id: nextRow(), toleration: { key: "" } }])}><Plus />Add toleration</Button></div>
       {problem("tolerations")}
     </div>
   </div>
@@ -221,11 +222,11 @@ function FlavorFields({ flavor, currency, fieldError }: {
 
 interface CatalogEntry { name: string; description?: string }
 
-function Entries<T extends CatalogEntry>({ collection, title, label, entries, details, columns = [], fields, values, refresh }: {
+function Entries<T extends CatalogEntry>({ collection, title, label, entries, details, columns = [], fields, values, refresh, wide }: {
   collection: string; title: string; label: string; entries: T[]
   details: (entry: T) => string; columns?: { label: string; value: (entry: T) => ReactNode }[]
   fields: (entry: T | undefined, fieldError: (name: string) => string | undefined) => ReactNode
-  values: (form: FormData) => object; refresh: () => void
+  values: (form: FormData, entry: T | undefined) => object; refresh: () => void; wide?: boolean
 }) {
   const [editor, setEditor] = useState<{ entry?: T; remove?: boolean }>()
   const [error, setError] = useState<CatalogFieldError>()
@@ -249,12 +250,12 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
     </GridTable>
     {editor?.remove ? <FormDialog title={`Delete ${entry?.name}?`} description="Remove this entry from the catalog." submit="Delete" destructive onClose={close}
       onSubmit={async () => { await mutate(path, "DELETE"); refresh() }} />
-      : editor && <FormDialog title={entry ? `Edit ${entry.name}` : `Add ${label}`} description={title} submit={`Save ${label}`} onClose={close}
+      : editor && <FormDialog title={entry ? `Edit ${entry.name}` : `Add ${label}`} description={title} submit={`Save ${label}`} wide={wide} onClose={close}
         onSubmit={async (form) => {
           setError(undefined)
           let payload: object
           try {
-            payload = values(form)
+            payload = values(form, entry)
           } catch (err) {
             if (!(err instanceof CatalogFieldError)) throw err
             setError(err)
@@ -293,15 +294,21 @@ export function Catalog({ refresh }: PageProps) {
           (value) => Array.isArray(value) && value.every((item) => typeof item === "string"),
           "Enter a JSON array of strings."),
       })} />
-    <Entries collection="admin/flavors" title="Flavors" label="flavor" entries={query.data?.flavors ?? []} refresh={refresh}
+    <Entries collection="admin/flavors" title="Flavors" label="flavor" entries={query.data?.flavors ?? []} refresh={refresh} wide
       details={(flavor) => `${flavor.cpu} CPU / ${flavor.memory} / ${flavor.gpu ?? 0} GPU`}
       columns={[
         { label: currency && currency !== "USD" ? `${currency}/hr` : "$/hr", value: (flavor) => price(flavor, 1) },
         { label: currency && currency !== "USD" ? `~${currency}/mo` : "~$/mo", value: (flavor) => price(flavor, 730) },
       ]}
       fields={(flavor, fieldError) => <FlavorFields flavor={flavor} currency={currency} fieldError={fieldError} />}
-      values={(form) => {
+      values={(form, flavor) => {
         const rate = formText(form, "hourly_rate")
+        const saved = flavor?.hourly_rate_micros
+        // A rate saved above maxMicros arrives from the browser rounded. Saving it as shown
+        // would round it for good, so it has to be entered again.
+        if (saved != null && saved > maxMicros && rate === amountInput(saved)) {
+          throw new CatalogFieldError("hourly_rate", "The saved rate is larger than the console keeps exact. Enter it again to save.")
+        }
         const micros = rate === "" ? undefined : parseAmount(rate)
         if (rate !== "" && micros === null) throw new CatalogFieldError("hourly_rate", "Enter a rate of at most six decimal places.")
         return {

@@ -461,7 +461,7 @@ test.each([
   expect(await create.findByRole("alert")).toHaveTextContent("Invalid volume size")
   // A refused request leaves what was typed in place.
   expect(create.getByLabelText("Name")).toHaveValue("cache")
-  expect(create.getByLabelText("Size")).toHaveValue(1)
+  expect(create.getByLabelText("Size")).toHaveValue("1")
   fireEvent.click(create.getByRole("button", { name: "Create volume" }))
 
   const row = within(await screen.findByRole("row", { name: /cache.*1Gi/ }))
@@ -473,7 +473,7 @@ test.each([
   fireEvent.click(row.getByRole("button", { name: "Expand cache" }))
   const expand = within(screen.getByRole("dialog", { name: "Expand cache" }))
   // The current size comes back as it was saved.
-  expect(expand.getByLabelText("New size")).toHaveValue(1)
+  expect(expand.getByLabelText("New size")).toHaveValue("1")
   expect(expand.getByRole("combobox", { name: "New size unit" })).toHaveTextContent("GiB")
   fireEvent.change(expand.getByLabelText("New size"), { target: { value: "512" } })
   await choose(expand.getByRole("combobox", { name: "New size unit" }), "MiB")
@@ -590,6 +590,32 @@ test("a volume size is sent as the number and unit that were typed, and a failed
   expect(await failed.findByRole("alert")).toHaveTextContent("Storage classes unavailable")
   expect(failed.getByRole("combobox", { name: "Storage class" })).toHaveTextContent("Default")
   expect(failed.getByRole("combobox", { name: "Access mode" })).toHaveTextContent("Default (ReadWriteOnce)")
+})
+
+test("an expanded volume keeps its saved size unless the size is edited", async () => {
+  history.replaceState({}, "", "/storage")
+  const patches: object[] = []
+  mockAPI(member, {
+    // A size that was saved in bytes, which the form does not spell with one of its units.
+    [volumePath]: () => Response.json([{ ...cacheVolume, size: "1073741824" }]),
+    [`${volumePath}/cache`]: (init: RequestInit) => {
+      if (init.method === "PATCH") patches.push(JSON.parse(String(init.body)))
+      return Response.json(cacheVolume)
+    },
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Expand cache" }))
+  const expand = within(screen.getByRole("dialog", { name: "Expand cache" }))
+  expect(expand.getByLabelText("New size")).toHaveValue("1073741824")
+  expect(expand.getByRole("combobox", { name: "New size unit" })).toHaveTextContent("Bytes")
+  fireEvent.click(expand.getByRole("button", { name: "Expand volume" }))
+  await waitFor(() => expect(patches).toEqual([{ size: "1073741824" }]))
+  fireEvent.click(await screen.findByRole("button", { name: "Expand cache" }))
+  const grown = within(screen.getByRole("dialog", { name: "Expand cache" }))
+  fireEvent.change(grown.getByLabelText("New size"), { target: { value: "2" } })
+  await choose(grown.getByRole("combobox", { name: "New size unit" }), "GiB")
+  fireEvent.click(grown.getByRole("button", { name: "Expand volume" }))
+  await waitFor(() => expect(patches).toEqual([{ size: "1073741824" }, { size: "2Gi" }]))
 })
 
 const secretsPath = "/api/v1/secrets"
@@ -2236,9 +2262,9 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   expect(screen.queryByLabelText("Local queue")).toBeNull()
   // Resources are a number and a unit, and the rate an amount per hour in the rate card's currency.
   const dialog = within(screen.getByRole("dialog", { name: "Add flavor" }))
-  expect(dialog.getByLabelText("CPU")).toHaveValue(null)
+  expect(dialog.getByLabelText("CPU")).toHaveValue("")
   expect(dialog.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Cores")
-  expect(dialog.getByLabelText("Memory")).toHaveValue(null)
+  expect(dialog.getByLabelText("Memory")).toHaveValue("")
   expect(dialog.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("GiB")
   expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveAttribute("placeholder", "Use unit rates")
   expect(dialog.queryByLabelText(/JSON/)).toBeNull()
@@ -2271,11 +2297,11 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
   // Every field shows the saved value: quantities with the unit they were saved in, the rate as
   // an amount, and the node selector and tolerations as rows instead of JSON.
-  expect(dialog.getByLabelText("CPU")).toHaveValue(4)
+  expect(dialog.getByLabelText("CPU")).toHaveValue("4")
   expect(dialog.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Cores")
-  expect(dialog.getByLabelText("Memory")).toHaveValue(16384)
+  expect(dialog.getByLabelText("Memory")).toHaveValue("16384")
   expect(dialog.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("MiB")
-  expect(dialog.getByLabelText("Maximum shared memory")).toHaveValue(1)
+  expect(dialog.getByLabelText("Maximum shared memory")).toHaveValue("1")
   expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveValue("0.6")
   expect(dialog.getByRole("combobox", { name: "Isolation profile" })).toHaveTextContent("shared-vgpu")
   expect(dialog.getByLabelText("Label key")).toHaveValue("nvidia.com/gpu.pool")
@@ -2318,11 +2344,8 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   expect(await changed.findByText("Enter a rate of at most six decimal places.")).toBeVisible()
   expect(changed.getByLabelText("Hourly rate (USD/h)")).toHaveAccessibleDescription("Enter a rate of at most six decimal places.")
   fireEvent.change(changed.getByLabelText("Hourly rate (USD/h)"), { target: { value: "0.000001" } })
-  // A label needs a key as much as a value.
   fireEvent.click(changed.getByRole("button", { name: "Add label" }))
   fireEvent.change(changed.getAllByLabelText("Label key")[1], { target: { value: "nvidia.com/gpu.count" } })
-  fireEvent.click(changed.getByRole("button", { name: "Save flavor" }))
-  expect(await changed.findByText("Enter both a key and a value.")).toBeVisible()
   fireEvent.change(changed.getAllByLabelText("Label value")[1], { target: { value: "2" } })
   // A toleration without a key only matches every taint under the Exists operator.
   fireEvent.click(changed.getByRole("button", { name: "Add toleration" }))
@@ -2352,6 +2375,165 @@ test("a flavor comes back as it was saved and is sent back with a number and a u
   fireEvent.keyDown(profile, { key: "Enter" })
   expect((await screen.findAllByRole("option")).map((option) => option.textContent))
     .toEqual(["Default", "shared-vgpu", "exclusive-gpu", "mig", "passthrough (unknown)"])
+})
+
+// savedFlavors answers the catalog from flavors that each save updates, as the server does, and
+// records what was saved for each one.
+function savedFlavors(flavors: ({ name: string } & Record<string, unknown>)[], puts: Record<string, object[]>) {
+  return {
+    "/api/v1/admin/catalog": () => Response.json({ flavors }),
+    ...Object.fromEntries(flavors.map((flavor) => [`/api/v1/admin/flavors/${flavor.name}`, (init: RequestInit) => {
+      if (init.method === "PUT") {
+        const body = JSON.parse(String(init.body))
+        puts[flavor.name] ??= []
+        puts[flavor.name].push(body)
+        Object.assign(flavor, body)
+      }
+      return new Response(null, { status: 204 })
+    }])),
+  }
+}
+
+test("removing a scheduling row drops that row alone, and a label may have an empty value", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  const puts: Record<string, object[]> = {}
+  mockAPI(admin, {
+    ...savedFlavors([
+      { ...gpuFlavor, name: "pools", node_selector: { "nvidia.com/gpu.pool": "shared", "nvidia.com/gpu.model": "a100" }, tolerations: [
+        { key: "nvidia.com/gpu.pool", operator: "Equal", value: "shared", effect: "NoSchedule" },
+        { key: "dedicated", operator: "Equal", value: "training", effect: "NoExecute", toleration_seconds: 600 },
+      ] },
+      { ...gpuFlavor, name: "pooled", node_selector: { pool: "" }, tolerations: [] },
+    ], puts),
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+  })
+  render(<App />)
+  const edit = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
+    const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
+    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    return dialog
+  }
+  // Each row keeps its own inputs: removing the first label and the first toleration leaves
+  // the second of each exactly as it was.
+  const dialog = await edit("pools")
+  fireEvent.click(dialog.getAllByRole("button", { name: "Remove label" })[0])
+  fireEvent.click(dialog.getAllByRole("button", { name: "Remove toleration" })[0])
+  fireEvent.click(dialog.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.pools).toHaveLength(1))
+  expect(puts.pools[0]).toMatchObject({
+    node_selector: { "nvidia.com/gpu.model": "a100" },
+    tolerations: [{ key: "dedicated", operator: "Equal", value: "training", effect: "NoExecute", toleration_seconds: 600 }],
+  })
+
+  // A label may be saved with an empty value, which Kubernetes accepts. A row without a key
+  // was left alone and is left out.
+  const labels = await edit("pools")
+  expect(labels.getAllByLabelText("Label key")).toHaveLength(1)
+  fireEvent.click(labels.getByRole("button", { name: "Add label" }))
+  fireEvent.change(labels.getAllByLabelText("Label key")[1], { target: { value: "dedicated" } })
+  fireEvent.click(labels.getByRole("button", { name: "Add label" }))
+  fireEvent.change(labels.getAllByLabelText("Label value")[2], { target: { value: "without a key" } })
+  fireEvent.click(labels.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.pools).toHaveLength(2))
+  expect(puts.pools[1]).toMatchObject({ node_selector: { "nvidia.com/gpu.model": "a100", dedicated: "" } })
+
+  // A saved empty value does not keep another field from being saved.
+  const pooled = await edit("pooled")
+  expect(pooled.getByLabelText("Label key")).toHaveValue("pool")
+  expect(pooled.getByLabelText("Label value")).toHaveValue("")
+  fireEvent.change(pooled.getByLabelText("Description"), { target: { value: "No pool" } })
+  fireEvent.click(pooled.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.pooled).toHaveLength(1))
+  expect(puts.pooled[0]).toMatchObject({ description: "No pool", node_selector: { pool: "" } })
+})
+
+test("a saved quantity is sent as it was saved until it is edited, however it was spelled", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  const puts: Record<string, object[]> = {}
+  mockAPI(admin, {
+    ...savedFlavors([
+      // Quantities Kubernetes accepts that the form does not spell with one of its units.
+      { ...gpuFlavor, name: "tiny", cpu: "1e-6", memory: "1", max_shm_size: "1Ki", max_scratch_size: "4G", hourly_rate_micros: undefined },
+      { ...gpuFlavor, name: "plain", cpu: "500m", memory: "512Mi" },
+    ], puts),
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+  })
+  render(<App />)
+  const edit = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }))
+    const dialog = within(await screen.findByRole("dialog", { name: `Edit ${name}` }))
+    dialog.getByText("GPU, scheduling, and storage").closest("details")!.open = true
+    return dialog
+  }
+  // Each is shown as a plain number with a unit that holds it exactly.
+  const tiny = await edit("tiny")
+  expect(tiny.getByLabelText("CPU")).toHaveValue("0.000001")
+  expect(tiny.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Cores")
+  expect(tiny.getByLabelText("Memory")).toHaveValue("1")
+  expect(tiny.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("Bytes")
+  expect(tiny.getByLabelText("Maximum shared memory")).toHaveValue("1024")
+  expect(tiny.getByLabelText("Maximum scratch space")).toHaveValue("4000000000")
+  // Another field can be saved without these turning into something else on the way.
+  fireEvent.change(tiny.getByLabelText("Description"), { target: { value: "Very small" } })
+  fireEvent.click(tiny.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.tiny).toHaveLength(1))
+  expect(puts.tiny[0]).toMatchObject({ description: "Very small", cpu: "1e-6", memory: "1", max_shm_size: "1Ki", max_scratch_size: "4G" })
+
+  // Editing one quantity leaves the others as they were saved.
+  const edited = await edit("tiny")
+  fireEvent.change(edited.getByLabelText("Memory"), { target: { value: "2" } })
+  await choose(edited.getByRole("combobox", { name: "Memory unit" }), "GiB")
+  fireEvent.click(edited.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.tiny).toHaveLength(2))
+  expect(puts.tiny[1]).toMatchObject({ cpu: "1e-6", memory: "2Gi", max_shm_size: "1Ki" })
+
+  // A typed number is a plain decimal, so that what is sent can always be read as a quantity.
+  const exponent = await edit("tiny")
+  expect(exponent.getByLabelText("Memory")).toHaveValue("2")
+  fireEvent.change(exponent.getByLabelText("CPU"), { target: { value: "1e5" } })
+  fireEvent.click(exponent.getByRole("button", { name: "Save flavor" }))
+  expect(exponent.getByLabelText("CPU")).toBeInvalid()
+  await new Promise<void>((resolve) => setTimeout(resolve, 50))
+  expect(puts.tiny).toHaveLength(2)
+  fireEvent.change(exponent.getByLabelText("CPU"), { target: { value: "0.000002" } })
+  fireEvent.click(exponent.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.tiny).toHaveLength(3))
+  expect(puts.tiny[2]).toMatchObject({ cpu: "0.000002", memory: "2Gi" })
+
+  // A quantity spelled the way the form spells it keeps its digits.
+  const plain = await edit("plain")
+  expect(plain.getByLabelText("CPU")).toHaveValue("500")
+  expect(plain.getByRole("combobox", { name: "CPU unit" })).toHaveTextContent("Millicores")
+  fireEvent.change(plain.getByLabelText("Description"), { target: { value: "Half a core" } })
+  fireEvent.click(plain.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts.plain).toHaveLength(1))
+  expect(puts.plain[0]).toMatchObject({ cpu: "500m", memory: "512Mi" })
+})
+test("a flavor keeps a saved rate the browser cannot hold exactly until that rate is entered again", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  const puts: object[] = []
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [{ ...gpuFlavor, hourly_rate_micros: 9007199254740992 }] },
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+    [`/api/v1/admin/flavors/${gpuFlavor.name}`]: (init: RequestInit) => {
+      if (init.method === "PUT") puts.push(JSON.parse(String(init.body)))
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  // 2^53 micros is what the browser keeps of anything saved above the largest exact integer.
+  fireEvent.click(await screen.findByRole("button", { name: "Edit vgpu-8g-25c" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Edit vgpu-8g-25c" }))
+  expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveValue("9007199254.740992")
+  fireEvent.change(dialog.getByLabelText("Description"), { target: { value: "Changed" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Save flavor" }))
+  expect(await dialog.findByText("The saved rate is larger than the console keeps exact. Enter it again to save.")).toBeVisible()
+  expect(puts).toEqual([])
+  fireEvent.change(dialog.getByLabelText("Hourly rate (USD/h)"), { target: { value: "0.6" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Save flavor" }))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(puts[0]).toMatchObject({ description: "Changed", hourly_rate_micros: 600_000 })
 })
 
 test("audit search resets pagination and displays matches from the server", async () => {
@@ -2509,6 +2691,26 @@ test("rate editing echoes each rate as an amount and sends integer micros", asyn
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/rates", expect.objectContaining({
     method: "PUT",
     body: JSON.stringify({ cpu_core_hour_micros: 25_000, memory_gib_hour_micros: 12_500, gpu_hour_micros: 1_750_001, storage_gib_day_micros: 1, currency: "USD" }),
+  })))
+})
+
+test("a saved rate the browser cannot hold exactly is not published as it is shown", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  // 2^53 micros is what the browser keeps of anything saved above the largest integer it holds
+  // exactly. Publishing it as shown would round the rate for good.
+  const fetch = mockAPI(admin, { "/api/v1/admin/billing/rates": { current: { ...currentRates, gpu_hour_micros: 9007199254740992 }, history: null } })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit rates" }))
+  const dialog = within(screen.getByRole("dialog", { name: "Update rate card" }))
+  expect(dialog.getByLabelText("GPU-hour (USD/h)")).toHaveValue("9007199254.740992")
+  fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
+  expect(await dialog.findByRole("alert")).toHaveTextContent("A saved rate is larger than 9007199254.740991, the largest the console keeps exact. Enter it again to publish.")
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
+  fireEvent.change(dialog.getByLabelText("GPU-hour (USD/h)"), { target: { value: "2" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Publish rates" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/rates", expect.objectContaining({
+    method: "PUT",
+    body: JSON.stringify({ cpu_core_hour_micros: 25_000, memory_gib_hour_micros: 12_500, gpu_hour_micros: 2_000_000, storage_gib_day_micros: 0, currency: "USD" }),
   })))
 })
 

@@ -112,6 +112,17 @@ func TestFormOptions(t *testing.T) {
 	checkRequest(t, h, bear("PUT", "/api/v1/admin/billing/rates", "admin", `{"currency":"USD","gpu_hour_micros":2500000}`), 200, `"gpu_hour_micros":2500000`)
 	checkRequest(t, h, bear("PUT", "/api/v1/admin/flavors/mig-slice", "admin", `{"cpu":"4","memory":"16Gi","gpu":1,"supported_kinds":["job"],`+
 		`"isolation_profile":"mig","mig_resource":"nvidia.com/mig-1g.5gb","node_selector":{"nvidia.com/mig.policy":"mixed"},"hourly_rate_micros":0.6}`), 400, "INVALID_ARGUMENT")
+
+	// A rate holds at most MaxRateMicros, the largest integer a browser keeps exact. Above it
+	// nothing is saved, for a rate card or for a flavor, so the console never rounds a rate.
+	checkRequest(t, h, bear("PUT", "/api/v1/admin/billing/rates", "admin", `{"currency":"USD","gpu_hour_micros":9007199254740991}`), 200, `"gpu_hour_micros":9007199254740991`)
+	checkRequest(t, h, bear("PUT", "/api/v1/admin/billing/rates", "admin", `{"currency":"USD","gpu_hour_micros":9007199254740992}`), 400,
+		"rates must be between 0 and 9007199254740991 micros")
+	const slice = flavor + `,"gpu_mem_mib":8192,"isolation_profile":"shared-vgpu"`
+	checkRequest(t, h, bear("PUT", "/api/v1/admin/flavors/shared-slice", "admin", `{`+slice+`,"hourly_rate_micros":9007199254740991}`), 200, `"hourly_rate_micros":9007199254740991`)
+	checkRequest(t, h, bear("PUT", "/api/v1/admin/flavors/shared-slice", "admin", `{`+slice+`,"hourly_rate_micros":9007199254740992}`), 400, "INVALID_ARGUMENT")
+	// The rate that was saved last is kept, not the refused one.
+	checkRequest(t, h, bear("GET", "/api/v1/admin/flavors", "admin", ""), 200, `"hourly_rate_micros":9007199254740991,"name":"shared-slice"`)
 }
 
 // TestQueueBindingFollowsTheCluster covers a binding that outlives the queue it names: the
