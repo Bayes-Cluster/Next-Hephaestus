@@ -153,7 +153,8 @@ func TestUpgradeGroupBilling(t *testing.T) {
 					t.Fatal(err)
 				}
 				g, err := db.SelectGroup(ctx, "alice", "")
-				if err != nil || g.BalanceMicros != 125 {
+				// A group converted from tenant billing keeps its ID and is first shown by it.
+				if err != nil || g.BalanceMicros != 125 || g.ID != "lab" || g.DisplayName != "lab" || g.Description != "" {
 					t.Fatalf("group = %+v, %v", g, err)
 				}
 				entries, n, err := db.Ledger(ctx, "lab", 10, 0)

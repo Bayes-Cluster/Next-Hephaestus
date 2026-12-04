@@ -63,6 +63,13 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := s.upgradeGroupBilling(ctx, tx); err != nil {
 			return fmt.Errorf("upgrade group billing: %w", err)
 		}
+		if err := migrateColumns(ctx, tx, "group-names", "groups", "display_name TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		// A group from before display names is shown by the ID it keeps.
+		if _, err := tx.ExecContext(ctx, "UPDATE groups SET display_name=id WHERE display_name=''"); err != nil {
+			return err
+		}
 		if err := migrateTenantColumns(ctx, tx, "tenant-storage", "max_storage TEXT NOT NULL DEFAULT ''", "max_volumes BIGINT"); err != nil {
 			return err
 		}

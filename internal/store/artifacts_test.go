@@ -73,8 +73,9 @@ func TestArtifactListingActsUnderOneGroup(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
 	platform := api.UserInfo{Role: "admin"}
+	// A group is created by display name and addressed by the ID the store derives from it.
 	for group, members := range map[string][]string{"lab": {"alice", "carol"}, "other": {"bob", "carol"}} {
-		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 		for _, member := range members {
@@ -167,7 +168,7 @@ func TestArtifactPageFiltersSearchesAndPagesVisibleArtifactsOnly(t *testing.T) {
 			publish(t, db, "bob", hidden.ID, 1)
 		}
 	}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", "alice", "member"); err != nil {
@@ -175,7 +176,7 @@ func TestArtifactPageFiltersSearchesAndPagesVisibleArtifactsOnly(t *testing.T) {
 	}
 	ledger := createArtifact(t, db, "alice", "group/lab", "dataset", "ledger", "", "ml")
 	// A second group of the caller stays outside the listing of the first.
-	if err := db.CreateGroup(ctx, "side", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "side"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "side", "alice", "member"); err != nil {
@@ -255,7 +256,7 @@ func TestArtifactMetadataUpdate(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	for _, member := range []string{"alice", "bob"} {

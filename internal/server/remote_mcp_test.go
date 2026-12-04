@@ -46,7 +46,7 @@ func TestRemoteMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Tools act under the caller's default group unless the tool names another one.
-	if err := db.CreateGroup(t.Context(), "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(t.Context(), api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
@@ -271,7 +271,7 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	ctx := t.Context()
 	alice := joinGroup(t, db, "alice", "lab")
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "research"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, platform, "research", alice.ID, "member"); err != nil {
@@ -352,15 +352,16 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	}
 
 	// The default group is the caller's on the server, so every client of the caller shares it.
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":true`) ||
-		!strings.Contains(groups, `"id":"research","role":"member","default":false`) {
+	// Each membership names the group as its members see it, next to the ID that addresses it.
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":true`) ||
+		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":false`) {
 		t.Errorf("list_groups = %q (error %v)", groups, failed)
 	}
 	if got, failed := call("set_default_group", map[string]any{"group": "research"}); failed || got != `{"group":"research","status":"default"}` {
 		t.Errorf("set_default_group = %q (error %v)", got, failed)
 	}
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":false`) ||
-		!strings.Contains(groups, `"id":"research","role":"member","default":true`) {
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":false`) ||
+		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":true`) {
 		t.Errorf("list_groups after selecting the default = %q (error %v)", groups, failed)
 	}
 	if got, failed := call("set_default_group", map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {

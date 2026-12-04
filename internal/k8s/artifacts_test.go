@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,13 +24,16 @@ import (
 
 func TestGroupArtifactBinding(t *testing.T) {
 	ctx := t.Context()
-	db, err := store.Open(ctx, "sqlite", ":memory:")
+	dsn := filepath.Join(t.TempDir(), "artifacts.db")
+	db := reopenStore(t, dsn)
+	raw, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer raw.Close()
 	admin := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "-lab", "admin"); err != nil {
+	// A group from before generated IDs keeps the ID its administrator typed.
+	if _, err := raw.ExecContext(ctx, "INSERT INTO groups (id,display_name) VALUES ('-lab','-lab')"); err != nil {
 		t.Fatal(err)
 	}
 	var users []api.AdminTenantInfo
@@ -152,7 +156,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, group := range []string{"lab", "research"} {
-		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, group, alice.ID, "member"); err != nil {

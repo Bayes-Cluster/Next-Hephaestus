@@ -1,6 +1,7 @@
 import { Check, ChevronsUpDown, LogOut, UsersRound, type LucideIcon } from "lucide-react"
 import { NavLink } from "react-router"
 import { Brand } from "@/components/brand"
+import { GroupName } from "@/components/dashboard"
 import { UserAvatar } from "@/components/user-avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
@@ -12,24 +13,24 @@ type UserMenuProps = { me: MeResponse; onLogout: () => void }
 // GroupSwitcher selects the group the dashboard acts under until the next sign-in.
 function GroupSwitcher({ scope }: { scope: GroupScope }) {
   const { mobile } = useSidebar()
-  const active = scope.group
-  const label = active ? `Group ${active}` : scope.pending ? "Group" : scope.memberships.length ? "Select group" : "No group"
+  const active = scope.memberships.find((membership) => membership.id === scope.group)
+  const label = active ? `Group ${active.display_name}` : scope.pending ? "Group" : scope.memberships.length ? "Select group" : "No group"
   return <SidebarMenu><SidebarMenuItem>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton type="button" data-group-switcher aria-label={label} title={label} disabled={!scope.memberships.length}
           className="h-10 data-[state=open]:bg-sidebar-accent">
           <UsersRound />
-          <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{active ?? label}</span>
+          <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{active?.display_name ?? label}</span>
           <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent data-group-switcher side={mobile ? "bottom" : "right"} align="start" sideOffset={8} className="min-w-48">
         {scope.memberships.map((membership) => <DropdownMenuItem key={membership.id} className="gap-3" onSelect={() => scope.select(membership.id)}>
-          <span className="truncate font-mono text-xs">{membership.id}</span>
+          <GroupName name={membership.display_name} id={membership.id} className="flex-1" />
           <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             {membership.default && "default"}
-            {membership.id === active && <Check className="text-foreground" />}
+            {membership.id === active?.id && <Check className="text-foreground" />}
           </span>
         </DropdownMenuItem>)}
       </DropdownMenuContent>

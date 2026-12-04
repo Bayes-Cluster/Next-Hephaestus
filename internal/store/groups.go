@@ -2,21 +2,28 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"golang.org/x/text/unicode/norm"
 )
 
-// membershipColumns selects a membership and whether it is the tenant's default group.
-const membershipColumns = `m.group_id,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
+// membershipColumns selects a membership with its group's display name, and whether it is the
+// tenant's default group.
+const membershipColumns = `m.group_id,g.display_name,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
 
-// groupColumns selects a group's queue binding, dataset allowlist and billing state.
-const groupColumns = `g.id,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
+// groupColumns selects a group's display name, description, queue binding, dataset allowlist
+// and billing state.
+const groupColumns = `g.id,g.display_name,g.description,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
 
 func scanMembership(row scanner) (m api.GroupMembership, err error) {
-	err = row.Scan(&m.ID, &m.Role, &m.Default)
+	err = row.Scan(&m.ID, &m.DisplayName, &m.Role, &m.Default)
 	return
 }
 
@@ -36,7 +43,7 @@ func scanGroup(row scanner) (api.Group, error) {
 	var g api.Group
 	var datasets string
 	var warning sql.NullInt64
-	if err := row.Scan(&g.ID, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
+	if err := row.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
 		return g, err
 	}
 	return decodeGroup(g, datasets, warning)
@@ -50,29 +57,155 @@ func memberDetail(tenantID, role string) (string, error) {
 	return string(detail), err
 }
 
-func (s *Store) CreateGroup(ctx context.Context, id, actor string) error {
-	if !config.ValidGroupID(id) {
-		return api.Error{Code: "INVALID_ARGUMENT", Message: "group ID must be an RFC 1123 label of at most 60 characters"}
+const (
+	maxGroupDisplayName = 80
+	maxGroupDescription = 500
+	randomGroupIDLength = 8
+)
+
+// maxGroupSlug keeps a generated ID short enough to read and type.
+const maxGroupSlug = 20
+
+func validGroupName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > maxGroupDisplayName {
+		return "", api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("display name must have 1 to %d characters", maxGroupDisplayName)}
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO groups (id) VALUES (?) ON CONFLICT (id) DO NOTHING`), id)
-		if err != nil {
-			return err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return api.Error{Code: "ALREADY_EXISTS", Message: "group already exists"}
-		}
-		return s.audit(ctx, tx, actor, "group.create", id, "{}")
-	})
+	return withoutNUL(name, "display name")
 }
 
-// UpdateGroup changes the queue binding, cohort or dataset allowlist of a group and audits the
-// change. A missing group returns sql.ErrNoRows.
+func validGroupDescription(description string) (string, error) {
+	description = strings.TrimSpace(description)
+	if utf8.RuneCountInString(description) > maxGroupDescription {
+		return "", api.Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("description must have at most %d characters", maxGroupDescription)}
+	}
+	return withoutNUL(description, "description")
+}
+
+// withoutNUL refuses the one character PostgreSQL cannot store in a text column, so that a
+// request carrying one fails like any other invalid input instead of at the write.
+func withoutNUL(value, field string) (string, error) {
+	if strings.ContainsRune(value, 0) {
+		return "", api.Error{Code: "INVALID_ARGUMENT", Message: field + " must not contain NUL characters"}
+	}
+	return value, nil
+}
+
+// groupSlug spells a display name as an RFC 1123 label: its letters and digits in lower case,
+// separated by single hyphens and at most maxGroupSlug characters long. A name without any,
+// such as one written in Chinese, spells none.
+func groupSlug(name string) string {
+	var slug strings.Builder
+	separator := false
+	for _, r := range norm.NFD.String(strings.ToLower(name)) {
+		// A combining mark only accents the letter before it, as in "École".
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			if separator && slug.Len() > 0 {
+				slug.WriteByte('-')
+			}
+			slug.WriteRune(r)
+			separator = false
+		} else {
+			separator = true
+		}
+	}
+	s := slug.String()
+	if len(s) > maxGroupSlug {
+		// Cut back to a word boundary, unless that would drop most of what fits.
+		if cut := strings.LastIndexByte(s[:maxGroupSlug+1], '-'); cut >= maxGroupSlug/2 {
+			return s[:cut]
+		}
+		return s[:maxGroupSlug]
+	}
+	return s
+}
+
+const randomIDSymbols = "abcdefghijklmnopqrstuvwxyz23456789"
+
+// randomGroupID returns the ID of a group whose display name spells no letters or digits.
+func randomGroupID() (string, error) {
+	var entropy [randomGroupIDLength]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", err
+	}
+	id := make([]byte, randomGroupIDLength)
+	for i, b := range entropy {
+		id[i] = randomIDSymbols[int(b)%len(randomIDSymbols)]
+	}
+	return string(id), nil
+}
+
+// CreateGroup adds a group under a display name. Its ID is the name spelled as an RFC 1123
+// label, or random when the name spells none, and never changes afterwards. The next number
+// is appended while another group already has the ID, so groups of the same name created at
+// the same time still get different IDs.
+func (s *Store) CreateGroup(ctx context.Context, req api.CreateGroupRequest, actor string) (group api.Group, err error) {
+	if req.DisplayName, err = validGroupName(req.DisplayName); err != nil {
+		return group, err
+	}
+	if req.Description, err = validGroupDescription(req.Description); err != nil {
+		return group, err
+	}
+	slug := groupSlug(req.DisplayName)
+	candidate := func(n int) (string, error) {
+		switch {
+		case slug == "":
+			return randomGroupID()
+		case n > 0:
+			return fmt.Sprintf("%s-%d", slug, n+1), nil
+		}
+		return slug, nil
+	}
+	detail, err := json.Marshal(req)
+	if err != nil {
+		return group, err
+	}
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		for n := 0; ; n++ {
+			id, err := candidate(n)
+			if err != nil {
+				return err
+			}
+			result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO groups (id,display_name,description) VALUES (?,?,?) ON CONFLICT (id) DO NOTHING`), id, req.DisplayName, req.Description)
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count == 0 {
+				continue
+			}
+			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description,
+				AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
+			return s.audit(ctx, tx, actor, "group.create", id, string(detail))
+		}
+	})
+	return group, err
+}
+
+// UpdateGroup renames a group or changes its description, queue binding, cohort or dataset
+// allowlist and audits the change. The ID never changes. A missing group returns sql.ErrNoRows.
 func (s *Store) UpdateGroup(ctx context.Context, id string, p api.GroupPatch, actor string) error {
+	var name, description *string
+	if p.DisplayName != nil {
+		valid, err := validGroupName(*p.DisplayName)
+		if err != nil {
+			return err
+		}
+		name = &valid
+	}
+	if p.Description != nil {
+		valid, err := validGroupDescription(*p.Description)
+		if err != nil {
+			return err
+		}
+		description = &valid
+	}
 	var datasets *string
 	if p.ResetAllowedDatasets {
 		value := "null"
@@ -86,8 +219,9 @@ func (s *Store) UpdateGroup(ctx context.Context, id string, p api.GroupPatch, ac
 		datasets = &value
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`UPDATE groups SET cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
-			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), p.ClusterQueue, p.Cohort, datasets, id)
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE groups SET display_name=COALESCE(?,display_name),description=COALESCE(?,description),
+			cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
+			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), name, description, p.ClusterQueue, p.Cohort, datasets, id)
 		if err != nil {
 			return err
 		}
@@ -194,9 +328,13 @@ func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, 
 	})
 }
 
+// nameOrder lists groups under the names they are shown by.
+const nameOrder = `LOWER(g.display_name),g.id`
+
+// GroupsForTenant lists a tenant's memberships ordered by display name.
 func (s *Store) GroupsForTenant(ctx context.Context, tenantID string) ([]api.GroupMembership, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT `+membershipColumns+` FROM group_members m
-		JOIN tenants t ON t.id=m.tenant_id WHERE m.tenant_id=? ORDER BY m.group_id`), tenantID)
+		JOIN groups g ON g.id=m.group_id JOIN tenants t ON t.id=m.tenant_id WHERE m.tenant_id=? ORDER BY `+nameOrder), tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +415,7 @@ func roster(rows *sql.Rows) ([]api.Group, error) {
 		var datasets string
 		var warning sql.NullInt64
 		var member, username, role sql.NullString
-		if err := rows.Scan(&g.ID, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
+		if err := rows.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
 			return nil, err
 		}
 		group, err := decodeGroup(g, datasets, warning)
@@ -295,9 +433,9 @@ func roster(rows *sql.Rows) ([]api.Group, error) {
 	return groups, rows.Err()
 }
 
-// Groups lists every group with its members ordered by username.
+// Groups lists every group ordered by display name, with its members ordered by username.
 func (s *Store) Groups(ctx context.Context) ([]api.Group, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind(rosterQuery+` ORDER BY g.id,t.username,m.tenant_id`))
+	rows, err := s.db.QueryContext(ctx, s.bind(rosterQuery+` ORDER BY `+nameOrder+`,t.username,m.tenant_id`))
 	if err != nil {
 		return nil, err
 	}

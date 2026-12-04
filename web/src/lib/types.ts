@@ -30,6 +30,7 @@ export interface MeResponse extends AvatarAccount {
 
 export interface GroupMembership {
   id: string
+  display_name: string
   role: Role
   default: boolean
 }
@@ -40,6 +41,8 @@ export interface GroupMember {
 }
 export interface Group {
   id: string
+  display_name: string
+  description: string
   cluster_queue: string
   cohort: string
   allowed_datasets: string[] | null
@@ -150,6 +153,7 @@ export interface WorkflowInfo {
 }
 export interface BillingSummary {
   group_id: string
+  display_name: string
   mode: BillingMode
   currency: string
   billing_state: BillingState
@@ -220,6 +224,7 @@ export interface ClusterInfo {
 }
 export interface GroupBilling {
   group_id: string
+  display_name: string
   billing_state?: BillingState
   balance_micros?: number
   topup_micros?: number

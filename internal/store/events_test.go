@@ -19,7 +19,7 @@ func TestEventWakeAndMeterBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", u.ID, "member"); err != nil {
@@ -46,7 +46,7 @@ func TestRepeatedArrearsChecksEmitOnlyOnTransitions(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
 	admin := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, admin, "lab", "alice", "member"); err != nil {

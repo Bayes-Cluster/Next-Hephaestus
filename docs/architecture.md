@@ -234,21 +234,32 @@ Flavor `isolation_profile` supports `shared-vgpu`, `exclusive-gpu`, and `mig`. A
 
 ### 7.4 Groups, Membership, and Default Selection
 
-Tenants belong to groups through `group_members` rows with the role `admin` or `member`, and each tenant can select one of its memberships as the default group. Removing a membership also clears a default selection that used it. Group IDs are DNS-1123 labels of at most 60 characters so that each group can name a `lq-<group>` queue.
+Tenants belong to groups through `group_members` rows with the role `admin` or `member`, and each tenant can select one of its memberships as the default group. Removing a membership also clears a default selection that used it.
+
+A group has a `display_name` of up to 80 characters, an optional `description` of up to 500 characters, and an `id` that never changes. Neither text field accepts a NUL character: such a request is refused with `400 INVALID_ARGUMENT` on creation and on update. An administrator creates a group by display name alone and the server derives its ID, so that each group can name a `lq-<group>` queue:
+
+- The ID is the name spelled as a DNS-1123 label: its letters and digits in lower case, joined by hyphens, at most 20 characters. `Vision Lab` becomes `vision-lab`.
+- While another group already has that ID, the next number is appended: `vision-lab-2`. Groups may therefore share a display name, and requests that arrive at the same time never share an ID.
+- A name without letters or digits, such as one written in Chinese, gets a random eight-character ID.
+
+Renaming a group changes what it is shown by and never how it is addressed: submissions, `allowed_groups` in the configuration, artifact owners and `lq-<group>` queues all use the ID. Group lists, the dashboard's group switcher, billing and job history show the display name.
 
 | Method | Path | Role | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/groups` | User | List the caller's memberships (`id`, `role`, `default`) |
+| `GET` | `/api/v1/groups` | User | The caller's memberships (`id`, `display_name`, `role`, `default`), ordered by display name |
 | `PUT` | `/api/v1/groups/{id}/default` | Member | Select one of the caller's memberships as the default group |
 | `GET` | `/api/v1/groups/{id}` | Group admin | One group with its members (`tenant_id`, `username`, `role`) |
 | `PUT` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Add the tenant to the group or change its role. The body is `{"role":"admin"}` or `{"role":"member"}` |
 | `DELETE` | `/api/v1/groups/{id}/members/{tenant}` | Group admin | Remove the tenant from the group |
-| `GET` | `/api/v1/admin/groups` | Admin | Every group with its members |
-| `POST` | `/api/v1/admin/groups` | Admin | Create a group. The body is `{"id":"lab"}` |
+| `GET` | `/api/v1/admin/groups` | Admin | Every group with its members, ordered by display name |
+| `POST` | `/api/v1/admin/groups` | Admin | Create a group. The body is `{"display_name":"Vision Lab","description":"Legged robots"}`; the response is the group with the ID the server derived |
+| `PATCH` | `/api/v1/admin/groups/{id}` | Admin | Rename a group or change its description, ClusterQueue, cohort or dataset allowlist. The ID never changes |
 
 Members are addressed by tenant ID, the `id` returned by `/api/v1/me` and `/api/v1/admin/tenants`.
 
-Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation and membership changes are audited as `group.create`, `group.member.set`, and `group.member.remove` with the acting username.
+A database written before display names is upgraded on startup: every group it holds keeps its ID and is shown by that ID until an administrator renames it.
+
+Group admins hold the `admin` role in that group. Platform admins (`role == admin`) manage every group. A member without the admin role receives `403 FORBIDDEN`. A caller outside the group receives `404 NOT_FOUND`, the same as for a missing group. A roster read or membership change locks the group and confirms the caller's role inside the same operation, so a role revoked while a request is in flight denies that request. Group routes only read and write the persistent store. They do not require an active tenant and do not reconcile tenant resources, except that group admins must be active to manage members. Group creation, renames and membership changes are audited as `group.create`, `group.update`, `group.member.set`, and `group.member.remove` with the acting username.
 
 ---
 
