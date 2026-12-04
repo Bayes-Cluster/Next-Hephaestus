@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
-import { Choice, ConfirmDialog, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Choice, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Sheet, SheetTrigger } from "@/components/ui/sheet"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, mutate, request, resource, useQuery } from "@/lib/api"
 import { initializeAvatar } from "@/lib/avatar"
@@ -201,14 +202,20 @@ export function Cluster() {
       { label: "Queue Workloads", value: number(queued), icon: <ListTodo />, subtitle: `${pending} pending` },
       { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—", icon: <UsersRound /> },
     ]} />
-    <Section title="Nodes"><GpuFleet fleet={fleet} /></Section>
+    <Section title="GPU Fleet"><GpuFleet fleet={fleet} /></Section>
     <Section title="Kueue ClusterQueues"><GridTable columns={["Queue", "Cohort", "Pending", "Reserving", "Admitted"]} empty="No cluster queues">
       {queues.length ? queues.map((queue) => <TableRow key={queue.name}>
-        <TableCell className="font-medium">{queue.name}</TableCell><TableCell>{queue.cohort || "—"}</TableCell>
+        <TableCell className="font-medium">
+          {Object.values(queue.nominal_quota ?? {}).some((resources) => Object.keys(resources).length > 0)
+            ? <Sheet>
+              <SheetTrigger asChild><Button variant="link" className="h-auto whitespace-normal p-0 text-left wrap-anywhere">{queue.name}</Button></SheetTrigger>
+              <DetailSheet title={queue.name}><QueueBars queue={queue} /></DetailSheet>
+            </Sheet>
+            : queue.name}
+        </TableCell><TableCell>{queue.cohort || "—"}</TableCell>
         <TableCell className={numeric}>{queue.pending_workloads}</TableCell><TableCell className={numeric}>{queue.reserving_workloads ?? "—"}</TableCell><TableCell className={numeric}>{queue.admitted_workloads}</TableCell>
       </TableRow>) : null}
     </GridTable>
-      {queues.filter((queue) => queue.nominal_quota && Object.keys(queue.nominal_quota).length > 0).map((queue) => <QueueBars key={queue.name} queue={queue} />)}
     </Section>
   </>}</QueryState>
 }

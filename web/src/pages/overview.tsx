@@ -2,18 +2,18 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Activity, ChevronDown, Coins, Copy, Terminal, Wallet } from "lucide-react"
 import { Link } from "react-router"
-import { copyWithToast, ErrorAlert, GridTable, GroupName, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { copyWithToast, ErrorAlert, GroupName, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Progress } from "@/components/ui/progress"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { messageOf, useGroupQuery, useQuery } from "@/lib/api"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import { formatCPU, formatCredits, formatMemory, humanize, number, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
-import { workloadTypes, type BillingSummary, type DevPodInfo, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
+import { workloadTypes, type BillingSummary, type DevPodInfo, type GroupMembership, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
 import { workloadLink } from "@/lib/workload-links"
 import { usageTone } from "@/lib/utils"
 
@@ -41,24 +41,22 @@ export function QueueBars({ queue }: { queue: QueueInfo }) {
         const validUsage = Number.isFinite(usage) && usage >= 0
         const validCapacity = Boolean(limit.trim()) && Number.isFinite(capacity) && capacity >= 0
         const percent = validCapacity && capacity > 0 && validUsage ? 100 * usage / capacity : undefined
-        const isMemory = name === "memory" || name === "ephemeral-storage" || name === "storage" || name.startsWith("hugepages-")
-        const format = (raw: string | undefined, value: number) => {
-          if (name === "cpu") return formatCPU(raw)
-          if (name === "nvidia.com/total-gpumem") return formatMemory(value * 1024 ** 2)
-          return isMemory ? formatMemory(value) : number(value)
-        }
         const label = ({
           cpu: "CPU", "nvidia.com/gpu": "GPUs", "nvidia.com/total-gpumem": "VRAM", "nvidia.com/total-gpucores": "GPU cores",
         } as Record<string, string>)[name] ?? humanize(name)
-        const usedText = validUsage ? format(used, usage) : "—"
-        const limitText = validCapacity ? format(limit, capacity) : "—"
+        const formatResource = (value: string) => name === "cpu" ? formatCPU(value)
+          : name === "nvidia.com/total-gpumem" ? formatMemory(quantity(value) * 1024 ** 2)
+          : name === "memory" || name === "storage" || name === "ephemeral-storage" || name.startsWith("hugepages-") ? formatMemory(value)
+          : number(quantity(value))
+        const displayedUsage = validUsage && used != null ? formatResource(used) : "—"
+        const displayedLimit = validCapacity ? formatResource(limit) : "—"
         return <div className="grid min-w-0 gap-1.5" key={`${flavor}/${name}`}>
           <div className="flex min-w-0 flex-wrap justify-between gap-1 text-xs [overflow-wrap:anywhere]">
             <span className="min-w-0">{flavor} / {label}</span>
-            <span className={numeric}>{usedText} / {limitText}</span>
+            <span className={numeric}>{displayedUsage} / {displayedLimit}</span>
           </div>
           {percent != null
-            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${label} usage`} aria-valuetext={`${usedText} of ${limitText} nominal quota`} className="h-1.5" />
+            ? <Progress value={Math.min(100, percent)} tone={usageTone(percent)} aria-label={`${queue.name} ${flavor} ${label} usage`} aria-valuetext={`${displayedUsage} of ${displayedLimit} nominal quota`} className="h-1.5" />
             : <span className="text-xs text-muted-foreground">{validCapacity && capacity === 0 ? "Zero nominal quota" : "Usage ratio unavailable"}</span>}
         </div>
       })}
@@ -101,6 +99,16 @@ function Connect() {
   </Collapsible>
 }
 
+const membershipColumn = dataTableColumns<GroupMembership>()
+const membershipColumns = [
+  membershipColumn.display({ id: "group", header: "Group", meta: { className: "font-medium" },
+    cell: ({ row: { original } }) => <GroupName name={original.display_name} id={original.id} /> }),
+  membershipColumn.display({ id: "role", header: "Role",
+    cell: ({ row: { original } }) => <Badge variant="secondary">{humanize(original.role)}</Badge> }),
+  membershipColumn.display({ id: "default", header: "Default",
+    cell: ({ row: { original } }) => original.default ? <Badge variant="secondary">Default</Badge> : "—" }),
+]
+
 // Memberships lists the caller's groups. The default group is selected on the server, so it
 // applies to the CLI and MCP as well.
 function Memberships({ scope }: { scope: GroupScope }) {
@@ -121,15 +129,10 @@ function Memberships({ scope }: { scope: GroupScope }) {
 
   return <Section title="Groups">
     {error && <ErrorAlert>{error}</ErrorAlert>}
-    <GridTable columns={["Group", "Role", "Default", "Actions"]} empty={scope.pending ? "Loading…" : "No groups"}>
-      {scope.memberships.length ? scope.memberships.map((membership) => <TableRow key={membership.id}>
-        <TableCell className="font-medium"><GroupName name={membership.display_name} id={membership.id} /></TableCell>
-        <TableCell><Badge variant="secondary">{humanize(membership.role)}</Badge></TableCell>
-        <TableCell>{membership.default ? <Badge variant="secondary">Default</Badge> : "—"}</TableCell>
-        <TableCell className="text-right"><Button size="sm" variant="outline" disabled={membership.default || busy !== ""}
-          onClick={() => void setDefault(membership.id)}>Set default</Button></TableCell>
-      </TableRow>) : undefined}
-    </GridTable>
+    <DataTable columns={membershipColumns} data={scope.memberships} rowId={(membership) => membership.id}
+      empty={scope.pending ? "Loading…" : "No groups"}
+      actions={{ render: (membership) => <Button size="sm" variant="outline" disabled={membership.default || busy !== ""}
+        onClick={() => void setDefault(membership.id)}>Set default</Button> }} />
   </Section>
 }
 
@@ -161,16 +164,24 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
   }
 }
 
+const workloadColumn = dataTableColumns<ActiveWorkload>()
+const runningColumns = [
+  workloadColumn.display({ id: "name", header: "Name", meta: { className: "w-64 font-medium" },
+    cell: ({ row: { original } }) => <Link className="underline underline-offset-4" to={original.to} state={{ fromWorkloadList: true }}>{original.name}</Link> }),
+  workloadColumn.display({ id: "type", header: "Type", meta: { className: "w-44" },
+    cell: ({ row: { original } }) => workloadTypes[original.kind] ?? original.kind }),
+  workloadColumn.display({ id: "status", header: "Status", meta: { className: "w-56" },
+    cell: ({ row: { original } }) => <div className="flex flex-wrap gap-1"><Status value={original.status} />{original.stopReason && <Status value={original.stopReason} />}</div> }),
+]
+const blockedColumns = [...runningColumns,
+  workloadColumn.display({ id: "reason", header: "Reason", meta: { className: "whitespace-normal wrap-anywhere" },
+    cell: ({ row: { original } }) => original.reason || "—" }),
+]
+
 function WorkloadTable({ title, rows, reason }: { title: string; rows: ActiveWorkload[]; reason?: boolean }) {
   return <Section title={title}>
-    <GridTable columns={["Name", "Type", "Status", ...(reason ? ["Reason"] : [])]} empty={`No ${title.toLowerCase()} workloads`}>
-      {rows.length ? rows.map((row) => <TableRow key={`${row.kind}/${row.name}`}>
-        <TableCell className="w-64 font-medium"><Link className="underline underline-offset-4" to={row.to} state={{ fromWorkloadList: true }}>{row.name}</Link></TableCell>
-        <TableCell className="w-44">{workloadTypes[row.kind] ?? row.kind}</TableCell>
-        <TableCell className="w-56"><div className="flex flex-wrap gap-1"><Status value={row.status} />{row.stopReason && <Status value={row.stopReason} />}</div></TableCell>
-        {reason && <TableCell className="whitespace-normal wrap-anywhere">{row.reason || "—"}</TableCell>}
-      </TableRow>) : undefined}
-    </GridTable>
+    <DataTable columns={reason ? blockedColumns : runningColumns} data={rows}
+      rowId={(row) => `${row.kind}/${row.name}`} empty={`No ${title.toLowerCase()} workloads`} />
   </Section>
 }
 

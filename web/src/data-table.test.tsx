@@ -46,7 +46,7 @@ test("a search and a column filter narrow the rows together, and the empty state
   await waitFor(() => expect(names()).toEqual(["alpha"]))
   // Nothing matches the search and the filter together.
   fireEvent.click(screen.getByRole("button", { name: "GPU" }))
-  expect(await screen.findByText("No rows")).toBeVisible()
+  expect(await screen.findByText("No matching filters")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
   await waitFor(() => expect(names()).toEqual(order))
   expect(search).toHaveValue("")
@@ -56,12 +56,15 @@ test("an unfiltered empty table offers its primary action instead", async () => 
   const create = vi.fn()
   render(<DataTable columns={columns} data={[]} empty="No rows" search={{ label: "Search rows" }}
     emptyAction={<button type="button" onClick={create}>Add row</button>} />)
+  expect(screen.getByText("No rows")).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "Add row" }))
   expect(create).toHaveBeenCalledOnce()
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "x" } })
-  expect(screen.getByText("No rows")).toBeVisible()
+  expect(screen.getByText("No matching filters")).toBeVisible()
   expect(screen.queryByRole("button", { name: "Add row" })).toBeNull()
-  expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
+  expect(screen.getByText("No rows")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Add row" })).toBeVisible()
 })
 
 test("rows are paged in the browser and a filter returns to the first page", async () => {
