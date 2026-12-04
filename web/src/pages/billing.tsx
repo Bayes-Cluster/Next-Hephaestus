@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react"
 import { CircleDollarSign, Coins, Download, Gauge, Pencil, Wallet } from "lucide-react"
-import { Choice, FormDialog, formText, GridTable, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Choice, FormDialog, formText, GridTable, GroupName, MetricCards, numeric, pageSize, Pagination, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -49,7 +49,9 @@ export function Billing({ group }: PageProps) {
       <Alert>
         <Gauge />
         <AlertTitle className="flex flex-wrap items-center gap-2">Billing mode <Status value={data?.mode} /><Status value={data?.billing_state} />
-          {data?.group_id && <span className="ml-auto font-mono text-xs text-muted-foreground">{data.group_id}</span>}
+          {data?.group_id && <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{data.display_name}</span><span className="font-mono">{data.group_id}</span>
+          </span>}
         </AlertTitle>
       </Alert>
     </QueryState>
@@ -142,7 +144,8 @@ export function BillingAdmin({ refresh }: PageProps) {
   const data = summary.data
   const credits = (micros?: number) => formatCredits(micros, data?.currency)
   const groups = data?.groups ?? []
-  const options = groups.map((group) => ({ value: group.group_id, label: group.group_id }))
+  // Groups may share a display name, so the ID tells the options apart.
+  const options = groups.map((group) => ({ value: group.group_id, label: `${group.display_name} (${group.group_id})` }))
   const rateCard = rates.data?.current
   const rateHistory = rates.data?.history ?? []
   return <>
@@ -182,10 +185,10 @@ export function BillingAdmin({ refresh }: PageProps) {
       </Section>
       <Section title="Group balances"><GridTable columns={["Group", "Billing state", "Balance", "Top-ups", "Monthly spend", "Total spend", "Actions"]} empty="No group balances">
         {groups.length ? groups.map((group) => <TableRow key={group.group_id}>
-          <TableCell className="font-medium">{group.group_id}</TableCell><TableCell><Status value={group.billing_state} /></TableCell>
+          <TableCell className="font-medium"><GroupName name={group.display_name} id={group.group_id} /></TableCell><TableCell><Status value={group.billing_state} /></TableCell>
           <TableCell className={numeric}>{credits(group.balance_micros)}</TableCell><TableCell className={numeric}>{credits(group.topup_micros)}</TableCell>
           <TableCell className={numeric}>{credits(group.month_spend_micros)}</TableCell><TableCell className={numeric}>{credits(group.total_spend_micros)}</TableCell>
-          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${group.group_id}`} onClick={() => setSelected(group.group_id)}>Grant credits</Button></TableCell>
+          <TableCell className="text-right"><Button variant="outline" size="sm" aria-label={`Grant credits to ${group.display_name} (${group.group_id})`} onClick={() => setSelected(group.group_id)}>Grant credits</Button></TableCell>
         </TableRow>) : null}
       </GridTable></Section>
     </QueryState>

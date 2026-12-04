@@ -109,7 +109,7 @@ func TestSQLiteIdentityAndGroupMetering(t *testing.T) {
 	if len(first.AvatarSeed) != 32 || current.AvatarSeed != first.AvatarSeed {
 		t.Fatalf("identity upsert changed avatar seed %q to %q", first.AvatarSeed, current.AvatarSeed)
 	}
-	if err := db.CreateGroup(ctx, "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", first.ID, "member"); err != nil {

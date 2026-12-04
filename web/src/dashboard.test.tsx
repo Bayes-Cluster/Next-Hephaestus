@@ -23,8 +23,10 @@ const tenants = [
   { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
 ]
 // The default fixture account belongs to one group, which the dashboard acts under.
-const memberships = [{ id: "lab", role: "member", default: true }]
+const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true }]
 const scoped = (path: string) => `${path}${path.includes("?") ? "&" : "?"}group=lab`
+// The artifact listing is one server-paginated page of a Dataset or Model tab.
+const artifactPage = (type: string, filter = "") => scoped(`/api/v1/artifacts?type=${type}&limit=50&offset=0${filter ? `&visibility=${filter}` : ""}`)
 
 class SyntheticEventSource extends EventTarget {
   close = vi.fn()
@@ -1341,7 +1343,7 @@ test("a reload keeps a drawer whose history state names the group it was opened 
   opened.unmount()
   // The browser restores the history state; the dashboard reads the group again.
   render(<App />)
-  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
   expect(location.pathname).toBe("/workloads/devpods/workspace")
   expect(screen.getByRole("dialog", { name: "workspace" })).toBeVisible()
 })
@@ -1736,7 +1738,7 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   const job = { name: "train", uid: "old", status: "Running", pods: [] }
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
     [scoped(path)]: [job],
     [`${path}&group=research`]: [],
     "/api/v1/jobs/train": job,
@@ -1747,8 +1749,8 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
   expect(await screen.findByText("old group logs")).toBeVisible()
   expect(screen.getByRole("button", { name: "Cancel job" })).toBeEnabled()
-  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
-  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group Lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Research research" }))
   // The link now names the group the page acts under, and the old group's drawer is gone.
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=research"))
   expect(screen.queryByRole("dialog")).toBeNull()
@@ -1764,7 +1766,7 @@ test("Workloads resets the cursor when switching groups", async () => {
   history.replaceState({}, "", "/workloads/jobs")
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
     [scoped(path)]: Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Succeeded", historical: true })),
     [`${scoped(path)}&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Succeeded", historical: true }],
     [`${path}&group=research`]: [{ name: "research-job", uid: "research", status: "Succeeded", historical: true }],
@@ -1772,8 +1774,8 @@ test("Workloads resets the cursor when switching groups", async () => {
   render(<App />)
   fireEvent.click(await screen.findByRole("button", { name: "Next" }))
   expect(await screen.findByText("second-page")).toBeVisible()
-  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
-  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group Lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Research research" }))
   expect(await screen.findByText("research-job")).toBeVisible()
   expect(fetch.mock.calls.map(([url]) => url)).not.toContain(`${path}&group=research&after=cursor-49`)
 })
@@ -1785,14 +1787,18 @@ test("Workloads shows cleaned jobs alongside a live job with the same name", asy
     { name: "train", uid: "old", status: "Succeeded", group: "lab", historical: true, exit_code: 0,
       started_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:05:00Z", reason: "Complete" },
     { name: "failed", uid: "failed", status: "Failed", group: "lab", historical: true },
+    // A job is shown under the display name of its group, and by the ID when the caller has
+    // left that group.
+    { name: "orphan", uid: "orphan", status: "Failed", group: "former", historical: true },
   ] })
   render(<App />)
   expect(await screen.findAllByRole("link", { name: "train" })).toHaveLength(2)
   const completed = within(screen.getByRole("row", { name: /train.*Succeeded/ }))
-  for (const value of ["lab", "0", "5m", "Complete"]) {
+  for (const value of ["Lab", "0", "5m", "Complete"]) {
     expect(completed.getByRole("cell", { name: value })).toBeVisible()
   }
   expect(within(screen.getByRole("row", { name: /failed.*Failed/i })).queryByRole("cell", { name: "0" })).toBeNull()
+  expect(within(screen.getByRole("row", { name: /^orphan/ })).getByRole("cell", { name: "former" })).toBeVisible()
 })
 
 // The record GET /api/v1/job-history/{uid} returns for a job whose object left the cluster.
@@ -1904,7 +1910,7 @@ test("a job that is in neither the cluster nor history is reported missing", asy
   expect(screen.queryByRole("button", { name: "Load logs" })).toBeNull()
 })
 
-const bothGroups = [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }]
+const bothGroups = [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }]
 const jobList = "/api/v1/jobs?history=true&limit=51"
 
 test("a shared job link opens under the group it names for a viewer working in another group", async () => {
@@ -1922,7 +1928,7 @@ test("a shared job link opens under the group it names for a viewer working in a
   fireEvent.click(drawer.getByRole("button", { name: "Load logs" }))
   expect(await drawer.findByText("archived train logs")).toBeVisible()
   // The switcher, the list behind the drawer and the stored selection all follow the link.
-  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
   expect(localStorage.getItem("heph-group")).toBe("lab")
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([
     "/api/v1/job-history/old?group=lab", archivedLogs, scoped(jobList), "/api/v1/billing/summary?group=lab",
@@ -1930,8 +1936,8 @@ test("a shared job link opens under the group it names for a viewer working in a
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("group=research"))).toEqual([])
 
   // Choosing another group rewrites the link and closes the drawer that belongs to the old group.
-  fireEvent.keyDown(screen.getByRole("button", { name: "Group lab" }), { key: "Enter" })
-  fireEvent.click(await screen.findByRole("menuitem", { name: "research" }))
+  fireEvent.keyDown(screen.getByRole("button", { name: "Group Lab" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Research research" }))
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?group=research"))
   expect(screen.queryByRole("dialog")).toBeNull()
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${jobList}&group=research`))
@@ -1948,16 +1954,16 @@ test("browser navigation follows the group each workload URL names", async () =>
   history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
   render(<App />)
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
-  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
 
   history.pushState({}, "", "/workloads/jobs/study?uid=other&group=research")
   window.dispatchEvent(new PopStateEvent("popstate"))
   expect(await within(await screen.findByRole("dialog", { name: "study" })).findByText("Completed")).toBeVisible()
-  expect(await screen.findByRole("button", { name: "Group research" })).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group Research" })).toBeVisible()
 
   history.back()
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
-  expect(await screen.findByRole("button", { name: "Group lab" })).toBeVisible()
+  expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([
     "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research", "/api/v1/job-history/old?group=lab",
   ])
@@ -1974,7 +1980,7 @@ test("a shared job link for a group the viewer is outside stays unreadable", asy
   render(<App />)
   expect(await screen.findByText("job not found")).toBeVisible()
   // A group the viewer does not belong to is neither adopted nor requested.
-  expect(screen.getByRole("button", { name: "Group research" })).toBeVisible()
+  expect(screen.getByRole("button", { name: "Group Research" })).toBeVisible()
   expect(localStorage.getItem("heph-group")).toBe("research")
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("group=other"))).toEqual([])
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/job-history/old?group=research")
@@ -2001,7 +2007,7 @@ test("a group the viewer loses is left like a group chosen in the switcher", asy
   history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab&after=cursor-49")
   render(<App />)
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
-  groups = [{ id: "research", role: "member", default: true }]
+  groups = [{ id: "research", display_name: "Research", role: "member", default: true }]
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
   // The drawer and the cursor belonged to the group that just left, and no navigation announced it.
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
@@ -2025,7 +2031,7 @@ test("a pinned job is read from history only once the viewer's group is known", 
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs/train?uid=old"))
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([])
   expect(within(await screen.findByRole("dialog", { name: "train" })).getByText("Loading…")).toBeVisible()
-  finishGroups(Response.json([{ id: "lab", role: "member", default: true }]))
+  finishGroups(Response.json([{ id: "lab", display_name: "Lab", role: "member", default: true }]))
   expect(await within(screen.getByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual(["/api/v1/job-history/old?group=lab"])
 })
@@ -2141,9 +2147,11 @@ test.each([
 
 test("Artifacts tabs switch from datasets to models", async () => {
   history.replaceState({}, "", "/artifacts")
+  const training = [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }]
   mockAPI(member, {
-    [scoped("/api/v1/artifacts?type=dataset")]: [{ id: "1", name: "training", owner: "riley", versions: [{ id: "v1", version: 1, status: "private" }] }],
-    [scoped("/api/v1/artifacts?type=model")]: [{ id: "2", name: "weights", owner: "riley", versions: [{ id: "v2", version: 1, status: "approved" }] }],
+    [artifactPage("dataset")]: { artifacts: training, total: 1 },
+    [artifactPage("dataset", "group")]: { artifacts: [], total: 0 },
+    [artifactPage("model")]: { artifacts: [{ id: "2", name: "weights", owner: "riley", versions: [{ id: "v2", version: 1, status: "approved" }] }], total: 1 },
   })
   render(<App />)
   expect(await screen.findByText("training")).toBeVisible()
@@ -2156,13 +2164,34 @@ test("Artifacts tabs switch from datasets to models", async () => {
   expect(screen.queryByText("training")).toBeNull()
 })
 
+test("Artifacts listing pages on the server and sends its visibility filter", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const row = (id: string) => ({ id, name: id, owner: "riley", versions: [{ id: `${id}-v1`, version: 1, status: "private" }] })
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [row("first")], total: 51 },
+    [scoped("/api/v1/artifacts?type=dataset&limit=50&offset=50")]: { artifacts: [row("second")], total: 51 },
+    [artifactPage("dataset", "public")]: { artifacts: [row("released")], total: 1 },
+  })
+  render(<App />)
+  expect(await screen.findByText("first")).toBeVisible()
+  expect(screen.getByText("1–50 / 51")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+  expect(await screen.findByText("second")).toBeVisible()
+  expect(screen.queryByText("first")).toBeNull()
+  // A filter starts again at the first page of the artifacts the server selects.
+  fireEvent.click(screen.getByRole("button", { name: "Public" }))
+  expect(await screen.findByText("released")).toBeVisible()
+  expect(screen.queryByText("second")).toBeNull()
+  expect(screen.getByText("1–1 / 1")).toBeVisible()
+})
+
 test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts"
   const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
   const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
   const items = [training, copying]
-  const fetch = mockAPI(member, { [scoped(`${base}?type=dataset`)]: items })
+  const fetch = mockAPI(member, { [artifactPage("dataset")]: () => Response.json({ artifacts: items, total: items.length }) })
   const read = fetch.getMockImplementation()!
   let failImport = true
   let failVersion = true
@@ -2195,6 +2224,8 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   expect(await screen.findByText("Version unavailable")).toBeVisible()
 
   fireEvent.click(screen.getByRole("button", { name: "Create dataset" }))
+  // The owning group is offered under its display name.
+  expect(dialog().getByRole("option", { name: "Group (Lab)" })).toBeInTheDocument()
   fireEvent.change(dialog().getByLabelText("Artifact name"), { target: { value: "new-data" } })
   fireEvent.click(dialog().getByRole("button", { name: "Create dataset" }))
   expect(await screen.findByText("new-data")).toBeVisible()
@@ -2241,11 +2272,11 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
 
 test("Artifacts import retains its original group when the selected group changes", async () => {
   history.replaceState({}, "", "/artifacts")
-  const path = "/api/v1/artifacts?type=dataset"
+  const path = "/api/v1/artifacts?type=dataset&limit=50&offset=0"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "member" }],
-    [scoped(path)]: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }],
-    [path + "&group=research"]: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
     "/api/v1/artifacts/a/import": {},
   })
   const client = new QueryClient()
@@ -2749,10 +2780,10 @@ test("micro-credit formatting preserves fractional amounts", () => {
 test("granting credits sends the selected group and integer micro-credit amount", async () => {
   history.replaceState({}, "", "/admin/billing")
   const fetch = mockAPI(admin, {
-    "/api/v1/admin/billing/summary": { currency: "credits", groups: [{ group_id: "lab" }] },
+    "/api/v1/admin/billing/summary": { currency: "credits", groups: [{ group_id: "lab", display_name: "Lab" }] },
   })
   render(<App />)
-  fireEvent.click(await screen.findByRole("button", { name: "Grant credits to lab" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Grant credits to Lab (lab)" }))
   const dialog = within(screen.getByRole("dialog", { name: "Grant / Top Up Credits" }))
   fireEvent.change(dialog.getByLabelText("Amount (credits)"), { target: { value: "2.030001" } })
   fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Research allocation" } })
@@ -2768,15 +2799,24 @@ test("admin billing summarizes balance, top-ups and spend per group", async () =
   history.replaceState({}, "", "/admin/billing")
   mockAPI(admin, {
     "/api/v1/admin/billing/summary": { currency: "USD", groups: [
-      { group_id: "lab", billing_state: "warning", balance_micros: 1_250_000, topup_micros: 5_000_000, month_spend_micros: 3_750_000, total_spend_micros: 20_000_000 },
-      { group_id: "research", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+      { group_id: "lab", display_name: "Vision Lab", billing_state: "warning", balance_micros: 1_250_000, topup_micros: 5_000_000, month_spend_micros: 3_750_000, total_spend_micros: 20_000_000 },
+      { group_id: "lab-2", display_name: "Vision Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
     ] },
   })
   render(<App />)
-  const lab = within(await screen.findByRole("row", { name: /^lab.*Warning/ }))
-  expect(lab.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["lab", "Warning", "$1.25", "$5.00", "$3.75", "$20.00", "Grant credits"])
-  expect(within(screen.getByRole("row", { name: /^research.*Normal/ })).getAllByRole("cell").map((cell) => cell.textContent))
-    .toEqual(["research", "Normal", "$0.00", "$0.00", "$0.00", "$0.00", "Grant credits"])
+  // Groups of one name are told apart by the IDs under their names.
+  const lab = within(await screen.findByRole("row", { name: /^Vision Lab lab Warning/ }))
+  expect(lab.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Vision Lab lab", "Warning", "$1.25", "$5.00", "$3.75", "$20.00", "Grant credits"])
+  expect(within(screen.getByRole("row", { name: /^Vision Lab lab-2 Normal/ })).getAllByRole("cell").map((cell) => cell.textContent))
+    .toEqual(["Vision Lab lab-2", "Normal", "$0.00", "$0.00", "$0.00", "$0.00", "Grant credits"])
+  fireEvent.click(within(screen.getByRole("row", { name: /^Vision Lab lab-2 Normal/ })).getByRole("button", { name: "Grant credits to Vision Lab (lab-2)" }))
+  // The credit form names each option by display name and ID, so one group of a shared name
+  // is never credited for another.
+  const dialog = within(await screen.findByRole("dialog", { name: "Grant / Top Up Credits" }))
+  expect(dialog.getByRole("combobox", { name: "Group" })).toHaveTextContent("Vision Lab (lab-2)")
+  fireEvent.keyDown(dialog.getByRole("combobox", { name: "Group" }), { key: "Enter" })
+  expect(await screen.findByRole("option", { name: "Vision Lab (lab)" })).toBeVisible()
+  expect(screen.getByRole("option", { name: "Vision Lab (lab-2)" })).toBeVisible()
 })
 
 test("creating a local user sends only account fields", async () => {
@@ -2798,7 +2838,7 @@ test("creating a local user sends only account fields", async () => {
 test("Billing names its group and the member behind each ledger entry", async () => {
   history.replaceState({}, "", "/billing")
   mockAPI(member, {
-    [scoped("/api/v1/billing/summary")]: { group_id: "lab", currency: "USD", balance_micros: 11_750_000 },
+    [scoped("/api/v1/billing/summary")]: { group_id: "lab", display_name: "Lab", currency: "USD", balance_micros: 11_750_000 },
     [scoped("/api/v1/billing/ledger?limit=50&offset=0")]: { total: 2, entries: [
       { id: "2", tenant_id: "lee", entry_type: "charge", amount_micros: -250_000, balance_after_micros: 11_750_000, created_at: "2026-12-03T00:00:00Z" },
       { id: "1", entry_type: "grant", amount_micros: 12_000_000, balance_after_micros: 12_000_000, note: "Research allocation", created_at: "2026-12-01T00:00:00Z" },
@@ -2812,14 +2852,16 @@ test("Billing names its group and the member behind each ledger entry", async ()
   const grant = within(screen.getByRole("row", { name: /^Dec 1.*Grant —/ }))
   expect(grant.getByText("$12.00", { selector: "td:nth-child(4)" })).toBeVisible()
   expect(grant.getByText("$12.00", { selector: "td:nth-child(5)" })).toBeVisible()
+  // The group is named by its display name, above the ID that addresses it.
+  expect(within(screen.getByRole("alert")).getByText("Lab")).toBeVisible()
   expect(within(screen.getByRole("alert")).getByText("lab")).toBeVisible()
 })
 
 test("the group switcher scopes every group page and remembers the selection", async () => {
   history.replaceState({}, "", "/billing")
   const read = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", role: "member", default: true }, { id: "research", role: "admin", default: false }],
-    [scoped("/api/v1/billing/summary")]: { group_id: "lab", currency: "USD", balance_micros: 91_250_000 },
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "admin", default: false }],
+    [scoped("/api/v1/billing/summary")]: { group_id: "lab", display_name: "Lab", currency: "USD", balance_micros: 91_250_000 },
     [scoped("/api/v1/billing/ledger?limit=50&offset=0")]: { total: 51, entries: [] },
     [scoped("/api/v1/billing/ledger?limit=50&offset=50")]: { total: 51, entries: [{ entry_type: "grant", note: "Lab second page", amount_micros: 1, created_at: "2026-12-01T00:00:00Z" }] },
     "/api/v1/billing/ledger?limit=50&offset=0&group=research": { total: 1, entries: [{ entry_type: "grant", note: "Research first page", amount_micros: 2, created_at: "2026-12-01T00:00:00Z" }] },
@@ -2830,16 +2872,17 @@ test("the group switcher scopes every group page and remembers the selection", a
     String(input) === "/api/v1/billing/summary?group=research" ? research : read(input, init))
   vi.stubGlobal("fetch", fetch)
   render(<App />)
-  const switcher = await screen.findByRole("button", { name: "Group lab" })
+  const switcher = await screen.findByRole("button", { name: "Group Lab" })
   expect((await screen.findAllByText("$91.25")).length).toBeGreaterThan(0)
   fireEvent.click(await screen.findByRole("button", { name: "Next page" }))
   expect(await screen.findByText("Lab second page")).toBeVisible()
   expect(screen.getByText("51–51 / 51")).toBeVisible()
   await waitFor(() => expect(fetch.mock.calls.map(([path]) => path)).toContain(scoped("/api/v1/billing/summary")))
   fireEvent.keyDown(switcher, { key: "Enter" })
-  expect(await screen.findByRole("menuitem", { name: "lab default" })).toBeVisible()
-  fireEvent.click(screen.getByRole("menuitem", { name: "research" }))
-  expect(await screen.findByRole("button", { name: "Group research" })).toBeVisible()
+  // Each group is named by its display name, above the ID that addresses it.
+  expect(await screen.findByRole("menuitem", { name: "Lab lab default" })).toBeVisible()
+  fireEvent.click(screen.getByRole("menuitem", { name: "Research research" }))
+  expect(await screen.findByRole("button", { name: "Group Research" })).toBeVisible()
   await waitFor(() => expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/billing/summary?group=research"))
   expect(screen.queryAllByText("$91.25")).toHaveLength(0)
   expect(screen.queryByText("Lab second page")).toBeNull()
@@ -2847,7 +2890,7 @@ test("the group switcher scopes every group page and remembers the selection", a
   expect(await screen.findByText("Research first page")).toBeVisible()
   expect(screen.getByText("1–1 / 1")).toBeVisible()
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/billing/ledger?limit=50&offset=50&group=research")
-  finishResearch(Response.json({ group_id: "research", currency: "USD", balance_micros: 42_500_000 }))
+  finishResearch(Response.json({ group_id: "research", display_name: "Research", currency: "USD", balance_micros: 42_500_000 }))
   expect((await screen.findAllByText("$42.50")).length).toBeGreaterThan(0)
   expect(localStorage.getItem("heph-group")).toBe("research")
   // The selection outlives navigation.
@@ -2857,7 +2900,10 @@ test("the group switcher scopes every group page and remembers the selection", a
 
 test("Overview lists the caller's groups and selects the default on the server", async () => {
   history.replaceState({}, "", "/overview")
-  let memberships = [{ id: "lab", role: "member", default: false }, { id: "research", role: "admin", default: false }]
+  let memberships = [
+    { id: "lab", display_name: "Lab", role: "member", default: false },
+    { id: "research", display_name: "Research", role: "admin", default: false },
+  ]
   let fail = true
   const read = mockAPI(member).getMockImplementation()!
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2876,7 +2922,8 @@ test("Overview lists the caller's groups and selects the default on the server",
   render(<App />)
   // Without a default and without a selection, a group page asks for a group instead of reading one.
   expect(await screen.findByText("Select a group")).toBeVisible()
-  const research = within(await screen.findByRole("row", { name: /^research Admin/ }))
+  // Each group is named by its display name, above the ID that addresses it.
+  const research = within(await screen.findByRole("row", { name: /^Research research Admin/ }))
   fireEvent.click(research.getByRole("button", { name: "Set default" }))
   expect(await screen.findByText("Could not select the group")).toBeVisible()
   expect(screen.getByText("Select a group")).toBeVisible()
@@ -2885,7 +2932,7 @@ test("Overview lists the caller's groups and selects the default on the server",
   await waitFor(() => expect(screen.queryByText("Select a group")).toBeNull())
   await waitFor(() => expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/usage?group=research"))
   expect(research.getByRole("button", { name: "Set default" })).toBeDisabled()
-  expect(within(screen.getByRole("row", { name: /^lab Member/ })).getByText("—")).toBeVisible()
+  expect(within(screen.getByRole("row", { name: /^Lab lab Member/ })).getByText("—")).toBeVisible()
 })
 
 test("an account outside every group is told so instead of reading a default group", async () => {
@@ -2900,11 +2947,11 @@ test("an account outside every group is told so instead of reading a default gro
 const adminGroups = "/api/v1/admin/groups"
 const groupFixtures = [
   {
-    id: "lab", cluster_queue: "", cohort: "", allowed_datasets: [] as string[], datasets_overridden: false, billing_state: "normal", balance_micros: 1_250_000,
+    id: "lab", display_name: "Lab", description: "", cluster_queue: "", cohort: "", allowed_datasets: [] as string[], datasets_overridden: false, billing_state: "normal", balance_micros: 1_250_000,
     members: [{ tenant_id: "local", username: "riley", role: "admin" }, { tenant_id: "external", username: "lee", role: "member" }],
   },
   {
-    id: "research", cluster_queue: "research-cq", cohort: "pool", allowed_datasets: ["open"], datasets_overridden: true, billing_state: "warning", balance_micros: -250_000,
+    id: "research", display_name: "Research Group", description: "Projects on the shared GPU pool", cluster_queue: "research-cq", cohort: "pool", allowed_datasets: ["open"], datasets_overridden: true, billing_state: "warning", balance_micros: -250_000,
     members: [],
   },
 ]
@@ -2921,11 +2968,19 @@ function mockGroups() {
     if (path === adminGroups && init?.method !== "POST") return Response.json(groups)
     const group = groups.find((item) => path.startsWith(`${adminGroups}/${item.id}`))
     if (path === adminGroups && init?.method === "POST") {
-      groups.push({ ...groupFixtures[0], id: JSON.parse(String(init.body)).id, balance_micros: 0, members: [] })
-      return new Response(null, { status: 201 })
+      // The server spells the ID from the name and numbers it while the ID is taken.
+      const { display_name, description } = JSON.parse(String(init.body))
+      const slug = display_name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")
+      let id = slug
+      for (let n = 2; groups.some((item) => item.id === id); n++) id = `${slug}-${n}`
+      const created = { ...groupFixtures[0], id, display_name, description, balance_micros: 0, members: [] }
+      groups.push(created)
+      return Response.json(created, { status: 201 })
     }
     if (group && init?.method === "PATCH") {
       const patch = JSON.parse(String(init.body))
+      if (patch.display_name !== undefined) group.display_name = patch.display_name
+      if (patch.description !== undefined) group.description = patch.description
       if (patch.reset_allowed_datasets) Object.assign(group, { allowed_datasets: [], datasets_overridden: false })
       if (patch.allowed_datasets) Object.assign(group, { allowed_datasets: patch.allowed_datasets, datasets_overridden: true })
       if (patch.cluster_queue !== undefined) group.cluster_queue = patch.cluster_queue
@@ -2952,61 +3007,77 @@ function mockGroups() {
   return { groups, fetch }
 }
 
-async function openGroupAction(id: string, action: "Edit" | "Members") {
-  fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${id}` }), { key: "Enter" })
+// openGroupAction opens an action of the group shown under a display name.
+async function openGroupAction(name: string, action: "Edit" | "Members") {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${name}` }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: action }))
-  return within(await screen.findByRole("dialog", { name: action === "Edit" ? "Edit group" : `Members of ${id}` }))
+  return within(await screen.findByRole("dialog", { name: action === "Edit" ? "Edit group" : `Members of ${name}` }))
 }
 
-test("admins create groups and bind each one to a queue, a cohort and a dataset allowlist", async () => {
+test("admins create groups by name, rename them and bind each one to a queue, a cohort and a dataset allowlist", async () => {
   history.replaceState({}, "", "/admin/groups")
   const { groups, fetch } = mockGroups()
   render(<App />)
-  const lab = within(await screen.findByRole("row", { name: /^lab / }))
+  // A group is listed under its display name and description, above the ID that addresses it.
+  const lab = within(await screen.findByRole("row", { name: /^Lab lab/ }))
   expect(lab.getByText("default")).toBeVisible()
   expect(lab.getByText("Configured")).toBeVisible()
   // An administrator of the group is marked; an ordinary member is listed by name.
   expect(within(lab.getByText("riley")).getByText("Admin")).toBeVisible()
   expect(lab.getByText("lee")).toBeVisible()
-  const research = within(await screen.findByRole("row", { name: /^research / }))
+  const research = within(await screen.findByRole("row", { name: /^Research Group research/ }))
+  expect(research.getByText("Projects on the shared GPU pool")).toBeVisible()
   expect(research.getByText("research-cq")).toBeVisible()
   expect(research.getByText("pool")).toBeVisible()
   expect(research.getByText("open")).toBeVisible()
 
-  fireEvent.click(screen.getByRole("button", { name: "Create group" }))
-  fireEvent.change(screen.getByLabelText("ID"), { target: { value: "vision" } })
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Create group" })).getByRole("button", { name: "Create group" }))
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith(adminGroups, expect.objectContaining({ method: "POST", body: JSON.stringify({ id: "vision" }) })))
-  expect(await screen.findByRole("row", { name: /^vision / })).toBeVisible()
+  // A new group needs a name only. The server returns the ID it derived.
+  const create = async (fields: Record<string, string>) => {
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "Create group" }))
+    for (const [label, value] of Object.entries(fields)) fireEvent.change(dialog.getByLabelText(label), { target: { value } })
+    fireEvent.click(dialog.getByRole("button", { name: "Create group" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  }
+  await create({ Name: " Vision Lab ", Description: "Legged robots" })
+  expect(fetch).toHaveBeenCalledWith(adminGroups, expect.objectContaining({ method: "POST", body: JSON.stringify({ display_name: "Vision Lab", description: "Legged robots" }) }))
+  const created = within(await screen.findByRole("row", { name: /^Vision Lab vision-lab/ }))
+  expect(created.getByText("Legged robots")).toBeVisible()
+  // A second group of the same name is listed under the next ID.
+  await create({ Name: "Vision Lab" })
+  expect(await screen.findByRole("row", { name: /^Vision Lab vision-lab-2/ })).toBeVisible()
 
-  const edit = await openGroupAction("research", "Edit")
+  // Renaming sends the new name to the same ID. An unchanged field is left out.
+  const edit = await openGroupAction("Research Group", "Edit")
+  expect(edit.getByText("research")).toBeVisible()
+  fireEvent.change(edit.getByLabelText("Name"), { target: { value: "Robotics Lab" } })
   fireEvent.change(edit.getByLabelText("Cluster queue"), { target: { value: "vision-cq" } })
   fireEvent.click(await edit.findByLabelText("closed"))
   fireEvent.click(edit.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
-    method: "PATCH", body: JSON.stringify({ cluster_queue: "vision-cq", allowed_datasets: ["open", "closed"] }),
+    method: "PATCH", body: JSON.stringify({ display_name: "Robotics Lab", cluster_queue: "vision-cq", allowed_datasets: ["open", "closed"] }),
   }))
-  const rebound = within(await screen.findByRole("row", { name: /^research / }))
+  const rebound = within(await screen.findByRole("row", { name: /^Robotics Lab research/ }))
   expect(rebound.getByText("vision-cq")).toBeVisible()
   expect(rebound.getByText("open, closed")).toBeVisible()
 
   // Returning to the configured datasets sends a reset, never an empty allowlist.
-  const reset = await openGroupAction("research", "Edit")
+  const reset = await openGroupAction("Robotics Lab", "Edit")
   fireEvent.click(reset.getByLabelText("Override allowed datasets"))
   fireEvent.click(reset.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(fetch).toHaveBeenCalledWith(`${adminGroups}/research`, expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ reset_allowed_datasets: true }),
   }))
-  expect(groups.find((group) => group.id === "research")).toMatchObject({ cluster_queue: "vision-cq", cohort: "pool", datasets_overridden: false })
+  expect(groups.find((group) => group.id === "research")).toMatchObject({ display_name: "Robotics Lab", cluster_queue: "vision-cq", cohort: "pool", datasets_overridden: false })
 })
 
 test("admins add, promote and remove the members of a group", async () => {
   history.replaceState({}, "", "/admin/groups")
   const { groups, fetch } = mockGroups()
   render(<App />)
-  const dialog = await openGroupAction("lab", "Members")
+  const dialog = await openGroupAction("Lab", "Members")
   fireEvent.click(within(dialog.getByRole("row", { name: /^riley/ })).getByRole("button", { name: "Make member" }))
   await waitFor(() => expect(within(dialog.getByRole("row", { name: /^riley/ })).getByText("Member")).toBeVisible())
   expect(fetch).toHaveBeenCalledWith("/api/v1/groups/lab/members/local", expect.objectContaining({ method: "PUT", body: JSON.stringify({ role: "member" }) }))

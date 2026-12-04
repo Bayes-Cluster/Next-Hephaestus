@@ -19,6 +19,12 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+// groupJob is a request for a job under a group. An empty group selects the caller's default.
+func groupJob(cfg *config.Config, name, group, datasets string) string {
+	return `{"name":"` + name + `","group":"` + group + `","datasets":[` + datasets + `],"flavor":"cpu-small","image":"pytorch-cpu","command":["true"],` +
+		`"git":{"repo_url":"` + cfg.Auth.IssuerURL + `/alice/demo.git","commit_sha":"` + strings.Repeat("a", 40) + `"}}`
+}
+
 func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
@@ -38,7 +44,7 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 	ctx := t.Context()
 	alice := joinGroup(t, db, "alice", "lab")
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "research"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, platform, "research", alice.ID, "member"); err != nil {
@@ -62,11 +68,6 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+who+"-token")
 		return r
 	}
-	job := func(name, group, datasets string) string {
-		t.Helper()
-		return `{"name":"` + name + `","group":"` + group + `","datasets":[` + datasets + `],"flavor":"cpu-small","image":"pytorch-cpu","command":["true"],` +
-			`"git":{"repo_url":"` + cfg.Auth.IssuerURL + `/alice/demo.git","commit_sha":"` + strings.Repeat("a", 40) + `"}}`
-	}
 	queueOf := func(name string) string {
 		t.Helper()
 		j, err := client.BatchV1().Jobs(alice.Namespace).Get(ctx, name, meta.GetOptions{})
@@ -76,19 +77,19 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 		return j.Labels["kueue.x-k8s.io/queue-name"] + " " + j.Labels["next-hephaestus.io/group"]
 	}
 	// An omitted group is the default group, and a named one must be one of the caller's.
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("default", "", "")), 201, "")
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("picked", "research", "")), 201, "")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "default", "", "")), 201, "")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "picked", "research", "")), 201, "")
 	if got := queueOf("default") + " / " + queueOf("picked"); got != "lq-lab lab / lq-research research" {
 		t.Fatalf("queued through %q", got)
 	}
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("ghost", "ghost", "")), 404, "group not found")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "ghost", "ghost", "")), 404, "group not found")
 	checkRequest(t, h, bear("POST", "/api/v1/devpods", "alice", `{"name":"studio","group":"research","flavor":"cpu-small","image":"pytorch-cpu"}`), 201, "")
 	if d, err := client.AppsV1().Deployments(alice.Namespace).Get(ctx, "studio", meta.GetOptions{}); err != nil ||
 		d.Labels["kueue.x-k8s.io/queue-name"] != "lq-research" || d.Spec.Template.Labels["next-hephaestus.io/group"] != "research" {
 		t.Fatalf("DevPod labels = %v, %v", d.GetLabels(), err)
 	}
 	// Without a group there is nothing to queue or bill against.
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "bob", job("bobs", "", "")), 404, "no default group")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "bob", groupJob(cfg, "bobs", "", "")), 404, "no default group")
 	checkRequest(t, h, bear("GET", "/api/v1/quota", "bob", ""), 404, "no default group")
 	for _, path := range []string{"/api/v1/quota?group=lab", "/api/v1/datasets?group=lab", "/api/v1/billing/ledger?group=lab"} {
 		checkRequest(t, h, bear("GET", path, "bob", ""), 404, "group not found")
@@ -119,12 +120,12 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 			t.Errorf("%s targets %q, want %q", name, got, target)
 		}
 	}
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("denied", "research", `"lab-only"`)), 403, "FORBIDDEN")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "denied", "research", `"lab-only"`)), 403, "FORBIDDEN")
 	checkRequest(t, h, bear("PATCH", "/api/v1/admin/groups/research", "admin", `{"cohort":"missing-cohort"}`), 204, "")
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("queue-unavailable", "research", `"open"`)), 503, "group queue is unavailable")
-	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", job("allowed", "lab", `"lab-only"`)), 201, "")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "queue-unavailable", "research", `"open"`)), 503, "group queue is unavailable")
+	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "allowed", "lab", `"lab-only"`)), 201, "")
 	w = checkRequest(t, h, bear("GET", "/api/v1/groups", "alice", ""), 200, "")
-	if want := `[{"id":"lab","role":"member","default":true},{"id":"research","role":"member","default":false}]`; w.Body.String() != want+"\n" {
+	if want := `[{"id":"lab","display_name":"lab","role":"member","default":true},{"id":"research","display_name":"research","role":"member","default":false}]`; w.Body.String() != want+"\n" {
 		t.Fatalf("memberships = %s, want %s", w.Body, want)
 	}
 }

@@ -46,7 +46,7 @@ func TestRemoteMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Tools act under the caller's default group unless the tool names another one.
-	if err := db.CreateGroup(t.Context(), "lab", "admin"); err != nil {
+	if _, err := db.CreateGroup(t.Context(), api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
@@ -271,7 +271,7 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	ctx := t.Context()
 	alice := joinGroup(t, db, "alice", "lab")
 	platform := api.UserInfo{Role: "admin"}
-	if err := db.CreateGroup(ctx, "research", "admin"); err != nil {
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "research"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMember(ctx, platform, "research", alice.ID, "member"); err != nil {
@@ -279,6 +279,10 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	}
 	// Research may mount no dataset, so what a read returns tells the groups apart.
 	if err := db.UpdateGroup(ctx, "research", api.GroupPatch{AllowedDatasets: ptr.To([]string{})}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	artifact, _, err := db.CreateArtifact(ctx, alice.ID, "alice", "dataset", "data", "", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	client := fake.NewSimpleClientset()
@@ -330,16 +334,34 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 		}
 	}
 
+	// The artifact listing is one page of rows with the number of matches, filtered and
+	// validated like it is over HTTP. Only the creator changes an artifact's metadata.
+	if got, failed := call("list_artifacts", map[string]any{"visibility": "public", "limit": 1}); failed ||
+		!strings.Contains(got, `"artifacts":[{"id":"static-open"`) || !strings.Contains(got, `"total":1`) {
+		t.Errorf("list_artifacts = %q (error %v)", got, failed)
+	}
+	if got, failed := call("list_artifacts", map[string]any{"q": "data"}); failed || !strings.Contains(got, artifact.ID) {
+		t.Errorf("list_artifacts by name = %q (error %v)", got, failed)
+	}
+	if got, failed := call("list_artifacts", map[string]any{"visibility": "hidden"}); !failed || !strings.Contains(got, "visibility must be") {
+		t.Errorf("list_artifacts with an unknown visibility = %q (error %v)", got, failed)
+	}
+	if got, failed := call("update_artifact", map[string]any{"id": artifact.ID, "tags": []any{"NLP"}}); failed ||
+		!strings.Contains(got, `"tags":["nlp"]`) {
+		t.Errorf("update_artifact = %q (error %v)", got, failed)
+	}
+
 	// The default group is the caller's on the server, so every client of the caller shares it.
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":true`) ||
-		!strings.Contains(groups, `"id":"research","role":"member","default":false`) {
+	// Each membership names the group as its members see it, next to the ID that addresses it.
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":true`) ||
+		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":false`) {
 		t.Errorf("list_groups = %q (error %v)", groups, failed)
 	}
 	if got, failed := call("set_default_group", map[string]any{"group": "research"}); failed || got != `{"group":"research","status":"default"}` {
 		t.Errorf("set_default_group = %q (error %v)", got, failed)
 	}
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","role":"member","default":false`) ||
-		!strings.Contains(groups, `"id":"research","role":"member","default":true`) {
+	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":false`) ||
+		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":true`) {
 		t.Errorf("list_groups after selecting the default = %q (error %v)", groups, failed)
 	}
 	if got, failed := call("set_default_group", map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {

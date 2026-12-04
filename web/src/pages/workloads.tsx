@@ -101,7 +101,7 @@ export function Workloads({ group, scope }: PageProps) {
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && <>
           {kind === "jobs" && jobNotice && !name && <p role="status" className="mb-2 text-sm">{jobNotice}</p>}
-          {(kind !== "jobs" || !scope.pending) && <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
+          {(kind !== "jobs" || !scope.pending) && <WorkloadList key={kind === "jobs" ? group : kind} params={listParams} group={group} groupName={scope.name} kind={kind} label={label} selected={name} removed={kind === "jobs" ? removedJobs : undefined} />}
         </>}
       </TabsContent>)}
     </Tabs>
@@ -135,8 +135,9 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ params, kind, group, label, selected, removed }: {
-  params: URLSearchParams; kind: string; group?: string; label: string; selected?: string; removed?: ReadonlySet<string>
+function WorkloadList({ params, kind, group, groupName, label, selected, removed }: {
+  params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
+  removed?: ReadonlySet<string>
 }) {
   const client = useQueryClient()
   const [, setParams] = useSearchParams()
@@ -203,7 +204,7 @@ function WorkloadList({ params, kind, group, label, selected, removed }: {
               {item.stop_reason && <Status value={item.stop_reason} />}
             </div></TableCell>
             {jobs && <>
-              <TableCell>{item.group || "—"}</TableCell>
+              <TableCell>{item.group ? groupName(item.group) : "—"}</TableCell>
               <TableCell className={numeric}>{item.exit_code ?? "—"}</TableCell>
               <TableCell className={numeric}>{item.started_at && item.finished_at
                 ? duration(Date.parse(item.finished_at) - Date.parse(item.started_at)) : "—"}</TableCell>

@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
@@ -163,12 +166,14 @@ func (m *Transfers) ImportArtifact(ctx context.Context, tenantID, ns, source str
 	return name, nil
 }
 
+// StaticArtifacts lists the datasets configured for a group as public artifacts of the registry.
 func (m *Transfers) StaticArtifacts(ctx context.Context) []api.Artifact {
 	out := []api.Artifact{}
 	for _, d := range m.cfg.GroupDatasets(config.Group(ctx)) {
 		id := "static-" + d.Name
 		v := api.ArtifactVersion{ID: id + "-v1", ArtifactID: id, Owner: "public", Name: d.Name, Type: "dataset", Version: 1, Status: "approved"}
-		out = append(out, api.Artifact{ID: id, Owner: v.Owner, Name: d.Name, Type: v.Type, Versions: []api.ArtifactVersion{v}})
+		out = append(out, api.Artifact{ID: id, Owner: v.Owner, Name: d.Name, Type: v.Type, Description: d.Description, Tags: []string{},
+			Versions: []api.ArtifactVersion{v}})
 	}
 	return out
 }
@@ -180,3 +185,40 @@ func (m *Transfers) ArtifactOwner(namespace string) string {
 func ValidArtifactType(kind string) bool { return kind == "dataset" || kind == "model" }
 
 func ValidArtifactName(name string) bool { return config.IsLabel(name) }
+
+const (
+	MaxArtifactDescription = 1024
+	MaxArtifactTags        = 20
+)
+
+// ArtifactDescription returns the description of an artifact without surrounding whitespace. It
+// is plain text of at most MaxArtifactDescription characters; paragraphs and tabs are kept.
+func ArtifactDescription(description string) (string, error) {
+	description = strings.ReplaceAll(strings.TrimSpace(description), "\r\n", "\n")
+	if utf8.RuneCountInString(description) > MaxArtifactDescription ||
+		strings.IndexFunc(description, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) >= 0 {
+		return "", invalid("description must be plain text of at most %d characters", MaxArtifactDescription)
+	}
+	return description, nil
+}
+
+// ArtifactTags returns the tags of an artifact trimmed, lowercased and sorted without repeats.
+// Each one is an RFC 1123 label, as a topic is on a code host, so that a tag is matched whole
+// and can be typed into a command line.
+func ArtifactTags(tags []string) ([]string, error) {
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		out = append(out, strings.ToLower(strings.TrimSpace(tag)))
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	for _, tag := range out {
+		if !config.IsLabel(tag) {
+			return nil, invalid("tags must be RFC 1123 labels such as llm or computer-vision")
+		}
+	}
+	if len(out) > MaxArtifactTags {
+		return nil, invalid("an artifact carries at most %d tags", MaxArtifactTags)
+	}
+	return out, nil
+}

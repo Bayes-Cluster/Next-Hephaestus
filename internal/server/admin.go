@@ -230,15 +230,17 @@ func (s server) cluster(w http.ResponseWriter, r *http.Request, _ api.UserInfo, 
 	return err
 }
 
+const defaultPageSize, maxPageSize = 50, 500
+
 func page(r *http.Request) (int, int, error) {
-	limit, offset := 50, 0
+	limit, offset := defaultPageSize, 0
 	for _, p := range []struct {
 		name  string
 		value *int
 	}{{"limit", &limit}, {"offset", &offset}} {
 		if raw := r.URL.Query().Get(p.name); raw != "" {
 			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 || p.name == "limit" && (n < 1 || n > 500) {
+			if err != nil || n < 0 || p.name == "limit" && (n < 1 || n > maxPageSize) {
 				return 0, 0, invalid("invalid " + p.name)
 			}
 			*p.value = n

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { Check, Plus, X } from "lucide-react"
-import { ErrorAlert, FormDialog, GridTable, QueryState, Status, TextField } from "@/components/dashboard"
+import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -33,15 +33,18 @@ type ArtifactDialog = { action: "create"; group?: string }
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
 
-export function Artifacts({ refresh, group }: PageProps) {
+export function Artifacts({ refresh, group, scope }: PageProps) {
   const [kind, setKind] = useState<ArtifactVersion["type"]>("dataset")
   const [filter, setFilter] = useState<typeof filters[number]>("All")
+  const [offset, setOffset] = useState(0)
   const [dialog, setDialog] = useState<ArtifactDialog>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const createButton = useRef<HTMLButtonElement>(null)
   const dialogTrigger = useRef<HTMLButtonElement>(null)
-  const items = useGroupQuery<Artifact[]>(`/api/v1/artifacts?type=${kind}`, group)
+  const query = new URLSearchParams({ type: kind, limit: String(pageSize), offset: String(offset) })
+  if (filter !== "All") query.set("visibility", filter.toLowerCase())
+  const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group)
 
   async function save(path: string, method: "POST" | "DELETE", data?: object) {
     setError("")
@@ -75,15 +78,10 @@ export function Artifacts({ refresh, group }: PageProps) {
     },
   }
 
-  const rows = items.data?.flatMap((a) => a.versions.flatMap((v, index) => {
-    const groupOwned = a.owner.startsWith("group/")
-    const visibility = groupOwned ? "Group" : a.owner === "public" || v.status === "approved" ? "Public" : "Private"
-    return (groupOwned && a.owner !== `group/${group}`) || (filter !== "All" && filter !== visibility)
-      ? [] : [{ a, v, index, groupOwned }]
-  }))
+  const rows = items.data?.artifacts.flatMap((a) => a.versions.map((v, index) => ({ a, v, index, groupOwned: a.owner.startsWith("group/") })))
 
   return <section className="grid gap-3" aria-label="Artifacts">
-    <Tabs value={kind} onValueChange={(value) => setKind(value === "model" ? "model" : "dataset")}>
+    <Tabs value={kind} onValueChange={(value) => { setKind(value === "model" ? "model" : "dataset"); setOffset(0) }}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <TabsList aria-label="Artifact type">
           <TabsTrigger value="dataset">Dataset</TabsTrigger>
@@ -93,10 +91,10 @@ export function Artifacts({ refresh, group }: PageProps) {
       </div>
       <div role="group" aria-label="Artifact visibility" className="mt-2 flex flex-wrap gap-1">
         {filters.map((value) => <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"}
-          aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</Button>)}
+          aria-pressed={filter === value} onClick={() => { setFilter(value); setOffset(0) }}>{value}</Button>)}
       </div>
       {error && <ErrorAlert>{error}</ErrorAlert>}
-      {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0">
+      {kinds.map((value) => <TabsContent key={value} value={value} className="min-w-0 space-y-3">
         {kind === value && <QueryState query={items}>
           <GridTable columns={["Name", "Owner", "Version", "Status", "Actions"]} empty={kind === "dataset" ? "No datasets" : "No models"}>
             {rows?.length ? rows.map(({ a, v, index, groupOwned }) => <TableRow key={v.id}>
@@ -116,6 +114,7 @@ export function Artifacts({ refresh, group }: PageProps) {
               </div>}</TableCell>
             </TableRow>) : null}
           </GridTable>
+          <Pagination offset={offset} total={items.data?.total ?? 0} onChange={setOffset} />
         </QueryState>}
       </TabsContent>)}
     </Tabs>
@@ -128,7 +127,7 @@ export function Artifacts({ refresh, group }: PageProps) {
         Owner
         <select name="scope" defaultValue={filter === "Group" ? "group" : "private"} className="rounded-md border bg-background p-2">
           <option value="private">Private</option>
-          <option value="group">Group ({dialog.group})</option>
+          <option value="group">Group ({scope.name(dialog.group)})</option>
         </select>
       </label>}
     </FormDialog>}

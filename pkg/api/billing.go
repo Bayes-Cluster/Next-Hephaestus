@@ -15,6 +15,7 @@ type BillingBreakdown struct {
 
 type BillingSummary struct {
 	GroupID          string             `json:"group_id"`
+	DisplayName      string             `json:"display_name"`
 	Mode             string             `json:"mode"`
 	Currency         string             `json:"currency"`
 	BillingState     string             `json:"billing_state"`
@@ -28,6 +29,7 @@ type BillingSummary struct {
 // GroupBilling is one group's standing in the admin billing summary.
 type GroupBilling struct {
 	ID               string  `json:"group_id"`
+	DisplayName      string  `json:"display_name"`
 	BillingState     string  `json:"billing_state"`
 	BalanceMicros    int64   `json:"balance_micros"`
 	TopupMicros      int64   `json:"topup_micros"`

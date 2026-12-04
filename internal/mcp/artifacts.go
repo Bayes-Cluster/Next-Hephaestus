@@ -7,18 +7,24 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type artifactID struct {
+	ID string `json:"id"`
+}
+
 func addArtifactTools(s *sdk.Server, c Service) {
-	type listInput struct {
-		Type string `json:"type,omitempty" jsonschema:"dataset or model, omit for both"`
+	AddTool(s, "list_artifacts", "Discover artifacts you may use, one row per artifact with the versions you may see, bind and publish. Acts under one group, your default unless group names another: it lists your personal artifacts, that group's artifacts and public artifacts. Filters by type, name text, tag and visibility narrow those artifacts before they are searched and paged. Returns one page and the total number of matches", func(ctx context.Context, in struct {
+		api.ArtifactListOptions
 		groupInput
-	}
-	AddTool(s, "list_artifacts", "Discover personal, public, and shared group artifacts. Approved group versions bind read-only in their owning group", func(ctx context.Context, in listInput) ([]api.Artifact, error) {
-		return c.ListArtifacts(ctx, in.Type, in.Group)
+	}) (api.ArtifactPage, error) {
+		return c.ListArtifacts(ctx, in.ArtifactListOptions, in.Group)
 	})
-	AddTool(s, "create_artifact", "Register a dataset or model. Set group_id to a group you belong to for group ownership, or omit it for personal ownership", c.CreateArtifact)
-	type artifactID struct {
-		ID string `json:"id"`
-	}
+	AddTool(s, "create_artifact", "Register a dataset or model. Set group_id to a group you belong to for group ownership, or omit it for personal ownership. A description and tags make it findable in list_artifacts", c.CreateArtifact)
+	AddTool(s, "update_artifact", "Change the description or tags of an artifact you created. Omit a field to keep its value and pass an empty tags list to remove every tag", func(ctx context.Context, in struct {
+		artifactID
+		api.ArtifactPatch
+	}) (api.Artifact, error) {
+		return c.UpdateArtifact(ctx, in.ID, in.ArtifactPatch)
+	})
 	AddTool(s, "new_artifact_version", "Create a private artifact version", func(ctx context.Context, in artifactID) (api.ArtifactVersion, error) {
 		return c.NewArtifactVersion(ctx, in.ID)
 	})

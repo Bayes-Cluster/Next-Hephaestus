@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Activity, Check, ChevronDown, Coins, Copy, Terminal, Wallet } from "lucide-react"
 import { Link } from "react-router"
-import { ErrorAlert, GridTable, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { ErrorAlert, GridTable, GroupName, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -112,7 +112,7 @@ function Memberships({ scope }: { scope: GroupScope }) {
     {error && <ErrorAlert>{error}</ErrorAlert>}
     <GridTable columns={["Group", "Role", "Default", "Actions"]} empty={scope.pending ? "Loading…" : "No groups"}>
       {scope.memberships.map((membership) => <TableRow key={membership.id}>
-        <TableCell className="font-medium">{membership.id}</TableCell>
+        <TableCell className="font-medium"><GroupName name={membership.display_name} id={membership.id} /></TableCell>
         <TableCell><Status value={membership.role} /></TableCell>
         <TableCell>{membership.default ? <Badge variant="secondary">Default</Badge> : "—"}</TableCell>
         <TableCell className="text-right"><Button size="sm" variant="outline" disabled={membership.default || busy !== ""}

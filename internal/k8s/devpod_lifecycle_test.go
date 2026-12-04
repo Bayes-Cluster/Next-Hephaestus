@@ -95,7 +95,7 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	m := New(client, nil, cfg)
 	for _, group := range []string{"lab", "other"} {
-		if err := db.CreateGroup(ctx, group, "admin"); err != nil {
+		if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: group}, "admin"); err != nil {
 			t.Fatal(err)
 		}
 	}
