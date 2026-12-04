@@ -76,6 +76,30 @@ test("a combobox narrows its options as the user types and submits the choice un
   expect(submitted?.get("image")).toBe("tensorflow")
 })
 
+test("a combobox submits nothing once its choice left the options, until another is chosen", async () => {
+  let submitted: FormData | undefined
+  const image = (name: string) => ({ value: name, description: `heph/${name}:latest` })
+  const form = (options: { value: string; description: string }[]) => <form
+    onSubmit={(event) => { event.preventDefault(); submitted = new FormData(event.currentTarget) }}>
+    <Combobox name="image" label="Image" options={options} />
+  </form>
+  const { rerender } = render(form([image("pytorch"), image("tensorflow")]))
+  const trigger = screen.getByRole("combobox", { name: "Image" })
+  const submit = () => { fireEvent.submit(document.querySelector("form")!); return submitted?.get("image") }
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole("option", { name: /^pytorch/ }))
+  expect(trigger).toHaveTextContent("pytorch")
+  expect(submit()).toBe("pytorch")
+  // The catalog comes back without the chosen image.
+  rerender(form([image("tensorflow")]))
+  expect(trigger).toHaveTextContent("Select image")
+  expect(submit()).toBe("")
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole("option", { name: /^tensorflow/ }))
+  expect(trigger).toHaveTextContent("tensorflow")
+  expect(submit()).toBe("tensorflow")
+})
+
 test("a combobox without options says so and cannot open", () => {
   render(<Combobox name="image" label="Image" options={[]} />)
   const trigger = screen.getByRole("combobox", { name: "Image" })

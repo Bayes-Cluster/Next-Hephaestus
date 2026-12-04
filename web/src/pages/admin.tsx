@@ -237,7 +237,8 @@ export function Audit() {
         setOffset(0)
       }} className="h-8 w-full sm:w-64" />
     <QueryState query={logs}>
-      <DataTable columns={auditColumns} data={logs.data?.entries} rowId={(entry, index) => String(entry.id ?? index)} empty="No audit entries"
+      <DataTable columns={auditColumns} data={logs.data?.entries} rowId={(entry, index) => String(entry.id ?? index)}
+        empty={term ? "No matching entries" : "No audit entries"}
         pageSize={pageSize} page={{ index: offset / pageSize, total: logs.data?.total ?? 0, onChange: (index) => setOffset(index * pageSize) }} />
     </QueryState>
   </>

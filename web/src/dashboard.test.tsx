@@ -1010,6 +1010,35 @@ test("DevPod creation sends the idle policy and runtime limit", async () => {
     .toEqual([JSON.stringify({ group: "lab", image: "pytorch", flavor: "cpu-small", on_idle: "delete", idle_timeout_minutes: 15, max_runtime_minutes: 240 })])
 })
 
+test("DevPod creation drops an image that left the catalog instead of submitting it", async () => {
+  history.replaceState({}, "", "/workloads/devpods")
+  const routes: Record<string, unknown> = {
+    ...devPodCatalog, "/api/v1/images": [
+      { name: "pytorch", image: "heph/pytorch:latest", default_ports: [8888] },
+      { name: "alpine", image: "alpine:3" },
+    ],
+    [devPods]: (init?: RequestInit) => init?.method === "POST"
+      ? Response.json({ ...studioPod, status: "Queued" }, { status: 201 }) : Response.json([]),
+  }
+  const fetch = mockAPI(member, routes)
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "Create DevPod" }))
+  await choose("Image", /^pytorch/)
+  await choose("Flavor", /^cpu-small$/)
+  // A refresh brings back the catalog without the chosen image.
+  routes["/api/v1/images"] = [{ name: "alpine", image: "alpine:3" }]
+  // The open dialog hides the page behind it from assistive technology.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh", hidden: true }))
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Image" })).toHaveTextContent("Select image"))
+  fireEvent.click(screen.getByRole("button", { name: "Create DevPod" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select an image and flavor.")
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0)
+  await choose("Image", /^alpine/)
+  fireEvent.click(screen.getByRole("button", { name: "Create DevPod" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(devPods, expect.objectContaining({ method: "POST",
+    body: JSON.stringify({ group: "lab", image: "alpine", flavor: "cpu-small" }) })))
+})
+
 test("DevPod edit saves only the limits that changed", async () => {
   history.replaceState({}, "", "/workloads/devpods/studio")
   const pod = { ...studioPod, max_runtime_minutes: 480 }
@@ -2720,6 +2749,16 @@ test("audit search resets pagination and displays matches from the server", asyn
   fireEvent.click(screen.getByRole("button", { name: "Next page" }))
   expect(await screen.findByRole("row", { name: /riley refund sam/ })).toBeVisible()
   expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled()
+})
+
+test("an audit search with no hit says so instead of reporting an empty log", async () => {
+  history.replaceState({}, "", "/admin/audit")
+  mockAPI(admin, { "/api/v1/admin/audit?limit=50&offset=0&q=nomatch": { total: 0, entries: [] } })
+  render(<App />)
+  expect(await screen.findByText("No audit entries")).toBeVisible()
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search audit entries" }), { target: { value: "nomatch" } })
+  expect(await screen.findByText("No matching entries")).toBeVisible()
+  expect(screen.queryByText("No audit entries")).toBeNull()
 })
 
 test("pending accounts get a status message without loading workspace tables", async () => {

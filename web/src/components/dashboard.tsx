@@ -167,8 +167,9 @@ export function Combobox({ name, label, options }: {
   const [value, setValue] = useState("")
   const chosen = options.find((option) => option.value === value)
   const search = `Search ${label.toLowerCase()}`
+  // The form gets what the button shows: nothing once the choice left the options.
   return <Field label={label}>{(id) => <>
-    <input type="hidden" name={name} value={value} />
+    <input type="hidden" name={name} value={chosen?.value ?? ""} />
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" id={id} variant="outline" role="combobox" aria-labelledby={`${id}-label`} aria-expanded={open}
