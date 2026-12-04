@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { QueryState, Status, numeric } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
+import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resource, useQuery } from "@/lib/api"
@@ -181,6 +182,7 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
   create?: React.ReactNode
 }) {
   const client = useQueryClient()
+  const createTrigger = useRef<HTMLDivElement>(null)
   const [, setParams] = useSearchParams()
   const devPods = kind === "devpods"
   const jobs = kind === "jobs"
@@ -205,7 +207,7 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
     href: workloadLink(kind, item.name, jobs ? item : {}, params),
     workloadGroup: group,
     active: jobs && uid ? item.uid === uid : !item.historical && selected === item.name,
-    groupLabel: item.group ? groupName(item.group) : label,
+    groupLabel: item.group ? groupName(item.group) : item.flavor,
     elapsed: item.started_at && item.finished_at ? duration(Date.parse(item.finished_at) - Date.parse(item.started_at)) : "—",
     idle: devPods ? idleCountdown(item, now) : "",
     remaining: devPods ? runtimeCountdown(item, now) : "",
@@ -226,8 +228,9 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
     updated.delete("after")
   })
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
+  const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status && !jobKind
   return <>
-    {(query.data === undefined || !!items?.length || pages.length > 0 || status || jobKind) && create && <div className="mb-2 flex justify-end">{create}</div>}
+    {create && <div ref={createTrigger} className={empty ? "[&>button]:hidden" : "mb-2 flex justify-end"}>{create}</div>}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
       <select aria-label="Job status" value={status} onChange={(event) => setFilter("status", event.target.value)}>
         <option value="">All statuses</option>
@@ -240,7 +243,9 @@ function WorkloadList({ params, kind, group, groupName, label, selected, removed
     <QueryState query={query}>
       <DataTable columns={devPods ? devPodColumns : jobs ? jobColumns : workloadColumns} data={rows}
         rowId={(item) => `${item.name}:${item.uid ?? ""}`} empty={`No ${label.toLowerCase()}`}
-        emptyAction={!pages.length && !status && !jobKind ? create : undefined} enableSorting={!jobs} />
+        emptyAction={empty && create && <Button size="sm" onClick={() => createTrigger.current?.querySelector("button")?.click()}>
+          {jobs ? "Create Job" : "Create DevPod"}
+        </Button>} enableSorting={!jobs} />
       {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
         <button type="button" disabled={!pages.length} onClick={() => show((updated) => {
           const visited = updated.getAll("after")

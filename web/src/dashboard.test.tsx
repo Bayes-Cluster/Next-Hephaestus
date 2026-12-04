@@ -1415,7 +1415,7 @@ test("revisiting a removed JobSet waits for fresh details, metrics and logs", as
   fireEvent.click(confirmation.getByRole("button", { name: "Delete job" }))
   await expectToast("Job deleted.")
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  await screen.findByRole("row", { name: /distributed Running/ })
+  await screen.findByRole("row", { name: /distributed.*Running/ })
 
   let finishDetail!: (response: Response) => void
   let finishMetrics!: (response: Response) => void
@@ -2016,11 +2016,12 @@ test("Workloads shows cleaned jobs alongside a live job with the same name", asy
   render(<App />)
   expect(await screen.findAllByRole("link", { name: "train" })).toHaveLength(2)
   const completed = within(screen.getByRole("row", { name: /train.*Succeeded/ }))
-  for (const value of ["Lab", "0", "5m", "Complete"]) {
+  expect(completed.getByRole("cell", { name: /train.*Lab/ })).toBeVisible()
+  for (const value of ["0", "5m", "Complete"]) {
     expect(completed.getByRole("cell", { name: value })).toBeVisible()
   }
   expect(within(screen.getByRole("row", { name: /failed.*Failed/i })).queryByRole("cell", { name: "0" })).toBeNull()
-  expect(within(screen.getByRole("row", { name: /^orphan/ })).getByRole("cell", { name: "former" })).toBeVisible()
+  expect(within(screen.getByRole("row", { name: /^orphan/ })).getByRole("cell", { name: /^orphan.*former/ })).toBeVisible()
 })
 
 // The record GET /api/v1/job-history/{uid} returns for a job whose object left the cluster.
@@ -3945,7 +3946,7 @@ test("admins create groups by name, rename them and bind each one to a queue, a 
   expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("pool")
   fireEvent.change(edit.getByLabelText("Name"), { target: { value: "Robotics Lab" } })
   // A queue carries its cohort, so a confined group follows the next queue into its cohort.
-  await choose(edit.getByRole("combobox", { name: "Cluster queue" }), "vision-cq (vision-pool)")
+  await chooseCombobox("Cluster queue", /^vision-cq \(vision-pool\)$/, "vision-pool")
   expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("vision-pool")
   fireEvent.click(await edit.findByLabelText("closed"))
   fireEvent.click(edit.getByRole("button", { name: "Save changes" }))
@@ -3984,7 +3985,7 @@ test("a saved queue the cluster no longer has stays visible and is replaced from
   const edit = await openGroupAction("Legacy Team", "Edit")
   await waitFor(() => expect(edit.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("old-cq (not in cluster)"))
   expect(edit.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("old-pool (not the cohort of old-cq)")
-  fireEvent.keyDown(edit.getByRole("combobox", { name: "Cluster queue" }), { key: "Enter" })
+  fireEvent.click(edit.getByRole("combobox", { name: "Cluster queue" }))
   expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
     "Default (default-cq)", "cpu-cq", "research-cq (pool)", "vision-cq (vision-pool)", "old-cq (not in cluster)",
   ])
@@ -4000,13 +4001,13 @@ test("a saved queue the cluster no longer has stays visible and is replaced from
 
   // A binding the server refuses is reported, and what was picked stays picked.
   const rebind = await openGroupAction("Platform Team", "Edit")
-  await choose(rebind.getByRole("combobox", { name: "Cluster queue" }), "vision-cq (vision-pool)")
+  await chooseCombobox("Cluster queue", /^vision-cq \(vision-pool\)$/)
   fireEvent.click(rebind.getByRole("button", { name: "Save changes" }))
   expect(await rebind.findByRole("alert")).toHaveTextContent('ClusterQueue "vision-cq" is not in the cluster')
   expect(rebind.getByRole("combobox", { name: "Cluster queue" })).toHaveTextContent("vision-cq (vision-pool)")
 
   // Returning to the default queue leaves no cohort to confine the group to.
-  await choose(rebind.getByRole("combobox", { name: "Cluster queue" }), "Default (default-cq)")
+  await chooseCombobox("Cluster queue", /^Default \(default-cq\)$/)
   expect(rebind.getByRole("combobox", { name: "Cohort" })).toHaveTextContent("None")
   fireEvent.click(rebind.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())

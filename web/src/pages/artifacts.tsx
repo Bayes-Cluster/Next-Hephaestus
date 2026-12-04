@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Check, Plus, X } from "lucide-react"
 import { toast } from "sonner"
-import { ErrorAlert, FormDialog, GridTable, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { ErrorAlert, FormDialog, GridTable, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -139,7 +139,8 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
             data={items.data?.artifacts.map((item) => ({ ...item, open: () => select(item.id) }))}
             empty={kind === "dataset" ? "No datasets" : "No models"}
             emptyAction={<Button ref={createButton} size="sm" disabled={busy} onClick={(event) => openDialog({ action: "create", group }, event.currentTarget)}><Plus />Create {kind}</Button>}
-            pageSize={pageSize} page={{ index: offset / pageSize, total: items.data?.total ?? 0, onChange: (index) => setOffset(index * pageSize) }} />
+            enableSorting={false} />
+          <Pagination offset={offset} total={items.data?.total ?? 0} onChange={setOffset} />
         </QueryState>}
       </TabsContent>)}
     </Tabs>
