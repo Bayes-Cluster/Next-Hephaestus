@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Install the heph CLI from Next-Hephaestus GitHub Releases.
 #
 #   install.sh          install the latest stable release
@@ -6,7 +6,11 @@
 #                       pre-release published by .github/workflows/edge.yml)
 #
 # Override the target directory with HEPH_INSTALL_DIR (default /usr/local/bin).
-set -euo pipefail
+#
+# POSIX sh with no pipefail: the README pipes this script into /bin/sh, which
+# is dash on Debian and Ubuntu and rejects `set -o pipefail`. The only
+# pipeline here is the checksum check, whose status is the checker's anyway.
+set -eu
 
 REPO="Bayes-Cluster/Next-Hephaestus"
 BASE="https://github.com/${REPO}"
