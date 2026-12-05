@@ -78,7 +78,15 @@ helm upgrade --install heph charts/next-hephaestus \
 
 ### 2. Install the `heph` CLI
 
-Download a prebuilt binary for macOS or Linux from [GitHub Releases](https://github.com/Bayes-Cluster/Next-Hephaestus/releases), or build from source:
+Install the latest release; pass `--edge` for the latest `master` build:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
+# latest master build:
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
+```
+
+Or build from source:
 
 ```bash
 make build-heph
