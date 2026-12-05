@@ -134,6 +134,11 @@ func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir strin
 		if !batch.More {
 			status = store.MetricComplete
 		}
+		if batch.Stalled && terminal {
+			// The scan found data it cannot collect and made no progress: further helper
+			// Jobs would stall the same way, so report failed and stop.
+			status = store.MetricFailed
+		}
 		won, err := s.db.SaveJobMetrics(ctx, uid, revision, batch, status)
 		if err != nil {
 			return "", err
@@ -146,7 +151,7 @@ func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir strin
 			}
 			continue
 		}
-		if status == store.MetricComplete {
+		if status != store.MetricPending {
 			return status, nil
 		}
 		cursors, revision = batch.Cursors, revision+1

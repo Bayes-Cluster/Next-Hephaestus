@@ -77,8 +77,8 @@ func TestScanJobMetricsFileRotationConverges(t *testing.T) {
 	}
 }
 
-// A file the scanner cannot open keeps the collection incomplete, and a later scan that
-// can open it finishes the job.
+// A file the scanner cannot open keeps the collection incomplete — and stuck, since the
+// scan can make no progress — until access is restored and a later scan finishes it.
 func TestScanJobMetricsUnopenableFile(t *testing.T) {
 	root := t.TempDir()
 	locked := filepath.Join(root, "events.out.tfevents.locked")
@@ -89,32 +89,110 @@ func TestScanJobMetricsUnopenableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
-	if err != nil || !first.More {
-		t.Fatalf("an unopenable file must stay pending: %+v, %v", first, err)
+	if err != nil || !first.More || !first.Stalled {
+		t.Fatalf("an unopenable file must stay pending and stalled: %+v, %v", first, err)
 	}
 	if err := os.Chmod(locked, 0600); err != nil {
 		t.Fatal(err)
 	}
 	second, err := ScanJobMetrics(t.Context(), root, ".", first.Cursors, 16)
-	if err != nil || len(second.Points) != 2 || second.More {
+	if err != nil || len(second.Points) != 2 || second.More || second.Stalled {
 		t.Fatalf("unlocked scan = %+v, %v", second, err)
 	}
 }
 
-// An events file under nine nested directories is beyond the walk depth; the scan fails
-// loudly instead of missing it.
-func TestScanJobMetricsDepthLimit(t *testing.T) {
+// A file whose last record is truncated holds bytes the parser cannot collect: once the
+// readable records are in, the scan is stuck, not merely pending.
+func TestScanJobMetricsTruncatedTailRecord(t *testing.T) {
 	root := t.TempDir()
-	deep := filepath.Join(root, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9")
-	if err := os.MkdirAll(deep, 0700); err != nil {
+	record := recordFixture(eventFixture())
+	data := append(bytes.Clone(record), record[:20]...)
+	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.fixture"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(deep, "events.out.tfevents.deep"), recordFixture(eventFixture()), 0600); err != nil {
+	first, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+	if err != nil || len(first.Points) != 2 || !first.More || first.Stalled {
+		t.Fatalf("first scan of a truncated tail = %+v, %v", first, err)
+	}
+	second, err := ScanJobMetrics(t.Context(), root, ".", first.Cursors, 16)
+	if err != nil || !second.More || !second.Stalled {
+		t.Fatalf("a truncated record must stall the next scan = %+v, %v", second, err)
+	}
+}
+
+// A saved cursor past a replaced file's size is invalid: the file will be re-read from
+// scratch, so the scan reports unread data until the rotation comes back to it.
+func TestScanJobMetricsReplacedFileKeepsPending(t *testing.T) {
+	root := t.TempDir()
+	summary := eventField(1, append(eventField(1, []byte("loss")), 21, 0, 0, 128, 63))
+	frame := recordFixture(eventField(5, summary))
+	short := recordFixture(eventField(5, eventField(1, append(eventField(1, []byte("a")), 21, 0, 0, 128, 63))))
+	for i := range 65 {
+		name := fmt.Sprintf("events.out.tfevents.%02d", i)
+		if err := os.WriteFile(filepath.Join(root, name), frame, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var batch MetricBatch
+	total := 0
+	for range 4 {
+		var err error
+		batch, err = ScanJobMetrics(t.Context(), root, ".", batch.Cursors, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += len(batch.Points)
+		if !batch.More {
+			break
+		}
+	}
+	if batch.More || total != 65 {
+		t.Fatalf("baseline run = %d points, more = %v", total, batch.More)
+	}
+	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.62"), short, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
-		t.Fatal("an events file beyond the walk depth must fail the scan")
+	// This rotation visits the other 64 files; the invalid cursor keeps the run pending.
+	third, err := ScanJobMetrics(t.Context(), root, ".", batch.Cursors, 16)
+	if err != nil || !third.More {
+		t.Fatalf("a replaced file must keep the run pending: %+v, %v", third, err)
 	}
+	fourth, err := ScanJobMetrics(t.Context(), root, ".", third.Cursors, 16)
+	if err != nil || fourth.More || len(fourth.Points) != 1 {
+		t.Fatalf("replaced file never completes: %+v, %v", fourth, err)
+	}
+}
+
+// An events file under ten nested directories is beyond the walk depth; the scan fails
+// loudly instead of missing it, while a run that ends within the limit scans normally.
+func TestScanJobMetricsDepthLimit(t *testing.T) {
+	t.Run("beyond the depth limit fails", func(t *testing.T) {
+		root := t.TempDir()
+		deep := filepath.Join(root, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10")
+		if err := os.MkdirAll(deep, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(deep, "events.out.tfevents.deep"), recordFixture(eventFixture()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
+			t.Fatal("an events file beyond the walk depth must fail the scan")
+		}
+	})
+	t.Run("within the depth limit scans", func(t *testing.T) {
+		root := t.TempDir()
+		shallow := filepath.Join(root, "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8")
+		if err := os.MkdirAll(shallow, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(shallow, "events.out.tfevents.shallow"), recordFixture(eventFixture()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		batch, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+		if err != nil || len(batch.Points) != 2 {
+			t.Fatalf("a run ending at the depth limit = %+v, %v", batch, err)
+		}
+	})
 }
 
 // A malformed record fails the scan even with valid records around it.

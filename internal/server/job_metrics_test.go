@@ -365,6 +365,31 @@ func TestJobMetricsCollection(t *testing.T) {
 		t.Fatalf("raced job did not converge: revision %d, status %q", revision, status)
 	}
 
+	// A terminal scan that finds unread data but cannot make progress is a failure, and
+	// the request stops after it instead of launching the remaining helpers.
+	record("stalled", "Succeeded", true)
+	stuck := 0
+	s, _ = build(collectorFunc(func(_ context.Context, _, _ string, _ map[string]storage.MetricCursor, _ int) (storage.MetricBatch, error) {
+		stuck++
+		return storage.MetricBatch{More: true, Stalled: true}, nil
+	}))
+	if w := request(s, "stalled", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collection":"failed"`) {
+		t.Fatalf("stalled collection = %d %s", w.Code, w.Body)
+	}
+	if stuck != 1 {
+		t.Fatalf("stalled collection scanned %d times, want 1", stuck)
+	}
+	if _, _, status, err := db.JobMetricCursors(ctx, "stalled"); err != nil || status != store.MetricFailed {
+		t.Fatalf("stalled persisted status = %q, err = %v", status, err)
+	}
+	// A later request that makes progress converges.
+	s, _ = build(collectorFunc(func(_ context.Context, _, _ string, _ map[string]storage.MetricCursor, _ int) (storage.MetricBatch, error) {
+		return fixture(false, 0), nil
+	}))
+	if w := request(s, "stalled", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collection":"complete"`) {
+		t.Fatalf("recovered collection = %d %s", w.Code, w.Body)
+	}
+
 	// A saturated metric budget serves the persisted status and scans nothing.
 	record("parked", "Succeeded", true)
 	if _, err := db.SaveJobMetrics(ctx, "parked", 0, fixture(true, 0), store.MetricPending); err != nil {

@@ -30,6 +30,9 @@ type MetricBatch struct {
 	// More reports that files of this run still hold data no scan has collected, so
 	// another scan can collect points this one left behind.
 	More bool `json:"more,omitempty"`
+	// Stalled reports a scan that found such data but collected no points and moved no
+	// cursor, so rescanning the same state cannot make progress either.
+	Stalled bool `json:"stalled,omitempty"`
 }
 
 // ScanJobMetrics walks a run directory and collects new scalar points into one batch. The
@@ -87,8 +90,10 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 							return err
 						}
 					}
-				} else if err := beyondDepth(dir, name, &remaining); err != nil {
-					return err
+				} else {
+					// Whatever a directory beyond the walk depth holds is out of reach, so
+					// its presence fails the scan like the entry limit does.
+					return fmt.Errorf("metrics directory nesting exceeds scan limit")
 				}
 			case unix.S_IFREG:
 				if strings.HasPrefix(name, "events.out.tfevents.") {
@@ -117,6 +122,7 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 	}
 	budget := int64(256 << 10)
 	readOut := make(map[string]bool)
+	progress := false
 	for range min(64, len(names)) {
 		name := names[first%len(names)]
 		key := files[name]
@@ -131,6 +137,9 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 				// A file deliberately left unread counts as read out.
 				readOut[key] = true
 			} else {
+				if out.Cursors[key] != cursor {
+					progress = true
+				}
 				out.Cursors[key] = cursor
 			}
 		}
@@ -141,41 +150,24 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 		}
 	}
 	// More means files of this run still hold data no scan has collected: any events file
-	// whose cursor sits before a readable record. Twelve bytes are the smallest record,
-	// so a torn tail of fewer bytes counts as read out. Files the scan could not open
-	// keep their old cursor and stay pending for the next scan.
+	// whose saved cursor does not sit at the recorded end of file. Twelve bytes are the
+	// smallest record, so a torn tail of fewer bytes counts as read out. A cursor past
+	// the size is invalid (the file was replaced by a shorter one) and restarts from
+	// zero, so it counts as unread; files the scan could not open keep their old cursor
+	// and stay pending for the next scan.
 	for name, key := range files {
-		if readOut[key] || out.Cursors[key].Offset+12 > sizes[name] {
+		if readOut[key] {
 			continue
 		}
-		out.More = true
-		break
-	}
-	return out, ctx.Err()
-}
-
-// A directory past the walk depth is not searched, so an events file inside it would be
-// missed silently; its first level is checked and the scan fails like the entry limit does.
-func beyondDepth(dir *os.File, name string, remaining *int) error {
-	child, err := openBrowsePath(dir, name, unix.O_DIRECTORY)
-	if err != nil {
-		return nil
-	}
-	defer child.Close()
-	names, err := child.Readdirnames(*remaining + 1)
-	if err != nil && err != io.EOF {
-		return nil
-	}
-	if len(names) > *remaining {
-		return nil
-	}
-	*remaining -= len(names)
-	for _, name := range names {
-		if strings.HasPrefix(name, "events.out.tfevents.") {
-			return fmt.Errorf("metrics directory nesting exceeds scan limit")
+		if offset := out.Cursors[key].Offset; offset+12 <= sizes[name] || offset > sizes[name] {
+			out.More = true
+			break
 		}
 	}
-	return nil
+	// Data is left but neither points were appended nor a cursor moved: rescanning the
+	// same state cannot make progress either.
+	out.Stalled = out.More && !progress
+	return out, ctx.Err()
 }
 
 func metricFileKey(name string) string {
