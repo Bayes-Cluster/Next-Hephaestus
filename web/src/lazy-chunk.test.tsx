@@ -32,8 +32,11 @@ test("a lazy chunk that fails to load leaves the shell up with a way back", asyn
   // The shell survives: the sidebar navigation and the page heading are still on screen.
   expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeVisible()
   expect(await screen.findByRole("heading", { name: "Billing Admin" })).toBeVisible()
-  // The page area shows the failure with a recovery action instead of a blank dashboard.
-  expect(await screen.findByRole("alert")).toBeVisible()
-  expect(screen.getByRole("button", { name: "Reload" })).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+  // The page area shows the failure through the shared error component — its message element
+  // wraps instead of clamping to one line — with the recovery action beside it.
+  const alert = await screen.findByRole("alert")
+  expect(alert.querySelector(".line-clamp-none")).not.toBeNull()
+  expect(alert.textContent).toContain("This page failed to load")
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
 })

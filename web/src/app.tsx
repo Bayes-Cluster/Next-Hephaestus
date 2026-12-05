@@ -64,16 +64,14 @@ const groupPages = new Set(["/overview", "/artifacts", "/billing"])
 
 // A deploy that removes a chunk turns the dynamic import of a route an old tab never loaded
 // into a render error. Without a boundary that error blanks the whole dashboard; the shell
-// stays up and the page area explains the failure and offers the reload.
+// stays up and the page area explains the failure through the shared error component, whose
+// message wraps at narrow widths, and offers the reload beside it.
 class PageBoundary extends Component<{ children: ReactNode }, { error: Error | undefined }> {
   state: { error: Error | undefined } = { error: undefined }
   static getDerivedStateFromError(error: Error) { return { error } }
   render() {
     if (this.state.error) {
-      return <Alert variant="destructive"><CircleAlert />
-        <AlertTitle>This page failed to load. A new deployment may have replaced it.</AlertTitle>
-        <Button size="sm" variant="outline" onClick={() => location.reload()}>Reload</Button>
-      </Alert>
+      return <ErrorAlert onRetry={() => location.reload()}>This page failed to load. A new deployment may have replaced it.</ErrorAlert>
     }
     return this.props.children
   }
