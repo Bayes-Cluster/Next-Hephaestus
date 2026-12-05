@@ -84,7 +84,11 @@ spec:
           image: {{ .Values.gitea.image }}
           command: ["/bin/sh", "-ec"]
           args:
-            - exec /usr/local/bin/docker-entrypoint.sh
+            - |
+              umask 077
+              # dumb-init fronts the long-running web process: Gitea does not
+              # reap orphaned Git grandchildren, so PID 1 must.
+              exec /usr/bin/dumb-init -- /usr/local/bin/docker-entrypoint.sh
           env:
             - name: GITEA_APP_INI
               value: /var/lib/gitea/app.ini

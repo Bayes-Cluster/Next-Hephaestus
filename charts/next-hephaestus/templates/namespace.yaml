@@ -3,6 +3,10 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Release.Namespace }}
+  annotations:
+    # Helm deletes manifest objects that leave the release on upgrade; the
+    # namespace must survive that transition (and uninstall).
+    helm.sh/resource-policy: keep
   labels:
 {{ include "next-hephaestus.labels" . | indent 4 }}
 {{- end }}

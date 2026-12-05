@@ -54,12 +54,22 @@ def stored_row(path):
     return current
 
 
-def set_row(path, secret, confidential, skip, redirects):
+def set_row(path, secret, confidential, skip, redirects, uid=None, name=None):
+    assignments = ["client_secret = ?", "confidential_client = ?",
+                   "skip_secondary_authorization = ?", "redirect_uris = ?"]
+    values = [secret, confidential, skip, redirects]
+    if uid is not None:
+        assignments.append("uid = ?")
+        values.append(uid)
+    if name is not None:
+        assignments.append("name = ?")
+        values.append(name)
+    values.append(CLIENT_ID)
     db = sqlite3.connect(path)
     db.execute(
-        "UPDATE oauth2_application SET client_secret = ?, confidential_client = ?,"
-        " skip_secondary_authorization = ?, redirect_uris = ? WHERE client_id = ?",
-        (secret, confidential, skip, redirects, CLIENT_ID),
+        "UPDATE oauth2_application SET " + ", ".join(assignments)
+        + " WHERE client_id = ?",
+        values,
     )
     db.commit()
     db.close()
@@ -109,6 +119,23 @@ class BootstrapOauthTest(unittest.TestCase):
         desired = stored_row(path)
         set_row(path, "stale-secret", 1, 0, desired[3])
         bootstrap.register(path)
+        self.assertEqual(stored_row(path), desired)
+
+    def test_restores_uid_and_name(self):
+        # A row created through Gitea under the same client_id has a real
+        # owner uid and a display name; convergence takes the row back.
+        path = new_db()
+        self.addCleanup(os.unlink, path)
+        bootstrap.register(path)
+        desired = stored_row(path)
+        set_row(path, "", 0, 0, desired[3], uid=1, name="Custom Name")
+        bootstrap.register(path)
+        db = sqlite3.connect(path)
+        uid, name = db.execute(
+            "SELECT uid, name FROM oauth2_application WHERE client_id = ?", (CLIENT_ID,)
+        ).fetchone()
+        db.close()
+        self.assertEqual((uid, name), (0, CLIENT_ID))
         self.assertEqual(stored_row(path), desired)
 
     def test_restores_ui_edited_row(self):

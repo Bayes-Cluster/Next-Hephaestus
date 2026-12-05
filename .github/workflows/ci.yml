@@ -99,7 +99,7 @@ jobs:
             fi
           done
           if echo "$rendered" | grep -qF "kind: Job"; then
-            echo "gitea.enabled=false must not render the bootstrap Job"
+            echo "gitea.enabled=false must not render a Job"
             exit 1
           fi
           if echo "$rendered" | grep -qF "gitea-data"; then

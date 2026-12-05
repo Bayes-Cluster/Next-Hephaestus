@@ -18,7 +18,8 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
 
 3. Apply the release and wait for the platform to come up:
 
-   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} -f <your-values>
+   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} \
+     --create-namespace -f <your-values>
    kubectl -n {{ .Release.Namespace }} rollout status deploy/hephaestus-server --timeout=5m
 
 {{- if .Values.gitea.enabled }}
