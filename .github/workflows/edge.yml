@@ -66,6 +66,8 @@ jobs:
           platforms: linux/amd64
           build-args: VERSION=${{ steps.edge.outputs.version }}
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ${{ steps.edge.outputs.image }}:main
             ${{ steps.edge.outputs.image }}:sha-${{ steps.edge.outputs.short }}

@@ -63,6 +63,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ env.RELEASE_TAG }}
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ${{ steps.release.outputs.image }}:${{ env.RELEASE_TAG }}
             ${{ steps.release.outputs.image }}:latest
