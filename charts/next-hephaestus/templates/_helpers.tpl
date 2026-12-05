@@ -39,7 +39,7 @@ gitea.enabled=false the auth, directory and git maps stand exactly as written. *
       "audience" "next-hephaestus-cli"
       "username_claim" "preferred_username"
       "groups_claim" "groups") -}}
-{{- $_ := set $derived "directory" (dict "gitea" (dict "url" $giteaOrigin "public_url" $giteaOrigin)) -}}
+{{- $_ := set $derived "directory" (dict "gitea" (dict "url" (printf "http://gitea.%s.svc.cluster.local:3000" .Release.Namespace) "public_url" $giteaOrigin)) -}}
 {{- $_ := set $derived "git" $git -}}
 {{- end -}}
 {{- $storage := dict "driver" .Values.storage.driver -}}

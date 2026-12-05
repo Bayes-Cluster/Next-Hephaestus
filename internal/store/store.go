@@ -304,7 +304,10 @@ func (s *Store) UpsertIdentity(ctx context.Context, u api.UserInfo, approve, adm
 			if _, err := tx.ExecContext(ctx, s.bind("INSERT INTO tenants (id,issuer,subject,username,email,namespace,auth_source,gitea_source_id,status,role,created_at,last_seen_at,avatar_seed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING"), id, u.Issuer, u.Subject, u.Username, u.Email, ns, source, sourceNumber, status, role, now, now, seed); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET username=?,email=?,last_seen_at=?,auth_source=CASE WHEN ? THEN ? ELSE auth_source END,gitea_source_id=CASE WHEN ? THEN ? ELSE gitea_source_id END,avatar_seed=CASE WHEN avatar_seed='' THEN ? ELSE avatar_seed END WHERE issuer=? AND subject=?"), u.Username, u.Email, now, sourceID != nil, source, sourceID != nil, sourceNumber, seed, u.Issuer, u.Subject); err != nil {
+			// Returning logins only ever raise role and status so a name added
+			// to the admin lists later still bootstraps, a suspension is never
+			// lifted by configuration, and manual grants survive.
+			if _, err := tx.ExecContext(ctx, s.bind("UPDATE tenants SET username=?,email=?,last_seen_at=?,auth_source=CASE WHEN ? THEN ? ELSE auth_source END,gitea_source_id=CASE WHEN ? THEN ? ELSE gitea_source_id END,avatar_seed=CASE WHEN avatar_seed='' THEN ? ELSE avatar_seed END,status=CASE WHEN ? AND status<>'suspended' THEN 'active' ELSE status END,role=CASE WHEN role='member' AND ? THEN 'admin' ELSE role END WHERE issuer=? AND subject=?"), u.Username, u.Email, now, sourceID != nil, source, sourceID != nil, sourceNumber, seed, approve || admin, admin, u.Issuer, u.Subject); err != nil {
 				return err
 			}
 			result, err = scanTenant(tx.QueryRowContext(ctx, selectIdentity, u.Issuer, u.Subject))

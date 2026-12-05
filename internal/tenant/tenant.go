@@ -206,9 +206,15 @@ func (r *Reconciler) ensureClaim(ctx context.Context, ns, name, class, size stri
 	}
 	access := []core.PersistentVolumeAccessMode{mode}
 	filesystem := core.PersistentVolumeFilesystem
+	// An empty dynamic class leaves the claim to the cluster default
+	// StorageClass; a pre-bound static pair must name the same (possibly
+	// empty) class on both sides or admission defaulting breaks the match.
 	spec := core.PersistentVolumeClaimSpec{
-		AccessModes: access, StorageClassName: &class, VolumeMode: &filesystem,
+		AccessModes: access, VolumeMode: &filesystem,
 		Resources: core.VolumeResourceRequirements{Requests: core.ResourceList{core.ResourceStorage: quantity}},
+	}
+	if class != "" || static != nil {
+		spec.StorageClassName = &class
 	}
 	claims := r.client.CoreV1().PersistentVolumeClaims(ns)
 	current, err := claims.Get(ctx, name, meta.GetOptions{})
@@ -269,7 +275,12 @@ func (r *Reconciler) ensureClaim(ctx context.Context, ns, name, class, size stri
 	if claim.Status.Phase == core.ClaimBound {
 		return r.reconcileBoundClaim(ctx, ns, name, mode, quantity)
 	}
-	if claim.DeletionTimestamp != nil || claim.Labels[VolumeManagerLabel] == UserVolume || claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != class ||
+	// With a dynamic empty class the API server has already defaulted the
+	// claim to the cluster's StorageClass, so its name is not compared; a
+	// defaulted claim (e.g. WaitForFirstConsumer) stays Pending until a
+	// consumer appears and must not fail the reconcile.
+	if claim.DeletionTimestamp != nil || claim.Labels[VolumeManagerLabel] == UserVolume ||
+		(static != nil || class != "") && ptr.Deref(claim.Spec.StorageClassName, "") != class ||
 		(claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode != filesystem) ||
 		!slices.Equal(claim.Spec.AccessModes, access) || claim.Spec.Resources.Requests.Storage().Cmp(quantity) < 0 ||
 		(volume != nil && (claim.Spec.VolumeName != spec.VolumeName || (volume.Spec.ClaimRef.UID != "" && volume.Spec.ClaimRef.UID != claim.UID))) {

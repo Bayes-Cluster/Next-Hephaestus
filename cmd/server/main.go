@@ -62,6 +62,36 @@ func main() {
 	}
 }
 
+// discoverVerifier fetches the OIDC discovery document with bounded retries so
+// a cold-starting Gitea does not crash-loop the control plane. The worst case
+// (six 15s attempts with 3s pauses, 105s total) stays under the 150 seconds
+// the chart's startupProbe allows before kubelet restarts the container.
+func discoverVerifier(ctx context.Context, cfg config.Auth) (*auth.Verifier, error) {
+	const attempts, timeout, pause = 6, 15 * time.Second, 3 * time.Second
+	var verifier *auth.Verifier
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		discover, cancel := context.WithTimeout(ctx, timeout)
+		verifier, err = auth.NewVerifier(discover, cfg)
+		cancel()
+		if err == nil {
+			return verifier, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		slog.Warn("oidc discovery failed", "attempt", attempt, "error", err)
+		if attempt < attempts {
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(pause):
+			}
+		}
+	}
+	return nil, err
+}
+
 func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -88,9 +118,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if staticOnly {
 		verifier, err = auth.NewStaticVerifier(cfg.Auth)
 	} else {
-		discover, cancel := context.WithTimeout(ctx, 15*time.Second)
-		verifier, err = auth.NewVerifier(discover, cfg.Auth)
-		cancel()
+		verifier, err = discoverVerifier(ctx, cfg.Auth)
 	}
 	if err != nil {
 		return fmt.Errorf("initialize authentication: %w", err)
@@ -143,7 +171,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	tenants := tenant.New(client, dyn, cfg, db)
 	var users directory.Directory
 	if cfg.Directory.Gitea.AdminToken != "" {
-		users = directory.NewGitea(cfg.Directory.Gitea.URL, cfg.Directory.Gitea.AdminToken)
+		users = directory.NewGitea(cfg.Directory.Gitea.URL, cfg.Directory.Gitea.PublicURL, cfg.Directory.Gitea.AdminToken)
 	}
 	webFS, err := web.DistFS()
 	if err != nil {

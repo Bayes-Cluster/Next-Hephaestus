@@ -21,6 +21,16 @@ import (
 
 const MaxConfigMapBytes = 1 << 20
 
+// PlatformNamespace is the namespace the server pod runs in. The chart injects
+// HEPH_LEASE_NAMESPACE from the pod metadata; out-of-chart runs fall back to
+// the historical default.
+func PlatformNamespace() string {
+	if ns := os.Getenv("HEPH_LEASE_NAMESPACE"); ns != "" {
+		return ns
+	}
+	return "hephaestus-system"
+}
+
 type Config struct {
 	Workload      Workload         `yaml:"workload"`
 	Metrics       Metrics          `yaml:"metrics"`
@@ -301,7 +311,9 @@ func (c *Config) Validate() error {
 	if err := c.StoragePool.validate(); err != nil {
 		return err
 	}
-	if !IsName(w.Name) || (!IsName(w.StorageClass) && (w.StorageClass != "" || w.CSI == nil)) || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
+	// An empty class is valid: a dynamic workspace then uses the cluster
+	// default StorageClass and a CSI-backed one uses no class at all.
+	if !IsName(w.Name) || (!IsName(w.StorageClass) && w.StorageClass != "") || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
 		return errors.New("invalid tenant.workspace_pvc")
 	}
 	if err := t.validateStorage(); err != nil {

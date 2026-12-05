@@ -14,8 +14,9 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+var ArtifactNamespace = config.PlatformNamespace()
+
 const (
-	ArtifactNamespace = "hephaestus-system"
 	PrivateArtifacts  = config.PrivateArtifactsPVC
 	PublicArtifacts   = "public-artifacts-pvc"
 	PublicArtifactsRO = config.PublicArtifactsReadOnlyPVC

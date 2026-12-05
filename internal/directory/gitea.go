@@ -40,17 +40,25 @@ type Directory interface {
 }
 
 type Gitea struct {
-	base, token string
-	client      *http.Client
+	base, public, token string
+	client              *http.Client
 }
 
-func NewGitea(base, token string) *Gitea {
-	return &Gitea{base: strings.TrimRight(base, "/"), token: token, client: &http.Client{
+// NewGitea targets the in-cluster Service origin for API calls; public is the
+// origin users reach from a browser and only feeds AuthSourcesURL.
+func NewGitea(base, public, token string) *Gitea {
+	return &Gitea{base: strings.TrimRight(base, "/"), public: strings.TrimRight(public, "/"), token: token, client: &http.Client{
 		Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
 
-func (g *Gitea) AuthSourcesURL() string { return g.base + "/admin/auths" }
+func (g *Gitea) AuthSourcesURL() string {
+	base := g.base
+	if g.public != "" {
+		base = g.public
+	}
+	return base + "/admin/auths"
+}
 
 func (g *Gitea) request(ctx context.Context, method, endpoint string, in, out any, sudo ...string) error {
 	var body io.Reader

@@ -4,11 +4,6 @@
 # Prerequisites (HAMi pools, Kueue manager settings, JobSet, NetworkPolicy
 # CIDRs, Secrets, DNS) are in docs/operations.md.
 
-image:
-  # Set a registry your cluster can pull from.
-  repository: registry.example.com/next-hephaestus/hephaestus-server
-  tag: phase5
-
 publicScheme: https
 domain: heph.example.com
 appsDomain: ""
@@ -161,7 +156,6 @@ config:
     max_patch_bytes: 1048576
     max_scratch_size: 100Gi
   auth:
-    admin_usernames: []
     admin_groups: []
     dev_static_tokens: {}
   billing:

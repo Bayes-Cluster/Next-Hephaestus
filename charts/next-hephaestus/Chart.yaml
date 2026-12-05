@@ -3,5 +3,5 @@ name: next-hephaestus
 description: Agent-native, compute-separated Kubernetes compute platform control plane.
 type: application
 version: 0.1.0
-appVersion: v0.1.0
-kubeVersion: ">=1.33"
+appVersion: main
+kubeVersion: ">=1.28"

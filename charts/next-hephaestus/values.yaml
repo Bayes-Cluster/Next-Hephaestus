@@ -45,7 +45,7 @@ persistence:
   # Point an existing claim at a running installation instead of creating one.
   existingClaim: ""
   # Empty selects the cluster default StorageClass.
-  storageClass: local-path
+  storageClass: ""
   size: 5Gi
   accessModes: [ReadWriteOnce]
 
@@ -68,7 +68,7 @@ gitea:
       secretName: heph-gitea-tls
   persistence:
     # Empty selects the cluster default StorageClass.
-    storageClass: local-path
+    storageClass: ""
     size: 10Gi
 
 # Kueue objects (ResourceFlavor, ClusterQueue, Cohort, LocalQueue) rendered
@@ -106,6 +106,10 @@ argoWorkflows:
 # this map; every other key is kept as written. configs/server.example.yaml
 # documents the full surface.
 config:
+  auth:
+    # The username NOTES.txt step 4 creates; logins matching this list are
+    # upgraded to the administrator role.
+    admin_usernames: [platform-admin]
   server:
     listen_addr: ":8080"
     max_patch_bytes: 1048576
@@ -122,15 +126,14 @@ config:
       api_server_cidrs: []
     workspace_pvc:
       name: workspace-pvc
-      storage_class: local-path
+      # Empty uses the cluster default StorageClass for the dynamic
+      # workspace; with csi an empty class means no class at all.
+      storage_class: ""
       size: 50Gi
       access_mode: ReadWriteOnce
     max_storage: 200Gi
     max_volumes: 10
-    storage_classes:
-      - name: local-path
-        access_modes: [ReadWriteOnce]
-        allow_expansion: false
-        default: true
+    # Tenant-visible StorageClasses; tenant volume creation needs entries here.
+    storage_classes: []
   images: []
   flavors: []

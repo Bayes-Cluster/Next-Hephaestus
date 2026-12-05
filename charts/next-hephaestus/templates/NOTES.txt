@@ -34,5 +34,7 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
 
    kubectl -n {{ .Release.Namespace }} exec deploy/gitea -- gitea admin user create \
      --username platform-admin --email admin@example.com --random-password --admin
+   The username must be listed in config.auth.admin_usernames to receive the
+   administrator role; the default values already list platform-admin.
    heph login {{ .Values.publicScheme }}://{{ .Values.domain }}
 {{- end }}

@@ -3,10 +3,6 @@
 # Prerequisites (HAMi pools, Kueue manager settings, JobSet, NetworkPolicy CIDRs,
 # StorageClasses, Secrets, DNS) are in docs/operations.md.
 
-image:
-  repository: ghcr.io/bayes-cluster/hephaestus-server
-  tag: v0.1.0
-
 publicScheme: https
 domain: heph.example.com
 appsDomain: "*.apps.heph.example.com"
