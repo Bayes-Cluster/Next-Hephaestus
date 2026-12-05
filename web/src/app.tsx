@@ -25,14 +25,14 @@ import { Workloads } from "@/pages/workloads"
 // The administration pages and the billing charts are the heaviest code in the dashboard and
 // none of them is the landing page: they load on the first visit of their route.
 const Billing = lazy(() => import("@/pages/billing").then(({ Billing }) => ({ default: Billing })))
-const BillingAdmin = lazy(() => import("@/pages/billing").then(({ BillingAdmin }) => ({ default: BillingAdmin })))
+const BillingAdmin = lazy(() => import("@/pages/billing-admin").then(({ BillingAdmin }) => ({ default: BillingAdmin })))
 const Users = lazy(() => import("@/pages/admin").then(({ Users }) => ({ default: Users })))
 const Cluster = lazy(() => import("@/pages/admin").then(({ Cluster }) => ({ default: Cluster })))
 const Audit = lazy(() => import("@/pages/admin").then(({ Audit }) => ({ default: Audit })))
 const Groups = lazy(() => import("@/pages/groups").then(({ Groups }) => ({ default: Groups })))
 const Catalog = lazy(() => import("@/pages/catalog").then(({ Catalog }) => ({ default: Catalog })))
 const PlatformSettings = lazy(() => import("@/pages/platform-settings").then(({ PlatformSettings }) => ({ default: PlatformSettings })))
-const ArtifactApprovals = lazy(() => import("@/pages/artifacts").then(({ ArtifactApprovals }) => ({ default: ArtifactApprovals })))
+const ArtifactApprovals = lazy(() => import("@/pages/artifact-approvals").then(({ ArtifactApprovals }) => ({ default: ArtifactApprovals })))
 
 type Page = {
   path: string

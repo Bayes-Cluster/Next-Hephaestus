@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Check, Ellipsis, Plus } from "lucide-react"
+import { Ellipsis, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
@@ -12,13 +12,12 @@ import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet } from "@/components/ui/sheet"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, get, messageOf, mutate, resource, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import type { PageProps } from "./overview"
 import { formatBytes } from "@/lib/format"
 
-type ArtifactVersion = {
+export type ArtifactVersion = {
   id: string
   owner: string
   name: string
@@ -38,7 +37,6 @@ type Artifact = {
   versions: ArtifactVersion[]
 }
 
-type Settings = { require_public_approval: boolean }
 type ArtifactDialog = { action: "create"; group?: string }
   | { action: "import"; artifact: Artifact; version: number; group?: string }
   | { action: "upload"; artifact: Artifact; version: number; group?: string }
@@ -373,79 +371,6 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
         await save(resource("artifacts", dialog.artifact.id), "DELETE", "Artifact deleted")
         select()
         dialogTrigger.current = null
-      }} />}
-  </section>
-}
-
-const approvalColumns: React.ComponentProps<typeof DataTable<ArtifactVersion>>["columns"] = [
-  { id: "artifact", header: "Artifact", accessorFn: (row) => `${row.owner}/${row.name}`, cell: ({ row }) => <>
-    <div className="font-medium">{row.original.name}</div>
-    <div className="font-mono text-xs text-muted-foreground">{row.original.owner}</div>
-  </> },
-  { accessorKey: "type", header: "Type", cell: ({ row }) => <span className="capitalize">{row.original.type}</span> },
-  { accessorKey: "version", header: "Version", cell: ({ row }) => <span className="font-mono tabular-nums">v{row.original.version}</span> },
-]
-
-export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
-  const pending = useQuery<ArtifactVersion[]>("/api/v1/admin/artifacts/pending")
-  const settings = useQuery<Settings>("/api/v1/admin/storage/settings")
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  const [reject, setReject] = useState<ArtifactVersion>()
-  const rejectTrigger = useRef<HTMLButtonElement>(null)
-
-  async function update(path: string, method: "POST" | "PATCH", data?: object) {
-    setBusy(true)
-    setError("")
-    try {
-      await mutate(path, method, data)
-      refresh()
-    } catch (err) {
-      setError(messageOf(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <section className="grid gap-4" aria-label="Public artifact approval">
-    {error && <ErrorAlert>{error}</ErrorAlert>}
-    <QueryState query={settings}>
-      {settings.data && <label className="flex items-center gap-2 border-b pb-4 text-sm font-medium">
-        <Switch checked={settings.data.require_public_approval} disabled={busy || settings.loading}
-          onCheckedChange={(checked) => void update("/api/v1/admin/storage/settings", "PATCH", { require_public_approval: checked })} />
-        Require approval for public publishing
-      </label>}
-    </QueryState>
-    <h2 className="text-base font-semibold">Pending approval</h2>
-    <QueryState query={pending}>
-      <DataTable columns={approvalColumns} data={pending.data} rowId={(v) => v.id}
-        pageSize={pageSize} empty="No pending requests" actions={{ render: (v) =>
-          <div className="flex justify-end gap-1">
-            <Button size="icon-sm" variant="outline" title="Approve" aria-label={`Approve ${v.name} v${v.version}`} disabled={busy || pending.loading}
-              onClick={() => void update(resource("admin/artifacts", v.id) + "/approve", "POST")}><Check /></Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="icon-sm" variant="ghost" title="Approval actions" aria-label={`Actions for ${v.name} v${v.version}`}
-                  disabled={busy || pending.loading} onFocus={(event) => { rejectTrigger.current = event.currentTarget }}><Ellipsis /></Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" onSelect={() => setReject(v)}>Reject</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>,
-        }} />
-    </QueryState>
-    {reject && <ConfirmDialog title={`Reject ${reject.name} v${reject.version}?`} submit="Reject"
-      onClose={() => setReject(undefined)}
-      onCloseAutoFocus={(event) => {
-        if (rejectTrigger.current?.isConnected) {
-          event.preventDefault()
-          rejectTrigger.current.focus()
-        }
-      }}
-      onConfirm={async () => {
-        await mutate(resource("admin/artifacts", reject.id) + "/reject", "POST")
-        refresh()
       }} />}
   </section>
 }
