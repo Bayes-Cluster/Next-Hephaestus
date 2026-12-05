@@ -68,13 +68,13 @@ stage=$(mktemp -d "${install_dir}/.heph-install.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 # -f fails on HTTP errors, -L follows redirects, --proto =https refuses any
-# non-HTTPS hop. Each fetched URL is then checked to end on the two hosts the
-# release assets live on, so a redirect cannot move the download elsewhere.
+# non-HTTPS hop. Each fetched URL is then checked to end on the hosts GitHub
+# serves release assets from, so a redirect cannot move the download elsewhere.
 fetch() {
   final=$(curl -fsSL --proto '=https' -o "$2" -w '%{url_effective}' "$1") \
     || die "could not download $1"
   case "$final" in
-    https://github.com/*|https://objects.githubusercontent.com/*) ;;
+    https://github.com/*|https://objects.githubusercontent.com/*|https://release-assets.githubusercontent.com/*) ;;
     *) die "download redirected to a host outside github.com: $final" ;;
   esac
 }
