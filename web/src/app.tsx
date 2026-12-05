@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
-import { lazy, Suspense, useEffect, useState, type ComponentType } from "react"
+import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
 import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -61,6 +61,23 @@ const workspace: Page[] = [
 ]
 // Pages whose content belongs to the selected group.
 const groupPages = new Set(["/overview", "/artifacts", "/billing"])
+
+// A deploy that removes a chunk turns the dynamic import of a route an old tab never loaded
+// into a render error. Without a boundary that error blanks the whole dashboard; the shell
+// stays up and the page area explains the failure and offers the reload.
+class PageBoundary extends Component<{ children: ReactNode }, { error: Error | undefined }> {
+  state: { error: Error | undefined } = { error: undefined }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  render() {
+    if (this.state.error) {
+      return <Alert variant="destructive"><CircleAlert />
+        <AlertTitle>This page failed to load. A new deployment may have replaced it.</AlertTitle>
+        <Button size="sm" variant="outline" onClick={() => location.reload()}>Reload</Button>
+      </Alert>
+    }
+    return this.props.children
+  }
+}
 
 export function App() {
   // Cached queries stay fresh for a short window so page switches do not refetch everything.
@@ -181,7 +198,9 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
             {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
             {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? scope.group : page.path} className="grid min-w-0 content-start gap-4">
               <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
-                <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+                <PageBoundary>
+                  <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+                </PageBoundary>
               </Suspense>
             </div>}
           </>}
