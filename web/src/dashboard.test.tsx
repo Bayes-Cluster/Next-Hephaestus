@@ -497,7 +497,8 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
-  expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
+  // The billing page loads as its own chunk, so its content arrives one tick after the heading.
+  expect(await screen.findByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
 })
 
 const volumePath = "/api/v1/volumes"

@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"testing/fstest"
@@ -30,5 +31,54 @@ func TestSPA(t *testing.T) {
 	NewHandler(nil).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	if w.Code != 404 {
 		t.Fatal(w.Code)
+	}
+}
+
+func testHandler() http.Handler {
+	return NewHandler(fstest.MapFS{
+		"index.html":             &fstest.MapFile{Data: []byte("<html>dashboard</html>")},
+		"assets/index-abc123.js": &fstest.MapFile{Data: []byte("console.log('dashboard')")},
+	})
+}
+
+func TestHashedAssetsAreImmutable(t *testing.T) {
+	w := httptest.NewRecorder()
+	testHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/assets/index-abc123.js", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("asset = %d", w.Code)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("asset Cache-Control = %q, want the immutable year", got)
+	}
+}
+
+func TestIndexIsRevalidated(t *testing.T) {
+	w := httptest.NewRecorder()
+	testHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("index = %d", w.Code)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("index Cache-Control = %q, want no-cache", got)
+	}
+}
+
+// A range request must stay an unencoded byte slice: the response compressor reads the
+// Content-Encoding header and leaves the response alone when a handler set it.
+func TestRangeResponseStaysUnencoded(t *testing.T) {
+	for _, path := range []string{"/", "/assets/index-abc123.js"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Range", "bytes=0-4")
+		w := httptest.NewRecorder()
+		testHandler().ServeHTTP(w, r)
+		if w.Code != http.StatusPartialContent {
+			t.Fatalf("range %s = %d, want 206", path, w.Code)
+		}
+		if got := w.Header().Get("Content-Encoding"); got != "identity" {
+			t.Fatalf("range %s Content-Encoding = %q, want identity", path, got)
+		}
+		if len(w.Body.Bytes()) != 5 {
+			t.Fatalf("range %s body = %q, want one slice", path, w.Body.String())
+		}
 	}
 }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState, type ComponentType } from "react"
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react"
 import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
 import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -18,14 +18,21 @@ import { useDashboardEvents } from "@/lib/dashboard-events"
 import { clearGroupSelection, useGroupScope, useLinkedGroup, type GroupScope } from "@/lib/groups"
 import type { BillingSummary, MeResponse } from "@/lib/types"
 import { Overview, type PageProps } from "@/pages/overview"
-import { Billing, BillingAdmin } from "@/pages/billing"
-import { Users, Cluster, Audit } from "@/pages/admin"
-import { Catalog } from "@/pages/catalog"
-import { Groups } from "@/pages/groups"
-import { PlatformSettings } from "@/pages/platform-settings"
-import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
+import { Artifacts } from "@/pages/artifacts"
 import { Storage } from "@/pages/storage"
 import { Workloads } from "@/pages/workloads"
+
+// The administration pages and the billing charts are the heaviest code in the dashboard and
+// none of them is the landing page: they load on the first visit of their route.
+const Billing = lazy(() => import("@/pages/billing").then(({ Billing }) => ({ default: Billing })))
+const BillingAdmin = lazy(() => import("@/pages/billing").then(({ BillingAdmin }) => ({ default: BillingAdmin })))
+const Users = lazy(() => import("@/pages/admin").then(({ Users }) => ({ default: Users })))
+const Cluster = lazy(() => import("@/pages/admin").then(({ Cluster }) => ({ default: Cluster })))
+const Audit = lazy(() => import("@/pages/admin").then(({ Audit }) => ({ default: Audit })))
+const Groups = lazy(() => import("@/pages/groups").then(({ Groups }) => ({ default: Groups })))
+const Catalog = lazy(() => import("@/pages/catalog").then(({ Catalog }) => ({ default: Catalog })))
+const PlatformSettings = lazy(() => import("@/pages/platform-settings").then(({ PlatformSettings }) => ({ default: PlatformSettings })))
+const ArtifactApprovals = lazy(() => import("@/pages/artifacts").then(({ ArtifactApprovals }) => ({ default: ArtifactApprovals })))
 
 type Page = {
   path: string
@@ -173,7 +180,9 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
             {missingGroup && <Alert><CircleAlert /><AlertTitle>{scope.error ?? (scope.memberships.length ? "Select a group" : "No group")}</AlertTitle></Alert>}
             {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
             {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? scope.group : page.path} className="grid min-w-0 content-start gap-4">
-              <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+              <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
+                <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+              </Suspense>
             </div>}
           </>}
       </main>

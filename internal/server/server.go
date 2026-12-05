@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
@@ -70,6 +71,11 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
 		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
+	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every
+	// stream untouched: event streams, log tails and the DevPod app proxy pass through byte for
+	// byte. Responses that set Content-Encoding themselves, such as the proxied bytes and ranged
+	// file reads, are never wrapped.
+	mux.Use(chimw.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
