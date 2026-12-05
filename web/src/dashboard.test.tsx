@@ -502,7 +502,8 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
-  expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
+  // The billing page loads as its own chunk, so its content arrives one tick after the heading.
+  expect(await screen.findByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
 })
 
 const volumePath = "/api/v1/volumes"
@@ -1090,6 +1091,43 @@ test.each([
   expect(writes).toHaveLength(2)
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
 }, 15000)
+
+test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
+  history.replaceState({}, "", "/overview")
+  let active = 1
+  const pod = () => ({ ...studioPod, status: active ? "Running" : "Stopped" })
+  const fetch = mockAPI(member, {
+    ...devPodCatalog,
+    "/api/v1/groups": memberships,
+    [devPods]: () => Response.json([pod()]),
+    [studio]: () => Response.json(pod()),
+    [`${studio}/stop`]: () => {
+      active = 0
+      return Response.json(pod())
+    },
+    [scoped("/api/v1/usage")]: () => Response.json({ active_jobs: 0, active_devpods: active, active_workflows: 0 }),
+  })
+  render(<App />)
+  // The metric card's value lands once the usage read for the group has returned.
+  const stat = await screen.findByRole("link", { name: "Active Workloads" })
+  expect(await within(stat).findByText("1")).toBeVisible()
+  const usage = (calls: typeof fetch.mock.calls) => calls.filter(([path]) => String(path).startsWith("/api/v1/usage")).length
+  expect(usage(fetch.mock.calls)).toBe(1)
+
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  fireEvent.click(within(navigation).getByRole("link", { name: "Workloads" }))
+  fireEvent.keyDown(await screen.findByRole("tab", { name: "DevPods" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Stop studio" })).getByRole("button", { name: "Stop" }))
+  expect(await drawer.findByText("Stopped")).toBeVisible()
+
+  // Back on Overview inside the freshness window, the stop must have marked the summary stale.
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("link", { name: "Overview" }))
+  expect(await within(await screen.findByRole("link", { name: "Active Workloads" })).findByText("0")).toBeVisible()
+  expect(usage(fetch.mock.calls)).toBe(2)
+})
 
 test("a stale DevPod delete confirmation cannot delete a replacement until it is confirmed separately", async () => {
   history.replaceState({}, "", "/workloads/devpods/studio")
@@ -2126,6 +2164,90 @@ test.each(["imported", "failed"])("a cleaned-up job without a default group retr
   expect(bodies[1]).toEqual(bodies[0])
 })
 
+test("saving a job's output as an artifact refreshes the catalog within the freshness window", async () => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=lab": () =>
+      Response.json({ artifacts: saved ? [{
+        id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "private", versions: [version],
+      }] : [], total: saved ? 1 : 0 }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=lab": { id: "a1", name: "weights", type: "dataset", owner: "riley", versions: [version] },
+  })
+  history.replaceState({}, "", "/artifacts")
+  render(<App />)
+  expect(await screen.findByText("No datasets")).toBeVisible()
+  const initial = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+
+  // Back on the catalog inside the freshness window, the save must have marked it stale.
+  history.back()
+  expect(await screen.findByText("weights")).toBeVisible()
+  const after = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+  expect(after).toBeGreaterThan(initial)
+})
+
+test("saving a version refreshes the artifact detail warmed under another group", async () => {
+  const memberships2 = [
+    { id: "lab", display_name: "Lab", role: "member", default: true },
+    { id: "research", display_name: "Research", role: "member" },
+  ]
+  const versions = [{ id: "v1", version: 1, status: "approved" }, { id: "v2", version: 2, status: "private" }]
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships2,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=research": () =>
+      Response.json({ artifacts: [{ id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public", versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions }], total: 1 }),
+    "/api/v1/artifacts/a1?group=research": () => Response.json({
+      id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public",
+      versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions,
+    }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version: { id: "v3", artifact_id: "a1", name: "weights", owner: "riley", version: 3, import: { status: "importing" } } }, { status: 202 })
+    },
+  })
+  // The viewer starts under research and warms the artifact's detail there.
+  localStorage.setItem("heph-group", "research")
+  history.replaceState({}, "", "/artifacts?selected=a1")
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "weights" }))
+  expect(await sheet.findByText("v1")).toBeVisible()
+  const researchReads = () => fetch.mock.calls.filter(([path]) => path === "/api/v1/artifacts/a1?group=research").length
+  expect(researchReads()).toBe(1)
+
+  // The save happens from a Job that runs under lab.
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v3 · importing")).toBeVisible()
+
+  // Back under research inside the freshness window: the save marked every detail variant stale.
+  fireEvent.click(screen.getByRole("button", { name: "Search" }))
+  fireEvent.click(await screen.findByText("Research"))
+  history.pushState({}, "", "/artifacts?selected=a1")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  expect(await within(await screen.findByRole("dialog", { name: "weights" })).findByText("v3")).toBeVisible()
+  expect(researchReads()).toBe(2)
+})
+
 test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
   const fetch = mockAPI(member, {
     "/api/v1/jobs?history=true": [liveTrain, {
@@ -2292,26 +2414,20 @@ test("a live terminal job stops polling after the history read keeps failing", a
 }, 30000)
 
 test("a cached record shows no save entry while the group scope is pending", async () => {
-  let serve: Response | Promise<Response> = Response.json(memberships)
-  let release!: (response: Response) => void
-  const blocked = new Promise<Response>((resolve) => { release = resolve })
-  mockAPI(member, {
-    "/api/v1/groups": () => serve,
+  const client = refetchClient()
+  // The record is already in the cache when the drawer mounts under an unresolved group scope.
+  client.setQueryData(["api", "/api/v1/job-history/bake-uid?group=lab"], bakeRecord())
+  const { rerenderPending } = renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
     ...bakeRoutes(liveDone, bakeRecord()),
-  })
-  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
-  render(<App />)
-  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
-  expect(await drawer.findByRole("button", { name: "Save as artifact" })).toBeVisible()
-  // Refresh rereads the memberships; while that read pends, the cached record must not render.
-  serve = blocked
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Job status" })).toBeNull())
+  }, "/workloads/jobs/bake", true)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
-  release(Response.json(memberships))
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
-  expect(await drawer.findByRole("button", { name: "Save as artifact" })).toBeVisible()
-})
+  // Once the group scope resolves, the cached record renders its save entry.
+  rerenderPending(false)
+  expect(await drawer.findByRole("button", { name: "Save as artifact" }, { timeout: 4000 })).toBeVisible()
+}, 30000)
 
 test("a spent discovery budget does not fetch again when the drawer reopens", async () => {
   let reads = 0
@@ -2378,46 +2494,45 @@ test("gone reads do not spend the live discovery budget", async () => {
 
 test("a spent discovery budget stays spent after the group scope resolves", async () => {
   let reads = 0
-  let serve: Response | Promise<Response> = Response.json(memberships)
-  let release!: (response: Response) => void
-  const blocked = new Promise<Response>((resolve) => { release = resolve })
-  mockAPI(member, {
-    "/api/v1/groups": () => serve,
+  const client = refetchClient()
+  const { rerenderPending } = renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
     ...bakeRoutes(liveDone, () => {
       reads += 1
-      return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+      return notFound()
     }),
   })
-  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
-  render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
-  serve = blocked
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Job status" })).toBeNull())
-  release(Response.json(memberships))
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
+  // A refresh marks every query stale, and the group scope flipping between unresolved and
+  // resolved re-enables the query: a spent budget issues no request through either.
+  client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" })
+  rerenderPending(true)
+  rerenderPending(false)
   await new Promise((resolve) => setTimeout(resolve, 2300))
   expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
 
 // These tests hold the query client in hand, so they can drive the fetch paths no control
 // reaches: a direct fetch of the history query, garbage collection, and cleanup under a refused
 // read.
-const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>, initial = "/workloads/jobs/bake") => {
+const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>, initial = "/workloads/jobs/bake", scopePending = false) => {
   mockAPI(member, routes)
-  render(
+  const ui = (pending: boolean) => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initial]}>
         <Routes>
           <Route path="/workloads/:kind?/:name?" element={<Workloads group="lab" scope={{
-            group: "lab", memberships: memberships as GroupMembership[], pending: false, select: () => {},
+            group: "lab", memberships: memberships as GroupMembership[], pending, select: () => {},
             setDefault: async () => {}, name: () => "Lab",
           }} me={member as MeResponse} refresh={() => {}} />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>)
+  const view = render(ui(scopePending))
+  return { rerenderPending: (pending: boolean) => view.rerender(ui(pending)) }
 }
 const notFound = () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
 const refetchClient = (gcTime?: number) => new QueryClient({ defaultOptions: {
@@ -2787,8 +2902,10 @@ test("browser navigation follows the group each workload URL names", async () =>
   history.back()
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
   expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
+  // The return to the first URL is served from the query cache: a group-scoped record read
+  // again within the freshness window does not refetch.
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([
-    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research", "/api/v1/job-history/old?group=lab",
+    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research",
   ])
 })
 

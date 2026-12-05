@@ -143,7 +143,7 @@ export function Storage() {
       onClick={(event) => openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)}>
       <Plus />{showVolumes ? "Create volume" : "Set secret"}
     </Button>} />
-    <span role="status" className="sr-only">{query.data && query.loading && "Refreshing…"}</span>
+    <span role="status" className="sr-only">{query.data && query.refreshing && "Refreshing…"}</span>
     <TabsContent value="volumes" className="min-w-0">
       <QueryState query={volumes}>
         <DataTable columns={volumeColumns} data={volumes.data} rowId={(volume) => volume.name} empty="No volumes"
