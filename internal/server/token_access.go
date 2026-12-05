@@ -25,7 +25,8 @@ func (s server) authenticateAPIToken(r *http.Request) (api.APIToken, api.AdminTe
 // shares its GET pattern. New routes require an explicit policy decision.
 func permitsTokenREST(scope []string, pattern string) bool {
 	switch pattern {
-	case "GET /api/v1/me", "GET /api/v1/groups",
+	case "GET /api/v1/me", "GET /api/v1/groups", "GET /api/v1/groups/{id}",
+		"GET /api/v1/storage-classes", "GET /api/v1/storage-sources",
 		"GET /api/v1/flavors", "GET /api/v1/images", "GET /api/v1/datasets", "GET /api/v1/quota",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{name}", "GET /api/v1/jobs/{name}/logs",
 		"GET /api/v1/jobs/{name}/wait", "GET /api/v1/jobs/{name}/metrics",
@@ -39,7 +40,7 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"GET /api/v1/data", "GET /api/v1/exports", "GET /api/v1/exports/{id}",
 		"GET /api/v1/events", "GET /api/v1/billing/summary", "GET /api/v1/billing/ledger", "GET /api/v1/billing/usage":
 		return slices.Contains(scope, api.ScopeREST) || slices.Contains(scope, api.ScopeReadREST)
-	case "POST /api/v1/jobs", "DELETE /api/v1/jobs/{name}",
+	case "PUT /api/v1/groups/{id}/default", "POST /api/v1/jobs", "DELETE /api/v1/jobs/{name}",
 		"POST /api/v1/workflows", "POST /api/v1/workflows/{name}/terminate", "DELETE /api/v1/workflows/{name}",
 		"POST /api/v1/devpods", "PATCH /api/v1/devpods/{name}", "DELETE /api/v1/devpods/{name}",
 		"POST /api/v1/devpods/{name}/start", "POST /api/v1/devpods/{name}/stop",
@@ -58,8 +59,8 @@ func permitsTokenREST(scope []string, pattern string) bool {
 
 func permitsTokenMCPTool(tool string) bool {
 	switch tool {
-	case "whoami", "list_groups", "get_quota", "get_billing_summary", "list_events",
-		"list_flavors", "list_images", "list_datasets",
+	case "whoami", "list_groups", "set_default_group", "get_quota", "get_billing_summary", "list_events",
+		"list_flavors", "list_images", "list_datasets", "list_storage_sources",
 		"submit_job", "list_jobs", "get_job", "wait_for_job", "get_job_metrics", "get_job_logs", "cancel_job",
 		"submit_workflow", "list_workflows", "get_workflow", "wait_for_workflow", "get_workflow_logs",
 		"cancel_workflow", "delete_workflow",

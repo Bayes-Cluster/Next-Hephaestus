@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { toast } from "sonner"
-import { MemoryRouter } from "react-router"
+import { MemoryRouter, Route, Routes } from "react-router"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
 import { WorkloadLogs } from "./components/workload-logs"
@@ -13,6 +13,9 @@ import { useDashboardEvents } from "./lib/dashboard-events"
 import { amountInput, formatCredits, parseAmount } from "./lib/format"
 import { useGroupScope } from "./lib/groups"
 import { Artifacts } from "./pages/artifacts"
+import { clearDiscoveryBudgets } from "./pages/workload-details"
+import { Workloads } from "./pages/workloads"
+import type { GroupMembership, MeResponse } from "./lib/types"
 
 // Radix scrolls the focused option into view when a select opens.
 Element.prototype.scrollIntoView ??= () => {}
@@ -116,6 +119,8 @@ async function chooseCombobox(label: string, option: RegExp, search?: string) {
 
 beforeEach(() => {
   streams.length = 0
+  // Each test is its own session: the discovery budgets of the last one are gone.
+  clearDiscoveryBudgets()
   vi.stubGlobal("EventSource", SyntheticEventSource)
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -497,7 +502,8 @@ test.each(["/admin/cluster", "/jobs", "/devpods", "/workflows", "/account"])("me
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/admin/cluster")
   fireEvent.click(within(navigation).getByRole("link", { name: "Billing" }))
   expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toBeVisible()
-  expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
+  // The billing page loads as its own chunk, so its content arrives one tick after the heading.
+  expect(await screen.findByRole("link", { name: "Export CSV" })).toHaveAttribute("href", scoped("/api/v1/billing/usage?format=csv"))
 })
 
 const volumePath = "/api/v1/volumes"
@@ -1084,6 +1090,43 @@ test.each([
   const writes = fetch.mock.calls.filter(([path, init]) => path === endpoint && init?.method === method)
   expect(writes).toHaveLength(2)
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
+}, 15000)
+
+test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
+  history.replaceState({}, "", "/overview")
+  let active = 1
+  const pod = () => ({ ...studioPod, status: active ? "Running" : "Stopped" })
+  const fetch = mockAPI(member, {
+    ...devPodCatalog,
+    "/api/v1/groups": memberships,
+    [devPods]: () => Response.json([pod()]),
+    [studio]: () => Response.json(pod()),
+    [`${studio}/stop`]: () => {
+      active = 0
+      return Response.json(pod())
+    },
+    [scoped("/api/v1/usage")]: () => Response.json({ active_jobs: 0, active_devpods: active, active_workflows: 0 }),
+  })
+  render(<App />)
+  // The metric card's value lands once the usage read for the group has returned.
+  const stat = await screen.findByRole("link", { name: "Active Workloads" })
+  expect(await within(stat).findByText("1")).toBeVisible()
+  const usage = (calls: typeof fetch.mock.calls) => calls.filter(([path]) => String(path).startsWith("/api/v1/usage")).length
+  expect(usage(fetch.mock.calls)).toBe(1)
+
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  fireEvent.click(within(navigation).getByRole("link", { name: "Workloads" }))
+  fireEvent.keyDown(await screen.findByRole("tab", { name: "DevPods" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Stop studio" })).getByRole("button", { name: "Stop" }))
+  expect(await drawer.findByText("Stopped")).toBeVisible()
+
+  // Back on Overview inside the freshness window, the stop must have marked the summary stale.
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("link", { name: "Overview" }))
+  expect(await within(await screen.findByRole("link", { name: "Active Workloads" })).findByText("0")).toBeVisible()
+  expect(usage(fetch.mock.calls)).toBe(2)
 })
 
 test("a stale DevPod delete confirmation cannot delete a replacement until it is confirmed separately", async () => {
@@ -2121,6 +2164,90 @@ test.each(["imported", "failed"])("a cleaned-up job without a default group retr
   expect(bodies[1]).toEqual(bodies[0])
 })
 
+test("saving a job's output as an artifact refreshes the catalog within the freshness window", async () => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=lab": () =>
+      Response.json({ artifacts: saved ? [{
+        id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "private", versions: [version],
+      }] : [], total: saved ? 1 : 0 }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=lab": { id: "a1", name: "weights", type: "dataset", owner: "riley", versions: [version] },
+  })
+  history.replaceState({}, "", "/artifacts")
+  render(<App />)
+  expect(await screen.findByText("No datasets")).toBeVisible()
+  const initial = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+
+  // Back on the catalog inside the freshness window, the save must have marked it stale.
+  history.back()
+  expect(await screen.findByText("weights")).toBeVisible()
+  const after = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+  expect(after).toBeGreaterThan(initial)
+})
+
+test("saving a version refreshes the artifact detail warmed under another group", async () => {
+  const memberships2 = [
+    { id: "lab", display_name: "Lab", role: "member", default: true },
+    { id: "research", display_name: "Research", role: "member" },
+  ]
+  const versions = [{ id: "v1", version: 1, status: "approved" }, { id: "v2", version: 2, status: "private" }]
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships2,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=research": () =>
+      Response.json({ artifacts: [{ id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public", versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions }], total: 1 }),
+    "/api/v1/artifacts/a1?group=research": () => Response.json({
+      id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public",
+      versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions,
+    }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version: { id: "v3", artifact_id: "a1", name: "weights", owner: "riley", version: 3, import: { status: "importing" } } }, { status: 202 })
+    },
+  })
+  // The viewer starts under research and warms the artifact's detail there.
+  localStorage.setItem("heph-group", "research")
+  history.replaceState({}, "", "/artifacts?selected=a1")
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "weights" }))
+  expect(await sheet.findByText("v1")).toBeVisible()
+  const researchReads = () => fetch.mock.calls.filter(([path]) => path === "/api/v1/artifacts/a1?group=research").length
+  expect(researchReads()).toBe(1)
+
+  // The save happens from a Job that runs under lab.
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v3 · importing")).toBeVisible()
+
+  // Back under research inside the freshness window: the save marked every detail variant stale.
+  fireEvent.click(screen.getByRole("button", { name: "Search" }))
+  fireEvent.click(await screen.findByText("Research"))
+  history.pushState({}, "", "/artifacts?selected=a1")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  expect(await within(await screen.findByRole("dialog", { name: "weights" })).findByText("v3")).toBeVisible()
+  expect(researchReads()).toBe(2)
+})
+
 test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
   const fetch = mockAPI(member, {
     "/api/v1/jobs?history=true": [liveTrain, {
@@ -2207,6 +2334,366 @@ test("a live job without Pods or archived logs reports the missing archive", asy
   expect(drawer.queryByRole("alert")).toBeNull()
 })
 
+// A live terminal job keeps its object in the cluster while its history record already carries the
+// run directory, so its output can be saved before cleanup removes the object.
+const savedVersion = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1 }
+const liveDone = { name: "bake", uid: "bake-uid", kind: "job", status: "Succeeded", group: "lab", pods: [] }
+const bakeRecord = (overrides: object = {}) => ({
+  uid: "bake-uid", group: "lab", name: "bake", kind: "job", status: "Succeeded", terminal: true,
+  runDirectory: "runs/bake/8c41f2", exitCode: 0, createdAt: "2026-12-05T00:00:00Z",
+  startedAt: "2026-12-05T00:00:00Z", finishedAt: "2026-12-05T00:04:00Z", ...overrides,
+})
+const bakeRoutes = (live: object, record: unknown) => ({
+  "/api/v1/jobs/bake": live,
+  "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+  [scoped("/api/v1/job-history/bake-uid")]: record,
+})
+
+test.each([
+  { status: "Succeeded", group: "lab" },
+  { status: "Failed", group: "research" },
+])("a live $status job offers to save its output under its own group", async ({ status, group }) => {
+  const bodies: unknown[] = []
+  const fetch = mockAPI(member, {
+    "/api/v1/jobs/bake": { ...liveDone, status, group },
+    "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+    [`/api/v1/job-history/bake-uid?group=${group}`]: bakeRecord({ status, group }),
+    [`POST /api/v1/job-history/bake-uid/artifact?group=${group}`]: (init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ version: { ...savedVersion, import: { status: "importing" } } }, { status: 202 })
+    },
+    [`/api/v1/artifacts/a1?group=${group}`]: { versions: [{ ...savedVersion, import: { status: "completed" } }] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · completed")).toBeVisible()
+  // The history read and the save are scoped to the job's own group, not the dashboard's.
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(`/api/v1/job-history/bake-uid?group=${group}`)
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(`/api/v1/job-history/bake-uid/artifact?group=${group}`)
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).toEqual(expect.objectContaining({ name: "weights", type: "dataset", group_id: "" }))
+})
+
+test("a live terminal job retries the history read until the record turns terminal", async () => {
+  let reads = 0
+  const fetch = mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    // The record exists from submission but lags the terminal transition on the first read.
+    return Response.json(reads === 1 ? bakeRecord({ terminal: false, status: "Running" }) : bakeRecord())
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByRole("button", { name: "Save as artifact" }, { timeout: 4000 })).toBeVisible()
+  expect(reads).toBe(2)
+  // The record is terminal, so the polling has stopped.
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(2)
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid?group=lab")
+})
+
+test("a live terminal job stops polling after the history read keeps failing", async () => {
+  let reads = 0
+  mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByText("No pods")).toBeVisible()
+  // The initial read and every poll spend one shared budget of ten attempts.
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a cached record shows no save entry while the group scope is pending", async () => {
+  const client = refetchClient()
+  // The record is already in the cache when the drawer mounts under an unresolved group scope.
+  client.setQueryData(["api", "/api/v1/job-history/bake-uid?group=lab"], bakeRecord())
+  const { rerenderPending } = renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, bakeRecord()),
+  }, "/workloads/jobs/bake", true)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  // Once the group scope resolves, the cached record renders its save entry.
+  rerenderPending(false)
+  expect(await drawer.findByRole("button", { name: "Save as artifact" }, { timeout: 4000 })).toBeVisible()
+}, 30000)
+
+test("a spent discovery budget does not fetch again when the drawer reopens", async () => {
+  let reads = 0
+  mockAPI(member, {
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+    }),
+    "/api/v1/jobs?history=true": [liveDone],
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // Reopening the drawer with the failed read cached must not spend an eleventh request.
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
+  expect(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+}, 30000)
+
+test("gone reads do not spend the live discovery budget", async () => {
+  let liveUp = false
+  let goneReads = 0
+  let liveReads = 0
+  mockAPI(member, {
+    "/api/v1/jobs?history=true": [{ name: "train", uid: "old", status: "Succeeded", group: "lab", historical: true }],
+    "GET /api/v1/jobs/train?uid=old": () => liveUp ? Response.json({ ...liveTrain, uid: "old", status: "Succeeded" }) : instanceChanged(),
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+    [scoped("/api/v1/job-history/old")]: () => {
+      if (liveUp) {
+        liveReads += 1
+        return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+      }
+      goneReads += 1
+      return goneReads === 1
+        ? Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+        : Response.json({ ...archivedTrain, terminal: false, status: "Running" })
+    },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  // The gone branch reads once and shows the failure.
+  await waitFor(() => expect(goneReads).toBe(1), { timeout: 4000 })
+  expect(await screen.findByText("job not found", {}, { timeout: 4000 })).toBeVisible()
+  // A refresh rereads the record once and caches a non-terminal result.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(goneReads).toBe(2), { timeout: 4000 })
+  // The live discovery for the same UID and group still owns a full budget.
+  liveUp = true
+  fireEvent.click(screen.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(await screen.findByRole("row", { name: /train.*Succeeded/ }, { timeout: 4000 })).getByRole("link", { name: "train" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(liveReads).toBe(10), { timeout: 21000 })
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(liveReads).toBe(10)
+  expect(goneReads).toBe(2)
+}, 30000)
+
+test("a spent discovery budget stays spent after the group scope resolves", async () => {
+  let reads = 0
+  const client = refetchClient()
+  const { rerenderPending } = renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // A refresh marks every query stale, and the group scope flipping between unresolved and
+  // resolved re-enables the query: a spent budget issues no request through either.
+  client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" })
+  rerenderPending(true)
+  rerenderPending(false)
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+// These tests hold the query client in hand, so they can drive the fetch paths no control
+// reaches: a direct fetch of the history query, garbage collection, and cleanup under a refused
+// read.
+const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>, initial = "/workloads/jobs/bake", scopePending = false) => {
+  mockAPI(member, routes)
+  const ui = (pending: boolean) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initial]}>
+        <Routes>
+          <Route path="/workloads/:kind?/:name?" element={<Workloads group="lab" scope={{
+            group: "lab", memberships: memberships as GroupMembership[], pending, select: () => {},
+            setDefault: async () => {}, name: () => "Lab",
+          }} me={member as MeResponse} refresh={() => {}} />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>)
+  const view = render(ui(scopePending))
+  return { rerenderPending: (pending: boolean) => view.rerender(ui(pending)) }
+}
+const notFound = () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+const refetchClient = (gcTime?: number) => new QueryClient({ defaultOptions: {
+  queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, ...(gcTime !== undefined && { gcTime }) } } })
+const historyQuery = (client: QueryClient) =>
+  client.getQueryCache().findAll({ queryKey: ["api", "/api/v1/job-history/bake-uid?group=lab"] })[0]
+
+test("a spent budget issues no request even when the query itself is refetched", async () => {
+  let reads = 0
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // A direct fetch of the history query bypasses `enabled`; the spent budget must still hold.
+  // Wait for the query to be idle first, so in-flight deduplication cannot mask a regression.
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  query.fetch().catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a spent budget survives garbage collection when the drawer reopens", async () => {
+  let reads = 0
+  // A short gcTime stands in for the default five idle minutes after the drawer closes.
+  const client = refetchClient(50)
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  // The garbage collector removes the history entry itself.
+  await waitFor(() => expect(historyQuery(client)).toBeUndefined(), { timeout: 4000 })
+  // Remove what is left the way the collector would: closed drawer, so every entry is unobserved
+  // and idle. Whatever the budget lives in must survive this.
+  client.removeQueries({ predicate: (query) => query.queryKey[0] === "api" })
+  fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
+  const reopened = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await reopened.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(reopened.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a refused read never becomes data under the history key", async () => {
+  let reads = 0
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  query.fetch().catch(() => {})
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  // The refusal is not data: the cache stays empty under the history key and no record renders.
+  expect(client.getQueryState(["api", "/api/v1/job-history/bake-uid?group=lab"])?.data).toBeUndefined()
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(drawer.getByText("No pods")).toBeVisible()
+}, 30000)
+
+test("a refused read never blocks or stands in for the gone read", async () => {
+  let reads = 0
+  let liveUp = true
+  let releaseGone!: (response: Response) => void
+  const heldGone = new Promise<Response>((resolve) => { releaseGone = resolve })
+  const goneBake = bakeRecord({
+    status: "Failed", reason: "OOMKilled", exitCode: 137, clone_config: { image: "pytorch", command: ["train"] },
+  })
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    "GET /api/v1/jobs/bake?uid=bake-uid": () => liveUp ? Response.json(liveDone) : notFound(),
+    "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+    [scoped("/api/v1/job-history/bake-uid")]: () => {
+      reads += 1
+      if (!liveUp) return reads === 11 ? heldGone : Response.json(goneBake)
+      return notFound()
+    },
+  }, "/workloads/jobs/bake?uid=bake-uid")
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // An explicit refetch is refused; cleanup turns the pinned job gone in the same breath, before
+  // the refusal has been replaced by anything.
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  query.fetch().catch(() => {})
+  liveUp = false
+  client.invalidateQueries({ predicate: (q) => q.queryKey[0] === "api" && String(q.queryKey[1]).startsWith("/api/v1/jobs/") })
+  // Exactly one gone read, uncounted by the budget, and no stand-in record while it runs.
+  await waitFor(() => expect(reads).toBe(11), { timeout: 4000 })
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(drawer.queryByText("Clone unavailable: no saved configuration")).toBeNull()
+  // The drawer loads until the real record arrives, then renders it with its run directory.
+  releaseGone(Response.json(goneBake))
+  expect(await drawer.findByText("OOMKilled", {}, { timeout: 4000 })).toBeVisible()
+  expect(await drawer.findByText("/workspace/runs/bake/8c41f2")).toBeVisible()
+  expect(drawer.getByRole("button", { name: "Clone" })).toBeVisible()
+}, 30000)
+
+test("a live terminal job without a retained run directory offers no save and stops polling", async () => {
+  let reads = 0
+  mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    return Response.json(bakeRecord({ runDirectory: undefined }))
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByText("No pods")).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(1)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+})
+
+test("a live job under the pinned name offers no save for the changed instance", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": { ...liveTrain, status: "Succeeded" },
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  expect(await screen.findByText("Job instance changed")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history/"))).toEqual([])
+})
+
+test("a live running job reads no history for its record", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=new": liveTrain,
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=new&group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history/"))).toEqual([])
+})
+
 test("a pinned job whose object left the cluster opens from history", async () => {
   const fetch = mockAPI(member, {
     "GET /api/v1/jobs/train?uid=old": () => new Response(null, { status: 404 }),
@@ -2225,6 +2712,47 @@ test("a pinned job whose object left the cluster opens from history", async () =
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/v1/jobs/train/metrics?uid=old")
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
+})
+
+test.each([{
+  view: "a member", memberships: [{ id: "legacy-0f1e2d3c", display_name: "Legacy Lab", role: "member", default: true }],
+  ownerOption: "Legacy Lab", groupField: "Legacy Lab",
+}, {
+  view: "an outsider", memberships: [{ id: "lab", display_name: "Lab", role: "member", default: true }],
+  ownerOption: "legacy-0f1e2d3c", groupField: "legacy-0f1e2d3c",
+}])("an archived job of a renamed legacy group names it for $view by display name or ID", async ({ memberships, ownerOption, groupField }) => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  const bodies: unknown[] = []
+  const archivedLegacy = { ...archivedTrain, group: "legacy-0f1e2d3c" }
+  mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "/api/v1/job-history/old?group=legacy-0f1e2d3c": archivedLegacy,
+    "/api/v1/job-history/old?group=lab": archivedLegacy,
+    "POST /api/v1/job-history/old/artifact?group=legacy-0f1e2d3c": (init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=legacy-0f1e2d3c": { versions: [version] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=legacy-0f1e2d3c")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText(groupField)).toBeVisible()
+  if (ownerOption === "Legacy Lab") expect(drawer.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+
+  // The artifact owner names the group the same way, while the save still addresses it by ID.
+  fireEvent.click(drawer.getByRole("button", { name: "Save as artifact" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Save as artifact" }))
+  const owner = dialog.getByRole("combobox", { name: "Owner" })
+  fireEvent.click(owner)
+  fireEvent.click(await screen.findByRole("option", { name: ownerOption }))
+  await waitFor(() => expect(owner).toHaveAttribute("aria-expanded", "false"))
+  fireEvent.change(dialog.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).toEqual({ name: "weights", type: "dataset", group_id: "legacy-0f1e2d3c", idempotency_key: expect.any(String) })
 })
 
 test.each([false, true])("Create Job restores focus to its opener and still opens the created detail (empty: %s)", async (empty) => {
@@ -2374,8 +2902,10 @@ test("browser navigation follows the group each workload URL names", async () =>
   history.back()
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
   expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
+  // The return to the first URL is served from the query cache: a group-scoped record read
+  // again within the freshness window does not refetch.
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([
-    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research", "/api/v1/job-history/old?group=lab",
+    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research",
   ])
 })
 
@@ -4011,6 +4541,35 @@ test("admin billing summarizes balance, top-ups and spend per group", async () =
   expect(screen.getByRole("option", { name: "Vision Lab (lab-2)" })).toBeVisible()
 })
 
+test("internal legacy group IDs stay out of the credit form and grant buttons", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  const fetch = mockAPI(admin, {
+    "/api/v1/admin/billing/summary": { currency: "USD", groups: [
+      { group_id: "lab", display_name: "Vision Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+      { group_id: "legacy-0f1e2d3c", display_name: "Legacy Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+    ] },
+  })
+  render(<App />)
+  // A renamed legacy group is offered and granted under its display name alone, while an
+  // ordinary group keeps the ID that tells groups of one name apart.
+  fireEvent.click(await screen.findByRole("button", { name: "Grant credits to Legacy Lab" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Grant / Top Up Credits" }))
+  const groupTrigger = dialog.getByRole("combobox", { name: "Group" })
+  fireEvent.click(groupTrigger)
+  expect(await screen.findByRole("option", { name: "Legacy Lab" })).toBeVisible()
+  expect(screen.getByRole("option", { name: "Vision Lab (lab)" })).toBeVisible()
+  expect(screen.queryByRole("option", { name: "Legacy Lab (legacy-0f1e2d3c)" })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole("option", { name: "Legacy Lab" }))
+  await waitFor(() => expect(groupTrigger).toHaveAttribute("aria-expanded", "false"))
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  // The grant still addresses the group by its internal ID.
+  fireEvent.change(dialog.getByLabelText("Amount (USD)"), { target: { value: "1" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Apply credits" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/credits", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ group_id: "legacy-0f1e2d3c", entry_type: "grant", amount_micros: 1_000_000, note: "" }),
+  })))
+})
+
 test("creating a local user sends only account fields", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(admin, { "/api/v1/admin/tenants": { tenants, directory_enabled: true } })
@@ -4408,4 +4967,19 @@ test("admins add, promote and remove the members of a group", async () => {
   expect(groups.find((group) => group.id === "lab")?.members).toEqual([
     { tenant_id: "local", username: "riley", role: "member" }, { tenant_id: "external", username: "lee", role: "admin" },
   ])
+})
+
+test("internal legacy group IDs stay out of the edit dialog and the member sheet", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { groups } = mockGroups()
+  groups.push({ ...structuredClone(groupFixtures[0]), id: "legacy-0f1e2d3c", display_name: "Legacy Lab", description: "", members: [] })
+  render(<App />)
+  expect(await screen.findByRole("row", { name: /^Legacy Lab/ })).toBeVisible()
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  const edit = await openGroupAction("Legacy Lab", "Edit")
+  expect(edit.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  fireEvent.click(edit.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const members = await openGroupAction("Legacy Lab", "Members")
+  expect(members.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
 })

@@ -6,7 +6,7 @@ import { DetailField, Combobox, copyWithToast, ErrorAlert, Field, FormDialog, Qu
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { mutate, useQuery } from "@/lib/api"
+import { invalidateWorkloadCounts, mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
@@ -158,6 +158,7 @@ function DevPodCommands({ name }: { name: string }) {
 type Action = "Start" | "Stop" | "Resize" | "Edit" | "Delete"
 
 function refreshDevPod(client: ReturnType<typeof useQueryClient>, path: string) {
+  invalidateWorkloadCounts(client)
   return Promise.all([
     client.invalidateQueries({ queryKey: ["api", devPodsPath] }),
     client.invalidateQueries({ queryKey: ["api", path] }),
@@ -220,6 +221,7 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
       } else if (action === "Delete") {
         await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")
         await updateDevPodInventory(client, pod, true)
+        invalidateWorkloadCounts(client)
         await Promise.all([path, `${path}/metrics`].map((endpoint) =>
           client.invalidateQueries({ queryKey: ["api", endpoint], refetchType: "none" }),
         ))

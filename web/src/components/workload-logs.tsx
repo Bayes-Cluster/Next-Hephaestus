@@ -67,10 +67,10 @@ function LogTail({ endpoint, missing }: LogProps) {
           {tailOptions.map((lines) => <SelectItem key={lines} value={lines}>{lines} lines</SelectItem>)}
         </SelectContent>
       </Select>
-      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.loading} onClick={() => void query.refetch()}>
-        <RefreshCw className={query.loading ? "animate-spin" : undefined} />Refresh
+      <Button size="sm" variant="outline" aria-label="Refresh logs" disabled={query.refreshing} onClick={() => void query.refetch()}>
+        <RefreshCw className={query.refreshing ? "animate-spin" : undefined} />Refresh
       </Button>
-      <Button size="sm" variant="outline" aria-label="Copy logs" disabled={query.loading || !output?.text}
+      <Button size="sm" variant="outline" aria-label="Copy logs" disabled={query.refreshing || !output?.text}
         onClick={(event) => void copyLogs(event.currentTarget.parentElement ?? undefined)}>
         <Copy />Copy
       </Button>
@@ -83,7 +83,7 @@ function LogTail({ endpoint, missing }: LogProps) {
       {absent ? <p className="p-3 text-sm text-muted-foreground">{missing}</p> : <>
         {output?.snapshotTruncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Archived log snapshot truncated at {formatBytes(logLimitBytes)} per container.</p>}
         {output?.truncated && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">Log output truncated at {formatBytes(logLimitBytes)}.</p>}
-        <pre aria-label="Log tail" aria-busy={query.loading} tabIndex={0}
+        <pre aria-label="Log tail" aria-busy={query.refreshing} tabIndex={0}
           className={`max-h-80 overflow-auto bg-background p-3 text-xs leading-5 ${wrap ? "whitespace-pre-wrap wrap-anywhere" : ""}`}>
           {visible || (filter && output?.text ? "No matching lines" : "No log output")}
         </pre>

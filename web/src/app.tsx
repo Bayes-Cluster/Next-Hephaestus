@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState, type ComponentType } from "react"
+import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
 import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -18,14 +18,22 @@ import { useDashboardEvents } from "@/lib/dashboard-events"
 import { clearGroupSelection, useGroupScope, useLinkedGroup, type GroupScope } from "@/lib/groups"
 import type { BillingSummary, MeResponse } from "@/lib/types"
 import { Overview, type PageProps } from "@/pages/overview"
-import { Billing, BillingAdmin } from "@/pages/billing"
-import { Users, Cluster, Audit } from "@/pages/admin"
-import { Catalog } from "@/pages/catalog"
-import { Groups } from "@/pages/groups"
-import { PlatformSettings } from "@/pages/platform-settings"
-import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
+import { Artifacts } from "@/pages/artifacts"
 import { Storage } from "@/pages/storage"
+import { clearDiscoveryBudgets } from "@/pages/workload-details"
 import { Workloads } from "@/pages/workloads"
+
+// The administration pages and the billing charts are the heaviest code in the dashboard and
+// none of them is the landing page: they load on the first visit of their route.
+const Billing = lazy(() => import("@/pages/billing").then(({ Billing }) => ({ default: Billing })))
+const BillingAdmin = lazy(() => import("@/pages/billing-admin").then(({ BillingAdmin }) => ({ default: BillingAdmin })))
+const Users = lazy(() => import("@/pages/admin").then(({ Users }) => ({ default: Users })))
+const Cluster = lazy(() => import("@/pages/admin").then(({ Cluster }) => ({ default: Cluster })))
+const Audit = lazy(() => import("@/pages/admin").then(({ Audit }) => ({ default: Audit })))
+const Groups = lazy(() => import("@/pages/groups").then(({ Groups }) => ({ default: Groups })))
+const Catalog = lazy(() => import("@/pages/catalog").then(({ Catalog }) => ({ default: Catalog })))
+const PlatformSettings = lazy(() => import("@/pages/platform-settings").then(({ PlatformSettings }) => ({ default: PlatformSettings })))
+const ArtifactApprovals = lazy(() => import("@/pages/artifact-approvals").then(({ ArtifactApprovals }) => ({ default: ArtifactApprovals })))
 
 type Page = {
   path: string
@@ -55,8 +63,26 @@ const workspace: Page[] = [
 // Pages whose content belongs to the selected group.
 const groupPages = new Set(["/overview", "/artifacts", "/billing"])
 
+// A deploy that removes a chunk turns the dynamic import of a route an old tab never loaded
+// into a render error. Without a boundary that error blanks the whole dashboard; the shell
+// stays up and the page area explains the failure through the shared error component, whose
+// message wraps at narrow widths, and offers the reload beside it.
+class PageBoundary extends Component<{ children: ReactNode }, { error: Error | undefined }> {
+  state: { error: Error | undefined } = { error: undefined }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  render() {
+    if (this.state.error) {
+      return <ErrorAlert onRetry={() => location.reload()}>This page failed to load. A new deployment may have replaced it.</ErrorAlert>
+    }
+    return this.props.children
+  }
+}
+
 export function App() {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
+  // Cached queries stay fresh for a short window so page switches do not refetch everything.
+  // The event stream still invalidates the queries its events touch, which refetches regardless
+  // of staleness.
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
   return <QueryClientProvider client={client}><BrowserRouter><Session /></BrowserRouter></QueryClientProvider>
 }
 
@@ -86,7 +112,7 @@ function Session() {
     {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={toggleTheme} />
       : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState></main>
       : <Dashboard me={me} dark={dark} onTheme={toggleTheme}
-        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
+        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection(); clearDiscoveryBudgets() }}
         onRefresh={() => void session.refetch()} />}
   </>
 }
@@ -170,7 +196,11 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
             {missingGroup && <Alert><CircleAlert /><AlertTitle>{scope.error ?? (scope.memberships.length ? "Select a group" : "No group")}</AlertTitle></Alert>}
             {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
             {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? scope.group : page.path} className="grid min-w-0 content-start gap-4">
-              <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+              <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
+                <PageBoundary>
+                  <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+                </PageBoundary>
+              </Suspense>
             </div>}
           </>}
       </main>

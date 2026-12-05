@@ -19,7 +19,10 @@ type remoteService struct{ server }
 
 var _ mcp.Service = remoteService{}
 
-func (s remoteService) prepare(ctx context.Context, compute bool) (context.Context, api.UserInfo, error) {
+// prepare authorizes an MCP call. A read (`read`, true for the read tools and the catalog tools)
+// keeps the tenant status check and goes through the ensure cache; a mutation always reconciles
+// synchronously.
+func (s remoteService) prepare(ctx context.Context, compute, read bool) (context.Context, api.UserInfo, error) {
 	caller, ok := ctx.Value(remoteCallerKey{}).(remoteCaller)
 	if !ok {
 		return ctx, api.UserInfo{}, denied("UNAUTHENTICATED", "valid bearer token required")
@@ -36,13 +39,13 @@ func (s remoteService) prepare(ctx context.Context, compute bool) (context.Conte
 		}
 		user = s.user(tenant, user.Groups)
 	}
-	return s.prepareOperation(ctx, user, tenant, false, compute, false)
+	return s.prepareOperation(ctx, user, tenant, false, compute, false, read)
 }
 
 // prepareGroup prepares a call that acts on a group-scoped resource and records the caller's
 // default group in the context.
-func (s remoteService) prepareGroup(ctx context.Context, compute bool, group string) (context.Context, api.UserInfo, error) {
-	ctx, user, err := s.prepare(ctx, compute)
+func (s remoteService) prepareGroup(ctx context.Context, compute, read bool, group string) (context.Context, api.UserInfo, error) {
+	ctx, user, err := s.prepare(ctx, compute, read)
 	if err != nil {
 		return ctx, user, err
 	}
@@ -65,7 +68,7 @@ func remoteArtifactError(err error) error {
 }
 
 func (s remoteService) prepareArtifact(ctx context.Context) (context.Context, api.UserInfo, error) {
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, false)
 	if err == nil && s.db == nil {
 		err = denied("UNAVAILABLE", "persistent storage is unavailable")
 	}
@@ -91,12 +94,12 @@ func (s remoteService) ImportArtifact(ctx context.Context, id string, req api.Im
 }
 
 func (s remoteService) WhoAmI(ctx context.Context) (api.UserInfo, error) {
-	_, user, err := s.prepare(ctx, false)
+	_, user, err := s.prepare(ctx, false, false)
 	return user, err
 }
 
 func (s remoteService) JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error) {
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.WorkloadMetrics{}, err
 	}
@@ -105,7 +108,7 @@ func (s remoteService) JobMetrics(ctx context.Context, name string) (api.Workloa
 }
 
 func (s remoteService) DevPodMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error) {
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.WorkloadMetrics{}, err
 	}
@@ -114,7 +117,7 @@ func (s remoteService) DevPodMetrics(ctx context.Context, name string) (api.Work
 }
 
 func (s remoteService) ListStorageSources(ctx context.Context) ([]api.StorageSource, error) {
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +126,7 @@ func (s remoteService) ListStorageSources(ctx context.Context) ([]api.StorageSou
 }
 
 func (s remoteService) RetryExport(ctx context.Context, id string) (api.DataExport, error) {
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return api.DataExport{}, err
 	}
@@ -136,7 +139,7 @@ func validRemoteName(name string) bool {
 }
 
 func (s remoteService) BillingSummary(ctx context.Context, group string) (api.BillingSummary, error) {
-	ctx, _, err := s.prepareGroup(ctx, false, group)
+	ctx, _, err := s.prepareGroup(ctx, false, false, group)
 	if err != nil {
 		return *new(api.BillingSummary), err
 	}
@@ -149,7 +152,7 @@ func (s remoteService) BillingSummary(ctx context.Context, group string) (api.Bi
 }
 
 func (s remoteService) Cancel(ctx context.Context, name string) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -165,7 +168,7 @@ func (s remoteService) Cancel(ctx context.Context, name string) error {
 }
 
 func (s remoteService) CancelWorkflow(ctx context.Context, name string) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -191,7 +194,7 @@ func (s remoteService) CreateArtifact(ctx context.Context, req api.CreateArtifac
 }
 
 func (s remoteService) CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
@@ -204,7 +207,7 @@ func (s remoteService) CreateDevPod(ctx context.Context, req api.CreateDevPodReq
 }
 
 func (s remoteService) CreateVolume(ctx context.Context, req api.CreateVolumeRequest) (out api.VolumeInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.VolumeInfo), err
 	}
@@ -214,7 +217,7 @@ func (s remoteService) CreateVolume(ctx context.Context, req api.CreateVolumeReq
 }
 
 func (s remoteService) Datasets(ctx context.Context, group string) ([]api.DatasetInfo, error) {
-	ctx, _, err := s.prepareGroup(ctx, true, group)
+	ctx, _, err := s.prepareGroup(ctx, false, true, group)
 	if err != nil {
 		return *new([]api.DatasetInfo), err
 	}
@@ -237,7 +240,7 @@ func (s remoteService) DeleteArtifact(ctx context.Context, id string) error {
 }
 
 func (s remoteService) DeleteData(ctx context.Context, path string, recursive bool) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -247,7 +250,7 @@ func (s remoteService) DeleteData(ctx context.Context, path string, recursive bo
 }
 
 func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -263,7 +266,7 @@ func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
 }
 
 func (s remoteService) DeleteVolume(ctx context.Context, name string) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -276,7 +279,7 @@ func (s remoteService) DeleteVolume(ctx context.Context, name string) error {
 }
 
 func (s remoteService) DeleteWorkflow(ctx context.Context, name string) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return err
 	}
@@ -292,7 +295,7 @@ func (s remoteService) DeleteWorkflow(ctx context.Context, name string) error {
 }
 
 func (s remoteService) Events(ctx context.Context, after int64, limit int) (out []api.PlatformEvent, err error) {
-	ctx, u, err := s.prepare(ctx, false)
+	ctx, u, err := s.prepare(ctx, false, false)
 	if err != nil {
 		return *new([]api.PlatformEvent), err
 	}
@@ -314,7 +317,7 @@ func (s remoteService) Events(ctx context.Context, after int64, limit int) (out 
 }
 
 func (s remoteService) ExecDevPod(ctx context.Context, name string, input api.DevPodExecRequest) (out api.DevPodExecResult, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DevPodExecResult), err
 	}
@@ -327,7 +330,7 @@ func (s remoteService) ExecDevPod(ctx context.Context, name string, input api.De
 }
 
 func (s remoteService) ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DataExport), err
 	}
@@ -337,7 +340,7 @@ func (s remoteService) ExportData(ctx context.Context, req api.ExportRequest) (o
 }
 
 func (s remoteService) Flavors(ctx context.Context) (out []api.FlavorInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, false, true)
 	if err != nil {
 		return *new([]api.FlavorInfo), err
 	}
@@ -347,7 +350,7 @@ func (s remoteService) Flavors(ctx context.Context) (out []api.FlavorInfo, err e
 }
 
 func (s remoteService) GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
@@ -360,7 +363,7 @@ func (s remoteService) GetDevPod(ctx context.Context, name string) (out api.DevP
 }
 
 func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new(api.JobInfo), err
 	}
@@ -379,7 +382,7 @@ func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds 
 	defer releaseRequest()
 	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
 	defer releaseStream()
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -394,7 +397,7 @@ func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds 
 }
 
 func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new(api.WorkflowInfo), err
 	}
@@ -417,7 +420,7 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 	defer releaseRequest()
 	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
 	defer releaseStream()
-	ctx, user, err := s.prepare(ctx, true)
+	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.WorkflowInfo{}, err
 	}
@@ -426,7 +429,7 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 }
 
 func (s remoteService) Groups(ctx context.Context) ([]api.GroupMembership, error) {
-	ctx, user, err := s.prepare(ctx, false)
+	ctx, user, err := s.prepare(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +441,7 @@ func (s remoteService) Groups(ctx context.Context) ([]api.GroupMembership, error
 }
 
 func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, false, true)
 	if err != nil {
 		return *new([]api.ImageInfo), err
 	}
@@ -448,7 +451,7 @@ func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err err
 }
 
 func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.JobInfo), err
 	}
@@ -457,7 +460,7 @@ func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (ou
 }
 
 func (s remoteService) ListArtifacts(ctx context.Context, opt api.ArtifactListOptions, group string) (out api.ArtifactPage, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true, group)
+	ctx, u, err := s.prepareGroup(ctx, true, true, group)
 	if err != nil {
 		return api.ArtifactPage{}, err
 	}
@@ -480,7 +483,7 @@ func (s remoteService) UpdateArtifact(ctx context.Context, id string, req api.Ar
 }
 
 func (s remoteService) ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new(api.DataListing), err
 	}
@@ -490,7 +493,7 @@ func (s remoteService) ListData(ctx context.Context, prefix string, recursive bo
 }
 
 func (s remoteService) ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.DevPodInfo), err
 	}
@@ -500,7 +503,7 @@ func (s remoteService) ListDevPods(ctx context.Context) (out []api.DevPodInfo, e
 }
 
 func (s remoteService) ListExports(ctx context.Context) (out []api.DataExport, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.DataExport), err
 	}
@@ -510,7 +513,7 @@ func (s remoteService) ListExports(ctx context.Context) (out []api.DataExport, e
 }
 
 func (s remoteService) ListSecrets(ctx context.Context) (out []api.SecretInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.SecretInfo), err
 	}
@@ -520,7 +523,7 @@ func (s remoteService) ListSecrets(ctx context.Context) (out []api.SecretInfo, e
 }
 
 func (s remoteService) ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.VolumeInfo), err
 	}
@@ -530,7 +533,7 @@ func (s remoteService) ListVolumes(ctx context.Context) (out []api.VolumeInfo, e
 }
 
 func (s remoteService) ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return *new([]api.WorkflowInfo), err
 	}
@@ -540,7 +543,7 @@ func (s remoteService) ListWorkflows(ctx context.Context) (out []api.WorkflowInf
 }
 
 func (s remoteService) Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return err
 	}
@@ -575,7 +578,7 @@ func (s remoteService) PublishArtifact(ctx context.Context, id string, req api.P
 }
 
 func (s remoteService) Quota(ctx context.Context, group string) (out api.QuotaResponse, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true, group)
+	ctx, u, err := s.prepareGroup(ctx, true, true, group)
 	if err != nil {
 		return *new(api.QuotaResponse), err
 	}
@@ -585,7 +588,7 @@ func (s remoteService) Quota(ctx context.Context, group string) (out api.QuotaRe
 }
 
 func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.ResizeVolumeRequest) (out api.VolumeInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.VolumeInfo), err
 	}
@@ -600,7 +603,7 @@ func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.Re
 // SetDefaultGroup selects the caller's default group. A group the caller does not belong to
 // reads as missing, the same as over HTTP.
 func (s remoteService) SetDefaultGroup(ctx context.Context, group string) error {
-	ctx, user, err := s.prepare(ctx, false)
+	ctx, user, err := s.prepare(ctx, false, false)
 	if err != nil {
 		return err
 	}
@@ -617,7 +620,7 @@ func (s remoteService) SetDefaultGroup(ctx context.Context, group string) error 
 }
 
 func (s remoteService) StartDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
@@ -633,7 +636,7 @@ func (s remoteService) StartDevPod(ctx context.Context, name string) (out api.De
 }
 
 func (s remoteService) StopDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
@@ -649,7 +652,7 @@ func (s remoteService) StopDevPod(ctx context.Context, name string) (out api.Dev
 }
 
 func (s remoteService) Submit(ctx context.Context, req api.SubmitJobRequest) (out api.JobInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.JobInfo), err
 	}
@@ -663,7 +666,7 @@ func (s remoteService) Submit(ctx context.Context, req api.SubmitJobRequest) (ou
 }
 
 func (s remoteService) SubmitWorkflow(ctx context.Context, req api.SubmitWorkflowRequest) (out api.WorkflowInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.WorkflowInfo), err
 	}
@@ -677,7 +680,7 @@ func (s remoteService) SubmitWorkflow(ctx context.Context, req api.SubmitWorkflo
 }
 
 func (s remoteService) UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error) {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, false)
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
@@ -693,7 +696,7 @@ func (s remoteService) UpdateDevPod(ctx context.Context, name string, req api.Up
 }
 
 func (s remoteService) Usage(ctx context.Context, group string) (out api.UsageSummary, err error) {
-	ctx, u, err := s.prepareGroup(ctx, true, group)
+	ctx, u, err := s.prepareGroup(ctx, true, true, group)
 	if err != nil {
 		return *new(api.UsageSummary), err
 	}
@@ -703,7 +706,7 @@ func (s remoteService) Usage(ctx context.Context, group string) (out api.UsageSu
 }
 
 func (s remoteService) DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return err
 	}
@@ -723,7 +726,7 @@ func (s remoteService) DevPodLogExcerpt(ctx context.Context, name string, tail i
 }
 
 func (s remoteService) WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error {
-	ctx, u, err := s.prepare(ctx, true)
+	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return err
 	}
