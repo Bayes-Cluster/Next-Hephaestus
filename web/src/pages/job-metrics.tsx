@@ -24,7 +24,8 @@ export async function readMetricPoints(uid: string, group: string, signal: Abort
       withGroup(after ? `${path}?${new URLSearchParams({ after })}` : path, group), signal,
     )
     points.push(...(page.points ?? []))
-    collection = page.collection ?? "complete"
+    // A missing status must not read as done.
+    collection = page.collection ?? "pending"
     after = page.next ?? ""
   } while (after)
   return { points, collection }
@@ -44,17 +45,21 @@ export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boo
 
 export const jobMetricsRefreshInterval = 30_000
 // A terminal curve that is still being collected grows through these polls until the
-// server reports it complete, or the attempts run out.
+// server reports it complete; only failed scans retry with a bounded budget.
 export const jobMetricsPendingPoll = 3_000
-const pendingAttempts = 40
 const failedAttempts = 5
 
 export function JobMetrics({ job, group, live }: { job: Job; group: string; live: boolean }) {
   const client = useQueryClient()
   const previous = useRef({ group, uid: job.uid, live })
+  const attempts = useRef(new Map<string, { status: MetricCollection; count: number }>())
   useEffect(() => {
     const last = previous.current
     previous.current = { group, uid: job.uid, live }
+    if (last.group !== group || last.uid !== job.uid || (last.live && !live)) {
+      // A new collection session starts with a fresh retry budget.
+      attempts.current.delete(`${group}/${job.uid}`)
+    }
     if (live || !last.live || last.group !== group || last.uid !== job.uid) return
     const match = { queryKey: ["job-scalar-metrics", group, job.uid], exact: true } as const
     // An in-flight poll may have started before the final scalars were written.
@@ -69,20 +74,23 @@ export function JobMetrics({ job, group, live }: { job: Job; group: string; live
     uid !== job.uid && (kind === "job" || kind === "jobset"),
   )
   const jobs = [job, ...comparison.flatMap((uid) => candidates.filter((candidate) => candidate.uid === uid))]
-  const attempts = useRef(new Map<string, { status: MetricCollection; count: number }>())
   const queries = useQueries({ queries: jobs.map(({ uid }) => ({
     queryKey: ["job-scalar-metrics", group, uid],
     queryFn: ({ signal }: { signal: AbortSignal }) => readMetricPoints(uid, group, signal).then((read) => {
-      const state = attempts.current.get(uid)
-      attempts.current.set(uid, { status: read.collection, count: state?.status === read.collection ? state.count + 1 : 1 })
+      // Retry accounting belongs to the primary job's terminal polling alone.
+      if (uid === job.uid && !live) {
+        const key = `${group}/${uid}`
+        const state = attempts.current.get(key)
+        attempts.current.set(key, { status: read.collection, count: state?.status === read.collection ? state.count + 1 : 1 })
+      }
       return read
     }),
     refetchInterval: uid !== job.uid ? false : (query: { state: { data?: MetricRead } }) => {
       if (live) return jobMetricsRefreshInterval
       const read = query.state.data
-      const state = attempts.current.get(uid)
+      const state = attempts.current.get(`${group}/${uid}`)
       const count = state && state.status === read?.collection ? state.count : 0
-      if (read?.collection === "pending") return count < pendingAttempts ? jobMetricsPendingPoll : false
+      if (read?.collection === "pending") return jobMetricsPendingPoll
       if (read?.collection === "failed") return count <= failedAttempts ? jobMetricsPendingPoll * 2 ** (count - 1) : false
       return false
     },

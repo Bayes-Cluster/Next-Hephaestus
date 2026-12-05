@@ -85,6 +85,31 @@ test("keeps polling a terminal job until collection completes", async () => {
   expect(metrics).toHaveBeenCalledTimes(3)
 })
 
+test("keeps polling while collection is pending, however long it takes", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  let calls = 0
+  const metrics = vi.fn().mockImplementation(() => {
+    calls++
+    return Promise.resolve(Response.json({ points: [], collection: calls <= 45 ? "pending" : "complete" }))
+  })
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={false} />
+  </QueryClientProvider>)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  expect(metrics).toHaveBeenCalledTimes(1)
+  await advance(45 * jobMetricsPendingPoll)
+  // The 46th response is the first complete one; polling stops there.
+  expect(metrics).toHaveBeenCalledTimes(46)
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [], collection: "complete" })
+  await advance(120_000)
+  expect(metrics).toHaveBeenCalledTimes(46)
+})
+
 test("retries a failed terminal collection at most five times", async () => {
   vi.useFakeTimers()
   const job = { uid: "run", name: "train", kind: "job" }
@@ -107,6 +132,73 @@ test("retries a failed terminal collection at most five times", async () => {
   expect(metrics).toHaveBeenCalledTimes(6)
   await advance(600_000)
   expect(metrics).toHaveBeenCalledTimes(6)
+})
+
+test("failed live reads do not spend the terminal retries", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const metrics = vi.fn().mockImplementation(() =>
+    Promise.resolve(Response.json({ points: [], collection: "failed" })))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  const view = (live: boolean) => <QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={live} />
+  </QueryClientProvider>
+  const { rerender } = render(view(true))
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  rerender(view(false))
+  await advance(10)
+  // One live read, one terminal read and a full budget of five retries.
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(7)
+})
+
+test("a new collection session starts with a fresh retry budget", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const metrics = vi.fn().mockImplementation(() =>
+    Promise.resolve(Response.json({ points: [], collection: "failed" })))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  const view = (group: string) => <QueryClientProvider client={client}>
+    <JobMetrics job={job} group={group} live={false} />
+  </QueryClientProvider>
+  const { rerender } = render(view("lab"))
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(6)
+  rerender(view("other"))
+  await advance(10)
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(12)
+})
+
+test("comparison jobs are never polled", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const metrics = vi.fn().mockImplementation((url: string) =>
+    Promise.resolve(Response.json(url.includes("compare")
+      ? { points: [{ tag: "loss", step: 1, value: 1 }] }
+      : { points: [], collection: "pending" })))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([
+      { uid: "compare", name: "eval", kind: "job" },
+    ])))
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={false} />
+  </QueryClientProvider>)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Compare jobs" }), { key: "Enter" })
+  fireEvent.click(screen.getByRole("option", { name: "eval (compare)" }))
+  await advance(30_000)
+  expect(metrics.mock.calls.filter(([url]) => String(url).includes("compare")).length).toBe(1)
+  expect(metrics.mock.calls.filter(([url]) => String(url).includes("/run/")).length).toBeGreaterThan(1)
 })
 
 test("the toolbar compares jobs, switches tag, toggles the axes and removes a run", async () => {

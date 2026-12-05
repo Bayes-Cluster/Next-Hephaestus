@@ -23,7 +23,8 @@ test("reads every metrics page under the requested group and UID", async () => {
   vi.stubGlobal("fetch", fetch)
   const signal = new AbortController().signal
   expect(await readMetricPoints("history-uid", "lab", signal)).toEqual({ points: [first, second], collection: "complete" })
-  expect(await readMetricPoints("replacement-uid", "lab", signal)).toEqual({ points: [], collection: "complete" })
+  // A page without a status does not read as done.
+  expect(await readMetricPoints("replacement-uid", "lab", signal)).toEqual({ points: [], collection: "pending" })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/job-history/history-uid/metrics?group=lab",
     "/api/v1/job-history/history-uid/metrics?after=more&group=lab",
