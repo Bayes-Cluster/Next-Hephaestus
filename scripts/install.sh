@@ -14,7 +14,6 @@ set -eu
 
 REPO="Bayes-Cluster/Next-Hephaestus"
 BASE="https://github.com/${REPO}"
-RAW_URL="https://raw.githubusercontent.com/${REPO}/master/scripts/install.sh"
 
 die() {
   printf 'install.sh: %s\n' "$1" >&2
@@ -63,13 +62,7 @@ install_dir=${HEPH_INSTALL_DIR:-/usr/local/bin}
 # on a permission failure it prints the exact command to re-run instead.
 mkdir -p "$install_dir" 2>/dev/null || true
 if [ ! -w "$install_dir" ]; then
-  # $0 carries a slash when the script runs from a file on disk and none in
-  # piped mode (curl | sh), which is how the hint picks the right re-run form.
-  # The edge flag is part of the word so the hint has no trailing space.
-  case "$0" in
-    */*) die "'$install_dir' is not writable — re-run elevated: sudo sh '$0'${edge:+ --edge}" ;;
-    *) die "'$install_dir' is not writable — re-run elevated: curl -fsSL '$RAW_URL' | sudo sh -s --${edge:+ --edge}" ;;
-  esac
+  die "'$install_dir' is not writable — set HEPH_INSTALL_DIR to a writable directory, or re-run the installer as root"
 fi
 stage=$(mktemp -d "${install_dir}/.heph-install.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
