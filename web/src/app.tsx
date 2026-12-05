@@ -25,6 +25,7 @@ import { Groups } from "@/pages/groups"
 import { PlatformSettings } from "@/pages/platform-settings"
 import { ArtifactApprovals, Artifacts } from "@/pages/artifacts"
 import { Storage } from "@/pages/storage"
+import { clearDiscoveryBudgets } from "@/pages/workload-details"
 import { Workloads } from "@/pages/workloads"
 
 type Page = {
@@ -86,7 +87,7 @@ function Session() {
     {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={toggleTheme} />
       : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState></main>
       : <Dashboard me={me} dark={dark} onTheme={toggleTheme}
-        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
+        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection(); clearDiscoveryBudgets() }}
         onRefresh={() => void session.refetch()} />}
   </>
 }

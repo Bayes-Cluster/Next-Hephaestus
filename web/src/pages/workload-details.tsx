@@ -27,8 +27,17 @@ type JobDetailProps = DetailProps & {
 }
 
 const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted"].includes(status)
-// The live history discovery for one UID and group gives up after this many reads.
+// The live history discovery for one UID and group gets one budget of ten reads per session. The
+// counts live in this module-level map, keyed by the UID and the group the request uses, so cache
+// garbage collection cannot restore a spent budget. A live read that finds a terminal record ends
+// the discovery and drops the count, gone reads neither spend nor reset it, and logout clears the
+// map with the query cache.
+const discoveryBudgets = new Map<string, number>()
 const discoveryAttempts = 10
+
+export function clearDiscoveryBudgets() {
+  discoveryBudgets.clear()
+}
 
 export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
@@ -46,26 +55,28 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   const finished = liveJob != null && !activeJob(liveJob.status) && Boolean(liveJob.uid)
   // History is kept per group, so the read waits for the group the dashboard acts under; a live
   // read is keyed by the job's own group. The record can lag the terminal transition, so the live
-  // discovery retries briefly. One discovery per UID and group shares a budget of ten reads: the
-  // count lives in the query client, so it survives unmounting the drawer, a live read that finds
-  // a terminal record ends the discovery and drops the count, and gone reads neither spend nor
-  // reset it. A spent budget or a found terminal record disables the query, so no mount, re-enable
-  // or refetch reads again.
+  // discovery retries briefly. One discovery per UID and group shares the budget above: the read
+  // counts itself, so every path into the query counts too, and once the budget is spent it ends
+  // further reads right here instead of issuing a request. A spent budget or a found terminal
+  // record also disables the query, so mounts and re-enables have nothing to fetch.
+  const discoveryKey = JSON.stringify([gone ? expectedUID : liveJob?.uid,
+    gone ? group : liveJob ? liveJob.group || group : group])
   const recordKey = withGroup(`/api/v1/job-history/${encodeURIComponent((gone ? expectedUID : liveJob?.uid) ?? "")}`,
     gone ? group : liveJob ? liveJob.group || group : group)
-  const attempts = client.getQueryData<number>(["api", "discovery", recordKey]) ?? 0
+  const attempts = discoveryBudgets.get(discoveryKey) ?? 0
   const found = client.getQueryData<JobRecord>(["api", recordKey])?.terminal
   const record = useQuery<JobRecord>(recordKey, (path, signal) => {
     if (gone) return get<JobRecord>(path, signal)
-    client.setQueryData<number>(["api", "discovery", recordKey], (current) => (current ?? 0) + 1)
+    if ((discoveryBudgets.get(discoveryKey) ?? 0) >= discoveryAttempts) return new Promise<JobRecord>(() => {})
+    discoveryBudgets.set(discoveryKey, (discoveryBudgets.get(discoveryKey) ?? 0) + 1)
     return get<JobRecord>(path, signal).then((record) => {
-      if (record.terminal) client.removeQueries({ queryKey: ["api", "discovery", recordKey] })
+      if (record.terminal) discoveryBudgets.delete(discoveryKey)
       return record
     })
   }, { enabled: !pending && (gone || finished && attempts < discoveryAttempts && !found &&
         (!expectedUID || liveJob?.uid === expectedUID)),
       refetchInterval: (query) => !gone && finished && !query.state.data?.terminal &&
-        (client.getQueryData<number>(["api", "discovery", recordKey]) ?? 0) < discoveryAttempts ? 2000 : false })
+        (discoveryBudgets.get(discoveryKey) ?? 0) < discoveryAttempts ? 2000 : false })
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>

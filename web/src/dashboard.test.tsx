@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { toast } from "sonner"
-import { MemoryRouter } from "react-router"
+import { MemoryRouter, Route, Routes } from "react-router"
 import { App } from "./app"
 import { QueryState } from "./components/dashboard"
 import { WorkloadLogs } from "./components/workload-logs"
@@ -13,6 +13,9 @@ import { useDashboardEvents } from "./lib/dashboard-events"
 import { amountInput, formatCredits, parseAmount } from "./lib/format"
 import { useGroupScope } from "./lib/groups"
 import { Artifacts } from "./pages/artifacts"
+import { clearDiscoveryBudgets } from "./pages/workload-details"
+import { Workloads } from "./pages/workloads"
+import type { GroupMembership, MeResponse } from "./lib/types"
 
 // Radix scrolls the focused option into view when a select opens.
 Element.prototype.scrollIntoView ??= () => {}
@@ -116,6 +119,8 @@ async function chooseCombobox(label: string, option: RegExp, search?: string) {
 
 beforeEach(() => {
   streams.length = 0
+  // Each test is its own session: the discovery budgets of the last one are gone.
+  clearDiscoveryBudgets()
   vi.stubGlobal("EventSource", SyntheticEventSource)
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -2395,6 +2400,71 @@ test("a spent discovery budget stays spent after the group scope resolves", asyn
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
   await new Promise((resolve) => setTimeout(resolve, 2300))
   expect(reads).toBe(10)
+}, 30000)
+
+// These two tests hold the query client in hand, so they can drive the fetch paths no control
+// reaches: a direct fetch of the history query and cache eviction like garbage collection.
+const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>) => {
+  mockAPI(member, routes)
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/workloads/jobs/bake"]}>
+        <Routes>
+          <Route path="/workloads/:kind?/:name?" element={<Workloads group="lab" scope={{
+            group: "lab", memberships: memberships as GroupMembership[], pending: false, select: () => {},
+            setDefault: async () => {}, name: () => "Lab",
+          }} me={member as MeResponse} refresh={() => {}} />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>)
+}
+const notFound = () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+const refetchClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } })
+
+test("a spent budget issues no request even when the query itself is refetched", async () => {
+  let reads = 0
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // A direct fetch of the history query bypasses `enabled`; the spent budget must still hold.
+  const query = client.getQueryCache().findAll({ queryKey: ["api", "/api/v1/job-history/bake-uid?group=lab"] })[0]
+  query.fetch().catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a spent budget survives cache eviction when the drawer reopens", async () => {
+  let reads = 0
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  let drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // Empty the cache the way garbage collection would after five idle minutes.
+  client.removeQueries({ predicate: (query) => query.queryKey[0] === "api" })
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
+  drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
 
 test("a live terminal job without a retained run directory offers no save and stops polling", async () => {
