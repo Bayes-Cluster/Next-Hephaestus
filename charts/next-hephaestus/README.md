@@ -1,0 +1,130 @@
+# next-hephaestus Helm chart
+
+Deploys the Hephaestus control plane with built-in Gitea, the platform
+Kueue queues and the Argo Workflows podGC settings. A release needs Helm
+3.16+ (the chart itself renders with older clients; adopting an existing
+cluster installed from `deploy/` needs `--take-ownership`, which Helm
+introduced in 3.16.0).
+
+## Install
+
+```sh
+helm upgrade --install heph charts/next-hephaestus \
+  -n hephaestus-system --create-namespace \
+  -f charts/next-hephaestus/values-dev-cpu.yaml
+```
+
+The rendered namespace is the release namespace; all namespaced objects
+follow `-n`. The chart also renders the Namespace object itself.
+
+## Scenario values
+
+| File | Environment |
+| --- | --- |
+| `values-dev-cpu.yaml` | CPU development on k3s (bundled Traefik, `local-path`, SQLite PVC) |
+| `values-prod-gpu.yaml` | Production GPU cluster (external PostgreSQL, TLS ingress, prepaid billing) |
+| `values-prod-hami.yaml` | Production GPU cluster on Kubernetes 1.33 with HAMi scheduling (SQLite PVC, no platform Ingress objects) |
+
+`values.yaml` holds the shared baseline; each scenario file states its
+scenario-specific keys on top of it.
+
+## Cluster prerequisites
+
+The chart deploys only Hephaestus objects. Install and configure the
+cluster services before applying a release:
+
+1. **JobSet and Kueue** — required for Jobs and DevPods. Install the
+   versions the platform documents
+   ([JobSet](https://jobset.sigs.k8s.io/docs/installation/),
+   [Kueue](https://kueue.sigs.k8s.io/docs/installation/)) and configure
+   the Kueue manager for the Job, JobSet, Pod and Deployment integrations
+   with the HAMi resource transformations when running a fractional GPU
+   pool — the settings and the merge procedure are in
+   [docs/operations.md](../../docs/operations.md).
+2. **Argo Workflows** — only for pipelines. Install the controller first;
+   then set `argoWorkflows.enabled: true` so the chart applies the
+   podGC ConfigMap into the controller's namespace
+   (`argoWorkflows.namespace`, default `argo`). The controller must watch
+   the dynamically provisioned `u-*` tenant namespaces.
+3. **GPU clusters** — NVIDIA drivers, HAMi (classic device-plugin mode for
+   fractional slices) or whole-device MIG configuration, node pool labels
+   `next-hephaestus.io/gpu-pool=shared|exclusive|mig`, DCGM Exporter and a
+   Prometheus endpoint for metering. See docs/operations.md.
+4. **StorageClasses** — the tenant workspace class and, for prod-gpu,
+   `fast-nvme` (Gitea) and `shared-rwx` (workspaces and artifacts) must
+   exist and be expandable where the values file says so.
+5. **NetworkPolicy CNI** — required when `config.tenant.network_policy.enabled`
+   is true; set the cluster, egress and API server CIDRs in the values
+   `config` block.
+
+## Secrets
+
+The chart renders no Secret objects. Create them out of band through your
+secret manager or `kubectl`:
+
+| Secret | Required keys | When |
+| --- | --- | --- |
+| `hephaestus-server-secrets` (set `storage.serverSecret`) | `HEPH_WEB_SIGNING_KEY` (random, ≥ 32 bytes); `HEPH_STORAGE_DSN` with `storage.driver: postgres` | always |
+| `gitea-secrets` | `GITEA__security__SECRET_KEY` (`openssl rand -hex 32`) | `gitea.enabled` |
+| TLS secrets (`heph-console-tls`, `heph-gitea-tls` by default) | `tls.crt`, `tls.key` | `ingress.tls.enabled` / `gitea.ingress.tls.enabled` |
+
+## Derived configuration
+
+The chart writes the `server.yaml` ConfigMap from two sources merged
+together (`mergeOverwrite`, deep merge):
+
+- the free-form `config` map in values — every key the chart does not own
+  is kept exactly as written;
+- the chart-derived keys, computed from the first-class values so the
+  public origins, OAuth callback and in-cluster Git routing stay
+  consistent: `web.public_url` and `web.proxy_wildcard_domain` (from
+  `publicScheme`/`domain`/`appsDomain`), `storage.driver` and
+  `storage.dsn` (from `storage.driver`), and with `gitea.enabled`:
+  `auth.issuer_url`, `auth.client_id`, `auth.audience`,
+  `auth.username_claim`, `auth.groups_claim`, `directory.gitea.*` and
+  `git.*` (the in-cluster Gitea Service pointers plus
+  `allowed_hosts`, prepended with `gitea.host`).
+
+With `gitea.enabled: false` only the `web` and `storage` keys are derived;
+`auth`, `directory` and `git` stand exactly as the user wrote them (the
+external IdP path in docs/operations.md). CI renders both cases and
+asserts the ownership rule.
+
+`image.tag` defaults to the chart `appVersion`; set a release tag, or
+`:main` / `:sha-<short>` for edge builds, and the container image and
+`HEPH_SERVER_IMAGE` change together.
+
+To configure a dataset, declare its PVC name, authorized groups, and
+mount path under `config.datasets`. Set `storage_class` for dynamic
+provisioning with ReadOnlyMany, or configure `csi` with a driver and
+optional volume handle, mount options, attributes, and node-publish
+Secret reference. The CSI settings accept `{namespace}` and `{name}` in
+handles, options, and attribute values. To use a manually provisioned
+dataset, omit both `storage_class` and `csi` and create the ReadOnlyMany
+claim in the tenant namespace before onboarding.
+
+## Upgrade
+
+```sh
+helm upgrade heph charts/next-hephaestus -n hephaestus-system -f <your-values>
+```
+
+Pods roll automatically on configuration changes (checksum annotations);
+the Gitea OAuth bootstrap Job re-runs after every release
+(`helm.sh/hook: post-install,post-upgrade` with
+`before-hook-creation`) and is idempotent.
+
+## Adopting a cluster installed from `deploy/`
+
+Resources installed with `kubectl apply -k` carry no Helm annotations, so
+the first `helm upgrade --install` refuses to touch them. Take ownership
+once (Helm 3.16.0+):
+
+```sh
+helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
+  -f <your-values> --take-ownership
+```
+
+Keep the out-of-band Secrets and PVCs; `persistence.existingClaim` points
+the server at an existing data claim (for example
+`hephaestus-billing-storage` on clusters installed from the HAMi overlay).

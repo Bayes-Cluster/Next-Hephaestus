@@ -1,23 +1,56 @@
 # Production GPU operations
 
-## Deploy the overlay
+## Deploy the chart
 
 1. Prepare Kubernetes 1.33 with an enforcing NetworkPolicy CNI, NVIDIA drivers and container runtime, HAMi in classic device-plugin mode on the shared pool, and whole-device allocation on a separate exclusive pool. Label the nodes `next-hephaestus.io/gpu-pool=shared` or `next-hephaestus.io/gpu-pool=exclusive`. Install Kubernetes SIG JobSet and a Kueue release that serves `kueue.x-k8s.io/v1beta2` on Kubernetes 1.33. Install Argo Workflows if you run pipelines. [SIG JobSet installation](https://jobset.sigs.k8s.io/docs/installation/)
-2. Merge the [Kueue manager settings](../deploy/overlays/prod-k8s-hami/kueue-manager-config-patch.yaml) into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues in `deploy/overlays/prod-gpu/queues.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
-3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The overlay uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, edit both the PVC patches and the tenant allowlist. Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
-4. In `deploy/overlays/prod-gpu`, set the released server image tag. Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
-5. Set the domains and provision the Secrets below, then render and apply.
+2. Merge the following settings into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues under `queues.resources` in `charts/next-hephaestus/values-prod-gpu.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
+
+   ```yaml
+   apiVersion: config.kueue.x-k8s.io/v1beta2
+   kind: Configuration
+   integrations:
+     frameworks:
+       - batch/job
+       - jobset.x-k8s.io/jobset
+       - pod
+       - deployment
+   fairSharing:
+     enable: true
+   managedJobsNamespaceSelector:
+     matchExpressions:
+       - key: next-hephaestus.io/tenant
+         operator: Exists
+   waitForPodsReady:
+     timeout: 5m
+   resources:
+     transformations:
+       - input: nvidia.com/gpumem
+         strategy: Replace
+         multiplyBy: nvidia.com/gpu
+         outputs:
+           nvidia.com/total-gpumem: "1"
+       - input: nvidia.com/gpucores
+         strategy: Replace
+         multiplyBy: nvidia.com/gpu
+         outputs:
+           nvidia.com/total-gpucores: "1"
+   ```
+
+3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/next-hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
+4. In `charts/next-hephaestus/values-prod-gpu.yaml`, set the released server image tag (`image.tag`). Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
+5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply.
 
    ```sh
-   kustomize build deploy/overlays/prod-gpu >/dev/null
-   kubectl apply -k deploy/overlays/prod-gpu
+   helm lint charts/next-hephaestus -f charts/next-hephaestus/values-prod-gpu.yaml
+   helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
+     --create-namespace -f charts/next-hephaestus/values-prod-gpu.yaml
    kubectl -n hephaestus-system wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
    kubectl -n hephaestus-system rollout status deploy/hephaestus-server --timeout=5m
    ```
 
 ## Secrets, DNS and login
 
-Create the namespace with `kubectl apply -f deploy/base/control-plane/namespace.yaml`. Provision these Secrets through your secret manager or `kubectl` using protected inputs.
+The chart renders the namespace object for the release namespace (pass `-n hephaestus-system`). Provision these Secrets through your secret manager or `kubectl` using protected inputs.
 
 | Secret | Required keys |
 | --- | --- |
@@ -25,9 +58,9 @@ Create the namespace with `kubectl apply -f deploy/base/control-plane/namespace.
 | `gitea-secrets` | `GITEA__security__SECRET_KEY` for bundled Gitea |
 | `heph-console-tls`, `heph-gitea-tls` | `tls.crt`, `tls.key` for the corresponding Ingress |
 
-Point `heph.example.com`, `*.apps.heph.example.com`, and `gitea.example.com` at the ingress load balancer as applicable. Use DNS-01 to issue the wildcard certificate and include `heph.example.com` as a separate SAN on `heph-console-tls`. Keep the wildcard under a dedicated app domain for cookie separation. Update `ingress.yaml`, the Gitea root URL and OAuth bootstrap callback in `kustomization.yaml`, and the public origins in `config.yaml` together. Enforce HTTPS at the controller, preserve Host and forwarded scheme, and allow WebSocket upgrades and unbuffered SSE responses. The issuer must resolve and have a certificate trusted by its clients.
+Point `heph.example.com`, `*.apps.heph.example.com`, and `gitea.example.com` at the ingress load balancer as applicable. Use DNS-01 to issue the wildcard certificate and include `heph.example.com` as a separate SAN on `heph-console-tls`. Keep the wildcard under a dedicated app domain for cookie separation. Set `domain`, `appsDomain` and `gitea.host` in the values file; the Ingress hosts, the Gitea root URL, the OAuth bootstrap callback and the public origins derive from them together. Enforce HTTPS at the controller, preserve Host and forwarded scheme, and allow WebSocket upgrades and unbuffered SSE responses. The issuer must resolve and have a certificate trusted by its clients.
 
-Create the first Gitea account with `kubectl -n hephaestus-system exec deploy/gitea -- gitea admin user create --username platform-admin --email admin@example.com --random-password --admin`. Match the configured `auth.admin_usernames` or `auth.admin_groups`. For an external IdP, remove the Gitea base, bootstrap patch, ConfigMap generator and Ingress, and clear `directory.gitea` unless using the Gitea directory adapter separately. Set `auth.issuer_url`, client ID, audience and claims to the IdP registration. Register `http://127.0.0.1/callback` with dynamically assigned loopback ports for CLI PKCE, and register `https://heph.example.com/auth/callback` for browser login. Supply `HEPH_OIDC_CLIENT_SECRET` if the web client registration requires it.
+Create the first Gitea account with `kubectl -n hephaestus-system exec deploy/gitea -- gitea admin user create --username platform-admin --email admin@example.com --random-password --admin`. Match the configured `auth.admin_usernames` or `auth.admin_groups`. For an external IdP, set `gitea.enabled: false` (which drops the Gitea resources, bootstrap Job and Ingress), and clear `directory.gitea` unless using the Gitea directory adapter separately. Set `auth.issuer_url`, client ID, audience and claims to the IdP registration in the values `config` block — with `gitea.enabled: false` the chart derives none of them. Register `http://127.0.0.1/callback` with dynamically assigned loopback ports for CLI PKCE, and register `https://heph.example.com/auth/callback` for browser login. Supply `HEPH_OIDC_CLIENT_SECRET` if the web client registration requires it.
 
 For managed Gitea, set `directory.gitea.public_url` to the origin users put in Git `origin`. It defaults to the origin of `auth.issuer_url`. Set `git.internal_clone_url` to the Gitea ClusterIP Service origin, using HTTPS if that Service provides TLS. Set `git.service_namespace`, `git.service_pod_labels`, and `git.service_port` to match the serving Pods and TCP target port. The tenant NetworkPolicy allows that destination and the server sends clone credentials through the internal route when a submission uses the configured public origin.
 
@@ -86,9 +119,39 @@ For per-tenant sources, use `heph data source` with a tenant vault Secret and mo
 
 To retire an older bundled RustFS deployment, pause writes and exports, back up the old PVC and credentials, and migrate objects with tenant prefixes intact. Verify the new endpoint before removing the old RustFS Deployment, Service, Ingress, and NetworkPolicy. Retain the old PVC until recovery has been verified.
 
+## Argo Workflow Pod cleanup
+
+The Argo Workflows 3.7 controller is installed separately from the chart.
+With `argoWorkflows.enabled: true` the release renders the controller
+ConfigMap `workflow-controller-configmap` in `argoWorkflows.namespace`
+(default `argo`) with `workflowDefaults.spec.podGC.strategy:
+OnWorkflowCompletion` and `deleteDelayDuration: 1h`; apply the release
+after installing the controller. For an existing controller
+configuration, merge those values into the ConfigMap the controller
+reads, preserving its other settings and workflow defaults. If the
+ConfigMap uses a `data.config` YAML document, merge the values inside
+that document. For a Helm-managed Argo controller, make the change in its
+Helm values.
+
+Argo applies `OnWorkflowCompletion` to Workflows that do not override Pod
+GC. It queues completed Pods from successful, failed, and errored runs
+when the Workflow finishes and waits `1h` before deleting them. With
+`OnPodCompletion`, an early step's log window could expire during a long
+Workflow. Logs remain accessible while the Pods and their logs exist,
+normally through the run and for an hour after completion. Pod eviction,
+manual deletion, and log rotation can shorten availability. Once Pods
+are reclaimed, the Workflow resource still supplies the terminal phase,
+finish time, and node status. To verify: submit a passing and a failing
+pipeline through `heph workflow submit` in a test tenant, confirm
+`kubectl -n "$ns" get workflow "$name" -o jsonpath='{.spec.podGC}'`
+shows the reconciled policy, and after the hour check the Pods are gone
+while `heph workflow get "$name"` still shows the terminal phase and node
+results.
+
 ## Finished workload retention
 
-If this deployment runs pipelines, [enable Argo Workflow Pod cleanup](../deploy/base/argo-workflows/README.md) on the installed controller.
+If this deployment runs pipelines, enable the Argo Workflow Pod cleanup
+settings above on the installed controller.
 
 `workload.finished_ttl_seconds` sets the retention period for newly submitted
 batch Jobs and JobSet member Jobs. It defaults to 86400 seconds (24 hours) and

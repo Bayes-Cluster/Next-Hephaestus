@@ -32,7 +32,7 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 - **DAG Pipeline Orchestration**: Submit sequential step pipelines or multi-stage DAG workflows with per-node status tracking, live log streaming, and cancellation.
 - **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`heph.yaml`).
 
-With the [Argo Pod cleanup settings](deploy/base/argo-workflows/README.md) enabled,
+With the [Argo Pod cleanup settings](docs/operations.md#argo-workflow-pod-cleanup) enabled,
 `heph workflow logs NAME` can read Pod logs until the scheduled cleanup one hour
 after the Workflow finishes, including failed runs. `heph workflow get NAME`
 continues to show terminal Workflow and node status after Pod cleanup.
@@ -58,19 +58,22 @@ continues to show terminal Workflow and node status after Pod cleanup.
 
 ## Quick Start
 
-### 1. Deploy the Control Plane (Kustomize)
+### 1. Deploy the Control Plane (Helm)
 
-The repository includes Kustomize bases and environment overlays under `deploy/`:
+The Helm chart under `charts/next-hephaestus` converges the deployment into
+one `values.yaml` per scenario:
 
-| Overlay | Target Environment | Guide |
+| Scenario values | Target Environment | Guide |
 | --- | --- | --- |
-| `deploy/overlays/dev-k3s-cpu` | Single/multi-node CPU dev cluster | [Dev Deployment Guide](deploy/overlays/dev-k3s-cpu/README.md) |
-| `deploy/overlays/prod-k8s-hami` | Production GPU cluster (SQLite PVC) | [Production Deployment Guide](deploy/overlays/prod-k8s-hami/README.md) |
-| `deploy/overlays/prod-gpu` | Production GPU cluster (PostgreSQL + TLS + optional external S3) | [Operations Guide](docs/operations.md) |
+| `values-dev-cpu.yaml` | Single/multi-node CPU dev cluster (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
+| `values-prod-hami.yaml` | Production GPU cluster with HAMi scheduling (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
+| `values-prod-gpu.yaml` | Production GPU cluster (PostgreSQL + TLS + optional external S3) | [Operations Guide](docs/operations.md) |
 
 ```bash
-# Render and apply an overlay after configuring domains, storage classes, and secrets
-kubectl apply -k deploy/overlays/dev-k3s-cpu
+# Create the out-of-band Secrets, then install with the scenario values
+helm upgrade --install heph charts/next-hephaestus \
+  -n hephaestus-system --create-namespace \
+  -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 
 ### 2. Install the `heph` CLI

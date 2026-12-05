@@ -115,7 +115,7 @@ Production clusters should separate two Kueue `ResourceFlavor` node pools:
 
 ### 4.1 Built-in Gitea (Git + OIDC)
 
-- `deploy/base/gitea` deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
+- The Helm chart (`charts/next-hephaestus`, `gitea.enabled`) deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
 - An idempotent bootstrap Job registers the public PKCE OAuth2 client (`next-hephaestus-cli`) in Gitea on startup.
 - Authentication flow:
   1. `heph login` discovers OIDC parameters from `/api/v1/auth/config`, runs OAuth2 PKCE with a local loopback callback, and stores tokens in `~/.config/next-hephaestus/credentials.json` (`0600`).
@@ -650,14 +650,11 @@ next-hephaestus/
 ├── web/                        # Vite + React 19 + TypeScript + Tailwind v4 + shadcn/ui Dashboard
 ├── configs/
 │   └── server.example.yaml     # Sample control-plane configuration
-├── deploy/
-│   ├── base/
-│   │   ├── gitea/              # Built-in Gitea deployment + idempotent OAuth2 bootstrap
-│   │   └── control-plane/      # Control-plane Deployment, Service, scoped RBAC
-│   └── overlays/
-│       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
-│       ├── prod-k8s-hami/      # Prod K8s v1.33.7 (Classic HAMi + Kueue)
-│       └── prod-gpu/           # Prod GPU (PostgreSQL + TLS + optional external S3)
+├── charts/
+│   └── next-hephaestus/        # Helm chart: control plane, built-in Gitea, queues, optional Argo podGC
+│       ├── values-dev-cpu.yaml     # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
+│       ├── values-prod-hami.yaml   # Prod K8s v1.33.7 (Classic HAMi + Kueue, SQLite PVC)
+│       └── values-prod-gpu.yaml    # Prod GPU (PostgreSQL + TLS + optional external S3)
 ├── skills/
 │   └── next-hephaestus/
 │       └── SKILL.md            # Agent skill instructions
