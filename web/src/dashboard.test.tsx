@@ -2122,6 +2122,42 @@ test.each(["imported", "failed"])("a cleaned-up job without a default group retr
   expect(bodies[1]).toEqual(bodies[0])
 })
 
+test("saving a job's output as an artifact refreshes the catalog within the freshness window", async () => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=lab": () =>
+      Response.json({ artifacts: saved ? [{
+        id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "private", versions: [version],
+      }] : [], total: saved ? 1 : 0 }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=lab": { id: "a1", name: "weights", type: "dataset", owner: "riley", versions: [version] },
+  })
+  history.replaceState({}, "", "/artifacts")
+  render(<App />)
+  expect(await screen.findByText("No datasets")).toBeVisible()
+  const initial = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+
+  // Back on the catalog inside the freshness window, the save must have marked it stale.
+  history.back()
+  expect(await screen.findByText("weights")).toBeVisible()
+  const after = fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/artifacts?")).length
+  expect(after).toBeGreaterThan(initial)
+})
+
 test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
   const fetch = mockAPI(member, {
     "/api/v1/jobs?history=true": [liveTrain, {

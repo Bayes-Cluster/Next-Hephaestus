@@ -171,6 +171,10 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
       requestKeys.current.delete(signature)
       setSaved(result.version)
       void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
+      // The catalog lists read the registry too: a save inside the freshness window would
+      // otherwise stay missing from them until something else marked them stale.
+      void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+        scope === "api" && typeof url === "string" && url.split("?", 1)[0] === "/api/v1/artifacts" })
     }}>
       <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
       <Field label="Type">{(id) => <Select name="type" defaultValue="dataset">
