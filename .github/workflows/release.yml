@@ -63,7 +63,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ env.RELEASE_TAG }}
           push: true
-          tags: ${{ steps.release.outputs.image }}:${{ env.RELEASE_TAG }}
+          tags: |
+            ${{ steps.release.outputs.image }}:${{ env.RELEASE_TAG }}
+            ${{ steps.release.outputs.image }}:latest
       - name: Publish GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
