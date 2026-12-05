@@ -104,6 +104,9 @@ func TestStorageHelperScanJobMetrics(t *testing.T) {
 	if err != nil || len(second.Points) != 0 || second.More {
 		t.Fatalf("second scan = %+v, %v", second, err)
 	}
+	if _, err := read([]string{"scan-job-metrics", dir, "run", "0", cursors}); err == nil || err.Error() != "invalid storage helper arguments" {
+		t.Fatalf("allowance check = %v", err)
+	}
 	if _, err := read([]string{"scan-job-metrics", dir, "run"}); err == nil || err.Error() != "invalid storage helper arguments" {
 		t.Fatalf("argument check = %v", err)
 	}

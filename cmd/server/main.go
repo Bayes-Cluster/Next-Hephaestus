@@ -207,6 +207,9 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if allowance < 1 {
+			return errors.New("invalid storage helper arguments")
+		}
 		batch, err := storage.ScanJobMetrics(ctx, args[1], args[2], cursors, allowance)
 		if err != nil {
 			return err

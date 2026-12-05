@@ -38,9 +38,98 @@ func TestScanJobMetricsResumesFrameAndFiles(t *testing.T) {
 	if total != 34 {
 		t.Fatalf("collected %d scalars, want 34", total)
 	}
-	// 65 files exceed the 64-file rotation, so every scan leaves one behind.
-	if !batch.More {
-		t.Fatal("a scan over a 65-file directory must report more")
+	// Once the rotation has read every file out, the scans report the job complete.
+	if batch.More {
+		t.Fatal("a fully rotated directory must report no more")
+	}
+}
+
+// Sixty-five single-point files rotate over two scans; a scan reports no more only once
+// a full rotation has found nothing left to read in any of them.
+func TestScanJobMetricsFileRotationConverges(t *testing.T) {
+	root := t.TempDir()
+	summary := eventField(1, append(eventField(1, []byte("loss")), 21, 0, 0, 128, 63))
+	frame := recordFixture(eventField(5, summary))
+	for i := range 65 {
+		name := fmt.Sprintf("events.out.tfevents.%02d", i)
+		if err := os.WriteFile(filepath.Join(root, name), frame, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var batch MetricBatch
+	total := 0
+	for range 5 {
+		var err error
+		batch, err = ScanJobMetrics(t.Context(), root, ".", batch.Cursors, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += len(batch.Points)
+		if !batch.More {
+			break
+		}
+	}
+	if batch.More {
+		t.Fatalf("65 one-point files never reach complete, collected %d", total)
+	}
+	if total != 65 {
+		t.Fatalf("collected %d points, want 65", total)
+	}
+}
+
+// A file the scanner cannot open keeps the collection incomplete, and a later scan that
+// can open it finishes the job.
+func TestScanJobMetricsUnopenableFile(t *testing.T) {
+	root := t.TempDir()
+	locked := filepath.Join(root, "events.out.tfevents.locked")
+	if err := os.WriteFile(locked, recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0000); err != nil {
+		t.Fatal(err)
+	}
+	first, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+	if err != nil || !first.More {
+		t.Fatalf("an unopenable file must stay pending: %+v, %v", first, err)
+	}
+	if err := os.Chmod(locked, 0600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := ScanJobMetrics(t.Context(), root, ".", first.Cursors, 16)
+	if err != nil || len(second.Points) != 2 || second.More {
+		t.Fatalf("unlocked scan = %+v, %v", second, err)
+	}
+}
+
+// An events file under nine nested directories is beyond the walk depth; the scan fails
+// loudly instead of missing it.
+func TestScanJobMetricsDepthLimit(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9")
+	if err := os.MkdirAll(deep, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "events.out.tfevents.deep"), recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
+		t.Fatal("an events file beyond the walk depth must fail the scan")
+	}
+}
+
+// A malformed record fails the scan even with valid records around it.
+func TestScanJobMetricsMalformedRecord(t *testing.T) {
+	root := t.TempDir()
+	good := recordFixture(eventFixture())
+	bad := bytes.Clone(good)
+	bad[len(bad)-1] ^= 0xff // corrupt the payload CRC
+	data := append(bytes.Clone(good), bad...)
+	data = append(data, good...)
+	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.fixture"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
+		t.Fatal("a malformed record must fail the scan")
 	}
 }
 

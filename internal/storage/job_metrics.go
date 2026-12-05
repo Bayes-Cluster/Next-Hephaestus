@@ -27,8 +27,8 @@ type MetricCursor struct {
 type MetricBatch struct {
 	Cursors map[string]MetricCursor `json:"cursors"`
 	Points  []TFScalar              `json:"points"`
-	// More reports that the scan stopped before it reached the end of every file,
-	// so another scan can collect points this one left behind.
+	// More reports that files of this run still hold data no scan has collected, so
+	// another scan can collect points this one left behind.
 	More bool `json:"more,omitempty"`
 }
 
@@ -52,6 +52,7 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 	defer run.Close()
 	remaining := 2000
 	files := make(map[string]string)
+	sizes := make(map[string]int64)
 	var walk func(*os.File, string, int) error
 	walk = func(dir *os.File, prefix string, depth int) error {
 		names, err := dir.Readdirnames(remaining + 1)
@@ -86,10 +87,13 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 							return err
 						}
 					}
+				} else if err := beyondDepth(dir, name, &remaining); err != nil {
+					return err
 				}
 			case unix.S_IFREG:
 				if strings.HasPrefix(name, "events.out.tfevents.") {
 					files[rel] = metricFileKey(rel)
+					sizes[rel] = int64(stat.Size)
 				}
 			}
 		}
@@ -112,56 +116,82 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 		first++
 	}
 	budget := int64(256 << 10)
-	for i := range min(64, len(names)) {
-		name := names[(first+i)%len(names)]
+	readOut := make(map[string]bool)
+	for range min(64, len(names)) {
+		name := names[first%len(names)]
 		key := files[name]
 		file, err := openBrowsePath(run, name, 0)
 		if err == nil {
-			cursor, more, stop, err := scanMetricFile(ctx, file, cursors[key], allowance, &budget, &out.Points)
+			cursor, skipped, err := scanMetricFile(ctx, file, cursors[key], allowance, &budget, &out.Points)
 			file.Close()
 			if err != nil {
 				return out, err
 			}
-			out.Cursors[key] = cursor
-			if more {
-				out.More = true
-			}
-			if stop {
-				break
+			if skipped {
+				// A file deliberately left unread counts as read out.
+				readOut[key] = true
+			} else {
+				out.Cursors[key] = cursor
 			}
 		}
 		out.Cursors[""] = MetricCursor{Stamp: name}
+		first = (first + 1) % len(names)
 		if budget <= 0 || len(out.Points) >= 256 {
-			// Data left in unvisited files needs a later scan; anything left in this file
-			// already set More above.
-			if i+1 < min(64, len(names)) {
-				out.More = true
-			}
 			break
 		}
 	}
-	// The rotation visits at most 64 files per scan, so a larger directory leaves files
-	// for the next scan.
-	if len(names) > 64 {
+	// More means files of this run still hold data no scan has collected: any events file
+	// whose cursor sits before a readable record. Twelve bytes are the smallest record,
+	// so a torn tail of fewer bytes counts as read out. Files the scan could not open
+	// keep their old cursor and stay pending for the next scan.
+	for name, key := range files {
+		if readOut[key] || out.Cursors[key].Offset+12 > sizes[name] {
+			continue
+		}
 		out.More = true
+		break
 	}
 	return out, ctx.Err()
+}
+
+// A directory past the walk depth is not searched, so an events file inside it would be
+// missed silently; its first level is checked and the scan fails like the entry limit does.
+func beyondDepth(dir *os.File, name string, remaining *int) error {
+	child, err := openBrowsePath(dir, name, unix.O_DIRECTORY)
+	if err != nil {
+		return nil
+	}
+	defer child.Close()
+	names, err := child.Readdirnames(*remaining + 1)
+	if err != nil && err != io.EOF {
+		return nil
+	}
+	if len(names) > *remaining {
+		return nil
+	}
+	*remaining -= len(names)
+	for _, name := range names {
+		if strings.HasPrefix(name, "events.out.tfevents.") {
+			return fmt.Errorf("metrics directory nesting exceeds scan limit")
+		}
+	}
+	return nil
 }
 
 func metricFileKey(name string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
 }
 
-// scanMetricFile reads one events file forward from its cursor. The returned more flag
-// marks data the batch left behind for a later scan; the stop flag reports a frame the
-// byte budget refused, which ends the whole scan because no later frame would fit either.
-func scanMetricFile(ctx context.Context, file *os.File, cursor MetricCursor, allowance int, budget *int64, points *[]TFScalar) (MetricCursor, bool, bool, error) {
+// scanMetricFile reads one events file forward from its cursor. skipped reports a file
+// that is deliberately not read (more than one link), which counts as read out. A parse
+// error is returned so the scan fails instead of reporting the file read out.
+func scanMetricFile(ctx context.Context, file *os.File, cursor MetricCursor, allowance int, budget *int64, points *[]TFScalar) (MetricCursor, bool, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
-		return cursor, false, false, err
+		return cursor, false, err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
-		return cursor, false, false, nil
+		return cursor, true, nil
 	}
 	stamp := func(offset int64) string {
 		size := min(offset, 128)
@@ -175,16 +205,13 @@ func scanMetricFile(ctx context.Context, file *os.File, cursor MetricCursor, all
 		cursor = MetricCursor{}
 	}
 	limit := min(len(*points)+allowance, 256)
-	more, stop := false, false
 	next, err := readTFEvents(ctx, file, cursor.Offset, func(size int64) bool {
 		// Allow one oversized first frame for progress, subject to the parser's
 		// 16 MiB payload limit. Subsequent frames must fit before reading.
 		if len(*points) >= limit {
-			more = true
 			return false
 		}
 		if size > *budget && *budget != 256<<10 {
-			more, stop = true, true
 			return false
 		}
 		*budget -= size
@@ -213,18 +240,17 @@ func scanMetricFile(ctx context.Context, file *os.File, cursor MetricCursor, all
 		written := skip + len(*points) - start
 		if count > written {
 			cursor.Frame, cursor.Skip = frame, written
-			more = true
 			return false, nil
 		}
 		cursor.Frame, cursor.Skip = "", 0
 		return true, nil
 	})
 	if ctx.Err() != nil {
-		return cursor, false, false, ctx.Err()
+		return cursor, false, ctx.Err()
 	}
 	if err != nil && next != cursor.Offset {
 		cursor.Frame, cursor.Skip = "", 0
 	}
 	cursor.Offset, cursor.Stamp = next, stamp(next)
-	return cursor, more, stop, nil
+	return cursor, false, err
 }
