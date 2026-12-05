@@ -44,6 +44,8 @@ type server struct {
 	ensureTTL      time.Duration
 	signer         *auth.Signer
 	streamShutdown context.Context
+	browseSlots    chan struct{}
+	metricSlots    chan struct{}
 }
 
 type handler func(http.ResponseWriter, *http.Request, api.UserInfo, string) error
@@ -68,7 +70,8 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
 		streamShutdown: opts.StreamShutdown,
-		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
+		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
+		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
 		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
 	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every

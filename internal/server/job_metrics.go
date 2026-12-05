@@ -47,26 +47,9 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 			return invalid("invalid metrics cursor")
 		}
 	}
-	if after == nil && jobs[0].RunDirectory != "" && s.jobs.Transfers != nil {
-		select {
-		case browseSlots <- struct{}{}:
-			defer func() { <-browseSlots }()
-			cursors, revision, err := s.db.JobMetricCursors(ctx, uid)
-			if err != nil {
-				return err
-			}
-			scan, cancel := context.WithTimeout(ctx, 20*time.Second)
-			batch, err := s.jobs.Transfers.CollectJobMetrics(scan, user.Namespace, jobs[0].RunDirectory, cursors)
-			cancel()
-			if err == nil {
-				if err := s.db.SaveJobMetrics(ctx, uid, revision, batch); err != nil {
-					return err
-				}
-			} else {
-				slog.Debug("could not refresh job metrics", "uid", uid, "error", err)
-			}
-		default:
-			// Persisted data remains readable while helpers are busy.
+	if after == nil && jobs[0].RunDirectory != "" {
+		if err := s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory); err != nil {
+			return err
 		}
 	}
 	points, err := s.db.JobMetrics(ctx, uid, after, limit+1)
@@ -87,4 +70,28 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 		page.Next = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	return storageResult(w, http.StatusOK, page, nil)
+}
+
+// refreshJobMetrics scans the run directory once for fresh points. The scan holds a metric
+// slot and helpers stay busy-bounded; persisted data remains readable while no slot is free.
+func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir string) error {
+	select {
+	case s.metricSlots <- struct{}{}:
+	default:
+		return nil
+	}
+	cursors, revision, err := s.db.JobMetricCursors(ctx, uid)
+	if err != nil {
+		<-s.metricSlots
+		return err
+	}
+	scan, cancel := context.WithTimeout(ctx, 20*time.Second)
+	batch, err := s.jobs.Transfers.CollectJobMetrics(scan, namespace, dir, cursors)
+	cancel()
+	<-s.metricSlots
+	if err != nil {
+		slog.Debug("could not refresh job metrics", "uid", uid, "error", err)
+		return nil
+	}
+	return s.db.SaveJobMetrics(ctx, uid, revision, batch)
 }
