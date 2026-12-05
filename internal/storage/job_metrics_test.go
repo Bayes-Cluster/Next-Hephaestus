@@ -211,32 +211,49 @@ func TestScanJobMetricsMalformedRecord(t *testing.T) {
 	}
 }
 
-// A subdirectory the scanner cannot open is out of reach entirely: a terminal scan fails
-// instead of reporting complete over events files it never listed, while a live scan
-// keeps collecting what it can from the files it can read.
+// A subdirectory whose contents are out of reach keeps a terminal scan from reporting
+// complete over events files it never listed, while a live scan keeps collecting what it
+// can from the files it can read.
 func TestScanJobMetricsUnopenableSubdir(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.top"), recordFixture(eventFixture()), 0600); err != nil {
-		t.Fatal(err)
+	layout := func(t *testing.T, mode os.FileMode) string {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.top"), recordFixture(eventFixture()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sub := filepath.Join(root, "sub")
+		if err := os.Mkdir(sub, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "events.out.tfevents.hidden"), recordFixture(eventFixture()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(sub, mode); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sub, 0700) })
+		return root
 	}
-	locked := filepath.Join(root, "locked")
-	if err := os.Mkdir(locked, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locked, "events.out.tfevents.hidden"), recordFixture(eventFixture()), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
-	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
-		t.Fatal("an unopenable subdirectory must fail a terminal scan")
-	}
-	live, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
-	if err != nil || len(live.Points) != 2 {
-		t.Fatalf("a live scan must collect what it can: %+v, %v", live, err)
-	}
+	t.Run("subdirectory that cannot be opened", func(t *testing.T) {
+		root := layout(t, 0000)
+		if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
+			t.Fatal("an unopenable subdirectory must fail a terminal scan")
+		}
+		live, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+		if err != nil || len(live.Points) != 2 {
+			t.Fatalf("a live scan must collect what it can: %+v, %v", live, err)
+		}
+	})
+	t.Run("subdirectory that can be listed but not searched", func(t *testing.T) {
+		root := layout(t, 0644)
+		if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
+			t.Fatal("an unsearchable subdirectory must fail a terminal scan")
+		}
+		live, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+		if err != nil || len(live.Points) != 2 {
+			t.Fatalf("a live scan must collect what it can: %+v, %v", live, err)
+		}
+	})
 }
 
 // A directory beyond the walk depth fails a terminal scan, so the status cannot lie; a

@@ -80,8 +80,13 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 				continue
 			}
 			var stat unix.Stat_t
-			if unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW) != nil {
-				continue
+			if err := unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				// A directory that can be listed but not searched hides every entry below
+				// it; a terminal scan fails on it, a live scan keeps what it can read.
+				if !terminal {
+					continue
+				}
+				return fmt.Errorf("metrics entry %s: %w", rel, err)
 			}
 			switch stat.Mode & unix.S_IFMT {
 			case unix.S_IFDIR:
