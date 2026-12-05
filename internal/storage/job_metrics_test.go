@@ -163,8 +163,8 @@ func TestScanJobMetricsReplacedFileKeepsPending(t *testing.T) {
 	}
 }
 
-// An events file under ten nested directories is beyond the walk depth; the scan fails
-// loudly instead of missing it, while a run that ends within the limit scans normally.
+// An events file under ten nested directories is beyond the walk depth; a terminal scan
+// fails loudly instead of missing it, while a run that ends within the limit scans normally.
 func TestScanJobMetricsDepthLimit(t *testing.T) {
 	t.Run("beyond the depth limit fails", func(t *testing.T) {
 		root := t.TempDir()
@@ -175,7 +175,7 @@ func TestScanJobMetricsDepthLimit(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(deep, "events.out.tfevents.deep"), recordFixture(eventFixture()), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
+		if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
 			t.Fatal("an events file beyond the walk depth must fail the scan")
 		}
 	})
@@ -208,6 +208,52 @@ func TestScanJobMetricsMalformedRecord(t *testing.T) {
 	}
 	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
 		t.Fatal("a malformed record must fail the scan")
+	}
+}
+
+// A subdirectory the scanner cannot open is out of reach entirely: the scan fails
+// instead of reporting complete over events files it never listed.
+func TestScanJobMetricsUnopenableSubdir(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.top"), recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "events.out.tfevents.hidden"), recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
+	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
+		t.Fatal("an unopenable subdirectory must fail the scan")
+	}
+}
+
+// A directory beyond the walk depth fails a terminal scan, so the status cannot lie; a
+// live scan keeps collecting what it can from the files within the limit.
+func TestScanJobMetricsDepthLimitByPhase(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.top"), recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(root, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9")
+	if err := os.MkdirAll(deep, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "events.out.tfevents.deep"), recordFixture(eventFixture()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	live, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+	if err != nil || len(live.Points) != 2 {
+		t.Fatalf("a live scan must collect what it can: %+v, %v", live, err)
+	}
+	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
+		t.Fatal("a terminal scan must fail on a directory beyond the walk depth")
 	}
 }
 

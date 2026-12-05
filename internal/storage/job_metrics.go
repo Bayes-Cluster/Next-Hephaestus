@@ -53,6 +53,10 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 		return out, err
 	}
 	defer run.Close()
+	// Terminal scans fill the batch with the full allowance, and their status must not
+	// lie about completeness: anything beyond the walk depth fails them. A live scan
+	// keeps collecting what it can from the files within the limit.
+	terminal := allowance >= 256
 	remaining := 2000
 	files := make(map[string]string)
 	sizes := make(map[string]int64)
@@ -83,16 +87,19 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 			case unix.S_IFDIR:
 				if depth < 8 {
 					child, err := openBrowsePath(dir, name, unix.O_DIRECTORY)
-					if err == nil {
-						err = walk(child, rel, depth+1)
-						child.Close()
-						if err != nil {
-							return err
-						}
+					if err != nil {
+						// A subdirectory the scanner cannot open is out of reach entirely;
+						// whatever it holds would be silently unlisted.
+						return fmt.Errorf("metrics subdirectory %s: %w", rel, err)
 					}
-				} else {
+					if err := walk(child, rel, depth+1); err != nil {
+						child.Close()
+						return err
+					}
+					child.Close()
+				} else if terminal {
 					// Whatever a directory beyond the walk depth holds is out of reach, so
-					// its presence fails the scan like the entry limit does.
+					// its presence fails a terminal scan like the entry limit does.
 					return fmt.Errorf("metrics directory nesting exceeds scan limit")
 				}
 			case unix.S_IFREG:
@@ -154,7 +161,8 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 	// smallest record, so a torn tail of fewer bytes counts as read out. A cursor past
 	// the size is invalid (the file was replaced by a shorter one) and restarts from
 	// zero, so it counts as unread; files the scan could not open keep their old cursor
-	// and stay pending for the next scan.
+	// and count as unread too, which reports pending — or, for a terminal scan with no
+	// other progress, the stalled flag the server turns into failed.
 	for name, key := range files {
 		if readOut[key] {
 			continue
