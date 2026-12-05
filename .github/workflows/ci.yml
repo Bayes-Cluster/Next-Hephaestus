@@ -29,10 +29,53 @@ jobs:
           go test ./...
           go vet ./...
           go build ./cmd/server ./cmd/heph
-      - name: Render Kustomize overlays
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v3.18.6'
+      - name: Lint Helm chart
         run: |
-          go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
-          for overlay in dev-k3s-cpu prod-k8s-hami prod-gpu; do
-            echo "Rendering $overlay"
-            "$(go env GOPATH)/bin/kustomize" build "deploy/overlays/$overlay" >/dev/null
+          helm lint charts/next-hephaestus
+          for values in values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+            echo "Linting with $values"
+            helm lint charts/next-hephaestus -f "charts/next-hephaestus/$values.yaml"
           done
+      - name: Render Helm chart
+        run: |
+          for values in "" values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+            if [ -n "$values" ]; then
+              echo "Rendering with $values"
+              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+                -f "charts/next-hephaestus/$values.yaml" >/dev/null
+            else
+              echo "Rendering with default values"
+              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system >/dev/null
+            fi
+          done
+      - name: Check chart-derived config merge
+        run: |
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/next-hephaestus/ci/merge-check.yaml)"
+          for want in \
+            "hami_scheduler_metrics_url: http://hami-scheduler.monitoring.svc:9399" \
+            "directory_adapter_setting: keep-me" \
+            "credential_hosts" \
+            "dev_static_tokens" \
+            "public_url: http://heph.dev.test"; do
+            echo "$rendered" | grep -q "$want"
+          done
+      - name: Check external IdP render
+        run: |
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/next-hephaestus/ci/external-idp.yaml)"
+          echo "$rendered" | grep -q "issuer_url: https://sso.example.com"
+          echo "$rendered" | grep -q "internal_clone_url: https://git.example.com"
+          echo "$rendered" | grep -q "public_url: http://heph.dev.test"
+          if echo "$rendered" | grep -q "kind: Job"; then
+            echo "gitea.enabled=false must not render the bootstrap Job"
+            exit 1
+          fi
+          if echo "$rendered" | grep -q "gitea-data"; then
+            echo "gitea.enabled=false must not render gitea resources"
+            exit 1
+          fi
