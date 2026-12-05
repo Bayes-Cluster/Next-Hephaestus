@@ -1,4 +1,4 @@
-import { useQuery as useCachedQuery, type UseQueryOptions } from "@tanstack/react-query"
+import { useQuery as useCachedQuery, type QueryClient, type UseQueryOptions } from "@tanstack/react-query"
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -59,4 +59,11 @@ export function useQuery<T>(path: string, read: (path: string, signal: AbortSign
 export function useGroupQuery<T>(path: string, group: string | undefined, read: (path: string, signal: AbortSignal) => Promise<T> = get<T>, options?: QueryOptions<T>) {
   const query = useQuery<T>(withGroup(path, group), read, { ...options, enabled: Boolean(group) && options?.enabled !== false })
   return group ? query : { ...query, loading: false }
+}
+
+// Workload actions change the counts and reservations the overview reads. The event stream does
+// not announce every manual action, so the action sites mark the summaries stale themselves.
+export function invalidateWorkloadCounts(client: QueryClient) {
+  void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+    scope === "api" && typeof url === "string" && ["/api/v1/quota", "/api/v1/usage"].includes(url.split("?", 1)[0]) })
 }

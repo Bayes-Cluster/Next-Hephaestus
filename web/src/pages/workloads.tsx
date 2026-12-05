@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { resource, useQuery } from "@/lib/api"
+import { invalidateWorkloadCounts, resource, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
@@ -143,7 +143,8 @@ export function Workloads({ group, scope }: PageProps) {
     // otherwise keep showing the state before it until the next terminal event.
     const bases = collection!.kind === "jobs" ? ["/api/v1/jobs", "/api/v1/job-history"] : [`/api/v1/${collection!.kind}`]
     void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
-      scope === "api" && typeof url === "string" && [...bases, "/api/v1/quota", "/api/v1/usage"].includes(url.split("?", 1)[0]) })
+      scope === "api" && typeof url === "string" && bases.includes(url.split("?", 1)[0]) })
+    invalidateWorkloadCounts(client)
     navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, without(listParams, "binding")),
       { state: { workloadGroup: group }, replace: Boolean(name || binding) })
   }

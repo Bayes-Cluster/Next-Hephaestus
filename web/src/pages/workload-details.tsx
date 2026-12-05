@@ -9,7 +9,7 @@ import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
-import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
+import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -214,6 +214,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
     onSuccess: async (_, { action, name }) => {
       const detail = { queryKey: ["api", path], exact: true }
       const list = { queryKey: ["api", "/api/v1/workflows"], exact: true }
+      invalidateWorkloadCounts(client)
       if (action === "Terminate") {
         await Promise.all([client.invalidateQueries(list), client.invalidateQueries(detail)])
       } else {

@@ -1087,6 +1087,43 @@ test.each([
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
 })
 
+test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
+  history.replaceState({}, "", "/overview")
+  let active = 1
+  const pod = () => ({ ...studioPod, status: active ? "Running" : "Stopped" })
+  const fetch = mockAPI(member, {
+    ...devPodCatalog,
+    "/api/v1/groups": memberships,
+    [devPods]: () => Response.json([pod()]),
+    [studio]: () => Response.json(pod()),
+    [`${studio}/stop`]: () => {
+      active = 0
+      return Response.json(pod())
+    },
+    [scoped("/api/v1/usage")]: () => Response.json({ active_jobs: 0, active_devpods: active, active_workflows: 0 }),
+  })
+  render(<App />)
+  // The metric card's value lands once the usage read for the group has returned.
+  const stat = await screen.findByRole("link", { name: "Active Workloads" })
+  expect(await within(stat).findByText("1")).toBeVisible()
+  const usage = (calls: typeof fetch.mock.calls) => calls.filter(([path]) => String(path).startsWith("/api/v1/usage")).length
+  expect(usage(fetch.mock.calls)).toBe(1)
+
+  const navigation = screen.getByRole("navigation", { name: "Workspace" })
+  fireEvent.click(within(navigation).getByRole("link", { name: "Workloads" }))
+  fireEvent.keyDown(await screen.findByRole("tab", { name: "DevPods" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("link", { name: "studio" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Stop studio" })).getByRole("button", { name: "Stop" }))
+  expect(await drawer.findByText("Stopped")).toBeVisible()
+
+  // Back on Overview inside the freshness window, the stop must have marked the summary stale.
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("link", { name: "Overview" }))
+  expect(await within(await screen.findByRole("link", { name: "Active Workloads" })).findByText("0")).toBeVisible()
+  expect(usage(fetch.mock.calls)).toBe(2)
+})
+
 test("a stale DevPod delete confirmation cannot delete a replacement until it is confirmed separately", async () => {
   history.replaceState({}, "", "/workloads/devpods/studio")
   const replacement = { ...studioPod, uid: "studio-new", image: "heph/replacement:latest" }
