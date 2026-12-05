@@ -27,9 +27,12 @@ type JobDetailProps = DetailProps & {
 }
 
 const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted"].includes(status)
+// The live history discovery for one UID and group gives up after this many reads.
+const discoveryAttempts = 10
 
 export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
+  const client = useQueryClient()
   const [metricsOpen, setMetricsOpen] = useState(false)
   const live = useQuery<JobInfo>(path + suffix, get, {
     refetchInterval: ({ state }) => metricsOpen && state.data && activeJob(state.data.status) &&
@@ -42,15 +45,27 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   const liveJob = live.data
   const finished = liveJob != null && !activeJob(liveJob.status) && Boolean(liveJob.uid)
   // History is kept per group, so the read waits for the group the dashboard acts under; a live
-  // read is keyed by the job's own group. The record can lag the terminal transition, so a live
-  // read retries briefly: the update counts of data and errors tally every completed read, and
-  // ten of them stop the polling.
-  const record = useQuery<JobRecord>(
-    withGroup(`/api/v1/job-history/${encodeURIComponent((gone ? expectedUID : liveJob?.uid) ?? "")}`,
-      gone ? group : liveJob ? liveJob.group || group : group), get,
-    { enabled: !pending && (gone || finished && (!expectedUID || liveJob?.uid === expectedUID)),
+  // read is keyed by the job's own group. The record can lag the terminal transition, so the live
+  // discovery retries briefly. One discovery per UID and group shares a budget of ten reads: the
+  // count lives in the query client, so it survives unmounting the drawer, a live read that finds
+  // a terminal record ends the discovery and drops the count, and gone reads neither spend nor
+  // reset it. A spent budget or a found terminal record disables the query, so no mount, re-enable
+  // or refetch reads again.
+  const recordKey = withGroup(`/api/v1/job-history/${encodeURIComponent((gone ? expectedUID : liveJob?.uid) ?? "")}`,
+    gone ? group : liveJob ? liveJob.group || group : group)
+  const attempts = client.getQueryData<number>(["api", "discovery", recordKey]) ?? 0
+  const found = client.getQueryData<JobRecord>(["api", recordKey])?.terminal
+  const record = useQuery<JobRecord>(recordKey, (path, signal) => {
+    if (gone) return get<JobRecord>(path, signal)
+    client.setQueryData<number>(["api", "discovery", recordKey], (current) => (current ?? 0) + 1)
+    return get<JobRecord>(path, signal).then((record) => {
+      if (record.terminal) client.removeQueries({ queryKey: ["api", "discovery", recordKey] })
+      return record
+    })
+  }, { enabled: !pending && (gone || finished && attempts < discoveryAttempts && !found &&
+        (!expectedUID || liveJob?.uid === expectedUID)),
       refetchInterval: (query) => !gone && finished && !query.state.data?.terminal &&
-        query.state.dataUpdateCount + query.state.errorUpdateCount < 10 ? 2000 : false })
+        (client.getQueryData<number>(["api", "discovery", recordKey]) ?? 0) < discoveryAttempts ? 2000 : false })
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>

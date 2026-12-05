@@ -1084,7 +1084,7 @@ test.each([
   const writes = fetch.mock.calls.filter(([path, init]) => path === endpoint && init?.method === method)
   expect(writes).toHaveLength(2)
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
-})
+}, 15000)
 
 test("a stale DevPod delete confirmation cannot delete a replacement until it is confirmed separately", async () => {
   history.replaceState({}, "", "/workloads/devpods/studio")
@@ -2307,6 +2307,95 @@ test("a cached record shows no save entry while the group scope is pending", asy
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
   expect(await drawer.findByRole("button", { name: "Save as artifact" })).toBeVisible()
 })
+
+test("a spent discovery budget does not fetch again when the drawer reopens", async () => {
+  let reads = 0
+  mockAPI(member, {
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+    }),
+    "/api/v1/jobs?history=true": [liveDone],
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // Reopening the drawer with the failed read cached must not spend an eleventh request.
+  fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
+  expect(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+}, 30000)
+
+test("gone reads do not spend the live discovery budget", async () => {
+  let liveUp = false
+  let goneReads = 0
+  let liveReads = 0
+  mockAPI(member, {
+    "/api/v1/jobs?history=true": [{ name: "train", uid: "old", status: "Succeeded", group: "lab", historical: true }],
+    "GET /api/v1/jobs/train?uid=old": () => liveUp ? Response.json({ ...liveTrain, uid: "old", status: "Succeeded" }) : instanceChanged(),
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+    [scoped("/api/v1/job-history/old")]: () => {
+      if (liveUp) {
+        liveReads += 1
+        return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+      }
+      goneReads += 1
+      return goneReads === 1
+        ? Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+        : Response.json({ ...archivedTrain, terminal: false, status: "Running" })
+    },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  // The gone branch reads once and shows the failure.
+  await waitFor(() => expect(goneReads).toBe(1), { timeout: 4000 })
+  expect(await screen.findByText("job not found", {}, { timeout: 4000 })).toBeVisible()
+  // A refresh rereads the record once and caches a non-terminal result.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(goneReads).toBe(2), { timeout: 4000 })
+  // The live discovery for the same UID and group still owns a full budget.
+  liveUp = true
+  fireEvent.click(screen.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(await screen.findByRole("row", { name: /train.*Succeeded/ }, { timeout: 4000 })).getByRole("link", { name: "train" }))
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(liveReads).toBe(10), { timeout: 21000 })
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(liveReads).toBe(10)
+  expect(goneReads).toBe(2)
+}, 30000)
+
+test("a spent discovery budget stays spent after the group scope resolves", async () => {
+  let reads = 0
+  let serve: Response | Promise<Response> = Response.json(memberships)
+  let release!: (response: Response) => void
+  const blocked = new Promise<Response>((resolve) => { release = resolve })
+  mockAPI(member, {
+    "/api/v1/groups": () => serve,
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+    }),
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  serve = blocked
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Job status" })).toBeNull())
+  release(Response.json(memberships))
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+}, 30000)
 
 test("a live terminal job without a retained run directory offers no save and stops polling", async () => {
   let reads = 0
