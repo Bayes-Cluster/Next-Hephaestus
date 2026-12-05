@@ -41,10 +41,15 @@ func TestAPITokenAuthorization(t *testing.T) {
 	// form; member management and the secrets vault stay out of both.
 	joinGroup(t, s.db, "admin", "lab")
 	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/default", "", 204, "")
-	s.call(t, reader.Token, "GET", "/api/v1/groups/lab", "", 200, "lab")
-	s.call(t, reader.Token, "GET", "/api/v1/storage-classes", "", 200, "")
-	s.call(t, reader.Token, "GET", "/api/v1/storage-sources", "", 200, "")
 	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/default", "", 403, "FORBIDDEN")
+	for _, token := range []string{writer.Token, reader.Token} {
+		s.call(t, token, "GET", "/api/v1/groups/lab", "", 200, "lab")
+		s.call(t, token, "GET", "/api/v1/storage-classes", "", 200, "")
+		s.call(t, token, "GET", "/api/v1/storage-sources", "", 200, "")
+		// Datasets were always within both scopes; they guard the loop against a scope
+		// regression that denies everything instead of one branch.
+		s.call(t, token, "GET", "/api/v1/datasets", "", 200, "")
+	}
 	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/bob", "", 403, "FORBIDDEN")
 	s.call(t, writer.Token, "GET", "/api/v1/secrets", "", 403, "FORBIDDEN")
 	var user api.UserInfo

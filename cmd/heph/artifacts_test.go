@@ -22,7 +22,7 @@ type artifactTestTransport func(*http.Request) (*http.Response, error)
 func (f artifactTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestArtifactRejectsBlankGroupBeforeClient(t *testing.T) {
-	for _, args := range [][]string{{"publish", "data"}, {"create", "data", "--new-version"}} {
+	for _, args := range [][]string{{"publish", "data"}, {"create", "data", "--new-version"}, {"delete", "data"}} {
 		for _, group := range []string{"", " \t "} {
 			t.Run(args[0]+"/"+strconv.Quote(group), func(t *testing.T) {
 				cmd := artifactCommand(func() (*heph.Client, error) {
