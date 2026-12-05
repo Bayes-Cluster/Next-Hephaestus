@@ -2477,9 +2477,37 @@ test("a spent budget survives garbage collection when the drawer reopens", async
   expect(reopened.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
 
-test("a refused read does not block the gone read once cleanup removes the live job", async () => {
+test("a refused read never becomes data under the history key", async () => {
+  let reads = 0
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    ...bakeRoutes(liveDone, () => {
+      reads += 1
+      return notFound()
+    }),
+  })
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  query.fetch().catch(() => {})
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  // The refusal is not data: the cache stays empty under the history key and no record renders.
+  expect(client.getQueryState(["api", "/api/v1/job-history/bake-uid?group=lab"])?.data).toBeUndefined()
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(drawer.getByText("No pods")).toBeVisible()
+}, 30000)
+
+test("a refused read never blocks or stands in for the gone read", async () => {
   let reads = 0
   let liveUp = true
+  let releaseGone!: (response: Response) => void
+  const heldGone = new Promise<Response>((resolve) => { releaseGone = resolve })
+  const goneBake = bakeRecord({
+    status: "Failed", reason: "OOMKilled", exitCode: 137, clone_config: { image: "pytorch", command: ["train"] },
+  })
   const client = refetchClient()
   renderWorkloads(client, {
     "/api/v1/jobs?history=true": [liveDone],
@@ -2487,23 +2515,29 @@ test("a refused read does not block the gone read once cleanup removes the live 
     "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
     [scoped("/api/v1/job-history/bake-uid")]: () => {
       reads += 1
-      return liveUp ? notFound() : Response.json(bakeRecord({ status: "Failed", reason: "OOMKilled", exitCode: 137 }))
+      if (!liveUp) return reads === 11 ? heldGone : Response.json(goneBake)
+      return notFound()
     },
   }, "/workloads/jobs/bake?uid=bake-uid")
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
-  // Refuse one read through the same bypass and wait for it to settle.
+  // An explicit refetch is refused; cleanup turns the pinned job gone in the same breath, before
+  // the refusal has been replaced by anything.
   const query = historyQuery(client)
   await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
   query.fetch().catch(() => {})
-  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
-  expect(reads).toBe(10)
-  // Cleanup removes the live object; the gone branch reads once from history and renders it.
   liveUp = false
-  client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && String(query.queryKey[1]).startsWith("/api/v1/jobs/") })
+  client.invalidateQueries({ predicate: (q) => q.queryKey[0] === "api" && String(q.queryKey[1]).startsWith("/api/v1/jobs/") })
+  // Exactly one gone read, uncounted by the budget, and no stand-in record while it runs.
+  await waitFor(() => expect(reads).toBe(11), { timeout: 4000 })
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(drawer.queryByText("Clone unavailable: no saved configuration")).toBeNull()
+  // The drawer loads until the real record arrives, then renders it with its run directory.
+  releaseGone(Response.json(goneBake))
   expect(await drawer.findByText("OOMKilled", {}, { timeout: 4000 })).toBeVisible()
-  expect(reads).toBe(11)
+  expect(await drawer.findByText("/workspace/runs/bake/8c41f2")).toBeVisible()
+  expect(drawer.getByRole("button", { name: "Clone" })).toBeVisible()
 }, 30000)
 
 test("a live terminal job without a retained run directory offers no save and stops polling", async () => {
