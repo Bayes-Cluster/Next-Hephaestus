@@ -29,10 +29,80 @@ jobs:
           go test ./...
           go vet ./...
           go build ./cmd/server ./cmd/heph
-      - name: Render Kustomize overlays
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v3.18.6'
+      - name: Lint Helm chart
         run: |
-          go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
-          for overlay in dev-k3s-cpu prod-k8s-hami prod-gpu; do
-            echo "Rendering $overlay"
-            "$(go env GOPATH)/bin/kustomize" build "deploy/overlays/$overlay" >/dev/null
+          helm lint charts/next-hephaestus
+          for values in values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+            echo "Linting with $values"
+            helm lint charts/next-hephaestus -f "charts/next-hephaestus/$values.yaml"
           done
+      - name: Render Helm chart
+        run: |
+          for values in "" values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+            if [ -n "$values" ]; then
+              echo "Rendering with $values"
+              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+                -f "charts/next-hephaestus/$values.yaml" >/dev/null
+            else
+              echo "Rendering with default values"
+              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system >/dev/null
+            fi
+          done
+      - name: Check chart-derived config merge
+        run: |
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/next-hephaestus/ci/merge-check.yaml)"
+          # Chart-derived keys win over user values for chart-owned keys.
+          for want in \
+            "public_url: http://heph.dev.test" \
+            "issuer_url: http://gitea.dev.test" \
+            "- gitea.dev.test"; do
+            echo "$rendered" | grep -qF -e "$want"
+          done
+          for banned in stale-origin.test stale-issuer.test stale-gitea.test stale-host.test; do
+            if echo "$rendered" | grep -qF -e "$banned"; then
+              echo "chart-owned key was not overridden: $banned survived"
+              exit 1
+            fi
+          done
+          # Keys the chart does not own survive under the same top-level maps.
+          for want in \
+            "hami_scheduler_metrics_url: http://hami-scheduler.monitoring.svc:9399" \
+            "directory_adapter_setting: keep-me" \
+            "credential_hosts" \
+            "dev_static_tokens" \
+            "- ci-admin"; do
+            echo "$rendered" | grep -qF -e "$want"
+          done
+      - name: Check external IdP render
+        run: |
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/next-hephaestus/ci/external-idp.yaml)"
+          # The user's values stand where the fixture differs from the chart.
+          for want in \
+            "issuer_url: https://sso.example.com" \
+            "client_id: corp-sso-client" \
+            "audience: corp-sso-audience" \
+            "service_namespace: sso-system" \
+            "internal_clone_url: https://git.example.com" \
+            "public_url: http://heph.dev.test"; do
+            echo "$rendered" | grep -qF -e "$want"
+          done
+          for banned in "next-hephaestus-cli" "internal_clone_url: http://gitea."; do
+            if echo "$rendered" | grep -qF -e "$banned"; then
+              echo "gitea.enabled=false must not derive: $banned appeared"
+              exit 1
+            fi
+          done
+          if echo "$rendered" | grep -qF "kind: Job"; then
+            echo "gitea.enabled=false must not render the bootstrap Job"
+            exit 1
+          fi
+          if echo "$rendered" | grep -qF "gitea-data"; then
+            echo "gitea.enabled=false must not render gitea resources"
+            exit 1
+          fi

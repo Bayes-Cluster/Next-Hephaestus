@@ -1,0 +1,60 @@
+{{- if .Values.gitea.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gitea-oauth-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+{{ include "next-hephaestus.labels" . | indent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: gitea
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: register
+          image: {{ .Values.gitea.bootstrapImage }}
+          command: ["python", "/bootstrap/bootstrap-oauth.py", "/var/lib/gitea/data/gitea.db"]
+          env:
+            - name: GITEA_HEALTH_URL
+              value: http://gitea:3000/api/healthz
+            - name: HEPH_BROWSER_CALLBACK
+              value: {{ printf "%s://%s/auth/callback" .Values.publicScheme .Values.domain }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: gitea-data
+        - name: bootstrap
+          configMap:
+            name: gitea-oauth-bootstrap
+{{- end }}

@@ -1,0 +1,6 @@
+{{- if .Values.queues.enabled }}
+{{- range .Values.queues.resources }}
+---
+{{ toYaml . }}
+{{- end }}
+{{- end }}

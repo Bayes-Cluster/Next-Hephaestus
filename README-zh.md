@@ -53,19 +53,21 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 
 ## 快速开始
 
-### 1. 部署控制面（Kustomize）
+### 1. 部署控制面（Helm）
 
-仓库 `deploy/` 目录下提供了 Kustomize 基础配置与多环境 Overlay：
+`charts/next-hephaestus` Helm Chart 将部署收敛为每场景一份 `values.yaml`：
 
-| Overlay | 适用环境 | 部署文档 |
+| 场景配置 | 适用环境 | 部署文档 |
 | --- | --- | --- |
-| `deploy/overlays/dev-k3s-cpu` | 开发/测试 CPU 集群 | [开发环境部署指南](deploy/overlays/dev-k3s-cpu/README.md) |
-| `deploy/overlays/prod-k8s-hami` | 生产 GPU 集群（SQLite 持久卷） | [生产环境部署指南](deploy/overlays/prod-k8s-hami/README.md) |
-| `deploy/overlays/prod-gpu` | 生产 GPU 集群（PostgreSQL + TLS + 可选外部对象存储） | [生产运维手册](docs/operations.md) |
+| `values-dev-cpu.yaml` | 开发/测试 CPU 集群（SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
+| `values-prod-hami.yaml` | 生产 GPU 集群（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
+| `values-prod-gpu.yaml` | 生产 GPU 集群（PostgreSQL + TLS + 可选外部对象存储） | [生产运维手册](docs/operations.md) |
 
 ```bash
-# 按环境配置域名、存储类与 Secret 后直接部署
-kubectl apply -k deploy/overlays/dev-k3s-cpu
+# 先创建带外 Secret，再按场景 values 安装
+helm upgrade --install heph charts/next-hephaestus \
+  -n hephaestus-system --create-namespace --timeout 10m \
+  -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 
 ### 2. 安装 `heph` CLI
