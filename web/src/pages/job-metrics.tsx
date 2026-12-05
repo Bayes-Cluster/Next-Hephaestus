@@ -1,7 +1,10 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
-import { QueryState } from "@/components/dashboard"
+import { ErrorAlert, QueryState } from "@/components/dashboard"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { get, resource, useQuery, withGroup } from "@/lib/api"
 import type { JobRecord } from "@/lib/types"
 
@@ -96,32 +99,38 @@ export function JobMetrics({ job, group, live }: { job: Job; group: string; live
     data: metricCurve(queries[index].data?.points.filter((point) => point.tag === tag) ?? [], smooth, log),
   }))
   const plotted = curves.filter(({ data }) => data.some(({ value }) => value !== null))
-  const control = "max-w-full rounded-md border bg-background px-2 py-1"
 
   return <div className="min-w-0 space-y-3 text-sm">
     <div className="flex flex-wrap items-center gap-3">
-      <label>Compare jobs{" "}
-        <select className={control} value="" disabled={comparison.length >= 4 || !candidates.some(({ uid }) => !comparison.includes(uid))}
-          onChange={(event) => setComparison([...comparison, event.target.value])}>
-          <option value="" disabled>Select job</option>
-          {candidates.filter(({ uid }) => !comparison.includes(uid)).map((candidate) =>
-            <option key={candidate.uid} value={candidate.uid}>{label(candidate)}</option>)}
-        </select>
+      <label className="flex items-center gap-2">Compare jobs{" "}
+        <Select value="" onValueChange={(uid) => setComparison([...comparison, uid])}>
+          <SelectTrigger size="sm" className="max-w-64" aria-label="Compare jobs"
+            disabled={comparison.length >= 4 || !candidates.some(({ uid }) => !comparison.includes(uid))}>
+            <SelectValue placeholder="Select job" />
+          </SelectTrigger>
+          <SelectContent>
+            {candidates.filter(({ uid }) => !comparison.includes(uid)).map((candidate) =>
+              <SelectItem key={candidate.uid} value={candidate.uid}>{label(candidate)}</SelectItem>)}
+          </SelectContent>
+        </Select>
       </label>
-      {tags.length > 0 && <label>Tag{" "}
-        <select className={control} value={tag} onChange={(event) => setTag(event.target.value)}>
-          {tags.map((name) => <option key={name}>{name}</option>)}
-        </select>
+      {tags.length > 0 && <label className="flex items-center gap-2">Tag{" "}
+        <Select value={tag} onValueChange={setTag}>
+          <SelectTrigger size="sm" className="max-w-64" aria-label="Tag"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {tags.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+          </SelectContent>
+        </Select>
       </label>}
-      <label><input type="checkbox" checked={smooth} onChange={(event) => setSmooth(event.target.checked)} /> Smoothing</label>
-      <label><input type="checkbox" checked={log} onChange={(event) => setLog(event.target.checked)} /> Log Y axis</label>
+      <label className="flex items-center gap-2"><Checkbox checked={smooth} onCheckedChange={(checked) => setSmooth(checked === true)} />Smoothing</label>
+      <label className="flex items-center gap-2"><Checkbox checked={log} onCheckedChange={(checked) => setLog(checked === true)} />Log Y axis</label>
     </div>
-    {history.error && <p role="alert">{history.error}</p>}
+    {history.error && <ErrorAlert>{history.error}</ErrorAlert>}
     <ul className="space-y-1">
       {jobs.map((run, index) => <li key={run.uid} className="wrap-anywhere">
         {label(run)}
-        {index > 0 && <button type="button" className="ml-2 underline" aria-label={`Remove ${label(run)}`}
-          onClick={() => setComparison(comparison.filter((uid) => uid !== run.uid))}>Remove</button>}
+        {index > 0 && <Button type="button" variant="link" size="sm" className="ml-2 h-auto p-0" aria-label={`Remove ${label(run)}`}
+          onClick={() => setComparison(comparison.filter((uid) => uid !== run.uid))}>Remove</Button>}
         <QueryState query={{ loading: queries[index].isPending, error: queries[index].error?.message, data: queries[index].data }}
           loadingText="Loading metrics…">
           {queries[index].data && !plotted.some(({ run: series }) => series.uid === run.uid) &&
