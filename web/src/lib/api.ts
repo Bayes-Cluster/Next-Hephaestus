@@ -45,7 +45,10 @@ export function useQuery<T>(path: string, read: (path: string, signal: AbortSign
   const status = query.error instanceof ApiError ? query.error.status : undefined
   return {
     data: status === undefined || status >= 500 ? query.data : undefined,
-    loading: query.isPending || query.isFetching,
+    // `loading` is the first load only. A background refresh keeps the previous data on screen;
+    // `refreshing` reports it for the few places that announce one.
+    loading: query.isPending,
+    refreshing: query.isFetching,
     error: query.error ? messageOf(query.error) : undefined,
     status,
     refetch: query.refetch,

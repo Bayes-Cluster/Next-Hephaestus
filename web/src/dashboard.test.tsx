@@ -2374,8 +2374,10 @@ test("browser navigation follows the group each workload URL names", async () =>
   history.back()
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
   expect(await screen.findByRole("button", { name: "Group Lab" })).toBeVisible()
+  // The return to the first URL is served from the query cache: a group-scoped record read
+  // again within the freshness window does not refetch.
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history"))).toEqual([
-    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research", "/api/v1/job-history/old?group=lab",
+    "/api/v1/job-history/old?group=lab", "/api/v1/job-history/other?group=research",
   ])
 })
 

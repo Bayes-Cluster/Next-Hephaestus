@@ -71,7 +71,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
       live={activeJob(job.status)} onMetricsOpen={setMetricsOpen} actions={<>
         {job.clone_config && <CreateJob group={group}
           initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
-        <JobAction path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
+        <JobAction path={path} job={job} disabled={live.refreshing || Boolean(live.error)} onJobRemoved={onJobRemoved} />
       </>}>
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
@@ -217,8 +217,9 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
         client.setQueryData<WorkflowInfo[] | null>(list.queryKey, (workflows) =>
           workflows?.filter((workflow) => workflow.name !== name) ?? workflows,
         )
-        // The detail is still mounted until the drawer closes.
-        client.setQueryData<WorkflowInfo | null>(detail.queryKey, null)
+        // The detail is dropped, not cached as absent: a workflow reusing the name must be read
+        // again however fresh the cache is. The drawer is still mounted until it closes.
+        client.removeQueries(detail)
         client.removeQueries({ predicate: ({ queryKey: [scope, url] }) =>
           scope === "api" && typeof url === "string" && url.split("?", 1)[0] === `${path}/logs`,
         })

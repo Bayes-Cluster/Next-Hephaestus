@@ -56,7 +56,10 @@ const workspace: Page[] = [
 const groupPages = new Set(["/overview", "/artifacts", "/billing"])
 
 export function App() {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
+  // Cached queries stay fresh for a short window so page switches do not refetch everything.
+  // The event stream still invalidates the queries its events touch, which refetches regardless
+  // of staleness.
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000, refetchOnWindowFocus: false, refetchOnReconnect: false } } }))
   return <QueryClientProvider client={client}><BrowserRouter><Session /></BrowserRouter></QueryClientProvider>
 }
 
