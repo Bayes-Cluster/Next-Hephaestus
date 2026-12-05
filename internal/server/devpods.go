@@ -227,6 +227,12 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			// The proxied bytes pass through unchanged: compressing them would buffer a streaming
+			// app behind the compressor and corrupt its ranged responses. An app that shipped its
+			// own encoding keeps it.
+			if resp.Header.Get("Content-Encoding") == "" {
+				resp.Header.Set("Content-Encoding", "identity")
+			}
 			mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 			if s.streamShutdown != nil && (resp.StatusCode == http.StatusSwitchingProtocols || mediaType == "text/event-stream") {
 				stop := context.AfterFunc(s.streamShutdown, cancel)

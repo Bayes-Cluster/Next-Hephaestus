@@ -76,7 +76,7 @@ func TestMetricScanBudget(t *testing.T) {
 	})
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	s := server{cfg: cfg, auth: verifier, db: db, tenants: tenant.New(client, dyn, cfg), jobs: k8s.New(client, dyn, cfg),
-		identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
+		identities: &identityCache{}, ensures: &ensureCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
 		browseSlots: make(chan struct{}, 4), metricSlots: make(chan struct{}, 4)}
 	metricsRoute := s.protected(s.jobHistoryMetrics)
 	filesRoute := s.protected(s.withBrowseBudget(s.browseJob))

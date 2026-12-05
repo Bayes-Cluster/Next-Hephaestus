@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { resource, useQuery } from "@/lib/api"
+import { invalidateWorkloadCounts, resource, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib/devpod-inventory"
 import { idleCountdown, runtimeCountdown } from "@/lib/devpod-policy"
@@ -82,6 +82,7 @@ export function Workloads({ group, scope }: PageProps) {
   const { key, pathname, search: locationSearch, state } = useLocation()
   const uid = kind === "jobs" ? params.get("uid") ?? undefined : undefined
   const navigate = useNavigate()
+  const client = useQueryClient()
   // The open detail and the visited pages belonged to the previous group when the group changes
   // on one history entry: the switcher announces it with `groupSwitched`, and a membership the
   // viewer loses arrives without any navigation. A navigation that names another group brings its own.
@@ -138,6 +139,12 @@ export function Workloads({ group, scope }: PageProps) {
 
   function openCreated(item: { name: string; uid: string }) {
     toast.success(`${collection!.kind === "jobs" ? "Job" : "DevPod"} created`)
+    // A creation rides no event-stream event, so the lists and summaries this page reads would
+    // otherwise keep showing the state before it until the next terminal event.
+    const bases = collection!.kind === "jobs" ? ["/api/v1/jobs", "/api/v1/job-history"] : [`/api/v1/${collection!.kind}`]
+    void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+      scope === "api" && typeof url === "string" && bases.includes(url.split("?", 1)[0]) })
+    invalidateWorkloadCounts(client)
     navigate(workloadLink(collection!.kind, item.name, { group, uid: kind === "jobs" ? item.uid : undefined }, without(listParams, "binding")),
       { state: { workloadGroup: group }, replace: Boolean(name || binding) })
   }

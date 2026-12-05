@@ -9,7 +9,7 @@ import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
-import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
+import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { groupLabel } from "@/lib/groups"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
@@ -74,7 +74,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
       live={activeJob(job.status)} onMetricsOpen={setMetricsOpen} actions={<>
         {job.clone_config && <CreateJob group={group}
           initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
-        <JobAction path={path} job={job} disabled={live.loading || Boolean(live.error)} onJobRemoved={onJobRemoved} />
+        <JobAction path={path} job={job} disabled={live.refreshing || Boolean(live.error)} onJobRemoved={onJobRemoved} />
       </>}>
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
@@ -173,7 +173,16 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
       const result: { version: SavedVersion } = await response.json()
       requestKeys.current.delete(signature)
       setSaved(result.version)
-      void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
+      // Every group-qualified detail of the saved artifact is marked stale, not just the one
+      // under the Job's group: a caller may have warmed another group's variant, and a save
+      // inside the freshness window would otherwise leave it showing the old versions.
+      void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+        scope === "api" && typeof url === "string" &&
+        url.split("?", 1)[0] === `/api/v1/artifacts/${result.version.artifact_id}` })
+      // The catalog lists read the registry too: a save inside the freshness window would
+      // otherwise stay missing from them until something else marked them stale.
+      void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+        scope === "api" && typeof url === "string" && url.split("?", 1)[0] === "/api/v1/artifacts" })
     }}>
       <TextField label="Artifact name" name="name" required maxLength={63} pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" />
       <Field label="Type">{(id) => <Select name="type" defaultValue="dataset">
@@ -213,6 +222,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
     onSuccess: async (_, { action, name }) => {
       const detail = { queryKey: ["api", path], exact: true }
       const list = { queryKey: ["api", "/api/v1/workflows"], exact: true }
+      invalidateWorkloadCounts(client)
       if (action === "Terminate") {
         await Promise.all([client.invalidateQueries(list), client.invalidateQueries(detail)])
       } else {
@@ -220,8 +230,9 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
         client.setQueryData<WorkflowInfo[] | null>(list.queryKey, (workflows) =>
           workflows?.filter((workflow) => workflow.name !== name) ?? workflows,
         )
-        // The detail is still mounted until the drawer closes.
-        client.setQueryData<WorkflowInfo | null>(detail.queryKey, null)
+        // The detail is dropped, not cached as absent: a workflow reusing the name must be read
+        // again however fresh the cache is. The drawer is still mounted until it closes.
+        client.removeQueries(detail)
         client.removeQueries({ predicate: ({ queryKey: [scope, url] }) =>
           scope === "api" && typeof url === "string" && url.split("?", 1)[0] === `${path}/logs`,
         })
