@@ -56,7 +56,7 @@ func (m *Transfers) browse(ctx context.Context, ns, claim, base, p string, previ
 	return out, err
 }
 
-func (m *Transfers) CollectJobMetrics(ctx context.Context, ns, dir string, cursors map[string]storage.MetricCursor) (storage.MetricBatch, error) {
+func (m *Transfers) CollectJobMetrics(ctx context.Context, ns, dir string, cursors map[string]storage.MetricCursor, allowance int) (storage.MetricBatch, error) {
 	var out storage.MetricBatch
 	source, err := m.WorkspaceSource(ctx, ns, dir)
 	if err != nil {
@@ -66,7 +66,7 @@ func (m *Transfers) CollectJobMetrics(ctx context.Context, ns, dir string, curso
 	if err != nil {
 		return out, err
 	}
-	args := []string{"scan-job-metrics", "/source", strings.TrimPrefix(source, "workspace:")}
+	args := []string{"scan-job-metrics", "/source", strings.TrimPrefix(source, "workspace:"), strconv.Itoa(allowance)}
 	encoded := base64.RawStdEncoding.EncodeToString(raw)
 	for len(encoded) > 0 {
 		n := min(len(encoded), 32<<10)
