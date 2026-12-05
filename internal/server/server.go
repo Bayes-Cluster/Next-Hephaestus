@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -38,6 +39,8 @@ type server struct {
 	db             *store.Store
 	directory      directory.Directory
 	identities     *identityCache
+	ensures        *ensureCache
+	ensureTTL      time.Duration
 	signer         *auth.Signer
 	streamShutdown context.Context
 }
@@ -49,6 +52,9 @@ type Options struct {
 	Directory      directory.Directory
 	WebFS          fs.FS
 	StreamShutdown context.Context
+	// EnsureTTL is how long a read request's reconciled namespace is remembered. Zero selects
+	// the default of 30 seconds.
+	EnsureTTL time.Duration
 }
 
 func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Services, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
@@ -56,9 +62,13 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	if len(options) > 0 {
 		opts = options[0]
 	}
+	if opts.EnsureTTL <= 0 {
+		opts.EnsureTTL = defaultEnsureTTL
+	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
 		streamShutdown: opts.StreamShutdown,
-		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
+		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
