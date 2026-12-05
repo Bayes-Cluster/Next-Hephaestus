@@ -79,6 +79,8 @@ Install the latest release; pass `--edge` for the latest `master` build:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
+# latest master build:
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
 ```
 
 Or build from source:

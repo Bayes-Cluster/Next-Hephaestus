@@ -74,6 +74,8 @@ kubectl apply -k deploy/overlays/dev-k3s-cpu
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
+# 安装最新 master 构建：
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
 ```
 
 或从源码构建：
