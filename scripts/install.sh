@@ -59,7 +59,7 @@ asset="heph-${os}-${arch}"
 install_dir=${HEPH_INSTALL_DIR:-/usr/local/bin}
 # Every write (downloads included) happens inside the install directory, so
 # the script cannot scatter files anywhere else. It never elevates privileges;
-# on a permission failure it prints the exact command to re-run instead.
+# on a permission failure it stops and names the ways out instead.
 mkdir -p "$install_dir" 2>/dev/null || true
 if [ ! -w "$install_dir" ]; then
   die "'$install_dir' is not writable — set HEPH_INSTALL_DIR to a writable directory, or re-run the installer as root"
