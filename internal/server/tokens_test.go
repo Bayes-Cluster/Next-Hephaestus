@@ -13,8 +13,13 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 const tokensPath = "/api/v1/tokens"
@@ -22,6 +27,7 @@ const tokensPath = "/api/v1/tokens"
 func TestAPITokenAuthorization(t *testing.T) {
 	s := newTokenRig(t)
 	reader := s.issue(t, "admin", `{"name":"reader","scope":["read:rest"],"expires_in":3600}`)
+	writer := s.issue(t, "admin", `{"name":"writer","scope":["rest"],"expires_in":3600}`)
 	mcp := s.issue(t, "admin", `{"name":"agent","scope":["mcp"],"expires_in":3600}`)
 	s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "admin")
 	s.call(t, reader.Token, "HEAD", "/api/v1/me", "", 200, "")
@@ -31,6 +37,16 @@ func TestAPITokenAuthorization(t *testing.T) {
 	s.call(t, reader.Token, "GET", "/api/v1/devpods/demo/exec", "", 403, "FORBIDDEN")
 	s.call(t, reader.Token, "POST", "/mcp", "", 403, "FORBIDDEN")
 	s.call(t, mcp.Token, "GET", "/api/v1/me", "", 403, "FORBIDDEN")
+	// The group default and the storage catalog sit within the scopes, in read or write
+	// form; member management and the secrets vault stay out of both.
+	joinGroup(t, s.db, "admin", "lab")
+	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/default", "", 204, "")
+	s.call(t, reader.Token, "GET", "/api/v1/groups/lab", "", 200, "lab")
+	s.call(t, reader.Token, "GET", "/api/v1/storage-classes", "", 200, "")
+	s.call(t, reader.Token, "GET", "/api/v1/storage-sources", "", 200, "")
+	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/default", "", 403, "FORBIDDEN")
+	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/bob", "", 403, "FORBIDDEN")
+	s.call(t, writer.Token, "GET", "/api/v1/secrets", "", 403, "FORBIDDEN")
 	var user api.UserInfo
 	if err := json.Unmarshal(s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "").Body.Bytes(), &user); err != nil {
 		t.Fatal(err)
@@ -72,10 +88,17 @@ type tokenRig struct {
 
 func newTokenRig(t *testing.T) tokenRig {
 	t.Helper()
-	cfg := &config.Config{Auth: config.Auth{AdminUsernames: []string{"admin"}, DevStaticTokens: map[string]string{
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth = config.Auth{AdminUsernames: []string{"admin"}, DevStaticTokens: map[string]string{
 		"fixture-admin": "admin", "fixture-alice": "alice", "fixture-bob": "bob",
-	}}}
+	}}
 	cfg.Tenant.AutoApprove = true
+	// Session requests stay same-origin against the request host, as in a build without a
+	// configured public URL.
+	cfg.Web.PublicURL = ""
 	v, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
 		t.Fatal(err)
@@ -91,8 +114,11 @@ func newTokenRig(t *testing.T) tokenRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	// Token routes only read and write the store, so no cluster client is wired.
-	return tokenRig{handler: New(cfg, v, nil, nil, nil, nil, Options{Store: db}), cfg: cfg, verifier: v, db: db, raw: raw}
+	// Token routes read and write the store alone, while the storage catalog routes run
+	// compute onboarding, so a fake cluster backs the tenant reconciler for those.
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	return tokenRig{handler: New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db}), cfg: cfg, verifier: v, db: db, raw: raw}
 }
 
 // call sends a request as the given bearer and checks its status and body.

@@ -140,6 +140,56 @@ func TestArtifactSearchAndMetadataCommands(t *testing.T) {
 	}
 }
 
+func TestArtifactDeleteCommand(t *testing.T) {
+	type call struct{ method, target string }
+	var calls []call
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = artifactTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, call{r.Method, r.URL.RequestURI()})
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/artifacts":
+			_ = json.NewEncoder(w).Encode(api.ArtifactPage{Total: 1, Artifacts: []api.Artifact{{ID: "g-1", Name: "weights", Owner: "group/lab", Owned: true}}})
+		case "GET /api/v1/me":
+			_ = json.NewEncoder(w).Encode(api.UserInfo{Namespace: "u-alice"})
+		case "DELETE /api/v1/artifacts/g-1":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"artifact is unavailable"}}`))
+		}
+		return w.Result(), nil
+	})
+	c, err := heph.NewClient("http://fixture.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) error {
+		calls = nil
+		cmd := artifactCommand(func() (*heph.Client, error) { return c, nil })
+		cmd.SetArgs(append([]string{"delete"}, args...))
+		return cmd.Execute()
+	}
+	// A group-shared artifact is deleted by name under its group.
+	if err := run("weights", "--group", "lab"); err != nil {
+		t.Fatalf("delete --group lab weights: %v", err)
+	}
+	if !slices.Equal(calls, []call{{"GET", "/api/v1/artifacts?group=lab"}, {"DELETE", "/api/v1/artifacts/g-1"}}) {
+		t.Fatalf("delete calls = %+v", calls)
+	}
+	// Without the group the name stays unavailable to the caller and nothing is deleted.
+	if err := run("weights"); err == nil || !strings.Contains(err.Error(), `"weights" is unavailable`) {
+		t.Fatalf("delete without group = %v", err)
+	}
+	for _, c := range calls {
+		if c.method == "DELETE" {
+			t.Fatalf("delete without group reached the control plane: %+v", calls)
+		}
+	}
+}
+
 // A name resolves against every artifact the caller may see, not only the first page.
 func TestArtifactResolutionReadsEveryPage(t *testing.T) {
 	var requested []string
