@@ -25,12 +25,30 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - name: Validate release tag and image name
+      - name: Validate release tag, decide pre-release and image tags
         id: release
         run: |
           [[ "$RELEASE_TAG" =~ ^v[A-Za-z0-9_.-]{1,127}$ ]]
           git check-ref-format "refs/tags/$RELEASE_TAG"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hephaestus-server" >> "$GITHUB_OUTPUT"
+          image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hephaestus-server
+          # A tag with a SemVer pre-release suffix (v0.2.0-rc.1) publishes a
+          # pre-release and pushes its own image tag only, so that only vX.Y.Z
+          # becomes the "Latest" release and the :latest image. The hyphen
+          # directly after the core version marks the suffix; the tag pattern
+          # above rejects +, so build metadata cannot hide one.
+          prerelease=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+            prerelease=true
+          fi
+          {
+            echo "prerelease=$prerelease"
+            echo "tags<<EOF"
+            echo "$image:$RELEASE_TAG"
+            if [ "$prerelease" = false ]; then
+              echo "$image:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
@@ -83,9 +101,7 @@ jobs:
           push: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          tags: |
-            ${{ steps.release.outputs.image }}:${{ env.RELEASE_TAG }}
-            ${{ steps.release.outputs.image }}:latest
+          tags: ${{ steps.release.outputs.tags }}
       - uses: azure/setup-helm@v4
         with:
           version: 'v3.18.6'
@@ -106,9 +122,14 @@ jobs:
       - name: Publish GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
+          opts=(--verify-tag --generate-notes)
+          if [ "$PRERELEASE" = true ]; then
+            opts+=(--prerelease)
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes
+            gh release create "$RELEASE_TAG" dist/* "${opts[@]}"
           fi

@@ -72,12 +72,14 @@ helm upgrade --install heph charts/next-hephaestus \
 
 ### 2. 安装 `heph` CLI
 
-一键安装最新正式版；传入 `--edge` 安装最新 `master` 构建：
+三个发布渠道：**edge**（每次合入 `master` 后构建）、**nightly**（每天 02:00 UTC 构建，服务端镜像同时提供 `nightly-<YYYYMMDD>` 和 `nightly` 两个 tag）和 **stable**（tag 发布的正式版，默认安装）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
 # 安装最新 master 构建：
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
+# 安装最新 nightly 构建：
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --nightly
 ```
 
 或从源码构建：
