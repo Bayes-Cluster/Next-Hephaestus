@@ -126,7 +126,9 @@ or run one upgrade with `--set namespace.create=true`. The same
 mechanism applies to a release that set `argoWorkflows.enabled: true`:
 the chart no longer renders `workflow-controller-configmap`, so Helm
 deletes that ConfigMap on upgrade; move the podGC settings into the
-Argo Workflows controller's own values before upgrading.
+Argo Workflows controller's own values, then re-apply that install
+(its chart, or the ArgoCD sync) after the upgrade so its ConfigMap is
+created again with them.
 
 Pods roll automatically on configuration changes (checksum
 annotations). The Gitea pod prepares app.ini, migrates the database and
