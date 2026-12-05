@@ -75,10 +75,21 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
 	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every
-	// stream untouched: event streams, log tails and the DevPod app proxy pass through byte for
-	// byte. Responses that set Content-Encoding themselves, such as the proxied bytes and ranged
-	// file reads, are never wrapped.
-	mux.Use(chimw.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"))
+	// stream untouched: event streams and log tails pass through byte for byte. The DevPod app
+	// proxy is exempt by construction rather than by an opt-out the proxied response could
+	// forget: an upstream that announces HTML in an informational response latches the
+	// compressor before its final headers arrive, and ranged responses must never be wrapped.
+	compressor := chimw.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml")
+	mux.Use(func(next http.Handler) http.Handler {
+		compressed := compressor(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isAppProxy(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			compressed.ServeHTTP(w, r)
+		})
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -145,6 +156,17 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// isAppProxy reports whether the path streams a DevPod app through the mux's proxy routes,
+// which must never see the response compressor.
+func isAppProxy(path string) bool {
+	rest, found := strings.CutPrefix(path, "/api/v1/devpods/")
+	if !found {
+		return false
+	}
+	_, route, _ := strings.Cut(rest, "/")
+	return strings.HasPrefix(route, "proxy/")
 }
 
 func (s server) protected(next handler) http.HandlerFunc {

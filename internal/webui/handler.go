@@ -25,6 +25,9 @@ func NewHandler(distFS fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		// Every asset and the index are served compressed or plain depending on the request, and
+		// the assets are cached for a year: a shared cache must know the encoding varied.
+		w.Header().Set("Vary", "Accept-Encoding")
 		// A range request must stay an unencoded byte slice: announcing identity keeps the
 		// response compressor from wrapping a 206 body.
 		if r.Header.Get("Range") != "" {
