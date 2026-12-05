@@ -268,6 +268,17 @@ func TestRemoteMCP(t *testing.T) {
 		if err != nil || slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "list_secrets" }) {
 			t.Fatalf("PAT tool discovery: %v, %v", list, err)
 		}
+		for _, name := range []string{"set_default_group", "list_storage_sources"} {
+			if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
+				t.Fatalf("PAT tool discovery lacks %s", name)
+			}
+		}
+		if got := call(pat, "set_default_group", map[string]any{"group": "lab"}); !strings.Contains(got, `"status":"default"`) {
+			t.Fatalf("set_default_group = %s", got)
+		}
+		if got := call(pat, "list_storage_sources", nil); got != "[]" && got != "null" {
+			t.Fatalf("list_storage_sources = %s", got)
+		}
 		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_secrets"}); err == nil && !result.IsError {
 			t.Fatal("PAT called a disallowed tool")
 		}

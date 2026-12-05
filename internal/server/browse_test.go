@@ -12,12 +12,13 @@ import (
 )
 
 func TestBrowseBudget(t *testing.T) {
+	s := server{browseSlots: make(chan struct{}, 4)}
 	for range 4 {
-		browseSlots <- struct{}{}
-		defer func() { <-browseSlots }()
+		s.browseSlots <- struct{}{}
+		defer func() { <-s.browseSlots }()
 	}
 	called := false
-	h := withBrowseBudget(func(_ http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
+	h := s.withBrowseBudget(func(_ http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {
 		called = true
 		<-r.Context().Done()
 		return r.Context().Err()
@@ -27,8 +28,8 @@ func TestBrowseBudget(t *testing.T) {
 	if err := h(nil, r, api.UserInfo{}, ""); !errors.As(err, &detail) || detail.Code != "UNAVAILABLE" || called {
 		t.Fatalf("saturated budget entered handler: %v, called=%v", err, called)
 	}
-	<-browseSlots
-	defer func() { browseSlots <- struct{}{} }()
+	<-s.browseSlots
+	defer func() { s.browseSlots <- struct{}{} }()
 	ctx, cancel := context.WithTimeout(r.Context(), time.Millisecond)
 	defer cancel()
 	if err := h(nil, r.WithContext(ctx), api.UserInfo{}, ""); !errors.As(err, &detail) || detail.Code != "UNAVAILABLE" || !called {
