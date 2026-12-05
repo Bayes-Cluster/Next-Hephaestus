@@ -63,13 +63,20 @@ install_dir=${HEPH_INSTALL_DIR:-/usr/local/bin}
 # on a permission failure it prints the exact command to re-run instead.
 mkdir -p "$install_dir" 2>/dev/null || true
 if [ ! -w "$install_dir" ]; then
-  if [ -r "$0" ]; then
-    die "'$install_dir' is not writable — re-run elevated: sudo sh '$0' ${edge:+--edge}"
-  fi
-  die "'$install_dir' is not writable — re-run elevated: curl -fsSL '$RAW_URL' | sudo sh -s -- ${edge:+--edge}"
+  # $0 carries a slash when the script runs from a file on disk and none in
+  # piped mode (curl | sh), which is how the hint picks the right re-run form.
+  # The edge flag is part of the word so the hint has no trailing space.
+  case "$0" in
+    */*) die "'$install_dir' is not writable — re-run elevated: sudo sh '$0'${edge:+ --edge}" ;;
+    *) die "'$install_dir' is not writable — re-run elevated: curl -fsSL '$RAW_URL' | sudo sh -s --${edge:+ --edge}" ;;
+  esac
 fi
 stage=$(mktemp -d "${install_dir}/.heph-install.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
+# dash skips the EXIT trap when killed by a fatal signal, so an interrupted
+# download would leave the staging directory behind; catching the signal with
+# an explicit exit routes it back through the cleanup.
+trap 'exit 1' INT TERM HUP
 
 # -f fails on HTTP errors, -L follows redirects, --proto =https refuses any
 # non-HTTPS hop. Each fetched URL is then checked to end on the hosts GitHub
