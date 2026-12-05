@@ -2222,15 +2222,20 @@ const bakeRoutes = (live: object, record: unknown) => ({
   [scoped("/api/v1/job-history/bake-uid")]: record,
 })
 
-test.each(["Succeeded", "Failed"])("a live %s job offers to save its output before cleanup", async (status) => {
+test.each([
+  { status: "Succeeded", group: "lab" },
+  { status: "Failed", group: "research" },
+])("a live $status job offers to save its output under its own group", async ({ status, group }) => {
   const bodies: unknown[] = []
   const fetch = mockAPI(member, {
-    ...bakeRoutes({ ...liveDone, status }, bakeRecord({ status })),
-    "POST /api/v1/job-history/bake-uid/artifact?group=lab": (init?: RequestInit) => {
+    "/api/v1/jobs/bake": { ...liveDone, status, group },
+    "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+    [`/api/v1/job-history/bake-uid?group=${group}`]: bakeRecord({ status, group }),
+    [`POST /api/v1/job-history/bake-uid/artifact?group=${group}`]: (init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)))
       return Response.json({ version: { ...savedVersion, import: { status: "importing" } } }, { status: 202 })
     },
-    [scoped("/api/v1/artifacts/a1")]: { versions: [{ ...savedVersion, import: { status: "completed" } }] },
+    [`/api/v1/artifacts/a1?group=${group}`]: { versions: [{ ...savedVersion, import: { status: "completed" } }] },
   })
   history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
   render(<App />)
@@ -2239,7 +2244,9 @@ test.each(["Succeeded", "Failed"])("a live %s job offers to save its output befo
   fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   expect(await screen.findByText("riley/weights v1 · completed")).toBeVisible()
-  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid/artifact?group=lab")
+  // The history read and the save are scoped to the job's own group, not the dashboard's.
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(`/api/v1/job-history/bake-uid?group=${group}`)
+  expect(fetch.mock.calls.map(([path]) => path)).toContain(`/api/v1/job-history/bake-uid/artifact?group=${group}`)
   expect(bodies).toHaveLength(1)
   expect(bodies[0]).toEqual(expect.objectContaining({ name: "weights", type: "dataset", group_id: "" }))
 })
@@ -2260,6 +2267,45 @@ test("a live terminal job retries the history read until the record turns termin
   await new Promise((resolve) => setTimeout(resolve, 2300))
   expect(reads).toBe(2)
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid?group=lab")
+})
+
+test("a live terminal job stops polling after the history read keeps failing", async () => {
+  let reads = 0
+  mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    return Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByText("No pods")).toBeVisible()
+  // The initial read and every poll spend one shared budget of ten attempts.
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(10)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a cached record shows no save entry while the group scope is pending", async () => {
+  let serve: Response | Promise<Response> = Response.json(memberships)
+  let release!: (response: Response) => void
+  const blocked = new Promise<Response>((resolve) => { release = resolve })
+  mockAPI(member, {
+    "/api/v1/groups": () => serve,
+    ...bakeRoutes(liveDone, bakeRecord()),
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByRole("button", { name: "Save as artifact" })).toBeVisible()
+  // Refresh rereads the memberships; while that read pends, the cached record must not render.
+  serve = blocked
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Job status" })).toBeNull())
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  release(Response.json(memberships))
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Job status" })).toBeVisible())
+  expect(await drawer.findByRole("button", { name: "Save as artifact" })).toBeVisible()
 })
 
 test("a live terminal job without a retained run directory offers no save and stops polling", async () => {

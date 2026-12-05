@@ -43,13 +43,14 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
   const finished = liveJob != null && !activeJob(liveJob.status) && Boolean(liveJob.uid)
   // History is kept per group, so the read waits for the group the dashboard acts under; a live
   // read is keyed by the job's own group. The record can lag the terminal transition, so a live
-  // read retries briefly before the save entry gives up.
+  // read retries briefly: the update counts of data and errors tally every completed read, and
+  // ten of them stop the polling.
   const record = useQuery<JobRecord>(
     withGroup(`/api/v1/job-history/${encodeURIComponent((gone ? expectedUID : liveJob?.uid) ?? "")}`,
       gone ? group : liveJob ? liveJob.group || group : group), get,
     { enabled: !pending && (gone || finished && (!expectedUID || liveJob?.uid === expectedUID)),
       refetchInterval: (query) => !gone && finished && !query.state.data?.terminal &&
-        query.state.dataUpdateCount + query.state.fetchFailureCount < 10 ? 2000 : false })
+        query.state.dataUpdateCount + query.state.errorUpdateCount < 10 ? 2000 : false })
   if (gone) {
     const data = record.data && { ...record.data, created_at: record.data.createdAt }
     return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>
@@ -109,7 +110,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
     <PodMetrics path={`${path}/metrics${suffix}`} />
-    {record.data?.terminal && record.data.runDirectory &&
+    {!pending && finished && record.data?.terminal && record.data.runDirectory &&
       <SaveJobArtifact key={JSON.stringify(["save", record.data.uid, record.data.group])} job={record.data} />}
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
