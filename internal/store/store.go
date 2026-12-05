@@ -92,6 +92,10 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 			"description TEXT NOT NULL DEFAULT ''", "tags_json TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return err
 		}
+		if err := migrateColumns(ctx, tx, "job-metric-status", "job_metric_cursors",
+			"status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('complete','pending','failed'))"); err != nil {
+			return err
+		}
 		return s.migrateEvents(ctx, tx)
 	}); err != nil {
 		db.Close()

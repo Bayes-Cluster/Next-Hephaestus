@@ -12,6 +12,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -47,8 +48,13 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 			return invalid("invalid metrics cursor")
 		}
 	}
-	if after == nil && jobs[0].RunDirectory != "" {
-		if err := s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory); err != nil {
+	status := store.MetricComplete
+	if jobs[0].RunDirectory != "" {
+		if after == nil {
+			if status, err = s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory, jobs[0].Terminal); err != nil {
+				return err
+			}
+		} else if _, _, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
 			return err
 		}
 	}
@@ -57,9 +63,10 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 		return err
 	}
 	page := struct {
-		Points []storage.TFScalar `json:"points"`
-		Next   string             `json:"next,omitempty"`
-	}{Points: points}
+		Points     []storage.TFScalar `json:"points"`
+		Next       string             `json:"next,omitempty"`
+		Collection string             `json:"collection"`
+	}{Points: points, Collection: status}
 	if len(points) > limit {
 		page.Points = points[:limit]
 		last := points[limit-1]
@@ -72,26 +79,82 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 	return storageResult(w, http.StatusOK, page, nil)
 }
 
-// refreshJobMetrics scans the run directory once for fresh points. The scan holds a metric
-// slot and helpers stay busy-bounded; persisted data remains readable while no slot is free.
-func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir string) error {
-	select {
-	case s.metricSlots <- struct{}{}:
-	default:
-		return nil
+// metricCollector scans a run directory for new metric points. *k8s.Transfers implements
+// it; tests substitute a scripted collector because the fake clientset cannot serve logs
+// with real helper output.
+type metricCollector interface {
+	CollectJobMetrics(ctx context.Context, ns, dir string, cursors map[string]storage.MetricCursor, allowance int) (storage.MetricBatch, error)
+}
+
+// refreshJobMetrics advances metric collection for one request. A live job scans once with
+// a small per-file allowance; a terminal job advances up to three scans under one deadline
+// with a batch-filling allowance, so a finished run converges in a single visit. Every scan
+// waits for a free metric slot; with none free the persisted data and its status are served.
+func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir string, terminal bool) (string, error) {
+	allowance, scans, deadline := 16, 1, time.Now().Add(20*time.Second)
+	if terminal {
+		allowance, scans, deadline = 256, 3, time.Now().Add(30*time.Second)
 	}
-	cursors, revision, err := s.db.JobMetricCursors(ctx, uid)
+	cursors, revision, status, err := s.db.JobMetricCursors(ctx, uid)
 	if err != nil {
+		return "", err
+	}
+	for range scans {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		select {
+		case s.metricSlots <- struct{}{}:
+		default:
+			return status, nil
+		}
+		scan, cancel := context.WithTimeout(ctx, min(20*time.Second, remaining))
+		batch, err := s.collector.CollectJobMetrics(scan, namespace, dir, cursors, allowance)
+		cancel()
 		<-s.metricSlots
-		return err
+		if err != nil {
+			// Persisted points stay readable while the helper is unavailable.
+			slog.Debug("could not refresh job metrics", "uid", uid, "error", err)
+			won, err := s.db.SaveJobMetricStatus(ctx, uid, revision, store.MetricFailed)
+			if err != nil {
+				return "", err
+			}
+			if !won {
+				// A concurrent request won the revision; only its persisted status is true.
+				if _, _, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
+					return "", err
+				}
+			} else {
+				status = store.MetricFailed
+			}
+			return status, nil
+		}
+		status = store.MetricPending
+		if !batch.More {
+			status = store.MetricComplete
+		}
+		if batch.Stalled && terminal {
+			// The scan found data it cannot collect and made no progress: further helper
+			// Jobs would stall the same way, so report failed and stop.
+			status = store.MetricFailed
+		}
+		won, err := s.db.SaveJobMetrics(ctx, uid, revision, batch, status)
+		if err != nil {
+			return "", err
+		}
+		if !won {
+			// A concurrent request saved first: continue from the winning cursors and
+			// never report a status that is not persisted.
+			if cursors, revision, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if status != store.MetricPending {
+			return status, nil
+		}
+		cursors, revision = batch.Cursors, revision+1
 	}
-	scan, cancel := context.WithTimeout(ctx, 20*time.Second)
-	batch, err := s.jobs.Transfers.CollectJobMetrics(scan, namespace, dir, cursors)
-	cancel()
-	<-s.metricSlots
-	if err != nil {
-		slog.Debug("could not refresh job metrics", "uid", uid, "error", err)
-		return nil
-	}
-	return s.db.SaveJobMetrics(ctx, uid, revision, batch)
+	return status, nil
 }

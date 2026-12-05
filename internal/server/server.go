@@ -35,6 +35,7 @@ type server struct {
 	auth           *auth.Verifier
 	tenants        *tenant.Reconciler
 	jobs           *k8s.Services
+	collector      metricCollector
 	logs           proxy.Source
 	interactive    proxy.Interactive
 	db             *store.Store
@@ -65,10 +66,14 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	if len(options) > 0 {
 		opts = options[0]
 	}
+	var collector metricCollector
+	if jobs != nil {
+		collector = jobs.Transfers
+	}
 	if opts.EnsureTTL <= 0 {
 		opts.EnsureTTL = defaultEnsureTTL
 	}
-	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
+	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, collector: collector, logs: logs, interactive: interactive,
 		streamShutdown: opts.StreamShutdown,
 		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
 		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
