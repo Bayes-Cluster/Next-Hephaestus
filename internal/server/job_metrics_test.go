@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +69,7 @@ func TestMetricScanBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveJobMetrics(ctx, uid, 0, scanned, store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, uid, 0, scanned, store.MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 
@@ -315,9 +316,58 @@ func TestJobMetricsCollection(t *testing.T) {
 		t.Fatalf("pending collection scanned %d times, want 3", steady)
 	}
 
+	// A save that loses a revision race to a concurrent live request must not report an
+	// unpersisted status: the terminal loop continues from the winning cursors.
+	record("raced", "Succeeded", true)
+	raced := 0
+	s, _ = build(collectorFunc(func(_ context.Context, _, _ string, cursors map[string]storage.MetricCursor, _ int) (storage.MetricBatch, error) {
+		raced++
+		if raced == 1 {
+			// A concurrent live request saves first and wins the revision the server
+			// is about to save at.
+			_, rev, _, err := db.JobMetricCursors(ctx, "raced")
+			if err != nil {
+				return storage.MetricBatch{}, err
+			}
+			live := storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 500}},
+				Points: []storage.TFScalar{{Tag: "loss", Step: 500, Value: 1, WallTime: 1}}}
+			if _, err := db.SaveJobMetrics(ctx, "raced", rev, live, store.MetricPending); err != nil {
+				return storage.MetricBatch{}, err
+			}
+			return storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 16}}, More: true}, nil
+		}
+		if len(cursors) != 1 || cursors["k"].Offset != 500 {
+			t.Errorf("second scan cursors = %v, want the winning cursors", cursors)
+		}
+		return storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 501}}, More: false}, nil
+	}))
+	w := request(s, "raced", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("raced status = %d %s", w.Code, w.Body)
+	}
+	_, revision, status, err := db.JobMetricCursors(ctx, "raced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Collection string `json:"collection"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Collection != status {
+		t.Fatalf("raced response says %q, persisted %q (body %s)", page.Collection, status, w.Body)
+	}
+	if raced != 2 {
+		t.Fatalf("raced collection scanned %d times, want 2", raced)
+	}
+	if status != store.MetricComplete || revision != 2 {
+		t.Fatalf("raced job did not converge: revision %d, status %q", revision, status)
+	}
+
 	// A saturated metric budget serves the persisted status and scans nothing.
 	record("parked", "Succeeded", true)
-	if err := db.SaveJobMetrics(ctx, "parked", 0, fixture(true, 0), store.MetricPending); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "parked", 0, fixture(true, 0), store.MetricPending); err != nil {
 		t.Fatal(err)
 	}
 	s, client := build(collectorFunc(func(context.Context, string, string, map[string]storage.MetricCursor, int) (storage.MetricBatch, error) {
@@ -339,7 +389,7 @@ func TestJobMetricsCollection(t *testing.T) {
 
 	// A failing helper reports failed once and keeps the cursors for the next attempt.
 	record("broken", "Succeeded", true)
-	if err := db.SaveJobMetrics(ctx, "broken", 0, storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 7}}}, store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "broken", 0, storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 7}}}, store.MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	s, client = build(nil)
@@ -368,7 +418,7 @@ func TestJobMetricsCollection(t *testing.T) {
 
 	// Paginated requests never scan and carry the persisted status.
 	record("paged", "Succeeded", true)
-	if err := db.SaveJobMetrics(ctx, "paged", 0, fixture(false, 0), store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "paged", 0, fixture(false, 0), store.MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = build(collectorFunc(func(context.Context, string, string, map[string]storage.MetricCursor, int) (storage.MetricBatch, error) {

@@ -116,17 +116,35 @@ func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir strin
 		if err != nil {
 			// Persisted points stay readable while the helper is unavailable.
 			slog.Debug("could not refresh job metrics", "uid", uid, "error", err)
-			if err := s.db.SaveJobMetricStatus(ctx, uid, revision, store.MetricFailed); err != nil {
+			won, err := s.db.SaveJobMetricStatus(ctx, uid, revision, store.MetricFailed)
+			if err != nil {
 				return "", err
 			}
-			return store.MetricFailed, nil
+			if !won {
+				// A concurrent request won the revision; only its persisted status is true.
+				if _, _, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
+					return "", err
+				}
+			} else {
+				status = store.MetricFailed
+			}
+			return status, nil
 		}
 		status = store.MetricPending
 		if !batch.More {
 			status = store.MetricComplete
 		}
-		if err := s.db.SaveJobMetrics(ctx, uid, revision, batch, status); err != nil {
+		won, err := s.db.SaveJobMetrics(ctx, uid, revision, batch, status)
+		if err != nil {
 			return "", err
+		}
+		if !won {
+			// A concurrent request saved first: continue from the winning cursors and
+			// never report a status that is not persisted.
+			if cursors, revision, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
+				return "", err
+			}
+			continue
 		}
 		if status == store.MetricComplete {
 			return status, nil

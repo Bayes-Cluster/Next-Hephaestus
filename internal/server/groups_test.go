@@ -246,7 +246,7 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, batch, store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(t.Context(), "history-uid", 0, batch, store.MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	const metrics = "/api/v1/job-history/history-uid/metrics?group="

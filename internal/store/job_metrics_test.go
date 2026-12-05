@@ -24,7 +24,7 @@ func TestJobMetricsConcurrentReplayAndReopen(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := db.SaveJobMetrics(ctx, "uid", 0, batch, MetricComplete); err != nil {
+			if _, err := db.SaveJobMetrics(ctx, "uid", 0, batch, MetricComplete); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -41,7 +41,7 @@ func TestJobMetricsConcurrentReplayAndReopen(t *testing.T) {
 		t.Fatalf("checkpoint = %v, revision = %d, err = %v", cursor, rev, err)
 	}
 	batch.Points = []storage.TFScalar{{Tag: "loss", Step: 7, Value: 1, WallTime: 2}}
-	if err := db.SaveJobMetrics(ctx, "uid", rev, batch, MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "uid", rev, batch, MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	points, err := db.JobMetrics(ctx, "uid", nil, 2)
@@ -60,14 +60,14 @@ func TestJobMetricsStatusRoundTrip(t *testing.T) {
 		Points:  []storage.TFScalar{{Tag: "loss", Step: 7, Value: 2, WallTime: 1}},
 		More:    true,
 	}
-	if err := db.SaveJobMetrics(ctx, "uid", 0, batch, MetricPending); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "uid", 0, batch, MetricPending); err != nil {
 		t.Fatal(err)
 	}
 	cursors, revision, status, err := db.JobMetricCursors(ctx, "uid")
 	if err != nil || revision != 1 || status != MetricPending || cursors["events"].Offset != 12 {
 		t.Fatalf("cursors = %v, revision = %d, status = %q, err = %v", cursors, revision, status, err)
 	}
-	if err := db.SaveJobMetricStatus(ctx, "uid", revision, MetricFailed); err != nil {
+	if _, err := db.SaveJobMetricStatus(ctx, "uid", revision, MetricFailed); err != nil {
 		t.Fatal(err)
 	}
 	cursors, revision, status, err = db.JobMetricCursors(ctx, "uid")
@@ -75,7 +75,7 @@ func TestJobMetricsStatusRoundTrip(t *testing.T) {
 		t.Fatalf("cursors = %v, revision = %d, status = %q, err = %v", cursors, revision, status, err)
 	}
 	batch.More = false
-	if err := db.SaveJobMetrics(ctx, "uid", revision, batch, MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "uid", revision, batch, MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	if _, revision, status, err = db.JobMetricCursors(ctx, "uid"); err != nil || revision != 3 || status != MetricComplete {
@@ -92,6 +92,33 @@ func TestJobMetricsStatusRoundTrip(t *testing.T) {
 	}
 }
 
+// A save against a revision another writer already replaced reports the loss and
+// writes nothing.
+func TestJobMetricsSaveConflict(t *testing.T) {
+	ctx := t.Context()
+	db, _, _ := groupDatabase(t)
+	batch := func(offset int64, more bool) storage.MetricBatch {
+		return storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: offset}}, More: more}
+	}
+	won, err := db.SaveJobMetrics(ctx, "uid", 0, batch(1, true), MetricPending)
+	if err != nil || !won {
+		t.Fatalf("first save won = %v, err = %v", won, err)
+	}
+	if won, err = db.SaveJobMetrics(ctx, "uid", 0, batch(2, false), MetricComplete); err != nil || won {
+		t.Fatalf("stale save won = %v, err = %v", won, err)
+	}
+	cursors, revision, status, err := db.JobMetricCursors(ctx, "uid")
+	if err != nil || revision != 1 || status != MetricPending || cursors["k"].Offset != 1 {
+		t.Fatalf("winner overwritten: cursors = %v, revision = %d, status = %q, err = %v", cursors, revision, status, err)
+	}
+	if won, err = db.SaveJobMetricStatus(ctx, "uid", revision, MetricFailed); err != nil || !won {
+		t.Fatalf("status save won = %v, err = %v", won, err)
+	}
+	if won, err = db.SaveJobMetricStatus(ctx, "uid", revision, MetricFailed); err != nil || won {
+		t.Fatalf("stale status save won = %v, err = %v", won, err)
+	}
+}
+
 func TestJobMetricsLimit(t *testing.T) {
 	db, err := Open(t.Context(), "sqlite", ":memory:")
 	if err != nil {
@@ -102,7 +129,7 @@ func TestJobMetricsLimit(t *testing.T) {
 	for step := range jobMetricLimit + 20 {
 		batch.Points = append(batch.Points, storage.TFScalar{Tag: "loss", Step: int64(step)})
 	}
-	if err := db.SaveJobMetrics(t.Context(), "uid", 0, batch, MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(t.Context(), "uid", 0, batch, MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	points, err := db.JobMetrics(t.Context(), "uid", nil, jobMetricLimit+1)
