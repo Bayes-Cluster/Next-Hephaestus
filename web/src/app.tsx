@@ -20,6 +20,7 @@ import type { BillingSummary, MeResponse } from "@/lib/types"
 import { Overview, type PageProps } from "@/pages/overview"
 import { Artifacts } from "@/pages/artifacts"
 import { Storage } from "@/pages/storage"
+import { clearDiscoveryBudgets } from "@/pages/workload-details"
 import { Workloads } from "@/pages/workloads"
 
 // The administration pages and the billing charts are the heaviest code in the dashboard and
@@ -111,7 +112,7 @@ function Session() {
     {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={toggleTheme} />
       : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState></main>
       : <Dashboard me={me} dark={dark} onTheme={toggleTheme}
-        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection() }}
+        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection(); clearDiscoveryBudgets() }}
         onRefresh={() => void session.refetch()} />}
   </>
 }

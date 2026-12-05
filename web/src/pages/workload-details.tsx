@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Copy, Ellipsis, FileText, Save, Square, Trash2 } from "lucide-react"
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ConfirmDialog, copyWithToast, DetailField, Field, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -30,9 +30,27 @@ type JobDetailProps = DetailProps & {
 }
 
 const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted"].includes(status)
+// The live history discovery for one UID and group gets one budget of ten reads per session. The
+// counts live in this module-level map, keyed by the UID and the group the request uses, so cache
+// garbage collection cannot restore a spent budget. A live read that finds a terminal record ends
+// the discovery and drops the count, gone reads neither spend nor reset it, and logout clears the
+// map with the query cache.
+const discoveryBudgets = new Map<string, number>()
+const discoveryAttempts = 10
+// A refusal rejects with this message: the fetch settles without data and without a request, and
+// the page treats the error as "no record yet".
+const refusedRead = "history discovery budget spent"
+// The keys whose last read was a refusal. The gone transition consumes the mark: it cancels the
+// refused fetch and starts the gone read explicitly instead of joining the refusal in flight.
+const refusedReads = new Set<string>()
+
+export function clearDiscoveryBudgets() {
+  discoveryBudgets.clear()
+}
 
 export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, memberships, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
+  const client = useQueryClient()
   const [metricsOpen, setMetricsOpen] = useState(false)
   const live = useQuery<JobInfo>(path + suffix, get, {
     refetchInterval: ({ state }) => metricsOpen && state.data && activeJob(state.data.status) &&
@@ -41,12 +59,60 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
   })
   // The pinned instance is read from history once it left the cluster or another job took its name.
   const gone = Boolean(expectedUID) && (live.status === 404 || live.status === 409)
-  // History is kept per group, so the read waits for the group the dashboard acts under.
-  const record = useQuery<JobRecord>(withGroup(`/api/v1/job-history/${encodeURIComponent(expectedUID ?? "")}`, group), get,
-    { enabled: gone && !pending })
+  // A live terminal job reads its record too, so its run directory can be saved before cleanup.
+  const liveJob = live.data
+  const finished = liveJob != null && !activeJob(liveJob.status) && Boolean(liveJob.uid)
+  // History is kept per group, so the read waits for the group the dashboard acts under; a live
+  // read is keyed by the job's own group. The record can lag the terminal transition, so the live
+  // discovery retries briefly. One discovery per UID and group shares the budget above: the read
+  // counts itself, so every path into the query counts too, and once the budget is spent it ends
+  // further reads right here instead of issuing a request. A spent budget or a found terminal
+  // record also disables the query, so mounts and re-enables have nothing to fetch.
+  const discoveryKey = JSON.stringify([gone ? expectedUID : liveJob?.uid,
+    gone ? group : liveJob ? liveJob.group || group : group])
+  const recordKey = withGroup(`/api/v1/job-history/${encodeURIComponent((gone ? expectedUID : liveJob?.uid) ?? "")}`,
+    gone ? group : liveJob ? liveJob.group || group : group)
+  const attempts = discoveryBudgets.get(discoveryKey) ?? 0
+  const found = client.getQueryData<JobRecord>(["api", recordKey])?.terminal
+  const record = useQuery<JobRecord>(recordKey, (path, signal) => {
+    if (gone) {
+      refusedReads.delete(discoveryKey)
+      return get<JobRecord>(path, signal)
+    }
+    if ((discoveryBudgets.get(discoveryKey) ?? 0) >= discoveryAttempts) {
+      // A refusal settles without data and without a request; the gone transition cancels and
+      // replaces it, so the gone read is never joined onto it.
+      refusedReads.add(discoveryKey)
+      return Promise.reject(new Error(refusedRead))
+    }
+    refusedReads.delete(discoveryKey)
+    discoveryBudgets.set(discoveryKey, (discoveryBudgets.get(discoveryKey) ?? 0) + 1)
+    return get<JobRecord>(path, signal).then((record) => {
+      if (record.terminal) discoveryBudgets.delete(discoveryKey)
+      return record
+    })
+  }, { enabled: !pending && (gone || finished && attempts < discoveryAttempts && !found &&
+        (!expectedUID || liveJob?.uid === expectedUID)),
+      refetchInterval: (query) => !gone && finished && !query.state.data?.terminal &&
+        (discoveryBudgets.get(discoveryKey) ?? 0) < discoveryAttempts ? 2000 : false })
+  // A spent budget can leave a refused fetch in flight on this key when the live object is
+  // cleaned up. Re-enabling onto it would join the refusal, so the gone transition cancels it and
+  // starts the gone read explicitly, the way job-metrics re-reads its scalars on the same
+  // transition. A real gone read clears the mark itself, so this runs at most once per refusal.
+  useEffect(() => {
+    if (!gone || !refusedReads.has(discoveryKey)) return
+    refusedReads.delete(discoveryKey)
+    const match = { queryKey: ["api", recordKey], exact: true } as const
+    void client.cancelQueries(match).then(() => client.refetchQueries(match))
+  }, [client, discoveryKey, gone, recordKey])
   if (gone) {
-    const data = record.data && { ...record.data, created_at: record.data.createdAt }
-    return <WorkloadDetail<JobRecord & Workload> path={path} query={{ ...record, data }} showLogs={false}>{(archived) =>
+    // A refusal's sentinel means "no record yet": the drawer loads until the gone read replaces
+    // it, and neither the sentinel's message nor a stand-in record ever renders.
+    const refused = record.error === refusedRead
+    const data = !refused && record.data ? { ...record.data, created_at: record.data.createdAt } : undefined
+    return <WorkloadDetail<JobRecord & Workload> path={path}
+      query={{ ...record, data, error: refused ? undefined : record.error, loading: refused ? true : record.loading }}
+      showLogs={false}>{(archived) =>
       <JobTabs key={archived.uid} job={archived} group={archived.group || group}
         actions={archived.clone_config && <CreateJob group={group}
           initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />}>
@@ -103,6 +169,8 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
       </ul> : <p className="text-sm text-muted-foreground">No pods</p>}
     </section>
     <PodMetrics path={`${path}/metrics${suffix}`} />
+    {!pending && finished && record.data?.terminal && record.data.runDirectory &&
+      <SaveJobArtifact key={JSON.stringify(["save", record.data.uid, record.data.group])} job={record.data} memberships={memberships} />}
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
