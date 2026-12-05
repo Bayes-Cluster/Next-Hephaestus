@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/billing"
@@ -39,6 +41,8 @@ type server struct {
 	db             *store.Store
 	directory      directory.Directory
 	identities     *identityCache
+	ensures        *ensureCache
+	ensureTTL      time.Duration
 	signer         *auth.Signer
 	streamShutdown context.Context
 	browseSlots    chan struct{}
@@ -52,6 +56,9 @@ type Options struct {
 	Directory      directory.Directory
 	WebFS          fs.FS
 	StreamShutdown context.Context
+	// EnsureTTL is how long a read request's reconciled namespace is remembered. Zero selects
+	// the default of 30 seconds.
+	EnsureTTL time.Duration
 }
 
 func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler, jobs *k8s.Services, logs proxy.Source, interactive proxy.Interactive, options ...Options) http.Handler {
@@ -63,11 +70,31 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	if jobs != nil {
 		collector = jobs.Transfers
 	}
+	if opts.EnsureTTL <= 0 {
+		opts.EnsureTTL = defaultEnsureTTL
+	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, collector: collector, logs: logs, interactive: interactive,
 		streamShutdown: opts.StreamShutdown,
 		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
-		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
+		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
+	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every
+	// stream untouched: event streams and log tails pass through byte for byte. The DevPod app
+	// proxy is exempt by construction rather than by an opt-out the proxied response could
+	// forget: an upstream that announces HTML in an informational response latches the
+	// compressor before its final headers arrive, and ranged responses must never be wrapped.
+	compressor := chimw.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml")
+	mux.Use(func(next http.Handler) http.Handler {
+		compressed := compressor(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isAppProxy(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			compressed.ServeHTTP(w, r)
+		})
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -134,6 +161,17 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// isAppProxy reports whether the path streams a DevPod app through the mux's proxy routes,
+// which must never see the response compressor.
+func isAppProxy(path string) bool {
+	rest, found := strings.CutPrefix(path, "/api/v1/devpods/")
+	if !found {
+		return false
+	}
+	_, route, _ := strings.Cut(rest, "/")
+	return strings.HasPrefix(route, "proxy/")
 }
 
 func (s server) protected(next handler) http.HandlerFunc {

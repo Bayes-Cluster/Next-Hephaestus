@@ -111,13 +111,21 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	}
 	p := r.URL.Path
 	admin := strings.HasPrefix(p, "/api/v1/admin/")
-	compute := p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
+	// Catalog reads list only configuration the server already holds, so they keep the tenant
+	// status check but never reconcile the tenant namespace.
+	catalog := !mutation(r.Method) && (r.Pattern == "GET /api/v1/flavors" || r.Pattern == "GET /api/v1/images" ||
+		r.Pattern == "GET /api/v1/datasets" || r.Pattern == "GET /api/v1/storage-classes")
+	compute := !catalog && p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
 		r.Pattern != "GET /api/v1/job-history" && r.Pattern != "GET /api/v1/job-history/{uid}" &&
 		r.Pattern != "GET /api/v1/job-history/{uid}/metrics" &&
 		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
 		!admin && !strings.HasPrefix(p, "/api/v1/billing/") && !strings.HasPrefix(p, "/api/v1/groups") &&
 		!strings.HasPrefix(p, "/api/v1/tokens")
-	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, s.db == nil && p == "/api/v1/me")
+	// `read` routes compute requests through the ensure cache and keeps the tenant status check
+	// on catalog reads. Paths excluded from compute below keep their old behaviour: no status
+	// check and no reconciliation, so a pending tenant can still see its groups and billing.
+	read := !mutation(r.Method) && (catalog || compute)
+	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, s.db == nil && p == "/api/v1/me", read)
 	if err != nil {
 		return err
 	}
@@ -131,14 +139,17 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	return nil
 }
 
-func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, provision bool) (context.Context, api.UserInfo, error) {
+// prepareOperation authorizes the caller for the operation and, when the operation runs
+// compute, resolves the tenant namespace. A read (`read`, true for catalog reads and non-mutating
+// methods) goes through the ensure cache; a mutation always reconciles synchronously.
+func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, provision, read bool) (context.Context, api.UserInfo, error) {
 	if s.db == nil {
 		u.Role, u.Status, u.BillingMode, u.AuthSource = "member", "active", s.billingMode(), "local"
 	}
 	if admin && u.Role != "admin" {
 		return ctx, u, denied("FORBIDDEN", "administrator role required")
 	}
-	if compute {
+	if compute || read {
 		if err := tenantActive(u.Status); err != nil {
 			return ctx, u, err
 		}
@@ -149,28 +160,17 @@ func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.Admi
 		if t.ID != "" {
 			name = strings.TrimPrefix(t.Namespace, "u-")
 		}
-		var groups []api.Group
+		var namespace string
 		var err error
-		if s.db != nil {
-			if groups, err = s.db.TenantGroups(ctx, t.ID); err != nil {
-				return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
-			}
+		if read {
+			namespace, err = s.ensureCached(ctx, name, t)
+		} else {
+			namespace, err = s.ensureNow(ctx, t, name)
 		}
-		ensureQueue := func(ctx context.Context, ns string, g api.Group) error {
-			return s.db.WithGroupSubmissionLock(ctx, g.ID, func(ctx context.Context) error {
-				group, err := s.db.SelectGroup(ctx, t.ID, g.ID)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				return s.tenants.EnsureGroupQueue(ctx, ns, group)
-			})
-		}
-		if u.Namespace, err = s.tenants.EnsureTenant(ctx, name, groups, ensureQueue); err != nil {
+		if err != nil {
 			return ctx, u, denied("UNAVAILABLE", "tenant is unavailable")
 		}
+		u.Namespace = namespace
 	}
 	return ctx, u, nil
 }

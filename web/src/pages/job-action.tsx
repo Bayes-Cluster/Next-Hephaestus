@@ -4,7 +4,7 @@ import { Ellipsis, Square, Trash2 } from "lucide-react"
 import { ConfirmDialog } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { mutate } from "@/lib/api"
+import { invalidateWorkloadCounts, mutate } from "@/lib/api"
 import type { JobInfo } from "@/lib/types"
 
 export const jobsWithHistoryPath = "/api/v1/jobs?history=true"
@@ -44,6 +44,7 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
       void client.invalidateQueries(list)
       void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
         scope === "api" && typeof url === "string" && url.startsWith(jobsWithHistoryPath) })
+      invalidateWorkloadCounts(client)
       if (shown.current) onJobRemoved.close(action === "Cancel job" ? "Job cancelled." : "Job deleted.")
       client.removeQueries(instance)
     },

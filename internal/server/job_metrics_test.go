@@ -84,7 +84,8 @@ func TestMetricScanBudget(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	jobs := k8s.New(client, dyn, cfg)
 	s := server{cfg: cfg, auth: verifier, db: db, tenants: tenant.New(client, dyn, cfg), jobs: jobs,
-		collector: jobs.Transfers, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
+		collector: jobs.Transfers, identities: &identityCache{}, ensures: &ensureCache{},
+		signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
 		browseSlots: make(chan struct{}, 4), metricSlots: make(chan struct{}, 4)}
 	metricsRoute := s.protected(s.jobHistoryMetrics)
 	filesRoute := s.protected(s.withBrowseBudget(s.browseJob))
@@ -223,7 +224,8 @@ func TestJobMetricsCollection(t *testing.T) {
 		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 		jobs := k8s.New(client, dyn, cfg)
 		return server{cfg: cfg, auth: verifier, db: db, tenants: tenant.New(client, dyn, cfg), jobs: jobs,
-			collector: collector, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
+			collector: collector, identities: &identityCache{}, ensures: &ensureCache{},
+			signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
 			browseSlots: make(chan struct{}, 4), metricSlots: make(chan struct{}, 4)}, client
 	}
 	request := func(s server, uid, query string) *httptest.ResponseRecorder {
