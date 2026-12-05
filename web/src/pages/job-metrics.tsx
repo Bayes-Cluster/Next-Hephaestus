@@ -18,14 +18,18 @@ export async function readMetricPoints(uid: string, group: string, signal: Abort
   const path = `${resource("job-history", uid)}/metrics`
   const points: Point[] = []
   let after = ""
-  let collection: MetricCollection = "complete"
+  let collection: MetricCollection
   do {
-    const page: { points: Point[] | null; next?: string; collection?: MetricCollection } = await get(
+    const page: { points: Point[] | null; next?: string; collection: MetricCollection } = await get(
       withGroup(after ? `${path}?${new URLSearchParams({ after })}` : path, group), signal,
     )
     points.push(...(page.points ?? []))
-    // A missing status must not read as done.
-    collection = page.collection ?? "pending"
+    // The status is required: a response without one is a contract violation, not a
+    // completed collection.
+    if (page.collection !== "complete" && page.collection !== "pending" && page.collection !== "failed") {
+      throw new Error("metrics response has no collection status")
+    }
+    collection = page.collection
     after = page.next ?? ""
   } while (after)
   return { points, collection }
@@ -58,7 +62,7 @@ export function JobMetrics({ job, group, live }: { job: Job; group: string; live
     previous.current = { group, uid: job.uid, live }
     if (last.group !== group || last.uid !== job.uid || (last.live && !live)) {
       // A new collection session starts with a fresh retry budget.
-      attempts.current.delete(`${group}/${job.uid}`)
+      attempts.current.clear()
     }
     if (live || !last.live || last.group !== group || last.uid !== job.uid) return
     const match = { queryKey: ["job-scalar-metrics", group, job.uid], exact: true } as const

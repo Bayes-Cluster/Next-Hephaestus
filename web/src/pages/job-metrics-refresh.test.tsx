@@ -182,7 +182,7 @@ test("comparison jobs are never polled", async () => {
   const job = { uid: "run", name: "train", kind: "job" }
   const metrics = vi.fn().mockImplementation((url: string) =>
     Promise.resolve(Response.json(url.includes("compare")
-      ? { points: [{ tag: "loss", step: 1, value: 1 }] }
+      ? { points: [{ tag: "loss", step: 1, value: 1 }], collection: "complete" }
       : { points: [], collection: "pending" })))
   vi.stubGlobal("fetch", (url: string) =>
     url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([
@@ -201,12 +201,56 @@ test("comparison jobs are never polled", async () => {
   expect(metrics.mock.calls.filter(([url]) => String(url).includes("/run/")).length).toBeGreaterThan(1)
 })
 
+test("a page without a collection status is an error, not endless polling", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const metrics = vi.fn().mockResolvedValue(Response.json({ points: [] }))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={false} />
+  </QueryClientProvider>)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  expect(client.getQueryState(["job-scalar-metrics", "lab", "run"])?.status).toBe("error")
+  expect(metrics).toHaveBeenCalledTimes(1)
+  await advance(120_000)
+  expect(metrics).toHaveBeenCalledTimes(1)
+})
+
+test("switching away and back starts a fresh retry budget", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const metrics = vi.fn().mockImplementation(() =>
+    Promise.resolve(Response.json({ points: [], collection: "failed" })))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  const view = (group: string) => <QueryClientProvider client={client}>
+    <JobMetrics job={job} group={group} live={false} />
+  </QueryClientProvider>
+  const { rerender } = render(view("lab"))
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(6)
+  rerender(view("other"))
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(12)
+  rerender(view("lab"))
+  await advance(10)
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(18)
+})
+
 test("the toolbar compares jobs, switches tag, toggles the axes and removes a run", async () => {
   const job = { uid: "run", name: "train", kind: "job" }
   const loss = Array.from({ length: 6 }, (_, index) => ({ tag: "loss", step: index + 1, value: 2 - index * 0.25 }))
   const acc = Array.from({ length: 6 }, (_, index) => ({ tag: "acc", step: index + 1, value: 0.4 + index * 0.1 }))
   vi.stubGlobal("fetch", (url: string) => url.includes("/metrics") ? Promise.resolve(Response.json({
     points: url.includes("run-2") ? [...acc, ...loss] : loss,
+    collection: "complete",
   })) : Promise.resolve(Response.json([
     { uid: "run-2", name: "eval", kind: "job" },
     { uid: "run-3", name: "sweep", kind: "jobset" },
