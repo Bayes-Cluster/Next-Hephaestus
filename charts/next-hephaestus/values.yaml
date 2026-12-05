@@ -126,7 +126,8 @@ config:
       api_server_cidrs: []
     workspace_pvc:
       name: workspace-pvc
-      # Empty selects the cluster default StorageClass.
+      # Empty uses the cluster default StorageClass for the dynamic
+      # workspace; with csi an empty class means no class at all.
       storage_class: ""
       size: 50Gi
       access_mode: ReadWriteOnce

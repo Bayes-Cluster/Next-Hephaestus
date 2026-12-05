@@ -160,3 +160,18 @@ func TestWildcardProxyHTTPConfig(t *testing.T) {
 		t.Fatal("accepted a control-plane origin inside the wildcard domain")
 	}
 }
+
+func TestWorkspaceStorageClassEmptyIsDefaultClass(t *testing.T) {
+	data, err := os.ReadFile("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := bytes.Replace(data, []byte(`storage_class: "local-path"`), []byte(`storage_class: ""`), 1)
+	if _, err := Decode(bytes.NewReader(empty)); err != nil {
+		t.Fatalf("empty workspace class must mean the cluster default StorageClass: %v", err)
+	}
+	bad := bytes.Replace(data, []byte(`storage_class: "local-path"`), []byte(`storage_class: "Default Class"`), 1)
+	if _, err := Decode(bytes.NewReader(bad)); err == nil {
+		t.Fatal("accepted an invalid StorageClass name")
+	}
+}

@@ -105,7 +105,7 @@ and Workflow credential Secrets after their one-hour lifetime.
 
 ## Artifact storage
 
-Set `storage_pool.shared_storage_class` to an RWX filesystem class. The server provisions `private-artifacts-pvc` in each tenant namespace and one `public-artifacts-pvc` in `hephaestus-system` (100Gi). The shared driver must support read-only access to the same filesystem via a prebound CSI or NFS PV. The default private allocation is 50Gi and counts toward the tenant storage quota. Kubernetes quota reserves the read-only alias request separately so consumers retain their full storage allowance.
+Set `storage_pool.shared_storage_class` to an RWX filesystem class. The server provisions `private-artifacts-pvc` in each tenant namespace and one `public-artifacts-pvc` in the server's release namespace (100Gi). The shared driver must support read-only access to the same filesystem via a prebound CSI or NFS PV. The default private allocation is 50Gi and counts toward the tenant storage quota. Kubernetes quota reserves the read-only alias request separately so consumers retain their full storage allowance.
 
 Before enabling the pool, migrate any existing user volumes named `private-artifacts-pvc` or `public-artifacts-ro` to a different claim. Back up the original data, update workloads to mount the replacement, and verify the replacement before removing the old claim. The transfer Job uses UID and GID 65532. For a driver that delegates volume ownership to the storage backend, grant that identity read access to artifact inputs and write access to transfer destinations.
 

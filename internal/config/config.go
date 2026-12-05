@@ -311,7 +311,9 @@ func (c *Config) Validate() error {
 	if err := c.StoragePool.validate(); err != nil {
 		return err
 	}
-	if !IsName(w.Name) || (!IsName(w.StorageClass) && (w.StorageClass != "" || w.CSI == nil)) || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
+	// An empty class is valid: a dynamic workspace then uses the cluster
+	// default StorageClass and a CSI-backed one uses no class at all.
+	if !IsName(w.Name) || (!IsName(w.StorageClass) && w.StorageClass != "") || !validStorageSize(w.Size) || (w.AccessMode != "ReadWriteOnce" && w.AccessMode != "ReadWriteMany" && w.AccessMode != "ReadWriteOncePod") || !validCSI(w.CSI) {
 		return errors.New("invalid tenant.workspace_pvc")
 	}
 	if err := t.validateStorage(); err != nil {

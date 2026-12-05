@@ -21,6 +21,12 @@ func TestUpsertIdentityOnlyRaisesRoleAndStatus(t *testing.T) {
 	if err != nil || alice.Role != "member" || alice.Status != "pending_approval" {
 		t.Fatalf("first login = %q/%q, %v", alice.Role, alice.Status, err)
 	}
+	// A second unlisted login exercises the UPDATE path with both flags
+	// false and must leave the pending member untouched.
+	alice, err = db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, false, false, nil)
+	if err != nil || alice.Role != "member" || alice.Status != "pending_approval" {
+		t.Fatalf("pending re-login = %q/%q, %v", alice.Role, alice.Status, err)
+	}
 	// A later login that matches the admin lists raises both at once.
 	alice, err = db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, false, true, nil)
 	if err != nil || alice.Role != "admin" || alice.Status != "active" {

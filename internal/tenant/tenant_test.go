@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 )
 
 func TestEnsureArtifactAliasAfterSourceExpansionSecretAdded(t *testing.T) {
@@ -167,5 +169,48 @@ func TestEnsureClaimEmptyClassSelectsClusterDefault(t *testing.T) {
 	named, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(ctx, "dataset", metav1.GetOptions{})
 	if err != nil || named.Spec.StorageClassName == nil || *named.Spec.StorageClassName != "fast" {
 		t.Fatalf("named class = %+v, %v", named.Spec, err)
+	}
+}
+
+func TestEnsureClaimEmptyDynamicClassAcceptsDefaultedClaim(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	const defaultClass = "cluster-default"
+	// Emulate the DefaultStorageClass admission plugin: the persisted claim
+	// never carries nil, whether or not it has bound yet.
+	client.PrependReactor("create", "persistentvolumeclaims", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		action.(k8stesting.CreateAction).GetObject().(*core.PersistentVolumeClaim).Spec.StorageClassName = ptr.To(defaultClass)
+		return false, nil, nil
+	})
+	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), &config.Config{})
+	for i := range 2 {
+		if err := r.ensureClaim(ctx, "u-alice", "workspace-pvc", "", "20Gi", core.ReadWriteOnce, nil, nil); err != nil {
+			t.Fatalf("reconcile %d: %v", i+1, err)
+		}
+	}
+	claim, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(ctx, "workspace-pvc", metav1.GetOptions{})
+	if err != nil || claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != defaultClass {
+		t.Fatalf("defaulted claim = %+v, %v", claim.Spec, err)
+	}
+}
+
+func TestEnsureClaimStaticCSIEmptyClassNamesBothSides(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), &config.Config{})
+	if err := r.ensureClaim(ctx, "u-alice", "workspace-pvc", "", "20Gi", core.ReadWriteOnce,
+		&config.StaticCSI{Driver: "csi.storage.example"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(ctx, "workspace-pvc", metav1.GetOptions{})
+	if err != nil || claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != "" {
+		t.Fatalf("static claim class = %v, %v", claim.Spec.StorageClassName, err)
+	}
+	if claim.Spec.VolumeName == "" {
+		t.Fatal("static claim pre-bound to no volume")
+	}
+	pv, err := client.CoreV1().PersistentVolumes().Get(ctx, claim.Spec.VolumeName, metav1.GetOptions{})
+	if err != nil || pv.Spec.StorageClassName != "" {
+		t.Fatalf("static volume class = %q, %v", pv.Spec.StorageClassName, err)
 	}
 }
