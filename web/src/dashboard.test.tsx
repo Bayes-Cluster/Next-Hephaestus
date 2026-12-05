@@ -2227,6 +2227,47 @@ test("a pinned job whose object left the cluster opens from history", async () =
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
 })
 
+test.each([{
+  view: "a member", memberships: [{ id: "legacy-0f1e2d3c", display_name: "Legacy Lab", role: "member", default: true }],
+  ownerOption: "Legacy Lab", groupField: "Legacy Lab",
+}, {
+  view: "an outsider", memberships: [{ id: "lab", display_name: "Lab", role: "member", default: true }],
+  ownerOption: "legacy-0f1e2d3c", groupField: "legacy-0f1e2d3c",
+}])("an archived job of a renamed legacy group names it for $view by display name or ID", async ({ memberships, ownerOption, groupField }) => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  const bodies: unknown[] = []
+  const archivedLegacy = { ...archivedTrain, group: "legacy-0f1e2d3c" }
+  mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "/api/v1/job-history/old?group=legacy-0f1e2d3c": archivedLegacy,
+    "/api/v1/job-history/old?group=lab": archivedLegacy,
+    "POST /api/v1/job-history/old/artifact?group=legacy-0f1e2d3c": (init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=legacy-0f1e2d3c": { versions: [version] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=legacy-0f1e2d3c")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText(groupField)).toBeVisible()
+  if (ownerOption === "Legacy Lab") expect(drawer.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+
+  // The artifact owner names the group the same way, while the save still addresses it by ID.
+  fireEvent.click(drawer.getByRole("button", { name: "Save as artifact" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Save as artifact" }))
+  const owner = dialog.getByRole("combobox", { name: "Owner" })
+  fireEvent.click(owner)
+  fireEvent.click(await screen.findByRole("option", { name: ownerOption }))
+  await waitFor(() => expect(owner).toHaveAttribute("aria-expanded", "false"))
+  fireEvent.change(dialog.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).toEqual({ name: "weights", type: "dataset", group_id: "legacy-0f1e2d3c", idempotency_key: expect.any(String) })
+})
+
 test.each([false, true])("Create Job restores focus to its opener and still opens the created detail (empty: %s)", async (empty) => {
   history.replaceState({}, "", "/workloads/jobs")
   const created = { ...liveTrain, name: "new-job", uid: "new-job" }
@@ -4011,6 +4052,35 @@ test("admin billing summarizes balance, top-ups and spend per group", async () =
   expect(screen.getByRole("option", { name: "Vision Lab (lab-2)" })).toBeVisible()
 })
 
+test("internal legacy group IDs stay out of the credit form and grant buttons", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  const fetch = mockAPI(admin, {
+    "/api/v1/admin/billing/summary": { currency: "USD", groups: [
+      { group_id: "lab", display_name: "Vision Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+      { group_id: "legacy-0f1e2d3c", display_name: "Legacy Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+    ] },
+  })
+  render(<App />)
+  // A renamed legacy group is offered and granted under its display name alone, while an
+  // ordinary group keeps the ID that tells groups of one name apart.
+  fireEvent.click(await screen.findByRole("button", { name: "Grant credits to Legacy Lab" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Grant / Top Up Credits" }))
+  const groupTrigger = dialog.getByRole("combobox", { name: "Group" })
+  fireEvent.click(groupTrigger)
+  expect(await screen.findByRole("option", { name: "Legacy Lab" })).toBeVisible()
+  expect(screen.getByRole("option", { name: "Vision Lab (lab)" })).toBeVisible()
+  expect(screen.queryByRole("option", { name: "Legacy Lab (legacy-0f1e2d3c)" })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole("option", { name: "Legacy Lab" }))
+  await waitFor(() => expect(groupTrigger).toHaveAttribute("aria-expanded", "false"))
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  // The grant still addresses the group by its internal ID.
+  fireEvent.change(dialog.getByLabelText("Amount (USD)"), { target: { value: "1" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Apply credits" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/credits", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ group_id: "legacy-0f1e2d3c", entry_type: "grant", amount_micros: 1_000_000, note: "" }),
+  })))
+})
+
 test("creating a local user sends only account fields", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(admin, { "/api/v1/admin/tenants": { tenants, directory_enabled: true } })
@@ -4408,4 +4478,19 @@ test("admins add, promote and remove the members of a group", async () => {
   expect(groups.find((group) => group.id === "lab")?.members).toEqual([
     { tenant_id: "local", username: "riley", role: "member" }, { tenant_id: "external", username: "lee", role: "admin" },
   ])
+})
+
+test("internal legacy group IDs stay out of the edit dialog and the member sheet", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { groups } = mockGroups()
+  groups.push({ ...structuredClone(groupFixtures[0]), id: "legacy-0f1e2d3c", display_name: "Legacy Lab", description: "", members: [] })
+  render(<App />)
+  expect(await screen.findByRole("row", { name: /^Legacy Lab/ })).toBeVisible()
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  const edit = await openGroupAction("Legacy Lab", "Edit")
+  expect(edit.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  fireEvent.click(edit.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const members = await openGroupAction("Legacy Lab", "Members")
+  expect(members.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
 })
