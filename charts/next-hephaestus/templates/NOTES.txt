@@ -10,18 +10,17 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
    kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.storage.serverSecret }} \
      --from-literal=HEPH_STORAGE_DSN="postgres://user:password@host:5432/dbname?sslmode=require" \
      --from-literal=HEPH_WEB_SIGNING_KEY="$(openssl rand -hex 32)"
-{{- else }}
-   kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.storage.serverSecret }} \
-     --from-literal=HEPH_WEB_SIGNING_KEY="$(openssl rand -hex 32)"
 {{- end }}
 
    TLS Ingress hosts need their certificate Secrets as well when tls is enabled.
 
 2. Point {{ .Values.domain }}{{ if .Values.appsDomain }}, {{ .Values.appsDomain }},{{ end }}{{ if .Values.gitea.enabled }} and {{ .Values.gitea.host }}{{ end }} at the ingress load balancer.
 
-3. Apply the release and wait for the platform to come up:
+3. Apply the release and wait for the platform to come up (the bootstrap
+   hook allows ten minutes):
 
-   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} -f <your-values>
+   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} \
+     --timeout 10m -f <your-values>
 {{- if .Values.gitea.enabled }}
    kubectl -n {{ .Release.Namespace }} wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
 {{- end }}

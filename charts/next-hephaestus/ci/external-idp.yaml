@@ -1,6 +1,8 @@
 # External IdP scenario (docs/operations.md): gitea.enabled=false leaves the
-# user's auth, directory and git configuration untouched; only the web origin
-# keys are derived from domain/appsDomain.
+# user's auth, directory and git configuration untouched — only the web origin
+# keys are derived from domain/appsDomain. Every value below differs from what
+# the chart would derive with Gitea enabled, so the assertions catch the
+# derived dict leaking into the render.
 gitea:
   enabled: false
   ingress:
@@ -9,8 +11,8 @@ gitea:
 config:
   auth:
     issuer_url: https://sso.example.com
-    client_id: next-hephaestus-cli
-    audience: next-hephaestus-cli
+    client_id: corp-sso-client
+    audience: corp-sso-audience
     username_claim: preferred_username
     groups_claim: groups
     dev_static_tokens: {}
@@ -22,6 +24,6 @@ config:
     init_image: alpine/git:2.47.2
     allowed_hosts: [git.example.com, github.com]
     internal_clone_url: https://git.example.com
-    service_namespace: hephaestus-system
+    service_namespace: sso-system
     service_pod_labels: {app.kubernetes.io/name: gitea}
     service_port: 3000

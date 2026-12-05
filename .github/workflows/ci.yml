@@ -56,26 +56,53 @@ jobs:
         run: |
           rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
             -f charts/next-hephaestus/ci/merge-check.yaml)"
+          # Chart-derived keys win over user values for chart-owned keys.
+          for want in \
+            "public_url: http://heph.dev.test" \
+            "issuer_url: http://gitea.dev.test" \
+            "- gitea.dev.test"; do
+            echo "$rendered" | grep -qF "$want"
+          done
+          for banned in stale-origin.test stale-issuer.test stale-gitea.test stale-host.test; do
+            if echo "$rendered" | grep -qF "$banned"; then
+              echo "chart-owned key was not overridden: $banned survived"
+              exit 1
+            fi
+          done
+          # Keys the chart does not own survive under the same top-level maps.
           for want in \
             "hami_scheduler_metrics_url: http://hami-scheduler.monitoring.svc:9399" \
             "directory_adapter_setting: keep-me" \
             "credential_hosts" \
             "dev_static_tokens" \
-            "public_url: http://heph.dev.test"; do
-            echo "$rendered" | grep -q "$want"
+            "- ci-admin"; do
+            echo "$rendered" | grep -qF "$want"
           done
       - name: Check external IdP render
         run: |
           rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
             -f charts/next-hephaestus/ci/external-idp.yaml)"
-          echo "$rendered" | grep -q "issuer_url: https://sso.example.com"
-          echo "$rendered" | grep -q "internal_clone_url: https://git.example.com"
-          echo "$rendered" | grep -q "public_url: http://heph.dev.test"
-          if echo "$rendered" | grep -q "kind: Job"; then
+          # The user's values stand where the fixture differs from the chart.
+          for want in \
+            "issuer_url: https://sso.example.com" \
+            "client_id: corp-sso-client" \
+            "audience: corp-sso-audience" \
+            "service_namespace: sso-system" \
+            "internal_clone_url: https://git.example.com" \
+            "public_url: http://heph.dev.test"; do
+            echo "$rendered" | grep -qF "$want"
+          done
+          for banned in "next-hephaestus-cli" "internal_clone_url: http://gitea."; do
+            if echo "$rendered" | grep -qF "$banned"; then
+              echo "gitea.enabled=false must not derive: $banned appeared"
+              exit 1
+            fi
+          done
+          if echo "$rendered" | grep -qF "kind: Job"; then
             echo "gitea.enabled=false must not render the bootstrap Job"
             exit 1
           fi
-          if echo "$rendered" | grep -q "gitea-data"; then
+          if echo "$rendered" | grep -qF "gitea-data"; then
             echo "gitea.enabled=false must not render gitea resources"
             exit 1
           fi

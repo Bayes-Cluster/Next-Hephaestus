@@ -1,16 +1,31 @@
-# Rendered by CI next to the default values: keys the chart does not own must
-# survive under top-level maps the chart also writes (deep merge check), and the
-# chart-derived keys must be present.
+# Rendered by CI next to the default values. Two guarantees are asserted:
+# 1. Deep merge — keys the chart does not own survive under top-level maps the
+#    chart also writes (web.*, auth.*, directory.*, git.* below).
+# 2. Ownership — values the user sets for chart-owned keys are overridden by
+#    the chart-derived ones (the stale-* entries must not appear in the
+#    rendered ConfigMap).
 config:
   web:
+    # Chart-owned: the derived public_url must win over this stale value.
+    public_url: http://stale-origin.test
+    # Not chart-owned: must survive next to the derived keys.
     hami_scheduler_metrics_url: http://hami-scheduler.monitoring.svc:9399
     hami_device_metrics_url: http://hami-device.monitoring.svc:9398
   auth:
+    # Chart-owned (gitea.enabled): the derived issuer_url must win.
+    issuer_url: https://stale-issuer.test
+    # Not chart-owned: must survive.
     admin_usernames: [ci-admin]
     dev_static_tokens:
       ci-user: ci-secret
   directory:
     gitea:
+      # Chart-owned (gitea.enabled): the derived url must win.
+      url: https://stale-gitea.test
+      # Not chart-owned: must survive.
       directory_adapter_setting: keep-me
   git:
+    # Chart-owned (gitea.enabled): the derived allowed_hosts must win.
+    allowed_hosts: [stale-host.test]
+    # Not chart-owned: must survive.
     credential_hosts: [git.example.com]

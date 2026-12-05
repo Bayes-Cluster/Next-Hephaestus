@@ -49,8 +49,8 @@ persistence:
   size: 5Gi
   accessModes: [ReadWriteOnce]
 
-# External Git hosts tenant workloads may clone. With gitea.enabled the built-in
-# Gitea host is prepended; without it this list stands alone.
+# External Git hosts tenant workloads may clone, alongside the built-in Gitea
+# host. Used only when gitea.enabled is true; ignored otherwise.
 gitAllowedHosts:
   - github.com
 
