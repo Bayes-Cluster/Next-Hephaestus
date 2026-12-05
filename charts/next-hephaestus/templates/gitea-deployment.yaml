@@ -53,6 +53,9 @@ spec:
         # needs the schema it creates on a fresh volume.
         - name: gitea-migrate
           image: {{ .Values.gitea.image }}
+          {{- with .Values.gitea.imagePullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -100,11 +103,16 @@ spec:
         {{- if .Values.gitea.admin.existingSecret }}
         # Creates the first Gitea administrator from the gitea.admin
         # .existingSecret (keys username, email, password). Runs after migrate
-        # so the schema exists; skips when an administrator with that username
-        # already exists, so every pod start is idempotent. The password is an
-        # argument of this container only.
+        # so the schema exists; skips when any existing user already carries
+        # the username (compared case-insensitively, the second column of
+        # `gitea admin user list` after the header), so an existing
+        # non-administrator is never promoted. The password is an argument of
+        # this container only.
         - name: create-admin-user
           image: {{ .Values.gitea.image }}
+          {{- with .Values.gitea.imagePullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -113,7 +121,9 @@ spec:
               : "${username:?admin secret must carry the username key}"
               : "${email:?admin secret must carry the email key}"
               : "${password:?admin secret must carry the password key}"
-              if /usr/local/bin/docker-entrypoint.sh gitea admin user list --admin | grep -qw "${username}"; then
+              if /usr/local/bin/docker-entrypoint.sh gitea admin user list \
+                | awk -v want="${username}" 'NR>1 && tolower($2) == tolower(want) { found=1; exit } END { exit (found ? 0 : 1) }'
+              then
                 echo "admin user ${username} already exists"
               else
                 exec /usr/local/bin/docker-entrypoint.sh gitea admin user create \

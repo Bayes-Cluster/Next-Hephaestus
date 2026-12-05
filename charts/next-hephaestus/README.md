@@ -85,23 +85,34 @@ Optional fields render only when set. The server Deployment takes
 `tolerations`, `affinity` and `extraEnv` at the top level; the Gitea
 Deployment the same names under `gitea.`. Set `imagePullPolicy: Always`
 when running a rolling `:main` edge tag — without it the kubelet keeps the
-first pulled image. `extraEnv` appends container environment variables; a
-name the chart sets itself (`HEPH_*` on the server, `GITEA_APP_INI` and
+first pulled image (it applies to every container running the Gitea
+image, including the migrate and admin initContainers). `extraEnv`
+appends container environment variables; a name the chart sets itself
+(`HEPH_LEASE_NAMESPACE`, `HEPH_STORAGE_DSN`, `HEPH_WEB_SIGNING_KEY` and
+`HEPH_SERVER_IMAGE` on the server, `GITEA_APP_INI` and
 `GITEA__server__ROOT_URL` on Gitea) fails the render instead of silently
 overriding.
 
 `gitea.config` is a flat map of complete `GITEA__*` environment names
 rendered into the `gitea-config` ConfigMap and applied to the Gitea
-process, for example `GITEA__service__DISABLE_REGISTRATION: "false"`. Keep
-it free of keys the `gitea-secrets` Secret carries (conventionally
-`GITEA__security__SECRET_KEY`): both reach the container as environment
-variables and their overlap behavior is unspecified. The chart-rendered
+process, for example `GITEA__service__DISABLE_REGISTRATION: "false"`.
+Keep it free of keys the `gitea-secrets` Secret carries (conventionally
+`GITEA__security__SECRET_KEY`); where the same key appears in both, the
+Secret wins. Precedence follows the injection order: the explicit `env:`
+entries first — so `gitea.extraEnv` wins over both maps — then the
+`gitea-config` ConfigMap, then `gitea-secrets`. The whole `gitea-config`
+ConfigMap reaches the container through `envFrom`, so its `app.ini` key
+arrives as one extra environment entry; the kubelet copies `envFrom` keys
+without validating names, which is harmless. The chart-rendered
 `GITEA__server__ROOT_URL` is refused at render time.
 
 With `gitea.admin.existingSecret` pointing at a Secret carrying `username`,
 `email` and `password`, the Gitea pod creates that administrator after the
-database migration on every start, skipping when an administrator with that
-username exists. Without it, the release notes print the manual
+database migration on every start, skipping when any existing user already
+carries the username (compared case-insensitively — Gitea usernames are
+unique ignoring case); an existing non-administrator is never promoted.
+Rotating the password in the Secret does not change the password of an
+already-created user. Without it, the release notes print the manual
 `gitea admin user create` command. Either way the username must be listed
 in `config.auth.admin_usernames` (default `[platform-admin]`) to receive
 the Hephaestus administrator role.
@@ -116,9 +127,12 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-body-size: 64m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
-    traefik.ingress.kubernetes.io/buffering: |
-      maxRequestBodyBytes: 67108864
 ```
+
+Traefik (the default `className` in `values.yaml`) has no per-Ingress
+annotations for request body size or timeouts — there the same settings
+live in Middleware objects referenced by the router; see the Traefik
+documentation for your version.
 
 `ingress.tls.appsSecretName` gives the `appsDomain` wildcard its own
 certificate Secret; empty falls back to `ingress.tls.secretName`.
