@@ -102,6 +102,25 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: ${{ steps.release.outputs.tags }}
+      - name: Verify pushed image tags
+        env:
+          TAGS: ${{ steps.release.outputs.tags }}
+        run: |
+          # ghcr can answer 404 for a freshly pushed tag for a while, so each
+          # tag is inspected until it resolves.
+          # TAGS carries one full reference per line.
+          # shellcheck disable=SC2086
+          for ref in $TAGS; do
+            attempts=0
+            until docker buildx imagetools inspect "$ref"; do
+              attempts=$((attempts + 1))
+              if [ "$attempts" -ge 10 ]; then
+                echo "::error::$ref did not resolve after $attempts attempts"
+                exit 1
+              fi
+              sleep 30
+            done
+          done
       - uses: azure/setup-helm@v4
         with:
           version: 'v3.18.6'
