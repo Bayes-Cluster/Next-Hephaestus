@@ -28,15 +28,63 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      containers:
-        - name: gitea
+      initContainers:
+        # Prepares app.ini and creates the database schema. With an argument
+        # the image entrypoint still runs docker-setup.sh and then execs
+        # `gitea migrate`; the wrapper adds `-c $GITEA_APP_INI`. Idempotent on
+        # every pod start and required before register touches gitea.db.
+        - name: gitea-migrate
           image: {{ .Values.gitea.image }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
               umask 077
               cp /config/app.ini "${GITEA_APP_INI}"
-              exec /usr/bin/dumb-init -- /usr/local/bin/docker-entrypoint.sh
+              exec /usr/local/bin/docker-entrypoint.sh gitea migrate
+          env:
+            - name: GITEA_APP_INI
+              value: /var/lib/gitea/app.ini
+            - name: GITEA__server__ROOT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: gitea-config
+                  key: GITEA__server__ROOT_URL
+          envFrom:
+            - secretRef:
+                name: gitea-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: config
+              mountPath: /config
+              readOnly: true
+        - name: register-oauth-app
+          image: {{ .Values.gitea.bootstrapImage }}
+          command: ["python", "/bootstrap/bootstrap-oauth.py", "/var/lib/gitea/data/gitea.db"]
+          env:
+            - name: HEPH_BROWSER_CALLBACK
+              value: {{ printf "%s://%s/auth/callback" .Values.publicScheme .Values.domain }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+      containers:
+        - name: gitea
+          image: {{ .Values.gitea.image }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - exec /usr/local/bin/docker-entrypoint.sh
           env:
             - name: GITEA_APP_INI
               value: /var/lib/gitea/app.ini
@@ -68,9 +116,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/gitea
-            - name: config
-              mountPath: /config
-              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -78,6 +123,9 @@ spec:
         - name: config
           configMap:
             name: gitea-config
+        - name: bootstrap
+          configMap:
+            name: gitea-oauth-bootstrap
 ---
 apiVersion: v1
 kind: Service

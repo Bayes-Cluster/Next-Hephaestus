@@ -1,7 +1,7 @@
 # next-hephaestus Helm chart
 
-Deploys the Hephaestus control plane with built-in Gitea, the platform
-Kueue queues and the Argo Workflows podGC settings. Older Helm clients
+Deploys the Hephaestus control plane with built-in Gitea and the
+platform Kueue queues. Older Helm clients
 render the chart fine; adopting a cluster that was installed from
 `deploy/` needs Helm 3.17 or newer, where the `--take-ownership` flag
 was introduced.
@@ -15,14 +15,15 @@ ClusterQueue to admit Jobs against.
 
 ```sh
 helm upgrade --install heph charts/next-hephaestus \
-  -n hephaestus-system --create-namespace --timeout 10m \
+  -n hephaestus-system --create-namespace \
   -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 
 The rendered namespace is the release namespace; all namespaced objects
-follow `-n`. The chart also renders the Namespace object itself. Helm
-waits for the Gitea OAuth bootstrap Job within `--timeout` (default 5m);
-the Job allows ten minutes, so pass `--timeout 10m` to let it finish.
+follow `-n`. The namespace itself comes from `--create-namespace`;
+`namespace.create: true` renders the Namespace object from the chart
+instead, for installs where nothing else owns it (GitOps tools keep the
+default false and manage the namespace themselves).
 
 ## Scenario values
 
@@ -48,11 +49,12 @@ cluster services before applying a release:
    with the HAMi resource transformations when running a fractional GPU
    pool — the settings and the merge procedure are in
    [docs/operations.md](../../docs/operations.md).
-2. **Argo Workflows** — only for pipelines. Install the controller first;
-   then set `argoWorkflows.enabled: true` so the chart applies the
-   podGC ConfigMap into the controller's namespace
-   (`argoWorkflows.namespace`, default `argo`). The controller must watch
-   the dynamically provisioned `u-*` tenant namespaces.
+2. **Argo Workflows** — only for pipelines. Install the controller
+   separately and set the platform's podGC defaults in its own
+   configuration — `workflowDefaults.spec.podGC.strategy:
+   OnWorkflowCompletion` and `deleteDelayDuration: 1h` — since the chart
+   renders nothing into the controller's namespace. The controller must
+   watch the dynamically provisioned `u-*` tenant namespaces.
 3. **GPU clusters** — NVIDIA drivers, HAMi (classic device-plugin mode for
    fractional slices) or whole-device MIG configuration, node pool labels
    `next-hephaestus.io/gpu-pool=shared|exclusive|mig`, DCGM Exporter and a
@@ -116,12 +118,11 @@ claim in the tenant namespace before onboarding.
 helm upgrade heph charts/next-hephaestus -n hephaestus-system -f <your-values>
 ```
 
-Pods roll automatically on configuration changes (checksum annotations);
-the Gitea OAuth bootstrap Job re-runs after every release
-(`helm.sh/hook: post-install,post-upgrade` with
-`before-hook-creation`) and is idempotent. Helm waits for the hook
-within `--timeout` (default 5m); the Job allows ten minutes, so pass
-`--timeout 10m` to let it finish.
+Pods roll automatically on configuration changes (checksum
+annotations). The Gitea pod prepares app.ini, migrates the database and
+re-registers the OAuth application in its initContainers on every
+start, so script and configuration changes converge on the next
+rollout.
 
 ## First sign-in on a dev cluster
 

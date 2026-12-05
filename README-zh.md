@@ -66,7 +66,7 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 ```bash
 # 先创建带外 Secret，再按场景 values 安装
 helm upgrade --install heph charts/next-hephaestus \
-  -n hephaestus-system --create-namespace --timeout 10m \
+  -n hephaestus-system --create-namespace \
   -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 

@@ -106,3 +106,34 @@ jobs:
             echo "gitea.enabled=false must not render gitea resources"
             exit 1
           fi
+      - name: Check namespace toggle and gitea initContainers
+        run: |
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system)"
+          if echo "$rendered" | grep -qF "kind: Namespace"; then
+            echo "namespace.create=false must not render the Namespace"
+            exit 1
+          fi
+          helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set namespace.create=true | grep -qF "kind: Namespace"
+          deploy="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --show-only templates/gitea-deployment.yaml)"
+          migrate="$(echo "$deploy" | grep -n "name: gitea-migrate" | head -1 | cut -d: -f1)"
+          register="$(echo "$deploy" | grep -n "name: register-oauth-app" | head -1 | cut -d: -f1)"
+          if [ -z "$migrate" ] || [ -z "$register" ] || [ "$migrate" -ge "$register" ]; then
+            echo "gitea Deployment must run the migrate then register initContainers"
+            exit 1
+          fi
+          for values in "" values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+            if [ -n "$values" ]; then
+              rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+                -f "charts/next-hephaestus/$values.yaml")"
+            else
+              rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system)"
+            fi
+            if echo "$rendered" | grep -qF "kind: Job"; then
+              echo "no scenario may render a Job: $values"
+              exit 1
+            fi
+          done
+      - name: Test OAuth bootstrap script
+        run: python3 charts/next-hephaestus/tests/test_bootstrap_oauth.py
