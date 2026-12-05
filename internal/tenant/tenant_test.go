@@ -146,3 +146,26 @@ func TestEnsureTenantIdempotent(t *testing.T) {
 		t.Fatal("accepted mismatched namespace owner")
 	}
 }
+
+func TestEnsureClaimEmptyClassSelectsClusterDefault(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	r := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), &config.Config{})
+	if err := r.ensureClaim(ctx, "u-alice", "workspace-pvc", "", "20Gi", core.ReadWriteOnce, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(ctx, "workspace-pvc", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim.Spec.StorageClassName != nil {
+		t.Fatalf("empty class must select the cluster default, got %q", *claim.Spec.StorageClassName)
+	}
+	if err := r.ensureClaim(ctx, "u-alice", "dataset", "fast", "5Gi", core.ReadWriteOnce, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	named, err := client.CoreV1().PersistentVolumeClaims("u-alice").Get(ctx, "dataset", metav1.GetOptions{})
+	if err != nil || named.Spec.StorageClassName == nil || *named.Spec.StorageClassName != "fast" {
+		t.Fatalf("named class = %+v, %v", named.Spec, err)
+	}
+}

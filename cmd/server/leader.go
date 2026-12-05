@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/google/uuid"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -15,10 +16,7 @@ import (
 )
 
 func runLeaderWorkers(ctx context.Context, client kubernetes.Interface, workers ...func(context.Context)) {
-	namespace := os.Getenv("HEPH_LEASE_NAMESPACE")
-	if namespace == "" {
-		namespace = "hephaestus-system"
-	}
+	namespace := config.PlatformNamespace()
 	host, _ := os.Hostname()
 	lock := &resourcelock.LeaseLock{
 		LeaseMeta:  meta.ObjectMeta{Namespace: namespace, Name: "hephaestus-server"},

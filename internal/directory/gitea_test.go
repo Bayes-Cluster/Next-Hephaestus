@@ -28,8 +28,17 @@ func TestGiteaSetAvatar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewGitea(endpoint.URL, "fixture").SetAvatar(t.Context(), "alice", png); err != nil {
+	if err := NewGitea(endpoint.URL, "", "fixture").SetAvatar(t.Context(), "alice", png); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGiteaAuthSourcesURLPrefersPublicOrigin(t *testing.T) {
+	if got := NewGitea("http://gitea.in-cluster.svc.cluster.local:3000", "https://gitea.example.com", "fixture").AuthSourcesURL(); got != "https://gitea.example.com/admin/auths" {
+		t.Fatalf("public origin = %q", got)
+	}
+	if got := NewGitea("http://gitea.in-cluster.svc.cluster.local:3000", "", "fixture").AuthSourcesURL(); got != "http://gitea.in-cluster.svc.cluster.local:3000/admin/auths" {
+		t.Fatalf("fallback base = %q", got)
 	}
 }
 
@@ -64,7 +73,7 @@ func TestGiteaLocalAndSSO(t *testing.T) {
 		}
 	}))
 	defer endpoint.Close()
-	g := NewGitea(endpoint.URL, "fixture")
+	g := NewGitea(endpoint.URL, "", "fixture")
 	user, err := g.Create(t.Context(), CreateUser{Username: "new-user", Password: "fixture"})
 	if err != nil || user.ID != 3 {
 		t.Fatal(user, err)

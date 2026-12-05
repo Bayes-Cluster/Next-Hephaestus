@@ -4,14 +4,13 @@
 # (extend the chart defaults' config block) to the cluster's pod, service and
 # node networks (see charts/next-hephaestus/README.md).
 
-image:
-  # Build and push the server image for your node architecture.
-  repository: registry.example.com/next-hephaestus/hephaestus-server
-  tag: phase5
-
 publicScheme: http
 domain: heph.dev.test
 appsDomain: "*.apps.heph.dev.test"
+
+# k3s ships the local-path StorageClass; pin it instead of the cluster default.
+persistence:
+  storageClass: local-path
 
 gitAllowedHosts:
   - github.com
@@ -19,6 +18,8 @@ gitAllowedHosts:
 gitea:
   enabled: true
   host: gitea.dev.test
+  persistence:
+    storageClass: local-path
 
 queues:
   enabled: true
@@ -51,6 +52,14 @@ config:
     enabled: false
   server:
     max_scratch_size: 100Gi
+  tenant:
+    workspace_pvc:
+      storage_class: local-path
+    storage_classes:
+      - name: local-path
+        access_modes: [ReadWriteOnce]
+        allow_expansion: false
+        default: true
   metrics:
     enabled: true
     prometheus_url: ""

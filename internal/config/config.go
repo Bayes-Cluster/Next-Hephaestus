@@ -21,6 +21,16 @@ import (
 
 const MaxConfigMapBytes = 1 << 20
 
+// PlatformNamespace is the namespace the server pod runs in. The chart injects
+// HEPH_LEASE_NAMESPACE from the pod metadata; out-of-chart runs fall back to
+// the historical default.
+func PlatformNamespace() string {
+	if ns := os.Getenv("HEPH_LEASE_NAMESPACE"); ns != "" {
+		return ns
+	}
+	return "hephaestus-system"
+}
+
 type Config struct {
 	Workload      Workload         `yaml:"workload"`
 	Metrics       Metrics          `yaml:"metrics"`
