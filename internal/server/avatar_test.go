@@ -41,7 +41,7 @@ func TestAvatarInitValidatesAndLocks(t *testing.T) {
 	defer gitea.Close()
 	const origin = "http://console.example.com"
 	h := New(&config.Config{Web: config.Web{PublicURL: origin}}, nil, nil, nil, nil, nil,
-		Options{Store: db, Directory: directory.NewGitea(gitea.URL, "fixture")})
+		Options{Store: db, Directory: directory.NewGitea(gitea.URL, "", "fixture")})
 	init := func(source, image string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", origin+"/api/v1/me/avatar/init",
 			strings.NewReader(fmt.Sprintf(`{"source":%q,"image_png_base64":%q}`, source, image)))

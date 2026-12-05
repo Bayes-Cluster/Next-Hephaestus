@@ -103,7 +103,7 @@ func TestSQLiteIdentityAndGroupMetering(t *testing.T) {
 	}
 	defer db.Close()
 	current, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "1", Username: "renamed"}, true, true, nil)
-	if err != nil || current.ID != first.ID || current.Namespace != first.Namespace || current.Status != first.Status || current.Role != "member" {
+	if err != nil || current.ID != first.ID || current.Namespace != first.Namespace || current.Status != "active" || current.Role != "admin" {
 		t.Fatal(current, err)
 	}
 	if len(first.AvatarSeed) != 32 || current.AvatarSeed != first.AvatarSeed {
