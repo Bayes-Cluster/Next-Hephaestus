@@ -162,6 +162,13 @@ jobs:
             echo "gitea Deployment must run migrate, register, then the admin initContainer"
             exit 1
           fi
+          # gitea.imagePullPolicy must land on all three containers that run
+          # the Gitea image; register-oauth-app runs the bootstrap image.
+          policy="$(echo "$deploy" | grep -c "imagePullPolicy: Always" || true)"
+          if [ "$policy" -ne 3 ]; then
+            echo "gitea.imagePullPolicy must land on all three Gitea containers, got $policy"
+            exit 1
+          fi
           # A name the chart manages must fail the render instead of silently
           # overriding it.
           if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
@@ -172,6 +179,16 @@ jobs:
           if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set 'gitea.config.GITEA__server__ROOT_URL=http://stale.test' >/dev/null 2>&1; then
             echo "gitea.config must fail the render on GITEA__server__ROOT_URL"
+            exit 1
+          fi
+          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set 'gitea.extraEnv[0].name=GITEA_APP_INI' --set 'gitea.extraEnv[0].value=x' >/dev/null 2>&1; then
+            echo "gitea.extraEnv must fail the render on a chart-managed name"
+            exit 1
+          fi
+          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set 'gitea.config.app\.ini=x' >/dev/null 2>&1; then
+            echo "gitea.config must fail the render on the app.ini key"
             exit 1
           fi
           # With defaults none of the optional fields render; the PVCs render
