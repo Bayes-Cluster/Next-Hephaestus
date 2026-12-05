@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { Combobox, FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { formatCPU, formatCredits, formatMemory, number } from "@/lib/format"
 import type { CloneConfig, DatasetInfo, FlavorInfo, ImageInfo, JobInfo } from "@/lib/types"
@@ -133,7 +134,7 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
       <Combobox name="image" label="Image" defaultValue={initial?.image} options={(images.data ?? []).map(({ name, image }) => ({ value: name, description: image }))} />
       <FlavorField flavors={(flavors.data ?? []).filter((item) => item.supported_kinds?.includes(initial?.kind ?? "job"))} initial={initial?.flavor} />
       <label className="grid gap-2 text-sm">Command arguments (one per line)
-        <textarea name="command" required defaultValue={initialCommand} className="rounded-md border border-input p-2" />
+        <Textarea name="command" required defaultValue={initialCommand} />
       </label>
       <BindingFields group={group} initial={initial?.bindings ?? initialBinding(binding)} datasetNames={initial?.datasets} />
     </FormDialog>}

@@ -185,7 +185,7 @@ export function Workloads({ group, scope }: PageProps) {
         }}
       >
           <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
-            pending={scope.pending} onCreated={openCreated}
+            pending={scope.pending} memberships={scope.memberships} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
       </DetailSheet>}
     </Sheet>
