@@ -78,12 +78,14 @@ helm upgrade --install heph charts/next-hephaestus \
 
 ### 2. Install the `heph` CLI
 
-Install the latest release; pass `--edge` for the latest `master` build:
+Three channels: **edge** (every merge to `master`), **nightly** (built daily at 02:00 UTC, also available as the server image tags `nightly-<YYYYMMDD>` and `nightly`) and **stable** (tagged releases, the default):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
 # latest master build:
 curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
+# latest nightly build:
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --nightly
 ```
 
 Or build from source:
