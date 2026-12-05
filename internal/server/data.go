@@ -51,7 +51,7 @@ func (s server) platform(u api.UserInfo) (*storage.S3, error) {
 	if err := dataTenant(u); err != nil {
 		return nil, err
 	}
-	if s.jobs == nil || s.jobs.Transfers.ObjectStorage() == nil {
+	if s.jobs.Transfers.ObjectStorage() == nil {
 		return nil, denied("UNAVAILABLE", "platform object storage is disabled")
 	}
 	return s.jobs.Transfers.ObjectStorage(), nil
