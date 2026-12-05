@@ -15,13 +15,11 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-var browseSlots = make(chan struct{}, 4)
-
-func withBrowseBudget(next handler) handler {
+func (s server) withBrowseBudget(next handler) handler {
 	return func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 		select {
-		case browseSlots <- struct{}{}:
-			defer func() { <-browseSlots }()
+		case s.browseSlots <- struct{}{}:
+			defer func() { <-s.browseSlots }()
 		default:
 			return denied("UNAVAILABLE", "file browsing is busy")
 		}

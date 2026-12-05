@@ -40,6 +40,8 @@ type server struct {
 	identities     *identityCache
 	signer         *auth.Signer
 	streamShutdown context.Context
+	browseSlots    chan struct{}
+	metricSlots    chan struct{}
 }
 
 type handler func(http.ResponseWriter, *http.Request, api.UserInfo, string) error
@@ -58,7 +60,8 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	}
 	s := server{cfg: cfg, auth: verifier, tenants: tenants, jobs: jobs, logs: logs, interactive: interactive,
 		streamShutdown: opts.StreamShutdown,
-		db:             opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
+		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
 	mux := &routes{chi.NewRouter()}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, map[string]string{"status": "ok"})

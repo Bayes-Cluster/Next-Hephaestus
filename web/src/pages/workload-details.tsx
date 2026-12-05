@@ -10,8 +10,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, mutate, resource, useQuery, withGroup } from "@/lib/api"
+import { groupLabel } from "@/lib/groups"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
-import { workloadTypes, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
+import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
 import { JobMetrics, jobMetricsRefreshInterval } from "./job-metrics"
 import { CreateJob } from "./workload-create"
@@ -23,6 +24,8 @@ type JobDetailProps = DetailProps & {
   onJobRemoved: JobRemoval; expectedUID?: string; group?: string
   /** True until the group the dashboard acts under is known. */
   pending?: boolean
+  /** The viewer's memberships name the groups a legacy ID may be spelled by. */
+  memberships?: GroupMembership[]
   onCreated: (job: JobInfo) => void
 }
 
@@ -39,7 +42,7 @@ export function clearDiscoveryBudgets() {
   discoveryBudgets.clear()
 }
 
-export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onCreated }: JobDetailProps) {
+export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, memberships, onCreated }: JobDetailProps) {
   const suffix = expectedUID ? `?${new URLSearchParams({ uid: expectedUID })}` : ""
   const client = useQueryClient()
   const [metricsOpen, setMetricsOpen] = useState(false)
@@ -87,7 +90,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
       <dl className="grid gap-3 sm:grid-cols-2">
         <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
         <DetailField label="Flavor">{archived.flavor}</DetailField>
-        <DetailField label="Group">{archived.group}</DetailField>
+        <DetailField label="Group">{groupLabel(memberships ?? [], archived.group)}</DetailField>
         <DetailField label="Exit code">{archived.exitCode == null ? undefined : String(archived.exitCode)}</DetailField>
         <DetailField label="Started">{date(archived.startedAt)}</DetailField>
         <DetailField label="Finished">{date(archived.finishedAt)}</DetailField>
@@ -95,7 +98,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
         <DetailField label="Run directory">{archived.runDirectory && `/workspace/${archived.runDirectory}`}</DetailField>
       </dl>
       {archived.terminal && archived.runDirectory &&
-        <SaveJobArtifact key={JSON.stringify([archived.uid, archived.group])} job={archived} />}
+        <SaveJobArtifact key={JSON.stringify([archived.uid, archived.group])} job={archived} memberships={memberships} />}
       {archived.runDirectory && <FileBrowser endpoint={`${resource("job-history", archived.uid)}/files`}
         group={archived.group || group} label="Browse output" title="Job output" />}
       <WorkloadLogs endpoint={`${path}/logs?${new URLSearchParams({ uid: archived.uid, ...(archived.group && { group: archived.group }) })}`}
@@ -137,7 +140,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, onC
     </section>
     <PodMetrics path={`${path}/metrics${suffix}`} />
     {!pending && finished && record.data?.terminal && record.data.runDirectory &&
-      <SaveJobArtifact key={JSON.stringify(["save", record.data.uid, record.data.group])} job={record.data} />}
+      <SaveJobArtifact key={JSON.stringify(["save", record.data.uid, record.data.group])} job={record.data} memberships={memberships} />}
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
@@ -175,7 +178,7 @@ type SavedVersion = {
   import?: { status: string; error?: string }
 }
 
-function SaveJobArtifact({ job }: { job: JobRecord }) {
+function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: GroupMembership[] }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [saved, setSaved] = useState<SavedVersion>()
@@ -217,7 +220,7 @@ function SaveJobArtifact({ job }: { job: JobRecord }) {
       </Select>}</Field>
       <Field label="Owner">{(id) => <Select name="owner" defaultValue="personal">
         <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="personal">Personal</SelectItem><SelectItem value="group">{job.group}</SelectItem></SelectContent>
+        <SelectContent><SelectItem value="personal">Personal</SelectItem><SelectItem value="group">{groupLabel(memberships ?? [], job.group)}</SelectItem></SelectContent>
       </Select>}</Field>
     </FormDialog>}
   </div>

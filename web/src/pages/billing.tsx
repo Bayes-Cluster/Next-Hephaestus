@@ -5,6 +5,7 @@ import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
+import { isLegacyGroupId } from "@/lib/groups"
 import { amountInput, formatCredits, formatDate, humanize, maxMicros, number, parseAmount, parseCredits } from "@/lib/format"
 import type { AdminBilling, BillingSummary, DailyBillingUsage, LedgerEntry, Page } from "@/lib/types"
 import type { PageProps } from "./overview"
@@ -153,6 +154,11 @@ const historyColumns = historyColumn.columns([
 ])
 
 const groupColumn = dataTableColumns<NonNullable<AdminBilling["groups"]>[number] & { currency: string }>()
+
+// A label spells a group by its display name and the ID that addresses it; internal legacy- IDs
+// from the billing upgrade stay out of the interface.
+type BillingGroup = Pick<NonNullable<AdminBilling["groups"]>[number], "display_name" | "group_id">
+const groupLabel = (group: BillingGroup) => isLegacyGroupId(group.group_id) ? group.display_name : `${group.display_name} (${group.group_id})`
 const groupColumns = groupColumn.columns([
   groupColumn.accessor("display_name", {
     header: "Group", meta: { className: "font-medium" },
@@ -218,8 +224,9 @@ export function BillingAdmin({ refresh }: PageProps) {
   const [editingRates, setEditingRates] = useState(false)
   const data = summary.data
   const groups = data?.groups ?? []
-  // Groups may share a display name, so the ID tells the options apart.
-  const options = groups.map((group) => ({ value: group.group_id, label: `${group.display_name} (${group.group_id})` }))
+  // Groups may share a display name, so the ID tells the options apart; internal legacy- IDs
+  // stay out of the interface and the option value keeps addressing the group.
+  const options = groups.map((group) => ({ value: group.group_id, label: groupLabel(group) }))
   const rateCard = rates.data?.current
   const rateHistory = rates.data?.history ?? []
   return <>
@@ -248,7 +255,7 @@ export function BillingAdmin({ refresh }: PageProps) {
         <DataTable columns={groupColumns} data={data?.groups?.map((group) => ({ ...group, currency: data.currency }))}
           enableSorting={false} empty="No group balances" rowId={(group) => group.group_id}
           actions={{ render: (group) => <Button variant="outline" size="sm"
-            aria-label={`Grant credits to ${group.display_name} (${group.group_id})`}
+            aria-label={`Grant credits to ${groupLabel(group)}`}
             onClick={() => setSelected(group.group_id)}>Grant credits</Button> }} />
       </Section>
     </QueryState>
