@@ -173,7 +173,12 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
       const result: { version: SavedVersion } = await response.json()
       requestKeys.current.delete(signature)
       setSaved(result.version)
-      void client.invalidateQueries({ queryKey: ["api", artifactPath(result.version.artifact_id)], exact: true })
+      // Every group-qualified detail of the saved artifact is marked stale, not just the one
+      // under the Job's group: a caller may have warmed another group's variant, and a save
+      // inside the freshness window would otherwise leave it showing the old versions.
+      void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>
+        scope === "api" && typeof url === "string" &&
+        url.split("?", 1)[0] === `/api/v1/artifacts/${result.version.artifact_id}` })
       // The catalog lists read the registry too: a save inside the freshness window would
       // otherwise stay missing from them until something else marked them stale.
       void client.invalidateQueries({ predicate: ({ queryKey: [scope, url] }) =>

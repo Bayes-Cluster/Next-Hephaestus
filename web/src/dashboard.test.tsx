@@ -2195,6 +2195,54 @@ test("saving a job's output as an artifact refreshes the catalog within the fres
   expect(after).toBeGreaterThan(initial)
 })
 
+test("saving a version refreshes the artifact detail warmed under another group", async () => {
+  const memberships2 = [
+    { id: "lab", display_name: "Lab", role: "member", default: true },
+    { id: "research", display_name: "Research", role: "member" },
+  ]
+  const versions = [{ id: "v1", version: 1, status: "approved" }, { id: "v2", version: 2, status: "private" }]
+  let saved = false
+  const fetch = mockAPI(member, {
+    "/api/v1/groups": memberships2,
+    "/api/v1/artifacts?type=dataset&limit=50&offset=0&group=research": () =>
+      Response.json({ artifacts: [{ id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public", versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions }], total: 1 }),
+    "/api/v1/artifacts/a1?group=research": () => Response.json({
+      id: "a1", name: "weights", type: "dataset", owner: "riley", visibility: "public",
+      versions: saved ? [...versions, { id: "v3", version: 3, status: "private" }] : versions,
+    }),
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    [scoped("/api/v1/job-history/old")]: archivedTrain,
+    "POST /api/v1/job-history/old/artifact?group=lab": () => {
+      saved = true
+      return Response.json({ version: { id: "v3", artifact_id: "a1", name: "weights", owner: "riley", version: 3, import: { status: "importing" } } }, { status: 202 })
+    },
+  })
+  // The viewer starts under research and warms the artifact's detail there.
+  localStorage.setItem("heph-group", "research")
+  history.replaceState({}, "", "/artifacts?selected=a1")
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "weights" }))
+  expect(await sheet.findByText("v1")).toBeVisible()
+  const researchReads = () => fetch.mock.calls.filter(([path]) => path === "/api/v1/artifacts/a1?group=research").length
+  expect(researchReads()).toBe(1)
+
+  // The save happens from a Job that runs under lab.
+  history.pushState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  fireEvent.click(await screen.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v3 · importing")).toBeVisible()
+
+  // Back under research inside the freshness window: the save marked every detail variant stale.
+  fireEvent.click(screen.getByRole("button", { name: "Search" }))
+  fireEvent.click(await screen.findByText("Research"))
+  history.pushState({}, "", "/artifacts?selected=a1")
+  window.dispatchEvent(new PopStateEvent("popstate"))
+  expect(await within(await screen.findByRole("dialog", { name: "weights" })).findByText("v3")).toBeVisible()
+  expect(researchReads()).toBe(2)
+})
+
 test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
   const fetch = mockAPI(member, {
     "/api/v1/jobs?history=true": [liveTrain, {
