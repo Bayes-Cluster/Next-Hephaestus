@@ -55,6 +55,12 @@
    kubectl -n hephaestus-system rollout status deploy/hephaestus-server --timeout=5m
    ```
 
+   Upgrading a release installed from a chart revision older than
+   `namespace.create`, or one that set `argoWorkflows.enabled: true`,
+   needs the one-time steps in the chart README "Upgrade" section —
+   without them Helm deletes the release namespace or the Argo podGC
+   ConfigMap on the first upgrade.
+
 ## Secrets, DNS and login
 
 The release namespace comes from `--create-namespace` (pass `-n hephaestus-system`); `namespace.create: true` renders it from the chart instead. Provision these Secrets through your secret manager or `kubectl` using protected inputs.

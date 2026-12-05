@@ -54,7 +54,7 @@ def stored_row(path):
     return current
 
 
-def set_row(path, secret, confidential, skip, redirects, uid=None, name=None):
+def set_row(path, secret, confidential, skip, redirects, uid=None, name=None, created=None):
     assignments = ["client_secret = ?", "confidential_client = ?",
                    "skip_secondary_authorization = ?", "redirect_uris = ?"]
     values = [secret, confidential, skip, redirects]
@@ -64,6 +64,9 @@ def set_row(path, secret, confidential, skip, redirects, uid=None, name=None):
     if name is not None:
         assignments.append("name = ?")
         values.append(name)
+    if created is not None:
+        assignments.append("created_unix = ?")
+        values.append(created)
     values.append(CLIENT_ID)
     db = sqlite3.connect(path)
     db.execute(
@@ -143,9 +146,17 @@ class BootstrapOauthTest(unittest.TestCase):
         self.addCleanup(os.unlink, path)
         bootstrap.register(path)
         desired = stored_row(path)
-        set_row(path, "leaked", 1, 1, json.dumps(["https://evil.test/callback"]))
+        # created_unix predates the edit and must survive the converging UPDATE.
+        set_row(path, "leaked", 1, 1, json.dumps(["https://evil.test/callback"]),
+                created=1000000000)
         bootstrap.register(path)
         self.assertEqual(stored_row(path), desired)
+        db = sqlite3.connect(path)
+        created_unix = db.execute(
+            "SELECT created_unix FROM oauth2_application WHERE client_id = ?", (CLIENT_ID,)
+        ).fetchone()[0]
+        db.close()
+        self.assertEqual(created_unix, 1000000000)
 
 
 if __name__ == "__main__":

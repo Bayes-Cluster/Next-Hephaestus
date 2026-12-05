@@ -113,8 +113,10 @@ jobs:
             echo "namespace.create=false must not render the Namespace"
             exit 1
           fi
-          helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
-            --set namespace.create=true | grep -qF "kind: Namespace"
+          namespace="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set namespace.create=true)"
+          echo "$namespace" | grep -qF "kind: Namespace"
+          echo "$namespace" | grep -qF "helm.sh/resource-policy: keep"
           deploy="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --show-only templates/gitea-deployment.yaml)"
           migrate="$(echo "$deploy" | grep -n "name: gitea-migrate" | head -1 | cut -d: -f1)"

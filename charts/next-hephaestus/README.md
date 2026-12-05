@@ -118,6 +118,16 @@ claim in the tenant namespace before onboarding.
 helm upgrade heph charts/next-hephaestus -n hephaestus-system -f <your-values>
 ```
 
+A release installed before `namespace.create` existed must keep its
+namespace first — otherwise the Namespace leaves the chart manifest and
+Helm deletes it with everything inside it. Annotate it once with
+`kubectl annotate namespace <release namespace> helm.sh/resource-policy=keep`,
+or run one upgrade with `--set namespace.create=true`. The same
+mechanism applies to a release that set `argoWorkflows.enabled: true`:
+the chart no longer renders `workflow-controller-configmap`, so Helm
+deletes that ConfigMap on upgrade; move the podGC settings into the
+Argo Workflows controller's own values before upgrading.
+
 Pods roll automatically on configuration changes (checksum
 annotations). The Gitea pod prepares app.ini, migrates the database and
 re-registers the OAuth application in its initContainers on every

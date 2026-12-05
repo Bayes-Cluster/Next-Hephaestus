@@ -29,10 +29,12 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Prepares app.ini and creates the database schema. With an argument
-        # the image entrypoint still runs docker-setup.sh and then execs
-        # `gitea migrate`; the wrapper adds `-c $GITEA_APP_INI`. Idempotent on
-        # every pod start and required before register touches gitea.db.
+        # Prepares app.ini and creates the database schema. With arguments,
+        # docker-entrypoint.sh runs docker-setup.sh and then execs them; the
+        # gitea wrapper prepends `-c $GITEA_APP_INI` when no -c/--config
+        # argument is present, so `gitea migrate` reads the app.ini this
+        # container copied. Idempotent on every pod start; register-oauth-app
+        # needs the schema it creates on a fresh volume.
         - name: gitea-migrate
           image: {{ .Values.gitea.image }}
           command: ["/bin/sh", "-ec"]
