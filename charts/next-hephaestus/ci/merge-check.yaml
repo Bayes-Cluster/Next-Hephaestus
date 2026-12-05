@@ -1,0 +1,16 @@
+# Rendered by CI next to the default values: keys the chart does not own must
+# survive under top-level maps the chart also writes (deep merge check), and the
+# chart-derived keys must be present.
+config:
+  web:
+    hami_scheduler_metrics_url: http://hami-scheduler.monitoring.svc:9399
+    hami_device_metrics_url: http://hami-device.monitoring.svc:9398
+  auth:
+    admin_usernames: [ci-admin]
+    dev_static_tokens:
+      ci-user: ci-secret
+  directory:
+    gitea:
+      directory_adapter_setting: keep-me
+  git:
+    credential_hosts: [git.example.com]

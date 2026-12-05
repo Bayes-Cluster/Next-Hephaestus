@@ -1,0 +1,259 @@
+# Production GPU cluster: external PostgreSQL, TLS ingress, Prometheus metering,
+# prepaid billing and HAMi-style fractional + exclusive GPU flavors over Kueue.
+# Prerequisites (HAMi pools, Kueue manager settings, JobSet, NetworkPolicy CIDRs,
+# StorageClasses, Secrets, DNS) are in docs/operations.md.
+
+image:
+  repository: ghcr.io/bayes-cluster/hephaestus-server
+  tag: v0.1.0
+
+publicScheme: https
+domain: heph.example.com
+appsDomain: "*.apps.heph.example.com"
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.tls: "true"
+  tls:
+    enabled: true
+    secretName: heph-console-tls
+
+storage:
+  driver: postgres
+  serverSecret: hephaestus-server-secrets
+
+persistence:
+  enabled: false
+
+replicaCount: 1
+
+gitAllowedHosts:
+  - github.com
+
+gitea:
+  enabled: true
+  host: gitea.example.com
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.tls: "true"
+    tls:
+      enabled: true
+      secretName: heph-gitea-tls
+  persistence:
+    storageClass: fast-nvme
+    size: 10Gi
+
+queues:
+  enabled: true
+  resources:
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: cpu-memory
+      spec: {}
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-shared
+      spec:
+        nodeLabels:
+          next-hephaestus.io/gpu-pool: shared
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-exclusive
+      spec:
+        nodeLabels:
+          next-hephaestus.io/gpu-pool: exclusive
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: cpu-cq
+      spec:
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory]
+            flavors:
+              - name: cpu-memory
+                resources:
+                  - name: cpu
+                    nominalQuota: "32"
+                  - name: memory
+                    nominalQuota: 128Gi
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: gpu-shared-cq
+      spec:
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory, nvidia.com/gpu, nvidia.com/total-gpumem, nvidia.com/total-gpucores]
+            flavors:
+              - name: gpu-shared
+                resources:
+                  - name: cpu
+                    nominalQuota: "32"
+                  - name: memory
+                    nominalQuota: 128Gi
+                  - name: nvidia.com/gpu
+                    nominalQuota: "8"
+                  - name: nvidia.com/total-gpumem
+                    nominalQuota: "49152"
+                  - name: nvidia.com/total-gpucores
+                    nominalQuota: "200"
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: gpu-exclusive-cq
+      spec:
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory, nvidia.com/gpu]
+            flavors:
+              - name: gpu-exclusive
+                resources:
+                  - name: cpu
+                    nominalQuota: "64"
+                  - name: memory
+                    nominalQuota: 256Gi
+                  - name: nvidia.com/gpu
+                    nominalQuota: "4"
+
+config:
+  server:
+    listen_addr: ":8080"
+    max_patch_bytes: 1048576
+    max_shm_size: 32Gi
+    max_scratch_size: 100Gi
+  web:
+    # Set to the in-cluster metrics endpoints for the installed HAMi chart.
+    hami_scheduler_metrics_url: ""
+    hami_device_metrics_url: ""
+  auth:
+    # Set an admin username or group before deploying with auto_approve disabled.
+    admin_usernames: [platform-admin]
+  billing:
+    mode: prepaid
+    currency: credits
+    grace_period_minutes: 60
+    block_during_warning: true
+    # Match the physical card memory in the shared HAMi pool.
+    card_memory_mib: 24576
+    rate_card:
+      cpu_core_hour_micros: 10000
+      memory_gib_hour_micros: 1000
+      gpu_hour_micros: 1000000
+  tenant:
+    auto_approve: false
+    namespace_prefix: u-
+    default_cluster_queue: cpu-cq
+    kueue_api_version: kueue.x-k8s.io/v1beta2
+    network_policy:
+      enabled: true
+      # Set Pod, Service, node and internal ingress CIDRs for this cluster.
+      cluster_cidrs: []
+      allowed_egress_cidrs: []
+      api_server_cidrs: []
+    workspace_pvc:
+      name: workspace-pvc
+      storage_class: shared-rwx
+      size: 50Gi
+      access_mode: ReadWriteMany
+    max_storage: 200Gi
+    max_volumes: 10
+    # Provision these CSI classes with allowVolumeExpansion: true.
+    storage_classes:
+      - name: shared-rwx
+        access_modes: [ReadWriteMany]
+        allow_expansion: true
+        default: true
+      - name: fast-nvme
+        access_modes: [ReadWriteOnce]
+        allow_expansion: true
+  storage_pool:
+    shared_storage_class: shared-rwx
+  metrics:
+    enabled: true
+    prometheus_url: http://prometheus.monitoring.svc:9090
+    idle_cpu_threshold: 25
+    idle_gpu_threshold: 5
+  object_storage:
+    enabled: false
+  images:
+    - name: ubuntu-dev
+      image: ubuntu:24.04
+      description: General-purpose CPU development image
+    - name: pytorch-cu124
+      image: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+      description: PyTorch CUDA 12.4 runtime
+  flavors:
+    - name: cpu-small
+      cpu: "2"
+      memory: 4Gi
+      max_shm_size: 1Gi
+      max_scratch_size: 10Gi
+      supported_kinds: [job, jobset, devpod, workflow]
+    - name: cpu-medium
+      cpu: "4"
+      memory: 8Gi
+      max_shm_size: 2Gi
+      max_scratch_size: 20Gi
+      supported_kinds: [job, jobset, devpod, workflow]
+    - name: gpu-quarter
+      cpu: "4"
+      memory: 16Gi
+      gpu: 1
+      gpu_mem_mib: 6144
+      gpu_cores: 25
+      isolation_profile: shared-vgpu
+      max_shm_size: 4Gi
+      max_scratch_size: 30Gi
+      node_selector:
+        next-hephaestus.io/gpu-pool: shared
+      supported_kinds: [job, devpod, workflow]
+    - name: gpu-half
+      cpu: "8"
+      memory: 32Gi
+      gpu: 1
+      gpu_mem_mib: 12288
+      gpu_cores: 50
+      isolation_profile: shared-vgpu
+      max_shm_size: 8Gi
+      max_scratch_size: 50Gi
+      node_selector:
+        next-hephaestus.io/gpu-pool: shared
+      supported_kinds: [job, devpod, workflow]
+    - name: gpu-1x
+      cpu: "8"
+      memory: 32Gi
+      gpu: 1
+      isolation_profile: exclusive-gpu
+      max_shm_size: 8Gi
+      max_scratch_size: 50Gi
+      node_selector:
+        next-hephaestus.io/gpu-pool: exclusive
+      supported_kinds: [job, jobset, devpod, workflow]
+    - name: gpu-4x
+      cpu: "32"
+      memory: 128Gi
+      gpu: 4
+      isolation_profile: exclusive-gpu
+      max_shm_size: 32Gi
+      max_scratch_size: 100Gi
+      node_selector:
+        next-hephaestus.io/gpu-pool: exclusive
+      supported_kinds: [job, jobset, devpod, workflow]
+

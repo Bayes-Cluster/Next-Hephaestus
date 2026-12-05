@@ -1,0 +1,136 @@
+# Defaults carry the configuration and manifests every scenario shares; the
+# scenario files complete them per environment:
+# values-dev-cpu.yaml (k3s CPU), values-prod-gpu.yaml (external PostgreSQL,
+# TLS, prepaid billing) and values-prod-hami.yaml (HAMi GPU, SQLite PVC).
+
+# Public origin of the web console: <publicScheme>://<domain>. The chart
+# derives web.public_url, web.proxy_wildcard_domain (from appsDomain), the
+# OAuth bootstrap callback and, with gitea.enabled, auth.issuer_url,
+# directory.gitea.* and the in-cluster git.* service pointers from these.
+publicScheme: http
+domain: heph.dev.test
+# DevPod wildcard host forwarded to the server Ingress. Empty renders neither
+# the second Ingress rule nor web.proxy_wildcard_domain.
+appsDomain: "*.apps.heph.dev.test"
+
+image:
+  repository: ghcr.io/bayes-cluster/hephaestus-server
+  # Defaults to the Chart.yaml appVersion. Edge builds use :main or :sha-<short>.
+  tag: ""
+
+replicaCount: 1
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: heph-console-tls
+
+# sqlite stores the control-plane database on the PVC below. postgres reads
+# HEPH_STORAGE_DSN and HEPH_WEB_SIGNING_KEY from the server Secret, drops the
+# data volume and allows replicaCount > 1.
+storage:
+  driver: sqlite
+  # Supplies optional HEPH_* environment variables for the server. With
+  # driver: postgres the keys HEPH_STORAGE_DSN and HEPH_WEB_SIGNING_KEY are
+  # required; create it out of band (see chart README).
+  serverSecret: hephaestus-server-secrets
+
+persistence:
+  # Disabled automatically for storage.driver: postgres.
+  enabled: true
+  name: hephaestus-server-storage
+  # Point an existing claim at a running installation instead of creating one.
+  existingClaim: ""
+  # Empty selects the cluster default StorageClass.
+  storageClass: local-path
+  size: 5Gi
+  accessModes: [ReadWriteOnce]
+
+# External Git hosts tenant workloads may clone. With gitea.enabled the built-in
+# Gitea host is prepended; without it this list stands alone.
+gitAllowedHosts:
+  - github.com
+
+gitea:
+  enabled: true
+  host: gitea.dev.test
+  image: docker.io/gitea/gitea:1.26.2-rootless
+  bootstrapImage: python:3.12-alpine
+  ingress:
+    enabled: true
+    className: traefik
+    annotations: {}
+    tls:
+      enabled: false
+      secretName: heph-gitea-tls
+  persistence:
+    # Empty selects the cluster default StorageClass.
+    storageClass: local-path
+    size: 10Gi
+
+# Kueue objects (ResourceFlavor, ClusterQueue, Cohort, LocalQueue) rendered
+# verbatim. Install Kueue before enabling; size the quotas to schedulable
+# capacity.
+queues:
+  enabled: true
+  resources: []
+  # - apiVersion: kueue.x-k8s.io/v1beta2
+  #   kind: ResourceFlavor
+  #   metadata:
+  #     name: cpu-default
+  # - apiVersion: kueue.x-k8s.io/v1beta2
+  #   kind: ClusterQueue
+  #   metadata:
+  #     name: default-cq
+  #   spec:
+  #     ...
+
+# Applies the Argo Workflows podGC defaults the platform expects. The Argo
+# controller (which owns the target namespace, `argo` by default) must be
+# installed first.
+argoWorkflows:
+  enabled: false
+  namespace: argo
+  podGC:
+    strategy: OnWorkflowCompletion
+    deleteDelayDuration: 1h
+
+# Free-form server configuration rendered into the hephaestus-server-config
+# ConfigMap as server.yaml. Keys the chart derives (web.public_url,
+# web.proxy_wildcard_domain, storage.driver, storage.dsn and, with
+# gitea.enabled, auth.issuer_url, auth.client_id, auth.audience,
+# auth.username_claim, auth.groups_claim, directory.gitea.*, git.*) win over
+# this map; every other key is kept as written. configs/server.example.yaml
+# documents the full surface.
+config:
+  server:
+    listen_addr: ":8080"
+    max_patch_bytes: 1048576
+  git:
+    init_image: alpine/git:2.47.2
+  tenant:
+    namespace_prefix: u-
+    default_cluster_queue: default-cq
+    kueue_api_version: kueue.x-k8s.io/v1beta2
+    network_policy:
+      enabled: true
+      cluster_cidrs: []
+      allowed_egress_cidrs: []
+      api_server_cidrs: []
+    workspace_pvc:
+      name: workspace-pvc
+      storage_class: local-path
+      size: 50Gi
+      access_mode: ReadWriteOnce
+    max_storage: 200Gi
+    max_volumes: 10
+    storage_classes:
+      - name: local-path
+        access_modes: [ReadWriteOnce]
+        allow_expansion: false
+        default: true
+  images: []
+  flavors: []
