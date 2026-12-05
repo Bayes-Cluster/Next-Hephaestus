@@ -21,6 +21,22 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/gitea-configmaps.yaml") . | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      {{- with .Values.gitea.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gitea.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gitea.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gitea.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -81,9 +97,59 @@ spec:
             - name: bootstrap
               mountPath: /bootstrap
               readOnly: true
+        {{- if .Values.gitea.admin.existingSecret }}
+        # Creates the first Gitea administrator from the gitea.admin
+        # .existingSecret (keys username, email, password). Runs after migrate
+        # so the schema exists; skips when an administrator with that username
+        # already exists, so every pod start is idempotent. The password is an
+        # argument of this container only.
+        - name: create-admin-user
+          image: {{ .Values.gitea.image }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              cp /config/app.ini "${GITEA_APP_INI}"
+              : "${username:?admin secret must carry the username key}"
+              : "${email:?admin secret must carry the email key}"
+              : "${password:?admin secret must carry the password key}"
+              if /usr/local/bin/docker-entrypoint.sh gitea admin user list --admin | grep -qw "${username}"; then
+                echo "admin user ${username} already exists"
+              else
+                exec /usr/local/bin/docker-entrypoint.sh gitea admin user create \
+                  --username "${username}" --email "${email}" --password "${password}" \
+                  --admin --must-change-password=false
+              fi
+          env:
+            - name: GITEA_APP_INI
+              value: /var/lib/gitea/app.ini
+            - name: GITEA__server__ROOT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: gitea-config
+                  key: GITEA__server__ROOT_URL
+          envFrom:
+            - secretRef:
+                name: gitea-secrets
+            - secretRef:
+                name: {{ .Values.gitea.admin.existingSecret }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: config
+              mountPath: /config
+              readOnly: true
+        {{- end }}
       containers:
         - name: gitea
           image: {{ .Values.gitea.image }}
+          {{- with .Values.gitea.imagePullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -99,9 +165,23 @@ spec:
                 configMapKeyRef:
                   name: gitea-config
                   key: GITEA__server__ROOT_URL
+            {{- range .Values.gitea.extraEnv }}
+            {{- if has .name (list "GITEA_APP_INI" "GITEA__server__ROOT_URL") }}
+            {{- fail (printf "gitea.extraEnv must not override the chart-managed variable %s" .name) }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gitea.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           envFrom:
+            - configMapRef:
+                name: gitea-config
             - secretRef:
                 name: gitea-secrets
+          {{- with .Values.gitea.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 3000

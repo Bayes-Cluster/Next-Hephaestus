@@ -10,6 +10,10 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
    kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.storage.serverSecret }} \
      --from-literal=HEPH_STORAGE_DSN="postgres://user:password@host:5432/dbname?sslmode=require" \
      --from-literal=HEPH_WEB_SIGNING_KEY="$(openssl rand -hex 32)"
+{{- else }}
+   Optional but recommended: put a HEPH_WEB_SIGNING_KEY (openssl rand -hex 32)
+   into the {{ .Values.storage.serverSecret }} Secret — without it, sign-ins
+   and DevPod sessions break on every server restart (chart README: Secrets).
 {{- end }}
 
    TLS Ingress hosts need their certificate Secrets as well when tls is enabled.
@@ -23,11 +27,20 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
    kubectl -n {{ .Release.Namespace }} rollout status deploy/hephaestus-server --timeout=5m
 
 {{- if .Values.gitea.enabled }}
+{{- if .Values.gitea.admin.existingSecret }}
+4. Sign in as the first Gitea administrator:
+
+   The pod creates the administrator from the secret
+   {{ .Values.gitea.admin.existingSecret }} on every start. Its username must
+   be listed in config.auth.admin_usernames to receive the administrator
+   role; the default values already list platform-admin.
+{{- else }}
 4. Create the first Gitea administrator and sign in:
 
    kubectl -n {{ .Release.Namespace }} exec deploy/gitea -- gitea admin user create \
      --username platform-admin --email admin@example.com --random-password --admin
    The username must be listed in config.auth.admin_usernames to receive the
    administrator role; the default values already list platform-admin.
+{{- end }}
    heph login {{ .Values.publicScheme }}://{{ .Values.domain }}
 {{- end }}

@@ -11,15 +11,19 @@ metadata:
 {{ toYaml . | indent 4 }}
   {{- end }}
 spec:
+  {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
   {{- if .Values.ingress.tls.enabled }}
   tls:
     - hosts:
         - {{ .Values.domain | quote }}
-        {{- if .Values.appsDomain }}
-        - {{ .Values.appsDomain | quote }}
-        {{- end }}
       secretName: {{ .Values.ingress.tls.secretName }}
+    {{- if .Values.appsDomain }}
+    - hosts:
+        - {{ .Values.appsDomain | quote }}
+      secretName: {{ .Values.ingress.tls.appsSecretName | default .Values.ingress.tls.secretName }}
+    {{- end }}
   {{- end }}
   rules:
     - host: {{ .Values.domain | quote }}

@@ -1,0 +1,60 @@
+# Rendered by the Check chart customization fields step: every optional
+# production field the chart supports, set at once. The step asserts the
+# rendered Deployments, ConfigMap and Ingress carry them, the admin
+# initContainer orders after gitea-migrate and register-oauth-app, and that
+# the default render contains none of them.
+imagePullSecrets:
+  - name: regcred
+imagePullPolicy: Always
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+nodeSelector:
+  node-pool: control-plane
+tolerations:
+  - key: node-pool
+    operator: Equal
+    value: control-plane
+    effect: NoSchedule
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 1
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: hephaestus-server
+extraEnv:
+  - name: HEPH_EXAMPLE
+    value: "1"
+
+ingress:
+  tls:
+    enabled: true
+    secretName: console-cert
+    appsSecretName: apps-cert
+
+gitea:
+  admin:
+    existingSecret: gitea-admin
+  config:
+    GITEA__service__DISABLE_REGISTRATION: "false"
+  imagePullSecrets:
+    - name: regcred
+  imagePullPolicy: Always
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+  nodeSelector:
+    node-pool: control-plane
+  tolerations:
+    - key: node-pool
+      operator: Equal
+      value: control-plane
+      effect: NoSchedule
+  extraEnv:
+    - name: GITEA__log__LEVEL
+      value: debug

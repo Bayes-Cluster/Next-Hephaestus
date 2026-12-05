@@ -137,5 +137,52 @@ jobs:
               exit 1
             fi
           done
+      - name: Check chart customization fields
+        run: |
+          values="charts/next-hephaestus/ci/customization.yaml"
+          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system -f "$values")"
+          for want in \
+            "imagePullPolicy: Always" \
+            "name: regcred" \
+            "node-pool: control-plane" \
+            "name: HEPH_EXAMPLE" \
+            "name: GITEA__log__LEVEL" \
+            "GITEA__service__DISABLE_REGISTRATION" \
+            "secretName: console-cert" \
+            "secretName: apps-cert"; do
+            echo "$rendered" | grep -qF -e "$want"
+          done
+          deploy="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f "$values" --show-only templates/gitea-deployment.yaml)"
+          echo "$deploy" | grep -qF "name: gitea-admin"
+          migrate="$(echo "$deploy" | grep -n "name: gitea-migrate" | head -1 | cut -d: -f1)"
+          register="$(echo "$deploy" | grep -n "name: register-oauth-app" | head -1 | cut -d: -f1)"
+          admin="$(echo "$deploy" | grep -n "name: create-admin-user" | head -1 | cut -d: -f1)"
+          if [ -z "$migrate" ] || [ -z "$register" ] || [ -z "$admin" ] || [ "$migrate" -ge "$register" ] || [ "$register" -ge "$admin" ]; then
+            echo "gitea Deployment must run migrate, register, then the admin initContainer"
+            exit 1
+          fi
+          # A name the chart manages must fail the render instead of silently
+          # overriding it.
+          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set 'extraEnv[0].name=HEPH_SERVER_IMAGE' --set 'extraEnv[0].value=x' >/dev/null 2>&1; then
+            echo "extraEnv must fail the render on a chart-managed name"
+            exit 1
+          fi
+          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --set 'gitea.config.GITEA__server__ROOT_URL=http://stale.test' >/dev/null 2>&1; then
+            echo "gitea.config must fail the render on GITEA__server__ROOT_URL"
+            exit 1
+          fi
+          # With defaults none of the optional fields render; the PVCs render
+          # resources:, so scope the absence checks to the two Deployments.
+          default="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            --show-only templates/server-deployment.yaml --show-only templates/gitea-deployment.yaml)"
+          for banned in imagePullSecrets imagePullPolicy nodeSelector tolerations affinity resources create-admin-user regcred; do
+            if echo "$default" | grep -qF -e "$banned"; then
+              echo "optional field must not render with default values: $banned"
+              exit 1
+            fi
+          done
       - name: Test OAuth bootstrap script
         run: python3 charts/next-hephaestus/tests/test_bootstrap_oauth.py

@@ -73,9 +73,55 @@ secret manager or `kubectl`:
 
 | Secret | Required keys | When |
 | --- | --- | --- |
-| `hephaestus-server-secrets` (set `storage.serverSecret`) | `HEPH_STORAGE_DSN` (PostgreSQL DSN) and `HEPH_WEB_SIGNING_KEY` (random, ≥ 32 bytes) | `storage.driver: postgres` only — the server requires neither with SQLite |
+| `hephaestus-server-secrets` (set `storage.serverSecret`) | `HEPH_STORAGE_DSN` (PostgreSQL DSN) and `HEPH_WEB_SIGNING_KEY` (random, ≥ 32 bytes) | postgres requires both; with SQLite the signing key is optional but keeps sign-ins and DevPod sessions alive across restarts — without it every restart issues a fresh key |
 | `gitea-secrets` | `GITEA__security__SECRET_KEY` (`openssl rand -hex 32`) | `gitea.enabled` |
+| the Secret named by `gitea.admin.existingSecret` | `username`, `email`, `password` | optional — the Gitea pod creates that administrator idempotently on every start |
 | TLS secrets (`heph-console-tls`, `heph-gitea-tls` by default) | `tls.crt`, `tls.key` | `ingress.tls.enabled` / `gitea.ingress.tls.enabled` |
+
+## Deployment customization
+
+Optional fields render only when set. The server Deployment takes
+`imagePullSecrets`, `imagePullPolicy`, `resources`, `nodeSelector`,
+`tolerations`, `affinity` and `extraEnv` at the top level; the Gitea
+Deployment the same names under `gitea.`. Set `imagePullPolicy: Always`
+when running a rolling `:main` edge tag — without it the kubelet keeps the
+first pulled image. `extraEnv` appends container environment variables; a
+name the chart sets itself (`HEPH_*` on the server, `GITEA_APP_INI` and
+`GITEA__server__ROOT_URL` on Gitea) fails the render instead of silently
+overriding.
+
+`gitea.config` is a flat map of complete `GITEA__*` environment names
+rendered into the `gitea-config` ConfigMap and applied to the Gitea
+process, for example `GITEA__service__DISABLE_REGISTRATION: "false"`. Keep
+it free of keys the `gitea-secrets` Secret carries (conventionally
+`GITEA__security__SECRET_KEY`): both reach the container as environment
+variables and their overlap behavior is unspecified. The chart-rendered
+`GITEA__server__ROOT_URL` is refused at render time.
+
+With `gitea.admin.existingSecret` pointing at a Secret carrying `username`,
+`email` and `password`, the Gitea pod creates that administrator after the
+database migration on every start, skipping when an administrator with that
+username exists. Without it, the release notes print the manual
+`gitea admin user create` command. Either way the username must be listed
+in `config.auth.admin_usernames` (default `[platform-admin]`) to receive
+the Hephaestus administrator role.
+
+Ingress annotations are free-form (`ingress.annotations`,
+`gitea.ingress.annotations`); examples for large artifact uploads and
+long-lived DevPod streams:
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    traefik.ingress.kubernetes.io/buffering: |
+      maxRequestBodyBytes: 67108864
+```
+
+`ingress.tls.appsSecretName` gives the `appsDomain` wildcard its own
+certificate Secret; empty falls back to `ingress.tls.secretName`.
 
 ## Derived configuration
 
@@ -148,8 +194,9 @@ heph whoami
 ```
 
 Create the first Gitea administrator first (the release notes print the
-command); for a multi-replica JobSet, use a `ReadWriteMany` workspace or
-submit with `--no-workspace`.
+command; set `gitea.admin.existingSecret` to have the pod create it); for
+a multi-replica JobSet, use a `ReadWriteMany` workspace or submit with
+`--no-workspace`.
 
 ## Adopting a cluster installed from `deploy/`
 

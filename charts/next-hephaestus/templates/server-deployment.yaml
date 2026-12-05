@@ -22,6 +22,22 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: hephaestus-server
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -32,6 +48,9 @@ spec:
       containers:
         - name: server
           image: {{ include "next-hephaestus.serverImage" . }}
+          {{- with .Values.imagePullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           env:
             - name: HEPH_LEASE_NAMESPACE
               valueFrom:
@@ -51,10 +70,22 @@ spec:
             {{- end }}
             - name: HEPH_SERVER_IMAGE
               value: {{ include "next-hephaestus.serverImage" . }}
+            {{- range .Values.extraEnv }}
+            {{- if has .name (list "HEPH_LEASE_NAMESPACE" "HEPH_STORAGE_DSN" "HEPH_WEB_SIGNING_KEY" "HEPH_SERVER_IMAGE") }}
+            {{- fail (printf "extraEnv must not override the chart-managed variable %s" .name) }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.storage.serverSecret }}
                 optional: true
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
