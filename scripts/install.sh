@@ -1,9 +1,13 @@
 #!/bin/sh
 # Install the heph CLI from Next-Hephaestus GitHub Releases.
 #
-#   install.sh          install the latest stable release
-#   install.sh --edge   install the latest master build (the rolling "edge"
-#                       pre-release published by .github/workflows/edge.yml)
+#   install.sh            install the latest stable release
+#   install.sh --edge     install the latest master build (the rolling "edge"
+#                         pre-release)
+#   install.sh --nightly  install the latest nightly build (the rolling
+#                         "nightly" pre-release)
+#
+# Both pre-releases are published by .github/workflows/builds.yml.
 #
 # Override the target directory with HEPH_INSTALL_DIR (default /usr/local/bin).
 #
@@ -22,18 +26,23 @@ die() {
 
 usage() {
   cat >&2 <<EOF
-Usage: sh install.sh [--edge]
+Usage: sh install.sh [--edge | --nightly]
 
-  --edge  install the latest master build instead of the latest release
+  (none)     stable: the latest tagged release
+  --edge     edge: the latest master build
+  --nightly  nightly: the daily master build (02:00 UTC)
 
 Environment:
   HEPH_INSTALL_DIR  target directory (default: /usr/local/bin)
 EOF
 }
 
+# --edge and --nightly name a rolling pre-release, recreated on a tag of the
+# same name by every build of its channel (.github/workflows/builds.yml).
 case "${1:-}" in
   '') ;;
-  --edge) edge=1 ;;
+  --edge) tag=edge ;;
+  --nightly) tag=nightly ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 1 ;;
 esac
@@ -83,10 +92,7 @@ fetch() {
   esac
 }
 
-if [ "${edge:-0}" -eq 1 ]; then
-  # The edge pre-release is recreated on tag "edge" by every master build.
-  tag=edge
-else
+if [ -z "${tag:-}" ]; then
   # /releases/latest redirects to /releases/tag/<tag>; reading the final URL
   # resolves the newest stable release on github.com alone, without the JSON
   # API and its unauthenticated rate limit.
