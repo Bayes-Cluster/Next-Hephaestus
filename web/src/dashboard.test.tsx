@@ -2402,13 +2402,14 @@ test("a spent discovery budget stays spent after the group scope resolves", asyn
   expect(reads).toBe(10)
 }, 30000)
 
-// These two tests hold the query client in hand, so they can drive the fetch paths no control
-// reaches: a direct fetch of the history query and cache eviction like garbage collection.
-const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>) => {
+// These tests hold the query client in hand, so they can drive the fetch paths no control
+// reaches: a direct fetch of the history query, garbage collection, and cleanup under a refused
+// read.
+const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>, initial = "/workloads/jobs/bake") => {
   mockAPI(member, routes)
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/workloads/jobs/bake"]}>
+      <MemoryRouter initialEntries={[initial]}>
         <Routes>
           <Route path="/workloads/:kind?/:name?" element={<Workloads group="lab" scope={{
             group: "lab", memberships: memberships as GroupMembership[], pending: false, select: () => {},
@@ -2419,7 +2420,10 @@ const renderWorkloads = (client: QueryClient, routes: Record<string, unknown>) =
     </QueryClientProvider>)
 }
 const notFound = () => Response.json({ error: { code: "NOT_FOUND", message: "job not found" } }, { status: 404 })
-const refetchClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } } })
+const refetchClient = (gcTime?: number) => new QueryClient({ defaultOptions: {
+  queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, ...(gcTime !== undefined && { gcTime }) } } })
+const historyQuery = (client: QueryClient) =>
+  client.getQueryCache().findAll({ queryKey: ["api", "/api/v1/job-history/bake-uid?group=lab"] })[0]
 
 test("a spent budget issues no request even when the query itself is refetched", async () => {
   let reads = 0
@@ -2435,16 +2439,19 @@ test("a spent budget issues no request even when the query itself is refetched",
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
   // A direct fetch of the history query bypasses `enabled`; the spent budget must still hold.
-  const query = client.getQueryCache().findAll({ queryKey: ["api", "/api/v1/job-history/bake-uid?group=lab"] })[0]
+  // Wait for the query to be idle first, so in-flight deduplication cannot mask a regression.
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
   query.fetch().catch(() => {})
   await new Promise((resolve) => setTimeout(resolve, 2300))
   expect(reads).toBe(10)
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
 
-test("a spent budget survives cache eviction when the drawer reopens", async () => {
+test("a spent budget survives garbage collection when the drawer reopens", async () => {
   let reads = 0
-  const client = refetchClient()
+  // A short gcTime stands in for the default five idle minutes after the drawer closes.
+  const client = refetchClient(50)
   renderWorkloads(client, {
     "/api/v1/jobs?history=true": [liveDone],
     ...bakeRoutes(liveDone, () => {
@@ -2452,19 +2459,51 @@ test("a spent budget survives cache eviction when the drawer reopens", async () 
       return notFound()
     }),
   })
-  let drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
-  // Empty the cache the way garbage collection would after five idle minutes.
-  client.removeQueries({ predicate: (query) => query.queryKey[0] === "api" })
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  // The garbage collector removes the history entry itself.
+  await waitFor(() => expect(historyQuery(client)).toBeUndefined(), { timeout: 4000 })
+  // Remove what is left the way the collector would: closed drawer, so every entry is unobserved
+  // and idle. Whatever the budget lives in must survive this.
+  client.removeQueries({ predicate: (query) => query.queryKey[0] === "api" })
   fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
-  drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
-  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  const reopened = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await reopened.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
   await new Promise((resolve) => setTimeout(resolve, 2300))
   expect(reads).toBe(10)
-  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(reopened.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+}, 30000)
+
+test("a refused read does not block the gone read once cleanup removes the live job", async () => {
+  let reads = 0
+  let liveUp = true
+  const client = refetchClient()
+  renderWorkloads(client, {
+    "/api/v1/jobs?history=true": [liveDone],
+    "GET /api/v1/jobs/bake?uid=bake-uid": () => liveUp ? Response.json(liveDone) : notFound(),
+    "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+    [scoped("/api/v1/job-history/bake-uid")]: () => {
+      reads += 1
+      return liveUp ? notFound() : Response.json(bakeRecord({ status: "Failed", reason: "OOMKilled", exitCode: 137 }))
+    },
+  }, "/workloads/jobs/bake?uid=bake-uid")
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
+  expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
+  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  // Refuse one read through the same bypass and wait for it to settle.
+  const query = historyQuery(client)
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  query.fetch().catch(() => {})
+  await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
+  expect(reads).toBe(10)
+  // Cleanup removes the live object; the gone branch reads once from history and renders it.
+  liveUp = false
+  client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" && String(query.queryKey[1]).startsWith("/api/v1/jobs/") })
+  expect(await drawer.findByText("OOMKilled", {}, { timeout: 4000 })).toBeVisible()
+  expect(reads).toBe(11)
 }, 30000)
 
 test("a live terminal job without a retained run directory offers no save and stops polling", async () => {

@@ -37,6 +37,9 @@ const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted
 // map with the query cache.
 const discoveryBudgets = new Map<string, number>()
 const discoveryAttempts = 10
+// What a refused read settles with. It is not terminal and carries no run directory, so neither
+// the save gate nor the archived drawer treats it as a record.
+const noRecord: JobRecord = { uid: "", name: "", kind: "", group: "", status: "", terminal: false, createdAt: "" }
 
 export function clearDiscoveryBudgets() {
   discoveryBudgets.clear()
@@ -70,7 +73,11 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
   const found = client.getQueryData<JobRecord>(["api", recordKey])?.terminal
   const record = useQuery<JobRecord>(recordKey, (path, signal) => {
     if (gone) return get<JobRecord>(path, signal)
-    if ((discoveryBudgets.get(discoveryKey) ?? 0) >= discoveryAttempts) return new Promise<JobRecord>(() => {})
+    if ((discoveryBudgets.get(discoveryKey) ?? 0) >= discoveryAttempts) {
+      // A refused read settles at once with whatever the cache holds, so no fetch stays in flight:
+      // an in-flight refusal would be joined by the gone read after cleanup and block it forever.
+      return Promise.resolve(client.getQueryData<JobRecord>(["api", recordKey]) ?? noRecord)
+    }
     discoveryBudgets.set(discoveryKey, (discoveryBudgets.get(discoveryKey) ?? 0) + 1)
     return get<JobRecord>(path, signal).then((record) => {
       if (record.terminal) discoveryBudgets.delete(discoveryKey)
