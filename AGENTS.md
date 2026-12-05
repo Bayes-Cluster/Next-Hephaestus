@@ -29,7 +29,7 @@ All changes under `web/src/` **must** follow [`docs/design-system.md`](docs/desi
 
 ## Testing
 
-Put Go `Test…` functions in adjacent `*_test.go` files. Run `make test` for race-enabled tests or `go test ./internal/server` for a focused run. Put UI tests in `web/src/` as `*.test.tsx` and run `npm --prefix web test` for Vitest with jsdom and React Testing Library. CI also builds both layers and renders the Kustomize overlays. CI sets no numeric coverage threshold.
+Put Go `Test…` functions in adjacent `*_test.go` files. Run `make test` for race-enabled tests or `go test ./internal/server` for a focused run. Put UI tests in `web/src/` as `*.test.tsx` and run `npm --prefix web test` for Vitest with jsdom and React Testing Library. CI also builds both layers and checks the Helm chart with `helm lint` and `helm template` over the default, scenario and check values files. CI sets no numeric coverage threshold.
 
 ## Commits and Pull Requests
 

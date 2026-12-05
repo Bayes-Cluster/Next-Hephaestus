@@ -1,12 +1,17 @@
 # next-hephaestus Helm chart
 
 Deploys the Hephaestus control plane with built-in Gitea, the platform
-Kueue queues and the Argo Workflows podGC settings. A release needs Helm
-3.16+ (the chart itself renders with older clients; adopting an existing
-cluster installed from `deploy/` needs `--take-ownership`, which Helm
-introduced in 3.16.0).
+Kueue queues and the Argo Workflows podGC settings. Older Helm clients
+render the chart fine; adopting a cluster that was installed from
+`deploy/` needs Helm 3.17 or newer, where the `--take-ownership` flag
+was introduced.
 
 ## Install
+
+Always install with a scenario values file — `values.yaml` alone is not
+a complete deployment: it fills no `queues.resources`, so while
+`config.tenant.default_cluster_queue` names a queue, Kueue has no
+ClusterQueue to admit Jobs against.
 
 ```sh
 helm upgrade --install heph charts/next-hephaestus \
@@ -15,7 +20,9 @@ helm upgrade --install heph charts/next-hephaestus \
 ```
 
 The rendered namespace is the release namespace; all namespaced objects
-follow `-n`. The chart also renders the Namespace object itself.
+follow `-n`. The chart also renders the Namespace object itself. Helm
+waits for the Gitea OAuth bootstrap Job within `--timeout` (default 5m);
+the Job allows ten minutes, so pass `--timeout 10m` to let it finish.
 
 ## Scenario values
 
@@ -64,7 +71,7 @@ secret manager or `kubectl`:
 
 | Secret | Required keys | When |
 | --- | --- | --- |
-| `hephaestus-server-secrets` (set `storage.serverSecret`) | `HEPH_WEB_SIGNING_KEY` (random, ≥ 32 bytes); `HEPH_STORAGE_DSN` with `storage.driver: postgres` | always |
+| `hephaestus-server-secrets` (set `storage.serverSecret`) | `HEPH_STORAGE_DSN` (PostgreSQL DSN) and `HEPH_WEB_SIGNING_KEY` (random, ≥ 32 bytes) | `storage.driver: postgres` only — the server requires neither with SQLite |
 | `gitea-secrets` | `GITEA__security__SECRET_KEY` (`openssl rand -hex 32`) | `gitea.enabled` |
 | TLS secrets (`heph-console-tls`, `heph-gitea-tls` by default) | `tls.crt`, `tls.key` | `ingress.tls.enabled` / `gitea.ingress.tls.enabled` |
 
@@ -112,13 +119,30 @@ helm upgrade heph charts/next-hephaestus -n hephaestus-system -f <your-values>
 Pods roll automatically on configuration changes (checksum annotations);
 the Gitea OAuth bootstrap Job re-runs after every release
 (`helm.sh/hook: post-install,post-upgrade` with
-`before-hook-creation`) and is idempotent.
+`before-hook-creation`) and is idempotent. Helm waits for the hook
+within `--timeout` (default 5m); the Job allows ten minutes, so pass
+`--timeout 10m` to let it finish.
+
+## First sign-in on a dev cluster
+
+With DNS pointing the scenario hosts at the cluster, or for a quick
+check against the Service:
+
+```sh
+kubectl -n hephaestus-system port-forward svc/hephaestus-server 8080:8080
+heph login --server http://127.0.0.1:8080
+heph whoami
+```
+
+Create the first Gitea administrator first (the release notes print the
+command); for a multi-replica JobSet, use a `ReadWriteMany` workspace or
+submit with `--no-workspace`.
 
 ## Adopting a cluster installed from `deploy/`
 
 Resources installed with `kubectl apply -k` carry no Helm annotations, so
 the first `helm upgrade --install` refuses to touch them. Take ownership
-once (Helm 3.16.0+):
+once (Helm 3.17 or newer):
 
 ```sh
 helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \

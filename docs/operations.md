@@ -3,6 +3,14 @@
 ## Deploy the chart
 
 1. Prepare Kubernetes 1.33 with an enforcing NetworkPolicy CNI, NVIDIA drivers and container runtime, HAMi in classic device-plugin mode on the shared pool, and whole-device allocation on a separate exclusive pool. Label the nodes `next-hephaestus.io/gpu-pool=shared` or `next-hephaestus.io/gpu-pool=exclusive`. Install Kubernetes SIG JobSet and a Kueue release that serves `kueue.x-k8s.io/v1beta2` on Kubernetes 1.33. Install Argo Workflows if you run pipelines. [SIG JobSet installation](https://jobset.sigs.k8s.io/docs/installation/)
+
+   Pinned JobSet and Kueue versions the platform is verified against:
+
+   ```sh
+   kubectl apply --server-side -f https://github.com/kubernetes-sigs/jobset/releases/download/v0.13.1/manifests.yaml
+   kubectl apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.19.0/manifests.yaml
+   kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
+   ```
 2. Merge the following settings into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues under `queues.resources` in `charts/next-hephaestus/values-prod-gpu.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
 
    ```yaml
@@ -36,14 +44,14 @@
            nvidia.com/total-gpucores: "1"
    ```
 
-3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/next-hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
+3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/next-hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo, and set `config.tenant.network_policy.api_server_port` if the endpoint uses a port other than 443. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
 4. In `charts/next-hephaestus/values-prod-gpu.yaml`, set the released server image tag (`image.tag`). Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
-5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply.
+5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply. Helm waits for the Gitea OAuth bootstrap hook only within `--timeout` (default 5m), while the Job allows ten minutes through its `activeDeadlineSeconds`, so pass `--timeout 10m`.
 
    ```sh
    helm lint charts/next-hephaestus -f charts/next-hephaestus/values-prod-gpu.yaml
    helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
-     --create-namespace -f charts/next-hephaestus/values-prod-gpu.yaml
+     --create-namespace --timeout 10m -f charts/next-hephaestus/values-prod-gpu.yaml
    kubectl -n hephaestus-system wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
    kubectl -n hephaestus-system rollout status deploy/hephaestus-server --timeout=5m
    ```

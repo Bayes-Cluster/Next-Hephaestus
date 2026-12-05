@@ -502,7 +502,7 @@ Key contracts and guardrails:
    - Preserves `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests so stock `codeg-ios` and `codeg-android` clients continue controlling customized desktop/`codeg-server` instances seamlessly.
    - Repoints `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `Bayes-Cluster/codeg` releases (or disables auto-update until fork signing keys are configured).
 3. **Production GPU Cluster Acceptance**:
-   - Ships `deploy/overlays/prod-gpu/` (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
+   - Ships the `values-prod-gpu.yaml` scenario (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
 
 ---
 
@@ -692,7 +692,7 @@ next-hephaestus/
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
   - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
   - Protect stock `codeg-ios`/`codeg-android` protocol compatibility (`web/router.rs`), repoint fork updater, and add dual-repo CI/CD.
-  - Ship `deploy/overlays/prod-gpu/` and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
+  - Ship the `values-prod-gpu.yaml` scenario and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
 - **Phase 8 (Kubeflow Decoupling via `JobSet`, CNI-Agnostic In-Cluster Git & Rendered `heph` CLI)**:
   - Replace `PyTorchJob` / `training-operator` with Kubernetes SIG `JobSet` (`jobset.x-k8s.io/v1alpha2`) + framework-agnostic distributed env vars (`RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `COORDINATOR_ADDR`).
   - Route managed Gitea clones over an in-cluster ClusterIP Service with narrow standard `NetworkPolicy` egress and bound private-repo OAuth auth (CNI-agnostic).
