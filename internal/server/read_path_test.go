@@ -263,6 +263,44 @@ func TestMutationsAlwaysEnsure(t *testing.T) {
 	}
 }
 
+// A reconciliation that panics must not take the process down: the shared flight recovers,
+// every waiter sees the usual unavailable error, and the next request retries the reconcile.
+func TestEnsureFlightRecoversPanics(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	// The first namespace read explodes inside the reconciliation.
+	var panicked bool
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("get", "namespaces", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if !panicked {
+			panicked = true
+			panic("reconciler exploded")
+		}
+		return false, nil, nil
+	})
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.JobSets: "JobSetList",
+	})
+	rig := newRig(t, cfg, client, dyn, 0)
+	w, ensure, _ := rig.measure(t, http.MethodGet, "/api/v1/jobs", "alice-token", "")
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "UNAVAILABLE") {
+		t.Fatalf("GET against a panicking reconciler = %d %s, want 503 UNAVAILABLE", w.Code, w.Body)
+	}
+	if ensure == 0 {
+		t.Fatal("panicking reconciliation made no Kubernetes calls")
+	}
+	w, retry, _ := rig.measure(t, http.MethodGet, "/api/v1/jobs", "alice-token", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET after the panic = %d %s, want the retried reconciliation to succeed", w.Code, w.Body)
+	}
+	if retry == 0 {
+		t.Fatal("the request after the panic was served from a cache entry the panic left behind")
+	}
+}
+
 func TestFailedEnsureIsNotCached(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {

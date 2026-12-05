@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -20,7 +21,10 @@ const ensureFlightTimeout = 30 * time.Second
 // ensureCache remembers a read request's reconciled tenant namespace. There is no proactive
 // invalidation: every mutating request reconciles synchronously and never reads or writes the
 // cache, so a mutation can never be served from it, and the TTL only bounds how long a read
-// trails a change another replica made.
+// trails a change another replica made. Within the window a warm read also skips
+// EnsureTenant's namespace ownership and lifecycle checks, so a namespace that is terminating
+// or was recreated under another tenant label still serves reads until the entry expires; the
+// next write or the expiry re-ensures.
 type ensureCache struct {
 	mu      sync.Mutex
 	entries map[string]ensureEntry
@@ -97,16 +101,7 @@ func (s server) ensureCached(ctx context.Context, name string, t api.AdminTenant
 		return ns, nil
 	}
 	result := s.ensures.refresh.DoChan(name, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ensureFlightTimeout)
-		defer cancel()
-		if ns := s.ensures.lookup(name); ns != "" {
-			return ns, nil
-		}
-		ns, err := s.ensureNow(ctx, t, name)
-		if err == nil {
-			s.ensures.remember(name, ns, s.ensureTTL)
-		}
-		return ns, err
+		return s.ensureFlight(ctx, name, t)
 	})
 	select {
 	case <-ctx.Done():
@@ -114,4 +109,27 @@ func (s server) ensureCached(ctx context.Context, name string, t api.AdminTenant
 	case res := <-result:
 		return res.Val.(string), res.Err
 	}
+}
+
+// ensureFlight runs the reconciliation for every request sharing the flight and remembers a
+// successful result. A panic is recovered here because singleflight re-panics in its own
+// goroutine, outside the HTTP handler's recovery, so an unrecovered reconciliation panic would
+// take the process down. Nothing is stored on failure and every waiter sees the usual
+// unavailable error; the next request retries.
+func (s server) ensureFlight(ctx context.Context, name string, t api.AdminTenantInfo) (ns string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			ns, err = "", fmt.Errorf("tenant reconciliation panicked: %v", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ensureFlightTimeout)
+	defer cancel()
+	if ns := s.ensures.lookup(name); ns != "" {
+		return ns, nil
+	}
+	ns, err = s.ensureNow(ctx, t, name)
+	if err == nil {
+		s.ensures.remember(name, ns, s.ensureTTL)
+	}
+	return ns, err
 }
