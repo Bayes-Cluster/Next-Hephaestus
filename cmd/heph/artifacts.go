@@ -130,13 +130,15 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	load.Flags().StringVar(&in.Group, "group", "", "billing group ID for import")
 	load.Flags().StringVar(&in.Source, "source", "", "workspace:relative/path or ext-s3://source/prefix")
 	_ = load.MarkFlagRequired("source")
+	var removeGroup string
 	remove := namedCommand(client, "delete", "Remove an artifact from the registry", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		a, err := resolveArtifact(ctx, c, kind, name, "")
+		a, err := resolveArtifact(ctx, c, kind, name, removeGroup)
 		if err != nil {
 			return err
 		}
 		return printDeletion(cmd, "name", name, c.DeleteArtifact(ctx, a.ID))
 	})
+	remove.Flags().StringVar(&removeGroup, "group", "", "group ID of the artifact")
 	root.AddCommand(create, update, publish, load, remove, saveCommand(client, &kind, &description, &tags))
 	for _, cmd := range root.Commands() {
 		cmd.PreRunE = validateFlags
