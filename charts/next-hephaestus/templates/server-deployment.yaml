@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hephaestus-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+{{ include "next-hephaestus.labels" . | indent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hephaestus-server
+  {{- if and (eq .Values.storage.driver "sqlite") .Values.persistence.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hephaestus-server
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: hephaestus-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: {{ include "next-hephaestus.serverImage" . }}
+          env:
+            - name: HEPH_LEASE_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if eq .Values.storage.driver "postgres" }}
+            - name: HEPH_STORAGE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.storage.serverSecret }}
+                  key: HEPH_STORAGE_DSN
+            - name: HEPH_WEB_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.storage.serverSecret }}
+                  key: HEPH_WEB_SIGNING_KEY
+            {{- end }}
+            - name: HEPH_SERVER_IMAGE
+              value: {{ include "next-hephaestus.serverImage" . }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.storage.serverSecret }}
+                optional: true
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/hephaestus
+              readOnly: true
+            {{- if eq .Values.storage.driver "sqlite" }}
+            - name: billing-storage
+              mountPath: /var/lib/hephaestus
+            {{- end }}
+            - name: sync-scratch
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: hephaestus-server-config
+        {{- if eq .Values.storage.driver "sqlite" }}
+        - name: billing-storage
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default .Values.persistence.name }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        - name: sync-scratch
+          emptyDir:
+            sizeLimit: 512Mi

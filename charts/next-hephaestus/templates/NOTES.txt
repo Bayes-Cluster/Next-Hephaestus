@@ -1,0 +1,38 @@
+Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.Namespace }}.
+
+1. Create the out-of-band Secrets before the server can start:
+
+{{- if .Values.gitea.enabled }}
+   kubectl -n {{ .Release.Namespace }} create secret generic gitea-secrets \
+     --from-literal=GITEA__security__SECRET_KEY="$(openssl rand -hex 32)"
+{{- end }}
+{{- if eq .Values.storage.driver "postgres" }}
+   kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.storage.serverSecret }} \
+     --from-literal=HEPH_STORAGE_DSN="postgres://user:password@host:5432/dbname?sslmode=require" \
+     --from-literal=HEPH_WEB_SIGNING_KEY="$(openssl rand -hex 32)"
+{{- end }}
+
+   TLS Ingress hosts need their certificate Secrets as well when tls is enabled.
+
+2. Point {{ .Values.domain }}{{ if .Values.appsDomain }}, {{ .Values.appsDomain }},{{ end }}{{ if .Values.gitea.enabled }} and {{ .Values.gitea.host }}{{ end }} at the ingress load balancer.
+
+3. Apply the release and wait for the platform to come up:
+{{- if .Values.gitea.enabled }}
+   The bootstrap hook allows ten minutes, so pass --timeout 10m:
+
+   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} \
+     --timeout 10m -f <your-values>
+   kubectl -n {{ .Release.Namespace }} wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
+{{- else }}
+
+   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} -f <your-values>
+{{- end }}
+   kubectl -n {{ .Release.Namespace }} rollout status deploy/hephaestus-server --timeout=5m
+
+{{- if .Values.gitea.enabled }}
+4. Create the first Gitea administrator and sign in:
+
+   kubectl -n {{ .Release.Namespace }} exec deploy/gitea -- gitea admin user create \
+     --username platform-admin --email admin@example.com --random-password --admin
+   heph login {{ .Values.publicScheme }}://{{ .Values.domain }}
+{{- end }}

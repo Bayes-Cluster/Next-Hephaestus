@@ -5,7 +5,7 @@
 - `cmd/server/` contains the Go control plane entry point and `cmd/heph/` contains the CLI. Shared request and response types live in `pkg/api/`.
 - `internal/` holds implementation packages, including HTTP handlers in `internal/server/`, Kubernetes workload management in `internal/k8s/`, MCP in `internal/mcp/`, and persistence in `internal/store/`.
 - `web/src/` contains the React and TypeScript dashboard, organized into pages, components, and shared libraries. The Go server embeds the built assets from `web/dist/`.
-- `deploy/base/` and `deploy/overlays/` contain Kustomize manifests. `configs/server.example.yaml` documents server configuration, and `docs/` holds architecture and operations guides plus assets in `docs/assets/`.
+- `charts/next-hephaestus/` contains the Helm chart for cluster deployment. `configs/server.example.yaml` documents server configuration, and `docs/` holds architecture and operations guides plus assets in `docs/assets/`.
 
 ## Build and Develop
 
@@ -29,7 +29,7 @@ All changes under `web/src/` **must** follow [`docs/design-system.md`](docs/desi
 
 ## Testing
 
-Put Go `Test…` functions in adjacent `*_test.go` files. Run `make test` for race-enabled tests or `go test ./internal/server` for a focused run. Put UI tests in `web/src/` as `*.test.tsx` and run `npm --prefix web test` for Vitest with jsdom and React Testing Library. CI also builds both layers and renders the Kustomize overlays. CI sets no numeric coverage threshold.
+Put Go `Test…` functions in adjacent `*_test.go` files. Run `make test` for race-enabled tests or `go test ./internal/server` for a focused run. Put UI tests in `web/src/` as `*.test.tsx` and run `npm --prefix web test` for Vitest with jsdom and React Testing Library. CI also builds both layers and checks the Helm chart with `helm lint` and `helm template` over the default, scenario and check values files. CI sets no numeric coverage threshold.
 
 ## Commits and Pull Requests
 

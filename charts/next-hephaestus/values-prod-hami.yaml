@@ -1,0 +1,251 @@
+# Production GPU cluster on Kubernetes 1.33 with HAMi classic device-plugin
+# scheduling, SQLite on a PVC and no platform Ingress objects (front the server
+# and Gitea Services with the cluster's own ingress or load balancer).
+# Prerequisites (HAMi pools, Kueue manager settings, JobSet, NetworkPolicy
+# CIDRs, Secrets, DNS) are in docs/operations.md.
+
+image:
+  # Set a registry your cluster can pull from.
+  repository: registry.example.com/next-hephaestus/hephaestus-server
+  tag: phase5
+
+publicScheme: https
+domain: heph.example.com
+appsDomain: ""
+
+ingress:
+  enabled: false
+
+storage:
+  driver: sqlite
+  serverSecret: hephaestus-server-secrets
+
+persistence:
+  enabled: true
+  name: hephaestus-billing-storage
+  existingClaim: ""
+  storageClass: ""
+  size: 5Gi
+  accessModes: [ReadWriteOnce]
+
+gitAllowedHosts:
+  - github.com
+
+gitea:
+  enabled: true
+  host: gitea.example.com
+  ingress:
+    enabled: false
+  persistence:
+    # Uses the cluster default StorageClass.
+    storageClass: ""
+    size: 10Gi
+
+queues:
+  enabled: true
+  resources:
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-shared
+      spec:
+        nodeLabels:
+          next-hephaestus.io/gpu-pool: shared
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-exclusive
+      spec:
+        nodeLabels:
+          next-hephaestus.io/gpu-pool: exclusive
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-pool-cpu-memory
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: Cohort
+      metadata:
+        name: gpu-pools
+      spec: {}
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: gpu-shared-cq
+      spec:
+        cohortName: gpu-pools
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory]
+            flavors:
+              - name: gpu-pool-cpu-memory
+                resources:
+                  - name: cpu
+                    nominalQuota: "32"
+                  - name: memory
+                    nominalQuota: 128Gi
+          - coveredResources: [nvidia.com/gpu, nvidia.com/total-gpumem, nvidia.com/total-gpucores]
+            flavors:
+              - name: gpu-shared
+                resources:
+                  - name: nvidia.com/gpu
+                    nominalQuota: "8"
+                  - name: nvidia.com/total-gpumem
+                    nominalQuota: "49152"
+                  - name: nvidia.com/total-gpucores
+                    nominalQuota: "200"
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: gpu-exclusive-cq
+      spec:
+        cohortName: gpu-pools
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory]
+            flavors:
+              - name: gpu-pool-cpu-memory
+                resources:
+                  - name: cpu
+                    nominalQuota: "64"
+                  - name: memory
+                    nominalQuota: 256Gi
+          - coveredResources: [nvidia.com/gpu]
+            flavors:
+              - name: gpu-exclusive
+                resources:
+                  - name: nvidia.com/gpu
+                    nominalQuota: "4"
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: gpu-mig
+      spec:
+        nodeLabels:
+          next-hephaestus.io/gpu-pool: mig
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: Cohort
+      metadata:
+        name: external-gpu-pools
+      spec: {}
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: gpu-mig-cq
+      spec:
+        cohortName: external-gpu-pools
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory, nvidia.com/mig-1g.10gb]
+            flavors:
+              - name: gpu-mig
+                resources:
+                  - name: cpu
+                    nominalQuota: "32"
+                  - name: memory
+                    nominalQuota: 128Gi
+                  - name: nvidia.com/mig-1g.10gb
+                    nominalQuota: "7"
+
+config:
+  server:
+    listen_addr: ":8080"
+    max_patch_bytes: 1048576
+    max_scratch_size: 100Gi
+  auth:
+    admin_usernames: []
+    admin_groups: []
+    dev_static_tokens: {}
+  billing:
+    mode: showback
+    # Set the card memory from the deployed GPU inventory before metering slices.
+    card_memory_mib: 24576
+  tenant:
+    auto_approve: false
+    namespace_prefix: u-
+    default_cluster_queue: gpu-exclusive-cq
+    kueue_api_version: kueue.x-k8s.io/v1beta2
+    network_policy:
+      enabled: true
+      # Set actual pod, Service, and node CIDRs through deployment configuration.
+      cluster_cidrs: []
+      # Use explicit Git CIDRs for private Git endpoints outside the cluster.
+      allowed_egress_cidrs: []
+      # Supply exact API endpoint CIDRs for Argo executor callbacks.
+      api_server_cidrs: []
+    workspace_pvc:
+      name: workspace-pvc
+      storage_class: shared-rwx
+      size: 50Gi
+      access_mode: ReadWriteMany
+    max_storage: 200Gi
+    max_volumes: 10
+    storage_classes:
+      - name: shared-rwx
+        access_modes: [ReadWriteMany]
+        allow_expansion: false
+        default: true
+  images:
+    - name: pytorch-cu124
+      image: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+      description: PyTorch CUDA 12.4 runtime
+  flavors:
+    - name: vgpu-8g-25c
+      description: 8 GiB VRAM and 25 percent GPU compute
+      cpu: "4"
+      memory: 16Gi
+      gpu: 1
+      gpu_mem_mib: 8192
+      gpu_cores: 25
+      isolation_profile: shared-vgpu
+      node_selector:
+        next-hephaestus.io/gpu-pool: shared
+      supported_kinds: [job, devpod, workflow]
+    - name: vgpu-16g-50c
+      description: 16 GiB VRAM and 50 percent GPU compute
+      cpu: "8"
+      memory: 32Gi
+      gpu: 1
+      gpu_mem_mib: 16384
+      gpu_cores: 50
+      isolation_profile: shared-vgpu
+      node_selector:
+        next-hephaestus.io/gpu-pool: shared
+      supported_kinds: [job, devpod, workflow]
+    - name: gpu-1x
+      description: One exclusive 24 GiB GPU per replica
+      cpu: "8"
+      memory: 32Gi
+      gpu: 1
+      isolation_profile: exclusive-gpu
+      node_selector:
+        next-hephaestus.io/gpu-pool: exclusive
+      supported_kinds: [job, jobset, devpod, workflow]
+    - name: ddp-2x
+      description: Two exclusive 24 GiB GPUs per PyTorch replica
+      cpu: "16"
+      memory: 64Gi
+      gpu: 2
+      isolation_profile: exclusive-gpu
+      node_selector:
+        next-hephaestus.io/gpu-pool: exclusive
+      supported_kinds: [jobset]
+    - name: mig-1g-10gb
+      description: One NVIDIA 1g.10gb MIG instance
+      cpu: "4"
+      memory: 16Gi
+      gpu: 1
+      isolation_profile: mig
+      mig_resource: nvidia.com/mig-1g.10gb
+      node_selector:
+        next-hephaestus.io/gpu-pool: mig
+      supported_kinds: [job, devpod, workflow]
+  datasets: []

@@ -1,0 +1,95 @@
+# CPU development on k3s (target v1.36.5+k3s1, bundled Traefik, local-path):
+# the development-specific keys on top of the shared chart defaults.
+# Install SIG JobSet and Kueue first, and set config.tenant.network_policy.cluster_cidrs
+# (extend the chart defaults' config block) to the cluster's pod, service and
+# node networks (see charts/next-hephaestus/README.md).
+
+image:
+  # Build and push the server image for your node architecture.
+  repository: registry.example.com/next-hephaestus/hephaestus-server
+  tag: phase5
+
+publicScheme: http
+domain: heph.dev.test
+appsDomain: "*.apps.heph.dev.test"
+
+gitAllowedHosts:
+  - github.com
+
+gitea:
+  enabled: true
+  host: gitea.dev.test
+
+queues:
+  enabled: true
+  resources:
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ResourceFlavor
+      metadata:
+        name: cpu-default
+    - apiVersion: kueue.x-k8s.io/v1beta2
+      kind: ClusterQueue
+      metadata:
+        name: default-cq
+      spec:
+        namespaceSelector:
+          matchExpressions:
+            - key: next-hephaestus.io/tenant
+              operator: Exists
+        resourceGroups:
+          - coveredResources: [cpu, memory]
+            flavors:
+              - name: cpu-default
+                resources:
+                  - name: cpu
+                    nominalQuota: "16"
+                  - name: memory
+                    nominalQuota: 32Gi
+
+config:
+  object_storage:
+    enabled: false
+  server:
+    max_scratch_size: 100Gi
+  metrics:
+    enabled: true
+    prometheus_url: ""
+    idle_cpu_threshold: 25
+    idle_gpu_threshold: 5
+  auth:
+    dev_static_tokens: {}
+  billing:
+    mode: showback
+  images:
+    - name: pytorch-cpu
+      image: python:3.12-slim
+      description: Python 3.12 slim CPU development image
+    - name: ubuntu-dev
+      image: ubuntu:24.04
+      description: Ubuntu 24.04 general-purpose development image
+    - name: jupyter-minimal
+      image: quay.io/jupyter/minimal-notebook:python-3.12
+      description: JupyterLab + Python 3.12 notebook image
+      default_ports: [8888]
+      devpod_command:
+        - jupyter
+        - lab
+        - --ip=0.0.0.0
+        - --port=8888
+        - --no-browser
+        - --ServerApp.token=
+        - --ServerApp.password=
+        - --ServerApp.root_dir=/workspace
+        - --ServerApp.allow_remote_access=true
+  flavors:
+    - name: cpu-small
+      description: 2 vCPU and 4 GiB RAM
+      cpu: "2"
+      memory: 4Gi
+      supported_kinds: [job, jobset, devpod, workflow]
+    - name: cpu-medium
+      description: 4 vCPU and 8 GiB RAM
+      cpu: "4"
+      memory: 8Gi
+      supported_kinds: [job, jobset, devpod, workflow]
+  datasets: []

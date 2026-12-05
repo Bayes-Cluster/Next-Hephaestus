@@ -115,7 +115,7 @@ Production clusters should separate two Kueue `ResourceFlavor` node pools:
 
 ### 4.1 Built-in Gitea (Git + OIDC)
 
-- `deploy/base/gitea` deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
+- The Helm chart (`charts/next-hephaestus`, `gitea.enabled`) deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
 - An idempotent bootstrap Job registers the public PKCE OAuth2 client (`next-hephaestus-cli`) in Gitea on startup.
 - Authentication flow:
   1. `heph login` discovers OIDC parameters from `/api/v1/auth/config`, runs OAuth2 PKCE with a local loopback callback, and stores tokens in `~/.config/next-hephaestus/credentials.json` (`0600`).
@@ -502,7 +502,7 @@ Key contracts and guardrails:
    - Preserves `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests so stock `codeg-ios` and `codeg-android` clients continue controlling customized desktop/`codeg-server` instances seamlessly.
    - Repoints `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `Bayes-Cluster/codeg` releases (or disables auto-update until fork signing keys are configured).
 3. **Production GPU Cluster Acceptance**:
-   - Ships `deploy/overlays/prod-gpu/` (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
+   - Ships the `values-prod-gpu.yaml` scenario (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
 
 ---
 
@@ -650,14 +650,11 @@ next-hephaestus/
 ├── web/                        # Vite + React 19 + TypeScript + Tailwind v4 + shadcn/ui Dashboard
 ├── configs/
 │   └── server.example.yaml     # Sample control-plane configuration
-├── deploy/
-│   ├── base/
-│   │   ├── gitea/              # Built-in Gitea deployment + idempotent OAuth2 bootstrap
-│   │   └── control-plane/      # Control-plane Deployment, Service, scoped RBAC
-│   └── overlays/
-│       ├── dev-k3s-cpu/        # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
-│       ├── prod-k8s-hami/      # Prod K8s v1.33.7 (Classic HAMi + Kueue)
-│       └── prod-gpu/           # Prod GPU (PostgreSQL + TLS + optional external S3)
+├── charts/
+│   └── next-hephaestus/        # Helm chart: control plane, built-in Gitea, queues, optional Argo podGC
+│       ├── values-dev-cpu.yaml     # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
+│       ├── values-prod-hami.yaml   # Prod K8s v1.33.7 (Classic HAMi + Kueue, SQLite PVC)
+│       └── values-prod-gpu.yaml    # Prod GPU (PostgreSQL + TLS + optional external S3)
 ├── skills/
 │   └── next-hephaestus/
 │       └── SKILL.md            # Agent skill instructions
@@ -695,7 +692,7 @@ next-hephaestus/
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
   - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
   - Protect stock `codeg-ios`/`codeg-android` protocol compatibility (`web/router.rs`), repoint fork updater, and add dual-repo CI/CD.
-  - Ship `deploy/overlays/prod-gpu/` and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
+  - Ship the `values-prod-gpu.yaml` scenario and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
 - **Phase 8 (Kubeflow Decoupling via `JobSet`, CNI-Agnostic In-Cluster Git & Rendered `heph` CLI)**:
   - Replace `PyTorchJob` / `training-operator` with Kubernetes SIG `JobSet` (`jobset.x-k8s.io/v1alpha2`) + framework-agnostic distributed env vars (`RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `COORDINATOR_ADDR`).
   - Route managed Gitea clones over an in-cluster ClusterIP Service with narrow standard `NetworkPolicy` egress and bound private-repo OAuth auth (CNI-agnostic).
