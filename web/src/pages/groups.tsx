@@ -28,6 +28,10 @@ const groupColumn = dataTableColumns<Group>()
 
 const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.every((name) => b.includes(name))
 
+// A dialog or member sheet describes a group by the ID that addresses it; internal legacy- IDs
+// from the billing upgrade stay out of the interface.
+const groupDescription = (id: string) => id.startsWith("legacy-") ? undefined : id
+
 // The server derives the ID of a new group from its name.
 function CreateGroup({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {
   return <FormDialog title="Create group" submit="Create group" onClose={onClose} onSubmit={async (form) => {
@@ -72,7 +76,7 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
     ...(targetCohort ? [{ value: targetCohort, label: targetCohort }] : []),
     ...(cohort && cohort !== targetCohort ? [{ value: cohort, label: options.data ? `${cohort} (not the cohort of ${target})` : cohort }] : []),
   ]
-  return <FormDialog title="Edit group" description={group.id} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
+  return <FormDialog title="Edit group" description={groupDescription(group.id)} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
     const name = formText(form, "name")
     const description = formText(form, "description")
@@ -130,7 +134,7 @@ function Members({ group, onClose, refresh, opener }: { group: Group; onClose: (
   }
 
   return <Sheet open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
-    <DetailSheet title={`Members of ${group.display_name}`} description={group.id} onCloseAutoFocus={(event) => {
+    <DetailSheet title={`Members of ${group.display_name}`} description={groupDescription(group.id)} onCloseAutoFocus={(event) => {
       if (!opener?.isConnected) return
       event.preventDefault()
       opener.focus()

@@ -4409,3 +4409,18 @@ test("admins add, promote and remove the members of a group", async () => {
     { tenant_id: "local", username: "riley", role: "member" }, { tenant_id: "external", username: "lee", role: "admin" },
   ])
 })
+
+test("internal legacy group IDs stay out of the edit dialog and the member sheet", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const { groups } = mockGroups()
+  groups.push({ ...structuredClone(groupFixtures[0]), id: "legacy-0f1e2d3c", display_name: "Legacy Lab", description: "", members: [] })
+  render(<App />)
+  expect(await screen.findByRole("row", { name: /^Legacy Lab/ })).toBeVisible()
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  const edit = await openGroupAction("Legacy Lab", "Edit")
+  expect(edit.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  fireEvent.click(edit.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const members = await openGroupAction("Legacy Lab", "Members")
+  expect(members.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+})

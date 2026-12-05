@@ -1,3 +1,4 @@
+import "@testing-library/jest-dom/vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, render, screen } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
@@ -38,7 +39,7 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   await advance(29_980)
   expect(metrics).toHaveBeenCalledTimes(1)
   await advance(30)
-  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
+  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveTextContent("loss")
   await advance(30_000)
   expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second])
   rerender(view(false))
@@ -46,7 +47,7 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   expect(metrics).toHaveBeenCalledTimes(4)
   expect(metrics).toHaveBeenLastCalledWith("/api/v1/job-history/run/metrics?group=lab")
   expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second, last])
-  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
+  expect(screen.getByRole("combobox", { name: "Tag" })).toHaveTextContent("loss")
   cleanup()
   client.clear()
   metrics.mockResolvedValueOnce(Response.json({ points: [last] }))

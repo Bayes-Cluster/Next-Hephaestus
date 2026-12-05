@@ -132,11 +132,13 @@ export function Section({ title, actions, children }: { title: string; actions?:
   return <section aria-labelledby={id} className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 id={id} className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
 }
 
-// GroupName shows a group under its display name and the ID that addresses it.
+// GroupName shows a group under its display name and the ID that addresses it. Groups minted by
+// the tenant-billing upgrade carry the internal legacy- prefix, so their ID stays out of the
+// interface and lives on only in request parameters and keys.
 export function GroupName({ name, id, className }: { name: string; id: string; className?: string }) {
   return <span className={cn("grid max-w-64 min-w-0", className)}>
     <span className="truncate" title={name}>{name}</span>{" "}
-    <span className="font-mono text-xs font-normal break-all text-muted-foreground">{id}</span>
+    {!id.startsWith("legacy-") && <span className="font-mono text-xs font-normal break-all text-muted-foreground">{id}</span>}
   </span>
 }
 
