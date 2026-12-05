@@ -12,7 +12,9 @@ metadata:
 {{ toYaml . | indent 4 }}
   {{- end }}
 spec:
+  {{- if .Values.gitea.ingress.className }}
   ingressClassName: {{ .Values.gitea.ingress.className }}
+  {{- end }}
   {{- if .Values.gitea.ingress.tls.enabled }}
   tls:
     - hosts:

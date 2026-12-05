@@ -25,6 +25,21 @@ image:
 
 replicaCount: 1
 
+# Optional server pod fields; each renders only when set. Set
+# imagePullPolicy: Always to pull a rolling :main edge tag past IfNotPresent.
+# extraEnv appends container env entries after the chart's own; a name the
+# chart sets (HEPH_LEASE_NAMESPACE, HEPH_STORAGE_DSN, HEPH_WEB_SIGNING_KEY,
+# HEPH_SERVER_IMAGE) fails the render instead of silently overriding.
+imagePullSecrets: []
+imagePullPolicy: ""
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+extraEnv: []
+#  - name: EXAMPLE_VAR
+#    value: "1"
+
 ingress:
   enabled: true
   className: traefik
@@ -32,15 +47,20 @@ ingress:
   tls:
     enabled: false
     secretName: heph-console-tls
+    # Separate certificate Secret for the appsDomain wildcard; empty falls
+    # back to secretName.
+    appsSecretName: ""
 
 # sqlite stores the control-plane database on the PVC below. postgres reads
 # HEPH_STORAGE_DSN and HEPH_WEB_SIGNING_KEY from the server Secret, drops the
 # data volume and allows replicaCount > 1.
 storage:
   driver: sqlite
-  # Supplies optional HEPH_* environment variables for the server. With
-  # driver: postgres the keys HEPH_STORAGE_DSN and HEPH_WEB_SIGNING_KEY are
-  # required; create it out of band (see chart README).
+  # Supplies optional HEPH_* environment variables for the server, in every
+  # driver mode. With driver: postgres the keys HEPH_STORAGE_DSN and
+  # HEPH_WEB_SIGNING_KEY are required; with SQLite the signing key is optional
+  # but keeps sign-ins alive across restarts. Create it out of band (see
+  # chart README).
   serverSecret: hephaestus-server-secrets
 
 persistence:
@@ -64,6 +84,25 @@ gitea:
   host: gitea.dev.test
   image: docker.io/gitea/gitea:1.26.2-rootless
   bootstrapImage: python:3.12-alpine
+  # Secret with the keys username, email and password. When set, the Gitea
+  # pod creates that administrator idempotently on every start; otherwise
+  # NOTES.txt step 4 prints the manual command. The username must be listed
+  # in config.auth.admin_usernames to receive the administrator role.
+  admin:
+    existingSecret: ""
+  # GITEA__* variables applied to the Gitea process, rendered into the
+  # gitea-config ConfigMap. Keep it free of keys gitea-secrets carries; the
+  # chart-rendered GITEA__server__ROOT_URL is refused at render time.
+  config: {}
+  # Optional Gitea pod fields, rendered only when set; extraEnv refuses the
+  # chart-managed GITEA_APP_INI and GITEA__server__ROOT_URL.
+  imagePullSecrets: []
+  imagePullPolicy: ""
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  extraEnv: []
   ingress:
     enabled: true
     className: traefik

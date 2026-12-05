@@ -10,6 +10,16 @@ data:
   GITEA__server__ROOT_URL: {{ printf "%s://%s/" .Values.publicScheme .Values.gitea.host }}
   app.ini: |
 {{ .Files.Get "files/app.ini" | indent 4 }}
+  {{- $config := dict }}
+  {{- range $key, $value := .Values.gitea.config }}
+  {{- if has $key (list "GITEA__server__ROOT_URL" "app.ini") }}
+  {{- fail (printf "gitea.config must not override the chart-rendered key %s" $key) }}
+  {{- end }}
+  {{- $_ := set $config $key $value }}
+  {{- end }}
+  {{- with $config }}
+{{ toYaml . | indent 2 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
