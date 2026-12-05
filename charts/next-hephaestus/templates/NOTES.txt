@@ -17,16 +17,9 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
 2. Point {{ .Values.domain }}{{ if .Values.appsDomain }}, {{ .Values.appsDomain }},{{ end }}{{ if .Values.gitea.enabled }} and {{ .Values.gitea.host }}{{ end }} at the ingress load balancer.
 
 3. Apply the release and wait for the platform to come up:
-{{- if .Values.gitea.enabled }}
-   The bootstrap hook allows ten minutes, so pass --timeout 10m:
 
    helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} \
-     --timeout 10m -f <your-values>
-   kubectl -n {{ .Release.Namespace }} wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
-{{- else }}
-
-   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} -f <your-values>
-{{- end }}
+     --create-namespace -f <your-values>
    kubectl -n {{ .Release.Namespace }} rollout status deploy/hephaestus-server --timeout=5m
 
 {{- if .Values.gitea.enabled }}

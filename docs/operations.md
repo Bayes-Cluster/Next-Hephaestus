@@ -46,19 +46,24 @@
 
 3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/next-hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo, and set `config.tenant.network_policy.api_server_port` if the endpoint uses a port other than 443. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
 4. In `charts/next-hephaestus/values-prod-gpu.yaml`, set the released server image tag (`image.tag`). Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
-5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply. Helm waits for the Gitea OAuth bootstrap hook only within `--timeout` (default 5m), while the Job allows ten minutes through its `activeDeadlineSeconds`, so pass `--timeout 10m`.
+5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply.
 
    ```sh
    helm lint charts/next-hephaestus -f charts/next-hephaestus/values-prod-gpu.yaml
    helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
-     --create-namespace --timeout 10m -f charts/next-hephaestus/values-prod-gpu.yaml
-   kubectl -n hephaestus-system wait --for=condition=complete job/gitea-oauth-bootstrap --timeout=10m
+     --create-namespace -f charts/next-hephaestus/values-prod-gpu.yaml
    kubectl -n hephaestus-system rollout status deploy/hephaestus-server --timeout=5m
    ```
 
+   Upgrading a release installed from a chart revision older than
+   `namespace.create`, or one that set `argoWorkflows.enabled: true`,
+   needs the one-time steps in the chart README "Upgrade" section —
+   without them Helm deletes the release namespace or the Argo podGC
+   ConfigMap on the first upgrade.
+
 ## Secrets, DNS and login
 
-The chart renders the namespace object for the release namespace (pass `-n hephaestus-system`). Provision these Secrets through your secret manager or `kubectl` using protected inputs.
+The release namespace comes from `--create-namespace` (pass `-n hephaestus-system`); `namespace.create: true` renders it from the chart instead. Provision these Secrets through your secret manager or `kubectl` using protected inputs.
 
 | Secret | Required keys |
 | --- | --- |
@@ -68,7 +73,7 @@ The chart renders the namespace object for the release namespace (pass `-n hepha
 
 Point `heph.example.com`, `*.apps.heph.example.com`, and `gitea.example.com` at the ingress load balancer as applicable. Use DNS-01 to issue the wildcard certificate and include `heph.example.com` as a separate SAN on `heph-console-tls`. Keep the wildcard under a dedicated app domain for cookie separation. Set `domain`, `appsDomain` and `gitea.host` in the values file; the Ingress hosts, the Gitea root URL, the OAuth bootstrap callback and the public origins derive from them together. Enforce HTTPS at the controller, preserve Host and forwarded scheme, and allow WebSocket upgrades and unbuffered SSE responses. The issuer must resolve and have a certificate trusted by its clients.
 
-Create the first Gitea account with `kubectl -n <release namespace> exec deploy/gitea -- gitea admin user create --username platform-admin --email admin@example.com --random-password --admin`; the username must match the configured `auth.admin_usernames` or `auth.admin_groups` to receive the administrator role. For an external IdP, set `gitea.enabled: false` (which drops the Gitea resources, bootstrap Job and Ingress), and clear `directory.gitea` unless using the Gitea directory adapter separately. Set `auth.issuer_url`, client ID, audience and claims to the IdP registration in the values `config` block — with `gitea.enabled: false` the chart derives none of them. Register `http://127.0.0.1/callback` with dynamically assigned loopback ports for CLI PKCE, and register `https://heph.example.com/auth/callback` for browser login. Supply `HEPH_OIDC_CLIENT_SECRET` if the web client registration requires it.
+Create the first Gitea account with `kubectl -n <release namespace> exec deploy/gitea -- gitea admin user create --username platform-admin --email admin@example.com --random-password --admin`; the username must match the configured `auth.admin_usernames` or `auth.admin_groups` to receive the administrator role. For an external IdP, set `gitea.enabled: false` (which drops the Gitea resources and Ingress), and clear `directory.gitea` unless using the Gitea directory adapter separately. Set `auth.issuer_url`, client ID, audience and claims to the IdP registration in the values `config` block — with `gitea.enabled: false` the chart derives none of them. Register `http://127.0.0.1/callback` with dynamically assigned loopback ports for CLI PKCE, and register `https://heph.example.com/auth/callback` for browser login. Supply `HEPH_OIDC_CLIENT_SECRET` if the web client registration requires it.
 
 For managed Gitea, set `directory.gitea.public_url` to the origin users put in Git `origin`. It defaults to the origin of `auth.issuer_url`. Set `git.internal_clone_url` to the Gitea ClusterIP Service origin, using HTTPS if that Service provides TLS. Set `git.service_namespace`, `git.service_pod_labels`, and `git.service_port` to match the serving Pods and TCP target port. The tenant NetworkPolicy allows that destination and the server sends clone credentials through the internal route when a submission uses the configured public origin.
 
@@ -129,16 +134,14 @@ To retire an older bundled RustFS deployment, pause writes and exports, back up 
 
 ## Argo Workflow Pod cleanup
 
-The Argo Workflows 3.7 controller is installed separately from the chart.
-With `argoWorkflows.enabled: true` the release renders the controller
-ConfigMap `workflow-controller-configmap` in `argoWorkflows.namespace`
-(default `argo`) with `workflowDefaults.spec.podGC.strategy:
-OnWorkflowCompletion` and `deleteDelayDuration: 1h`; apply the release
-after installing the controller. For an existing controller
-configuration, merge those values into the ConfigMap the controller
-reads, preserving its other settings and workflow defaults. If the
-ConfigMap uses a `data.config` YAML document, merge the values inside
-that document. For a Helm-managed Argo controller, make the change in its
+The Argo Workflows 3.7 controller is installed separately from the
+chart, and the chart renders nothing into its namespace. Configure the
+platform's Pod GC defaults in the controller's own configuration:
+`workflowDefaults.spec.podGC.strategy: OnWorkflowCompletion` with
+`deleteDelayDuration: 1h`. Merge them into the ConfigMap the controller
+reads, preserving its other settings and workflow defaults; when the
+ConfigMap keeps a `data.config` YAML document, merge inside that
+document. For a Helm-managed Argo controller, make the change in its
 Helm values.
 
 Argo applies `OnWorkflowCompletion` to Workflows that do not override Pod

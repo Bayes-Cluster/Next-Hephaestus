@@ -1,2 +1,4 @@
 # Patterns to ignore when packaging this chart with helm package.
 ci/
+tests/
+__pycache__/

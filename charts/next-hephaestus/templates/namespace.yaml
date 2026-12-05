@@ -1,6 +1,11 @@
+{{- if .Values.namespace.create }}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Release.Namespace }}
+  annotations:
+    # Helm never deletes this object once it carries this annotation.
+    helm.sh/resource-policy: keep
   labels:
 {{ include "next-hephaestus.labels" . | indent 4 }}
+{{- end }}

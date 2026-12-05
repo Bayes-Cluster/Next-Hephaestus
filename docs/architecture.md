@@ -116,7 +116,7 @@ Production clusters should separate two Kueue `ResourceFlavor` node pools:
 ### 4.1 Built-in Gitea (Git + OIDC)
 
 - The Helm chart (`charts/next-hephaestus`, `gitea.enabled`) deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
-- An idempotent bootstrap Job registers the public PKCE OAuth2 client (`next-hephaestus-cli`) in Gitea on startup.
+- Idempotent initContainers in the Gitea pod prepare `app.ini`, migrate the database schema and register the public PKCE OAuth2 client (`next-hephaestus-cli`) on startup.
 - Authentication flow:
   1. `heph login` discovers OIDC parameters from `/api/v1/auth/config`, runs OAuth2 PKCE with a local loopback callback, and stores tokens in `~/.config/next-hephaestus/credentials.json` (`0600`).
   2. API calls carry `Authorization: Bearer <token>`.
@@ -651,7 +651,7 @@ next-hephaestus/
 ├── configs/
 │   └── server.example.yaml     # Sample control-plane configuration
 ├── charts/
-│   └── next-hephaestus/        # Helm chart: control plane, built-in Gitea, queues, optional Argo podGC
+│   └── next-hephaestus/        # Helm chart: control plane, built-in Gitea, queues
 │       ├── values-dev-cpu.yaml     # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
 │       ├── values-prod-hami.yaml   # Prod K8s v1.33.7 (Classic HAMi + Kueue, SQLite PVC)
 │       └── values-prod-gpu.yaml    # Prod GPU (PostgreSQL + TLS + optional external S3)
