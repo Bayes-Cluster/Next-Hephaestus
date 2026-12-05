@@ -123,4 +123,3 @@ mv "${stage}/${asset}" "${install_dir}/heph"
 chmod 755 "${install_dir}/heph"
 
 echo "installed ${tag} ${asset} -> ${install_dir}/heph"
-"${install_dir}/heph" version
