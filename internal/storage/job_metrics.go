@@ -88,6 +88,11 @@ func ScanJobMetrics(ctx context.Context, mount, base string, cursors map[string]
 				if depth < 8 {
 					child, err := openBrowsePath(dir, name, unix.O_DIRECTORY)
 					if err != nil {
+						if !terminal {
+							// A live scan keeps collecting what it can from the files it can
+							// read.
+							continue
+						}
 						// A subdirectory the scanner cannot open is out of reach entirely;
 						// whatever it holds would be silently unlisted.
 						return fmt.Errorf("metrics subdirectory %s: %w", rel, err)

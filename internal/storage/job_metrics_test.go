@@ -211,8 +211,9 @@ func TestScanJobMetricsMalformedRecord(t *testing.T) {
 	}
 }
 
-// A subdirectory the scanner cannot open is out of reach entirely: the scan fails
-// instead of reporting complete over events files it never listed.
+// A subdirectory the scanner cannot open is out of reach entirely: a terminal scan fails
+// instead of reporting complete over events files it never listed, while a live scan
+// keeps collecting what it can from the files it can read.
 func TestScanJobMetricsUnopenableSubdir(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "events.out.tfevents.top"), recordFixture(eventFixture()), 0600); err != nil {
@@ -229,8 +230,12 @@ func TestScanJobMetricsUnopenableSubdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
-	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 16); err == nil {
-		t.Fatal("an unopenable subdirectory must fail the scan")
+	if _, err := ScanJobMetrics(t.Context(), root, ".", nil, 256); err == nil {
+		t.Fatal("an unopenable subdirectory must fail a terminal scan")
+	}
+	live, err := ScanJobMetrics(t.Context(), root, ".", nil, 16)
+	if err != nil || len(live.Points) != 2 {
+		t.Fatalf("a live scan must collect what it can: %+v, %v", live, err)
 	}
 }
 
