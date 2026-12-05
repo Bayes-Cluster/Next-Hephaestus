@@ -2227,6 +2227,47 @@ test("a pinned job whose object left the cluster opens from history", async () =
   await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs"))
 })
 
+test.each([{
+  view: "a member", memberships: [{ id: "legacy-0f1e2d3c", display_name: "Legacy Lab", role: "member", default: true }],
+  ownerOption: "Legacy Lab", groupField: "Legacy Lab",
+}, {
+  view: "an outsider", memberships: [{ id: "lab", display_name: "Lab", role: "member", default: true }],
+  ownerOption: "legacy-0f1e2d3c", groupField: "legacy-0f1e2d3c",
+}])("an archived job of a renamed legacy group names it for $view by display name or ID", async ({ memberships, ownerOption, groupField }) => {
+  const version = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1, import: { status: "importing" } }
+  const bodies: unknown[] = []
+  const archivedLegacy = { ...archivedTrain, group: "legacy-0f1e2d3c" }
+  mockAPI(member, {
+    "/api/v1/groups": memberships,
+    "GET /api/v1/jobs/train?uid=old": instanceChanged,
+    "/api/v1/job-history/old?group=legacy-0f1e2d3c": archivedLegacy,
+    "/api/v1/job-history/old?group=lab": archivedLegacy,
+    "POST /api/v1/job-history/old/artifact?group=legacy-0f1e2d3c": (init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ version }, { status: 202 })
+    },
+    "/api/v1/artifacts/a1?group=legacy-0f1e2d3c": { versions: [version] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=legacy-0f1e2d3c")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByText(groupField)).toBeVisible()
+  if (ownerOption === "Legacy Lab") expect(drawer.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+
+  // The artifact owner names the group the same way, while the save still addresses it by ID.
+  fireEvent.click(drawer.getByRole("button", { name: "Save as artifact" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Save as artifact" }))
+  const owner = dialog.getByRole("combobox", { name: "Owner" })
+  fireEvent.click(owner)
+  fireEvent.click(await screen.findByRole("option", { name: ownerOption }))
+  await waitFor(() => expect(owner).toHaveAttribute("aria-expanded", "false"))
+  fireEvent.change(dialog.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · importing")).toBeVisible()
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).toEqual({ name: "weights", type: "dataset", group_id: "legacy-0f1e2d3c", idempotency_key: expect.any(String) })
+})
+
 test.each([false, true])("Create Job restores focus to its opener and still opens the created detail (empty: %s)", async (empty) => {
   history.replaceState({}, "", "/workloads/jobs")
   const created = { ...liveTrain, name: "new-job", uid: "new-job" }

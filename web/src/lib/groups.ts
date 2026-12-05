@@ -13,6 +13,14 @@ export function isLegacyGroupId(id: string) {
   return id.startsWith("legacy-")
 }
 
+// The label of a group ID spells a renamed legacy group by its display name, so the internal
+// prefix stays out of the interface, and every other group — or one the viewer does not know —
+// by its bare ID. The names come from the viewer's memberships.
+export function groupLabel(memberships: GroupMembership[], id: string) {
+  if (!isLegacyGroupId(id)) return id
+  return memberships.find((membership) => membership.id === id)?.display_name ?? id
+}
+
 export interface GroupScope {
   /** The group the dashboard acts under: the one chosen in the switcher, else the default group. */
   group?: string
