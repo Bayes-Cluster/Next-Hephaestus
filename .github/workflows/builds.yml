@@ -15,6 +15,9 @@ name: Builds
 # commit. :nightly and the "nightly" release move every day, while
 # :nightly-<YYYYMMDD> and :sha-<7> stay fixed.
 #
+# A successful run has verified that every image tag it pushed resolves from
+# the registry.
+#
 # With cancel-in-progress, a run superseded by a newer run of its own channel
 # leaves :main or :nightly at the previous commit until the next successful
 # run catches up; the two channels never cancel each other.
@@ -114,6 +117,25 @@ jobs:
           tags: |
             ${{ steps.build.outputs.image }}:${{ steps.build.outputs.moving }}
             ${{ steps.build.outputs.image }}:${{ steps.build.outputs.fixed }}
+      - name: Verify pushed image tags
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          MOVING: ${{ steps.build.outputs.moving }}
+          FIXED: ${{ steps.build.outputs.fixed }}
+        run: |
+          # ghcr can answer 404 for a freshly pushed tag for a while, so each
+          # tag is inspected until it resolves.
+          for ref in "$IMAGE:$MOVING" "$IMAGE:$FIXED"; do
+            attempts=0
+            until docker buildx imagetools inspect "$ref"; do
+              attempts=$((attempts + 1))
+              if [ "$attempts" -ge 10 ]; then
+                echo "::error::$ref did not resolve after $attempts attempts"
+                exit 1
+              fi
+              sleep 30
+            done
+          done
       - name: Refresh the rolling pre-release
         env:
           GH_TOKEN: ${{ github.token }}
