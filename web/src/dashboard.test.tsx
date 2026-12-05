@@ -2207,6 +2207,100 @@ test("a live job without Pods or archived logs reports the missing archive", asy
   expect(drawer.queryByRole("alert")).toBeNull()
 })
 
+// A live terminal job keeps its object in the cluster while its history record already carries the
+// run directory, so its output can be saved before cleanup removes the object.
+const savedVersion = { id: "v1", artifact_id: "a1", name: "weights", owner: "riley", version: 1 }
+const liveDone = { name: "bake", uid: "bake-uid", kind: "job", status: "Succeeded", group: "lab", pods: [] }
+const bakeRecord = (overrides: object = {}) => ({
+  uid: "bake-uid", group: "lab", name: "bake", kind: "job", status: "Succeeded", terminal: true,
+  runDirectory: "runs/bake/8c41f2", exitCode: 0, createdAt: "2026-12-05T00:00:00Z",
+  startedAt: "2026-12-05T00:00:00Z", finishedAt: "2026-12-05T00:04:00Z", ...overrides,
+})
+const bakeRoutes = (live: object, record: unknown) => ({
+  "/api/v1/jobs/bake": live,
+  "/api/v1/jobs/bake/metrics": { name: "bake", pods: [] },
+  [scoped("/api/v1/job-history/bake-uid")]: record,
+})
+
+test.each(["Succeeded", "Failed"])("a live %s job offers to save its output before cleanup", async (status) => {
+  const bodies: unknown[] = []
+  const fetch = mockAPI(member, {
+    ...bakeRoutes({ ...liveDone, status }, bakeRecord({ status })),
+    "POST /api/v1/job-history/bake-uid/artifact?group=lab": (init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ version: { ...savedVersion, import: { status: "importing" } } }, { status: 202 })
+    },
+    [scoped("/api/v1/artifacts/a1")]: { versions: [{ ...savedVersion, import: { status: "completed" } }] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Save as artifact" }))
+  fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "weights" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("riley/weights v1 · completed")).toBeVisible()
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid/artifact?group=lab")
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).toEqual(expect.objectContaining({ name: "weights", type: "dataset", group_id: "" }))
+})
+
+test("a live terminal job retries the history read until the record turns terminal", async () => {
+  let reads = 0
+  const fetch = mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    // The record exists from submission but lags the terminal transition on the first read.
+    return Response.json(reads === 1 ? bakeRecord({ terminal: false, status: "Running" }) : bakeRecord())
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByRole("button", { name: "Save as artifact" }, { timeout: 4000 })).toBeVisible()
+  expect(reads).toBe(2)
+  // The record is terminal, so the polling has stopped.
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(2)
+  expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid?group=lab")
+})
+
+test("a live terminal job without a retained run directory offers no save and stops polling", async () => {
+  let reads = 0
+  mockAPI(member, bakeRoutes(liveDone, () => {
+    reads += 1
+    return Response.json(bakeRecord({ runDirectory: undefined }))
+  }))
+  history.replaceState({}, "", "/workloads/jobs/bake?group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
+  expect(await drawer.findByText("No pods")).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 2300))
+  expect(reads).toBe(1)
+  expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+})
+
+test("a live job under the pinned name offers no save for the changed instance", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=old": { ...liveTrain, status: "Succeeded" },
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=old&group=lab")
+  render(<App />)
+  expect(await screen.findByText("Job instance changed")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Save as artifact" })).toBeNull()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history/"))).toEqual([])
+})
+
+test("a live running job reads no history for its record", async () => {
+  const fetch = mockAPI(member, {
+    "GET /api/v1/jobs/train?uid=new": liveTrain,
+    "/api/v1/jobs/train/metrics": { name: "train", pods: [] },
+  })
+  history.replaceState({}, "", "/workloads/jobs/train?uid=new&group=lab")
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "train" }))
+  expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/job-history/"))).toEqual([])
+})
+
 test("a pinned job whose object left the cluster opens from history", async () => {
   const fetch = mockAPI(member, {
     "GET /api/v1/jobs/train?uid=old": () => new Response(null, { status: 404 }),
