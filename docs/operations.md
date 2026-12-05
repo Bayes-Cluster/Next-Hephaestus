@@ -119,7 +119,7 @@ Publish requests enter the Admin Console approval queue by default. An administr
 
 ## Optional external S3
 
-The overlays ship with `object_storage.enabled: false`. To enable platform object import and export, provision an external bucket on self-hosted RustFS, MinIO, AWS S3, OSS, or R2. Set `enabled: true` and configure `endpoint`, `public_endpoint`, `bucket`, `region`, and `force_path_style` for the provider. The public endpoint is the exact SigV4 origin reachable by clients. Preserve the signed Host, path, and query at any proxy.
+The `values-dev-cpu.yaml` and `values-prod-gpu.yaml` scenario files ship with `object_storage.enabled: false`. To enable platform object import and export, provision an external bucket on self-hosted RustFS, MinIO, AWS S3, OSS, or R2. Set `enabled: true` and configure `endpoint`, `public_endpoint`, `bucket`, `region`, and `force_path_style` for the provider. The public endpoint is the exact SigV4 origin reachable by clients. Preserve the signed Host, path, and query at any proxy.
 
 Supply `HEPH_S3_ACCESS_KEY` and `HEPH_S3_SECRET_KEY` to the server from a Kubernetes Secret. Grant the credentials list and object read, write, and delete access for the platform bucket. Allow tenant prefetch Pods to reach the endpoint. For an in-cluster S3 service, configure its namespace, pod labels, and target port in `object_storage` to add a narrow egress rule.
 
@@ -206,7 +206,7 @@ scripts/verify-prod-gpu.sh --heph heph --server https://heph.example.com --worki
 make verify-cpu VERIFY_ARGS='--storage-class juicefs-sc --access-mode ReadWriteMany'
 ```
 
-Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-small` and `juicefs-sc` with RWX. For a stock k3s overlay, pass `--storage-class local-path --access-mode ReadWriteOnce`. Use `--resize-flavor cpu-medium` where there is enough CPU capacity. Full mode submits one master and one worker with `gpu-1x` and requires a published commit reachable by Pods from `--working-dir`. Set `HEPH_MCP_TOKEN` when the remote MCP audience differs from CLI login. For `--check-billing-hold`, use a disposable tenant with enough credit for NCCL admission, a balance that subsequent fractional DevPod usage will exhaust, and a short grace period in a dedicated test deployment.
+Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-small` and `juicefs-sc` with RWX. For a cluster installed with the `values-dev-cpu.yaml` scenario (local-path), pass `--storage-class local-path --access-mode ReadWriteOnce`. Use `--resize-flavor cpu-medium` where there is enough CPU capacity. Full mode submits one master and one worker with `gpu-1x` and requires a published commit reachable by Pods from `--working-dir`. Set `HEPH_MCP_TOKEN` when the remote MCP audience differs from CLI login. For `--check-billing-hold`, use a disposable tenant with enough credit for NCCL admission, a balance that subsequent fractional DevPod usage will exhaust, and a short grace period in a dedicated test deployment.
 
 | Symptom | Check |
 | --- | --- |

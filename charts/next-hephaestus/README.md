@@ -15,7 +15,7 @@ ClusterQueue to admit Jobs against.
 
 ```sh
 helm upgrade --install heph charts/next-hephaestus \
-  -n hephaestus-system --create-namespace \
+  -n hephaestus-system --create-namespace --timeout 10m \
   -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 

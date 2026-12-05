@@ -72,7 +72,7 @@ one `values.yaml` per scenario:
 ```bash
 # Create the out-of-band Secrets, then install with the scenario values
 helm upgrade --install heph charts/next-hephaestus \
-  -n hephaestus-system --create-namespace \
+  -n hephaestus-system --create-namespace --timeout 10m \
   -f charts/next-hephaestus/values-dev-cpu.yaml
 ```
 

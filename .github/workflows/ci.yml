@@ -61,10 +61,10 @@ jobs:
             "public_url: http://heph.dev.test" \
             "issuer_url: http://gitea.dev.test" \
             "- gitea.dev.test"; do
-            echo "$rendered" | grep -qF "$want"
+            echo "$rendered" | grep -qF -e "$want"
           done
           for banned in stale-origin.test stale-issuer.test stale-gitea.test stale-host.test; do
-            if echo "$rendered" | grep -qF "$banned"; then
+            if echo "$rendered" | grep -qF -e "$banned"; then
               echo "chart-owned key was not overridden: $banned survived"
               exit 1
             fi
@@ -76,7 +76,7 @@ jobs:
             "credential_hosts" \
             "dev_static_tokens" \
             "- ci-admin"; do
-            echo "$rendered" | grep -qF "$want"
+            echo "$rendered" | grep -qF -e "$want"
           done
       - name: Check external IdP render
         run: |
@@ -90,10 +90,10 @@ jobs:
             "service_namespace: sso-system" \
             "internal_clone_url: https://git.example.com" \
             "public_url: http://heph.dev.test"; do
-            echo "$rendered" | grep -qF "$want"
+            echo "$rendered" | grep -qF -e "$want"
           done
           for banned in "next-hephaestus-cli" "internal_clone_url: http://gitea."; do
-            if echo "$rendered" | grep -qF "$banned"; then
+            if echo "$rendered" | grep -qF -e "$banned"; then
               echo "gitea.enabled=false must not derive: $banned appeared"
               exit 1
             fi
