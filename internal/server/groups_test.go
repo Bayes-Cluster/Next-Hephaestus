@@ -16,6 +16,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	appsv1 "k8s.io/api/apps/v1"
@@ -241,11 +242,11 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mount, "run", "events.out.tfevents.fixture"), events, 0600); err != nil {
 		t.Fatal(err)
 	}
-	batch, err := storage.ScanJobMetrics(t.Context(), mount, "run", nil)
+	batch, err := storage.ScanJobMetrics(t.Context(), mount, "run", nil, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, batch); err != nil {
+	if err := db.SaveJobMetrics(t.Context(), "history-uid", 0, batch, store.MetricComplete); err != nil {
 		t.Fatal(err)
 	}
 	const metrics = "/api/v1/job-history/history-uid/metrics?group="

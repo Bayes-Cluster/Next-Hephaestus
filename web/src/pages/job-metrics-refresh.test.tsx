@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, render, screen } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
-import { JobMetrics } from "./job-metrics"
+import { JobMetrics, jobMetricsPendingPoll } from "./job-metrics"
 
 vi.mock("recharts", async (load) => ({
   ...await load<typeof import("recharts")>(),
@@ -14,17 +14,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test("refreshes empty and populated live metrics and stops at terminal state", async () => {
+test("refreshes empty and populated live metrics and stops once collection is complete", async () => {
   vi.useFakeTimers()
   const job = { uid: "run", name: "train", kind: "job" }
   const first = { tag: "loss", step: 1, value: 2 }
   const second = { tag: "loss", step: 2, value: 1 }
   const last = { tag: "loss", step: 3, value: 0.5 }
   const metrics = vi.fn()
-    .mockResolvedValueOnce(Response.json({ points: [] }))
-    .mockResolvedValueOnce(Response.json({ points: [first] }))
-    .mockResolvedValueOnce(Response.json({ points: [first, second] }))
-    .mockResolvedValueOnce(Response.json({ points: [first, second, last] }))
+    .mockResolvedValueOnce(Response.json({ points: [], collection: "complete" }))
+    .mockResolvedValueOnce(Response.json({ points: [first], collection: "complete" }))
+    .mockResolvedValueOnce(Response.json({ points: [first, second], collection: "complete" }))
+    .mockResolvedValueOnce(Response.json({ points: [first, second, last], collection: "complete" }))
   vi.stubGlobal("fetch", (url: string) =>
     url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
   const client = new QueryClient()
@@ -40,18 +40,68 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   await advance(30)
   expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
   await advance(30_000)
-  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second])
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [first, second], collection: "complete" })
   rerender(view(false))
   await advance(90_000)
   expect(metrics).toHaveBeenCalledTimes(4)
   expect(metrics).toHaveBeenLastCalledWith("/api/v1/job-history/run/metrics?group=lab")
-  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([first, second, last])
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [first, second, last], collection: "complete" })
   expect(screen.getByRole("combobox", { name: "Tag" })).toHaveProperty("value", "loss")
   cleanup()
   client.clear()
-  metrics.mockResolvedValueOnce(Response.json({ points: [last] }))
+  metrics.mockResolvedValueOnce(Response.json({ points: [last], collection: "complete" }))
   render(view(false))
   await advance(90_000)
   expect(metrics).toHaveBeenCalledTimes(5)
-  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([last])
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [last], collection: "complete" })
+})
+
+test("keeps polling a terminal job until collection completes", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  const first = { tag: "loss", step: 1, value: 2 }
+  const second = { tag: "loss", step: 2, value: 1 }
+  const metrics = vi.fn()
+    .mockResolvedValueOnce(Response.json({ points: [], collection: "pending" }))
+    .mockResolvedValueOnce(Response.json({ points: [first], collection: "pending" }))
+    .mockResolvedValueOnce(Response.json({ points: [first, second], collection: "complete" }))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={false} />
+  </QueryClientProvider>)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [], collection: "pending" })
+  await advance(jobMetricsPendingPoll)
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [first], collection: "pending" })
+  await advance(jobMetricsPendingPoll)
+  expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual({ points: [first, second], collection: "complete" })
+  await advance(60_000)
+  expect(metrics).toHaveBeenCalledTimes(3)
+})
+
+test("retries a failed terminal collection at most five times", async () => {
+  vi.useFakeTimers()
+  const job = { uid: "run", name: "train", kind: "job" }
+  // A fresh Response per fetch: a reused body cannot be read twice.
+  const metrics = vi.fn().mockImplementation(() =>
+    Promise.resolve(Response.json({ points: [], collection: "failed" })))
+  vi.stubGlobal("fetch", (url: string) =>
+    url.includes("/metrics") ? metrics(url) : Promise.resolve(Response.json([])))
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}>
+    <JobMetrics job={job} group="lab" live={false} />
+  </QueryClientProvider>)
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(10)
+  expect(metrics).toHaveBeenCalledTimes(1)
+  // The retries back off 3s, 6s, 12s, 24s and 48s, then stop.
+  await advance(jobMetricsPendingPoll)
+  expect(metrics).toHaveBeenCalledTimes(2)
+  await advance(200_000)
+  expect(metrics).toHaveBeenCalledTimes(6)
+  await advance(600_000)
+  expect(metrics).toHaveBeenCalledTimes(6)
 })

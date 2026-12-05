@@ -6,21 +6,25 @@ import { get, resource, useQuery, withGroup } from "@/lib/api"
 import type { JobRecord } from "@/lib/types"
 
 type Point = { tag: string; step: number; value: number }
+export type MetricCollection = "complete" | "pending" | "failed"
+type MetricRead = { points: Point[]; collection: MetricCollection }
 type Job = Pick<JobRecord, "uid" | "name" | "kind">
 const label = (job: Job) => `${job.name} (${job.uid})`
 
-export async function readMetricPoints(uid: string, group: string, signal: AbortSignal) {
+export async function readMetricPoints(uid: string, group: string, signal: AbortSignal): Promise<MetricRead> {
   const path = `${resource("job-history", uid)}/metrics`
   const points: Point[] = []
   let after = ""
+  let collection: MetricCollection = "complete"
   do {
-    const page: { points: Point[] | null; next?: string } = await get(
+    const page: { points: Point[] | null; next?: string; collection?: MetricCollection } = await get(
       withGroup(after ? `${path}?${new URLSearchParams({ after })}` : path, group), signal,
     )
     points.push(...(page.points ?? []))
+    collection = page.collection ?? "complete"
     after = page.next ?? ""
   } while (after)
-  return points
+  return { points, collection }
 }
 
 export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boolean, log: boolean) {
@@ -36,6 +40,11 @@ export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boo
 }
 
 export const jobMetricsRefreshInterval = 30_000
+// A terminal curve that is still being collected grows through these polls until the
+// server reports it complete, or the attempts run out.
+export const jobMetricsPendingPoll = 3_000
+const pendingAttempts = 40
+const failedAttempts = 5
 
 export function JobMetrics({ job, group, live }: { job: Job; group: string; live: boolean }) {
   const client = useQueryClient()
@@ -57,21 +66,34 @@ export function JobMetrics({ job, group, live }: { job: Job; group: string; live
     uid !== job.uid && (kind === "job" || kind === "jobset"),
   )
   const jobs = [job, ...comparison.flatMap((uid) => candidates.filter((candidate) => candidate.uid === uid))]
+  const attempts = useRef(new Map<string, { status: MetricCollection; count: number }>())
   const queries = useQueries({ queries: jobs.map(({ uid }) => ({
     queryKey: ["job-scalar-metrics", group, uid],
-    queryFn: ({ signal }: { signal: AbortSignal }) => readMetricPoints(uid, group, signal),
-    refetchInterval: live && uid === job.uid ? jobMetricsRefreshInterval : false,
+    queryFn: ({ signal }: { signal: AbortSignal }) => readMetricPoints(uid, group, signal).then((read) => {
+      const state = attempts.current.get(uid)
+      attempts.current.set(uid, { status: read.collection, count: state?.status === read.collection ? state.count + 1 : 1 })
+      return read
+    }),
+    refetchInterval: uid !== job.uid ? false : (query: { state: { data?: MetricRead } }) => {
+      if (live) return jobMetricsRefreshInterval
+      const read = query.state.data
+      const state = attempts.current.get(uid)
+      const count = state && state.status === read?.collection ? state.count : 0
+      if (read?.collection === "pending") return count < pendingAttempts ? jobMetricsPendingPoll : false
+      if (read?.collection === "failed") return count <= failedAttempts ? jobMetricsPendingPoll * 2 ** (count - 1) : false
+      return false
+    },
     staleTime: jobMetricsRefreshInterval,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   })) })
-  const tags = [...new Set(queries.flatMap(({ data }) => (data ?? []).map(({ tag }) => tag)))].sort()
+  const tags = [...new Set(queries.flatMap(({ data }) => (data?.points ?? []).map(({ tag }) => tag)))].sort()
   const tag = tags.includes(selectedTag) ? selectedTag : tags[0]
   const curves = jobs.map((run, index) => ({
     run,
     color: `var(--chart-${index + 1})`,
-    data: metricCurve(queries[index].data?.filter((point) => point.tag === tag) ?? [], smooth, log),
+    data: metricCurve(queries[index].data?.points.filter((point) => point.tag === tag) ?? [], smooth, log),
   }))
   const plotted = curves.filter(({ data }) => data.some(({ value }) => value !== null))
   const control = "max-w-full rounded-md border bg-background px-2 py-1"

@@ -14,35 +14,45 @@ import (
 
 const jobMetricLimit = 10000
 
-func (s *Store) JobMetricCursors(ctx context.Context, uid string) (map[string]storage.MetricCursor, int64, error) {
-	var body string
+// States of terminal metric collection, persisted next to the scan cursors: a scan that
+// reached the end of every file is complete, one that stopped early is pending, and one
+// that could not run is failed.
+const (
+	MetricComplete = "complete"
+	MetricPending  = "pending"
+	MetricFailed   = "failed"
+)
+
+func (s *Store) JobMetricCursors(ctx context.Context, uid string) (map[string]storage.MetricCursor, int64, string, error) {
+	var body, status string
 	var revision int64
-	err := s.db.QueryRowContext(ctx, s.bind("SELECT revision,body FROM job_metric_cursors WHERE job_uid=?"), uid).Scan(&revision, &body)
+	err := s.db.QueryRowContext(ctx, s.bind("SELECT revision,body,status FROM job_metric_cursors WHERE job_uid=?"), uid).Scan(&revision, &body, &status)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, 0, nil
+		// Nothing has been collected yet, so points may still arrive.
+		return nil, 0, MetricPending, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	var cursors map[string]storage.MetricCursor
 	err = json.Unmarshal([]byte(body), &cursors)
-	return cursors, revision, err
+	return cursors, revision, status, err
 }
 
-func (s *Store) SaveJobMetrics(ctx context.Context, uid string, revision int64, batch storage.MetricBatch) error {
+func (s *Store) SaveJobMetrics(ctx context.Context, uid string, revision int64, batch storage.MetricBatch, status string) error {
 	body, err := json.Marshal(batch.Cursors)
 	if err != nil {
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		if revision == 0 {
-			if _, err := tx.ExecContext(ctx, s.bind(`INSERT INTO job_metric_cursors (job_uid,revision,body)
-				VALUES (?,0,'null') ON CONFLICT (job_uid) DO NOTHING`), uid); err != nil {
+			if _, err := tx.ExecContext(ctx, s.bind(`INSERT INTO job_metric_cursors (job_uid,revision,body,status)
+				VALUES (?,0,'null',?) ON CONFLICT (job_uid) DO NOTHING`), uid, status); err != nil {
 				return err
 			}
 		}
-		result, err := tx.ExecContext(ctx, s.bind(`UPDATE job_metric_cursors SET revision=?,body=?
-			WHERE job_uid=? AND revision=?`), revision+1, string(body), uid, revision)
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE job_metric_cursors SET revision=?,body=?,status=?
+			WHERE job_uid=? AND revision=?`), revision+1, string(body), status, uid, revision)
 		if err != nil {
 			return err
 		}
@@ -65,6 +75,28 @@ func (s *Store) SaveJobMetrics(ctx context.Context, uid string, revision int64, 
 			SELECT tag,step FROM job_metrics WHERE job_uid=? ORDER BY rank,tag,step LIMIT ? OFFSET ?
 		)`), uid, uid, len(batch.Points), jobMetricLimit)
 		return err
+	})
+}
+
+// SaveJobMetricStatus records a scan that produced no batch, keeping the cursors so a
+// later scan continues where the last successful one stopped.
+func (s *Store) SaveJobMetricStatus(ctx context.Context, uid string, revision int64, status string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if revision == 0 {
+			if _, err := tx.ExecContext(ctx, s.bind(`INSERT INTO job_metric_cursors (job_uid,revision,body,status)
+				VALUES (?,0,'null',?) ON CONFLICT (job_uid) DO NOTHING`), uid, status); err != nil {
+				return err
+			}
+		}
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE job_metric_cursors SET revision=?,status=?
+			WHERE job_uid=? AND revision=?`), revision+1, status, uid, revision)
+		if err != nil {
+			return err
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+			return err
+		}
+		return nil
 	})
 }
 
