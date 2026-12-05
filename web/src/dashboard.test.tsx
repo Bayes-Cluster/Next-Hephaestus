@@ -4011,6 +4011,35 @@ test("admin billing summarizes balance, top-ups and spend per group", async () =
   expect(screen.getByRole("option", { name: "Vision Lab (lab-2)" })).toBeVisible()
 })
 
+test("internal legacy group IDs stay out of the credit form and grant buttons", async () => {
+  history.replaceState({}, "", "/admin/billing")
+  const fetch = mockAPI(admin, {
+    "/api/v1/admin/billing/summary": { currency: "USD", groups: [
+      { group_id: "lab", display_name: "Vision Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+      { group_id: "legacy-0f1e2d3c", display_name: "Legacy Lab", billing_state: "normal", balance_micros: 0, topup_micros: 0, month_spend_micros: 0, total_spend_micros: 0 },
+    ] },
+  })
+  render(<App />)
+  // A renamed legacy group is offered and granted under its display name alone, while an
+  // ordinary group keeps the ID that tells groups of one name apart.
+  fireEvent.click(await screen.findByRole("button", { name: "Grant credits to Legacy Lab" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Grant / Top Up Credits" }))
+  const groupTrigger = dialog.getByRole("combobox", { name: "Group" })
+  fireEvent.click(groupTrigger)
+  expect(await screen.findByRole("option", { name: "Legacy Lab" })).toBeVisible()
+  expect(screen.getByRole("option", { name: "Vision Lab (lab)" })).toBeVisible()
+  expect(screen.queryByRole("option", { name: "Legacy Lab (legacy-0f1e2d3c)" })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole("option", { name: "Legacy Lab" }))
+  await waitFor(() => expect(groupTrigger).toHaveAttribute("aria-expanded", "false"))
+  expect(screen.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+  // The grant still addresses the group by its internal ID.
+  fireEvent.change(dialog.getByLabelText("Amount (USD)"), { target: { value: "1" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Apply credits" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/admin/billing/credits", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ group_id: "legacy-0f1e2d3c", entry_type: "grant", amount_micros: 1_000_000, note: "" }),
+  })))
+})
+
 test("creating a local user sends only account fields", async () => {
   history.replaceState({}, "", "/admin/tenants")
   const fetch = mockAPI(admin, { "/api/v1/admin/tenants": { tenants, directory_enabled: true } })

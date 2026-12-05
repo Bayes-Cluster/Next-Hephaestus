@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { messageOf } from "@/lib/api"
 import { copyText } from "@/lib/clipboard"
+import { isLegacyGroupId } from "@/lib/groups"
 import { humanize, quantity } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -138,7 +139,7 @@ export function Section({ title, actions, children }: { title: string; actions?:
 export function GroupName({ name, id, className }: { name: string; id: string; className?: string }) {
   return <span className={cn("grid max-w-64 min-w-0", className)}>
     <span className="truncate" title={name}>{name}</span>{" "}
-    {!id.startsWith("legacy-") && <span className="font-mono text-xs font-normal break-all text-muted-foreground">{id}</span>}
+    {!isLegacyGroupId(id) && <span className="font-mono text-xs font-normal break-all text-muted-foreground">{id}</span>}
   </span>
 }
 

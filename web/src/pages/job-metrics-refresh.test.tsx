@@ -1,8 +1,10 @@
 import "@testing-library/jest-dom/vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 import { JobMetrics } from "./job-metrics"
+
+Element.prototype.scrollIntoView ??= () => {}
 
 vi.mock("recharts", async (load) => ({
   ...await load<typeof import("recharts")>(),
@@ -55,4 +57,45 @@ test("refreshes empty and populated live metrics and stops at terminal state", a
   await advance(90_000)
   expect(metrics).toHaveBeenCalledTimes(5)
   expect(client.getQueryData(["job-scalar-metrics", "lab", "run"])).toEqual([last])
+})
+
+test("the toolbar compares jobs, switches tag, toggles the axes and removes a run", async () => {
+  const job = { uid: "run", name: "train", kind: "job" }
+  const loss = Array.from({ length: 6 }, (_, index) => ({ tag: "loss", step: index + 1, value: 2 - index * 0.25 }))
+  const acc = Array.from({ length: 6 }, (_, index) => ({ tag: "acc", step: index + 1, value: 0.4 + index * 0.1 }))
+  vi.stubGlobal("fetch", (url: string) => url.includes("/metrics") ? Promise.resolve(Response.json({
+    points: url.includes("run-2") ? [...acc, ...loss] : loss,
+  })) : Promise.resolve(Response.json([
+    { uid: "run-2", name: "eval", kind: "job" },
+    { uid: "run-3", name: "sweep", kind: "jobset" },
+  ])))
+  render(<QueryClientProvider client={new QueryClient()}><JobMetrics job={job} group="lab" live={false} /></QueryClientProvider>)
+
+  // Comparing adds the run and returns the trigger to its placeholder. The trigger stays
+  // disabled until the history of candidates has loaded.
+  const compare = screen.getByRole("combobox", { name: "Compare jobs" })
+  await waitFor(() => expect(compare).toBeEnabled())
+  fireEvent.keyDown(compare, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "eval (run-2)" }))
+  await waitFor(() => expect(compare).toHaveTextContent("Select job"))
+  expect(await screen.findByText("eval (run-2)")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Remove eval (run-2)" })).toBeVisible()
+
+  // Both tags are offered once the compared run has loaded; picking one re-labels the select.
+  const tag = screen.getByRole("combobox", { name: "Tag" })
+  await waitFor(() => expect(tag).toHaveTextContent("acc"))
+  fireEvent.keyDown(tag, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "loss" }))
+  expect(tag).toHaveTextContent("loss")
+
+  // The toggles flip their checked state.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Smoothing" }))
+  expect(screen.getByRole("checkbox", { name: "Smoothing" })).toHaveAttribute("data-state", "checked")
+  fireEvent.click(screen.getByRole("checkbox", { name: "Log Y axis" }))
+  expect(screen.getByRole("checkbox", { name: "Log Y axis" })).toHaveAttribute("data-state", "checked")
+
+  // Removing the compared run drops it from the list.
+  fireEvent.click(screen.getByRole("button", { name: "Remove eval (run-2)" }))
+  await waitFor(() => expect(screen.queryByText("eval (run-2)")).toBeNull())
+  expect(screen.queryByRole("button", { name: "Remove eval (run-2)" })).toBeNull()
 })

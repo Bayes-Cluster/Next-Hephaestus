@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Sheet } from "@/components/ui/sheet"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { isLegacyGroupId } from "@/lib/groups"
 import { formatCredits, humanize, number } from "@/lib/format"
 import { useAdminOptions } from "@/lib/options"
 import type { AdminBilling, AdminTenants, DatasetInfo, Group } from "@/lib/types"
@@ -30,7 +31,7 @@ const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.eve
 
 // A dialog or member sheet describes a group by the ID that addresses it; internal legacy- IDs
 // from the billing upgrade stay out of the interface.
-const groupDescription = (id: string) => id.startsWith("legacy-") ? undefined : id
+const groupDescription = (id: string) => isLegacyGroupId(id) ? undefined : id
 
 // The server derives the ID of a new group from its name.
 function CreateGroup({ onClose, refresh }: { onClose: () => void; refresh: () => void }) {

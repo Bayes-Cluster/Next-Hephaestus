@@ -7,6 +7,12 @@ import type { GroupMembership } from "./types"
 export const groupsPath = "/api/v1/groups"
 const selectionKey = "heph-group"
 
+// Group IDs minted by the tenant-billing upgrade carry the internal legacy- prefix. The
+// interface hides them; they live on in request parameters, React keys and table search.
+export function isLegacyGroupId(id: string) {
+  return id.startsWith("legacy-")
+}
+
 export interface GroupScope {
   /** The group the dashboard acts under: the one chosen in the switcher, else the default group. */
   group?: string
