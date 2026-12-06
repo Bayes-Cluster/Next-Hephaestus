@@ -152,6 +152,9 @@ func (s server) validateGroupPatch(p api.GroupPatch) error {
 	if p.ResetAllowedDatasets && p.AllowedDatasets != nil {
 		return invalid("allowed_datasets and reset_allowed_datasets cannot be combined")
 	}
+	if p.Status != nil && *p.Status != "active" && *p.Status != "archived" {
+		return invalid("status must be active or archived")
+	}
 	for _, name := range []*string{p.ClusterQueue, p.Cohort} {
 		if name != nil && *name != "" && !config.IsName(*name) {
 			return invalid("invalid queue or cohort name")

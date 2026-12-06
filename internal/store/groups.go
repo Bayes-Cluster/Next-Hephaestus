@@ -15,16 +15,16 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// membershipColumns selects a membership with its group's display name, and whether it is the
-// tenant's default group.
-const membershipColumns = `m.group_id,g.display_name,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
+// membershipColumns selects a membership with its group's display name and status, and whether
+// it is the tenant's default group.
+const membershipColumns = `m.group_id,g.display_name,m.role,COALESCE(m.group_id=t.default_group_id,FALSE),g.status`
 
-// groupColumns selects a group's display name, description, queue binding, dataset allowlist
-// and billing state.
-const groupColumns = `g.id,g.display_name,g.description,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
+// groupColumns selects a group's display name, description, status, queue binding, dataset
+// allowlist and billing state.
+const groupColumns = `g.id,g.display_name,g.description,g.status,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
 
 func scanMembership(row scanner) (m api.GroupMembership, err error) {
-	err = row.Scan(&m.ID, &m.DisplayName, &m.Role, &m.Default)
+	err = row.Scan(&m.ID, &m.DisplayName, &m.Role, &m.Default, &m.Status)
 	return
 }
 
@@ -44,7 +44,7 @@ func scanGroup(row scanner) (api.Group, error) {
 	var g api.Group
 	var datasets string
 	var warning sql.NullInt64
-	if err := row.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
+	if err := row.Scan(&g.ID, &g.DisplayName, &g.Description, &g.Status, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
 		return g, err
 	}
 	return decodeGroup(g, datasets, warning)
@@ -192,7 +192,7 @@ func (s *Store) CreateGroup(ctx context.Context, req api.CreateGroupRequest, act
 				}
 				continue
 			}
-			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description,
+			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description, Status: "active",
 				AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
 			return s.audit(ctx, tx, actor, "group.create", id, string(detail))
 		}
@@ -232,8 +232,8 @@ func (s *Store) UpdateGroup(ctx context.Context, id string, p api.GroupPatch, ac
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE groups SET display_name=COALESCE(?,display_name),description=COALESCE(?,description),
-			cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
-			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), name, description, p.ClusterQueue, p.Cohort, datasets, id)
+			status=COALESCE(?,status),cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
+			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), name, description, p.Status, p.ClusterQueue, p.Cohort, datasets, id)
 		if err != nil {
 			return err
 		}
@@ -523,7 +523,7 @@ func roster(rows *sql.Rows) ([]api.Group, error) {
 		var datasets string
 		var warning sql.NullInt64
 		var member, username, role sql.NullString
-		if err := rows.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
+		if err := rows.Scan(&g.ID, &g.DisplayName, &g.Description, &g.Status, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
 			return nil, err
 		}
 		group, err := decodeGroup(g, datasets, warning)

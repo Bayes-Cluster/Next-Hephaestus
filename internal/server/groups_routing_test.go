@@ -154,7 +154,7 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "queue-unavailable", "research", `"open"`)), 503, "group queue is unavailable")
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "allowed", "lab", `"lab-only"`)), 201, "")
 	w = checkRequest(t, h, bear("GET", "/api/v1/groups", "alice", ""), 200, "")
-	if want := `[{"id":"lab","display_name":"lab","role":"member","default":true},{"id":"research","display_name":"research","role":"member","default":false}]`; w.Body.String() != want+"\n" {
+	if want := `[{"id":"lab","display_name":"lab","role":"member","default":true,"status":"active"},{"id":"research","display_name":"research","role":"member","default":false,"status":"active"}]`; w.Body.String() != want+"\n" {
 		t.Fatalf("memberships = %s, want %s", w.Body, want)
 	}
 }

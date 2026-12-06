@@ -28,7 +28,7 @@ const tenants = [
   { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
 ]
 // The default fixture account belongs to one group, which the dashboard acts under.
-const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true }]
+const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }]
 const scoped = (path: string) => `${path}${path.includes("?") ? "&" : "?"}group=lab`
 // The artifact listing is one server-paginated page of a Dataset or Model tab.
 const artifactPage = (type: string, filter = "") => scoped(`/api/v1/artifacts?type=${type}&limit=50&offset=0${filter ? `&visibility=${filter}` : ""}`)
@@ -152,7 +152,7 @@ test.each(["ctrlKey", "metaKey"])("command palette navigates with %s and Enter",
 test("command palette switches the linked workload group and drops the old detail", async () => {
   history.replaceState({}, "", "/workloads/jobs/training?group=lab&uid=old&after=cursor")
   mockAPI(member, {
-    "/api/v1/groups": [...memberships, { id: "vision", display_name: "Vision team", role: "member" }],
+    "/api/v1/groups": [...memberships, { id: "vision", display_name: "Vision team", role: "member", status: "active" }],
   })
   render(<App />)
   await screen.findByRole("button", { name: "Group Lab" })
@@ -2052,7 +2052,7 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   const job = { name: "train", uid: "old", status: "Running", pods: [] }
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
     [scoped(path)]: [job],
     [`${path}&group=research`]: [],
     "/api/v1/jobs/train": job,
@@ -2080,7 +2080,7 @@ test("Workloads resets the cursor when switching groups", async () => {
   history.replaceState({}, "", "/workloads/jobs")
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
     [scoped(path)]: Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Succeeded", historical: true })),
     [`${scoped(path)}&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Succeeded", historical: true }],
     [`${path}&group=research`]: [{ name: "research-job", uid: "research", status: "Succeeded", historical: true }],
@@ -2202,8 +2202,8 @@ test("saving a job's output as an artifact refreshes the catalog within the fres
 
 test("saving a version refreshes the artifact detail warmed under another group", async () => {
   const memberships2 = [
-    { id: "lab", display_name: "Lab", role: "member", default: true },
-    { id: "research", display_name: "Research", role: "member" },
+    { id: "lab", display_name: "Lab", role: "member", default: true, status: "active" },
+    { id: "research", display_name: "Research", role: "member", status: "active" },
   ]
   const versions = [{ id: "v1", version: 1, status: "approved" }, { id: "v2", version: 2, status: "private" }]
   let saved = false
@@ -3410,7 +3410,7 @@ test("Artifacts import retains its original group when the selected group change
   history.replaceState({}, "", "/artifacts")
   const path = "/api/v1/artifacts?type=dataset&limit=50&offset=0"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
     [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
     [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
     [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },

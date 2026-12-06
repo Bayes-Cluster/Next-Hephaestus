@@ -221,10 +221,11 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
           }}><Icon />{title}</CommandItem>)}
         </CommandGroup>)}
         {!!scope.memberships.length && <CommandGroup heading="Switch group">
-          {scope.memberships.map(({ id, display_name }) => <CommandItem key={id} value={`group ${id}`} keywords={[display_name]} onSelect={() => {
+          {scope.memberships.map(({ id, display_name, status }) => <CommandItem key={id} value={`group ${id}`} keywords={[display_name]} onSelect={() => {
             setPaletteOpen(false)
             scope.select(id)
-          }}><UsersRound />{display_name}{scope.group === id && <span className="ml-auto text-xs text-muted-foreground">Current</span>}</CommandItem>)}
+          }}><UsersRound />{display_name}{scope.group === id ? <span className="ml-auto text-xs text-muted-foreground">Current</span>
+            : status === "archived" ? <span className="ml-auto text-xs text-muted-foreground">Archived</span> : null}</CommandItem>)}
         </CommandGroup>}
       </CommandList>
     </CommandDialog>}

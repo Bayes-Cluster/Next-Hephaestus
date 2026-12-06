@@ -105,6 +105,43 @@ func TestGroupLastAdminSuspendedRow(t *testing.T) {
 	}
 }
 
+func TestGroupArchive(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	platform := api.UserInfo{Username: "admin", Role: "admin"}
+	alice := api.UserInfo{TenantID: "alice", Username: "alice"}
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	archived := "archived"
+	if err := db.UpdateGroup(ctx, "lab", api.GroupPatch{Status: &archived}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	group, err := db.GroupByID(ctx, "lab")
+	if err != nil || group.Status != "archived" {
+		t.Fatalf("archived group = %+v, %v", group, err)
+	}
+	// An archived group takes no new artifact.
+	if _, _, err := db.CreateArtifact(ctx, "alice", "group/lab", "dataset", "weights", "", nil); err == nil {
+		t.Fatal("artifact created under an archived group")
+	}
+	active := "active"
+	if err := db.UpdateGroup(ctx, "lab", api.GroupPatch{Status: &active}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, err := db.CreateArtifact(ctx, "alice", "group/lab", "dataset", "weights", "", nil); err != nil {
+		t.Fatalf("artifact after unarchive = %v", err)
+	} else {
+		// A new version under an archived group is refused.
+		if err := db.UpdateGroup(ctx, "lab", api.GroupPatch{Status: &archived}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AddArtifactVersion(ctx, "alice", a.ID); err == nil {
+			t.Fatal("version added under an archived group")
+		}
+	}
+}
+
 func TestMemberLookup(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
+import { toast } from "sonner"
 import { useSearchParams } from "react-router"
 import { Choice, Combobox, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
@@ -268,6 +269,9 @@ export function Groups({ refresh, me, scope }: PageProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setDialog({ type: "edit", group })}>Edit</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void mutate(resource("admin/groups", group.id), "PATCH",
+                { status: group.status === "archived" ? "active" : "archived" }).then(refresh).catch((err) => toast.error(messageOf(err)))}>
+                {group.status === "archived" ? "Unarchive" : "Archive"}</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", group })}>Delete group</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

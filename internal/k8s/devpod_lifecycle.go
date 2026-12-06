@@ -47,23 +47,32 @@ func (m *DevPods) authorizeDevPodGroup(ctx context.Context, d *apps.Deployment) 
 	return group, err
 }
 
-func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) error {
+func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) (api.Group, error) {
 	g, err := m.authorizeDevPodGroup(ctx, d)
 	if err != nil {
-		return err
+		return api.Group{}, err
 	}
 	hold := api.Error{Code: "BILLING_HOLD", Message: "DevPod is on billing hold. Restore the group balance to resume."}
 	if devStopReason(d) == stopBilling {
-		return hold
+		return g, hold
 	}
 	if m.cfg.Billing.Mode != "prepaid" || m.dataStore == nil {
-		return nil
+		return g, nil
 	}
 	if g.BillingState == "suspended" {
-		return hold
+		return g, hold
 	}
 	if resize && g.BalanceMicros < 0 {
-		return api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore the group balance before resizing this DevPod."}
+		return g, api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore the group balance before resizing this DevPod."}
+	}
+	return g, nil
+}
+
+// archivedGroup refuses a group whose status is archived. Reads and the running workloads keep
+// working; only new lifecycle activity is refused.
+func archivedGroup(g api.Group) error {
+	if g.Status == "archived" {
+		return api.Error{Code: "CONFLICT", Message: "group is archived"}
 	}
 	return nil
 }
@@ -80,8 +89,25 @@ func (m *DevPods) StopDevPod(ctx context.Context, ns, name string) (api.DevPodIn
 }
 
 func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
+	d, err := m.devDeployment(ctx, ns, name)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	// The archived refusal precedes everything, including the running no-op below: an archived
+	// group starts nothing, while its running DevPods keep running and stay reachable.
+	g, err := m.checkDevPodBilling(ctx, d, false)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	if err := archivedGroup(g); err != nil {
+		return api.DevPodInfo{}, err
+	}
+	if devStopReason(d) == "" {
+		// An idempotent start resets nothing and answers the status the user sees.
+		return m.describeDevPod(ctx, d, nil)
+	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
-		if err := m.checkDevPodBilling(ctx, d, false); err != nil {
+		if _, err := m.checkDevPodBilling(ctx, d, false); err != nil {
 			return false, err
 		}
 		startDevPodRun(d, time.Now())
@@ -154,7 +180,11 @@ func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 }
 
 func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor string) error {
-	if err := m.checkDevPodBilling(ctx, d, true); err != nil {
+	g, err := m.checkDevPodBilling(ctx, d, true)
+	if err != nil {
+		return err
+	}
+	if err := archivedGroup(g); err != nil {
 		return err
 	}
 	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)

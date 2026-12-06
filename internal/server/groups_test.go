@@ -99,8 +99,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPost, all, `{"display_name":"La\u0000b"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	call("admin", http.MethodPost, all, `{"display_name":"lab","description":"Le\u0000ged"}`, http.StatusBadRequest, "INVALID_ARGUMENT")
 	const (
-		unboundGroup = `"cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
-		boundGroup   = `"cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
+		unboundGroup = `"status":"active","cluster_queue":"","cohort":"","allowed_datasets":[],"datasets_overridden":false,"billing_state":"normal","balance_micros":0,`
+		boundGroup   = `"status":"active","cluster_queue":"research-cq","cohort":"research-pool","allowed_datasets":[],"datasets_overridden":true,"billing_state":"normal","balance_micros":0,`
 	)
 	call("admin", http.MethodPost, all, `{"display_name":"lab"}`, http.StatusCreated, `{"id":"lab","display_name":"lab","description":"",`+unboundGroup+`"members":[]}`)
 	call("admin", http.MethodPost, all, `{"display_name":"research"}`, http.StatusCreated, `{"id":"research","display_name":"research",`)
@@ -209,9 +209,9 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPut, member("lab")+bob, set("owner"), http.StatusBadRequest, "role must be admin or member")
 	call("admin", http.MethodPut, member("lab")+"ghost", set("member"), missing, "NOT_FOUND")
 	call("admin", http.MethodPut, member("ghost")+bob, set("member"), missing, "NOT_FOUND")
-	const memberships = `[{"id":"lab","display_name":"lab","role":"admin","default":false},{"id":"research","display_name":"research","role":"member","default":false}]`
+	const memberships = `[{"id":"lab","display_name":"lab","role":"admin","default":false,"status":"active"},{"id":"research","display_name":"research","role":"member","default":false,"status":"active"}]`
 	call("lead", http.MethodGet, groups, "", http.StatusOK, memberships)
-	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"member","default":false}]`)
+	call("alice", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"member","default":false,"status":"active"}]`)
 
 	owner, err := db.Tenant(t.Context(), lead)
 	if err != nil {
@@ -329,7 +329,7 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 	call("admin", http.MethodPut, member("lab")+carol, set("admin"), noContent, "")
 	call("lead", http.MethodGet, groups+"/lab", "", http.StatusOK, `"username":"carol","role":"admin"`)
 	call("admin", http.MethodPatch, "/api/v1/admin/tenants/"+carol, `{"status":"pending_approval"}`, http.StatusOK, `"status":"pending_approval"`)
-	call("carol", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false}]`)
+	call("carol", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false,"status":"active"}]`)
 	call("carol", http.MethodPut, groups+"/lab/default", "", noContent, "")
 	call("carol", http.MethodGet, groups, "", http.StatusOK, `"default":true`)
 	call("carol", http.MethodGet, groups+"/lab", "", forbidden, "TENANT_PENDING_APPROVAL")
@@ -340,8 +340,8 @@ func TestGroupAuthorizationAndMembership(t *testing.T) {
 
 	// A rename changes what a group is shown by. The ID it is addressed by stays.
 	call("admin", http.MethodPatch, all+"/research", `{"display_name":"Research Lab","description":"Long-term projects"}`, noContent, "")
-	call("lead", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false},`+
-		`{"id":"research","display_name":"Research Lab","role":"member","default":false}]`)
+	call("lead", http.MethodGet, groups, "", http.StatusOK, `[{"id":"lab","display_name":"lab","role":"admin","default":false,"status":"active"},`+
+		`{"id":"research","display_name":"Research Lab","role":"member","default":false,"status":"active"}]`)
 
 	// Every mutation is attributed to the actor who performed it.
 	type entry struct{ Actor, Action, Target, Detail string }

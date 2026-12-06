@@ -87,12 +87,19 @@ func (s *Store) CreateArtifact(ctx context.Context, tenantID, owner, kind, name,
 }
 
 // insertArtifact registers an artifact with its description and tags. A group artifact requires
-// the caller's membership, and a deleted artifact keeps its name reserved.
+// the caller's membership and an active group, and a deleted artifact keeps its name reserved.
 func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a api.Artifact, tenantID string) error {
 	group, groupOwned := strings.CutPrefix(a.Owner, "group/")
 	if groupOwned {
 		if err := s.guardGroupReference(ctx, tx, group); err != nil {
 			return err
+		}
+		var status string
+		if err := tx.QueryRowContext(ctx, s.bind("SELECT status FROM groups WHERE id=?"), group).Scan(&status); err != nil {
+			return err
+		}
+		if status == "archived" {
+			return api.Error{Code: "CONFLICT", Message: "group is archived"}
 		}
 	}
 	tags := a.Tags
@@ -137,9 +144,11 @@ func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (ap
 }
 
 // nextArtifactVersion allocates the version after the latest one. The update serializes version
-// allocation and deletion on the artifact row and admits only the tenant that created the artifact.
+// allocation and deletion on the artifact row and admits only the tenant that created the
+// artifact of an active group: an archived group adds no versions.
 func (s *Store) nextArtifactVersion(ctx context.Context, tx *sql.Tx, tenantID, id, newID string) (api.ArtifactVersion, error) {
-	result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), id, tenantID, tenantID)
+	result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess+
+		" AND NOT EXISTS (SELECT 1 FROM groups WHERE id=SUBSTR(artifacts.owner,7) AND status='archived')"), id, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.ArtifactVersion{}, err
 	}

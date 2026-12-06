@@ -109,7 +109,7 @@ func TestGroupsFromBeforeDisplayNames(t *testing.T) {
 	// An existing group keeps its ID and is first shown by it.
 	checkRequest(t, h, bear("GET", all, "admin", ""), 200, `[{"id":"lab","display_name":"lab","description":"",`)
 	checkRequest(t, h, bear("GET", all, "admin", ""), 200, `{"id":"legacy-0f1e2d3c","display_name":"legacy-0f1e2d3c"`)
-	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `[{"id":"lab","display_name":"lab","role":"member","default":true}]`)
+	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `[{"id":"lab","display_name":"lab","role":"member","default":true,"status":"active"}]`)
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "before", "", "")), created, "")
 	if got := routedThrough("before"); got != "lq-lab lab" {
 		t.Fatalf("queued through %q", got)
@@ -118,7 +118,7 @@ func TestGroupsFromBeforeDisplayNames(t *testing.T) {
 	// A rename changes what the group is shown by. Its workloads, datasets, balance and
 	// address all stay where they were.
 	checkRequest(t, h, bear("PATCH", all+"/lab", "admin", `{"display_name":"Vision Lab","description":"Legged robots"}`), noContent, "")
-	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `[{"id":"lab","display_name":"Vision Lab","role":"member","default":true}]`)
+	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `[{"id":"lab","display_name":"Vision Lab","role":"member","default":true,"status":"active"}]`)
 	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "alice", ""), 200, `"group_id":"lab","display_name":"Vision Lab","mode"`)
 	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "alice", ""), 200, `"balance_micros":125`)
 	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"group_id":"lab","display_name":"Vision Lab","billing_state":"normal","balance_micros":125`)
@@ -142,5 +142,5 @@ func TestGroupsFromBeforeDisplayNames(t *testing.T) {
 	if got, want := routedThrough("unnamed"), "lq-"+unnamed.ID+" "+unnamed.ID; got != want {
 		t.Fatalf("queued through %q, want %q", got, want)
 	}
-	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `{"id":"`+unnamed.ID+`","display_name":"视觉实验室","role":"member","default":false}`)
+	checkRequest(t, h, bear("GET", groups, "alice", ""), 200, `{"id":"`+unnamed.ID+`","display_name":"视觉实验室","role":"member","default":false,"status":"active"}`)
 }

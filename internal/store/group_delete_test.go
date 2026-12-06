@@ -41,10 +41,9 @@ func TestDeleteGroupBlocked(t *testing.T) {
 		{"zero", "UPDATE groups SET balance_micros=1 WHERE id='lab'"},
 		{"zero", "UPDATE groups SET balance_micros=-1 WHERE id='lab'"},
 		{"default", "UPDATE tenants SET default_group_id='lab' WHERE id='alice'"},
-		{"legacy", "INSERT INTO legacy_workload_groups VALUES ('alice','lab')"},
 		{"job history", "INSERT INTO job_history VALUES ('uid','alice','lab',1,TRUE,'','{}')"},
 		{"ledger", "INSERT INTO ledger_entries VALUES ('entry','lab','alice','grant',1,1,'','','admin',1)"},
-		{"owns artifacts", "INSERT INTO artifacts (id,tenant_id,owner,name,type,deleted) VALUES ('artifact','alice','group/lab','weights','model',TRUE)"},
+		{"owns artifacts", "INSERT INTO artifacts (id,tenant_id,owner,name,type,deleted) VALUES ('artifact','alice','group/lab','weights','model',FALSE)"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			ctx := t.Context()

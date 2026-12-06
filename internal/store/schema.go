@@ -24,6 +24,10 @@ var migrations = []string{
 		role TEXT NOT NULL CHECK (role IN ('admin','member')),
 		PRIMARY KEY (tenant_id,group_id)
 	)`,
+	`CREATE TABLE IF NOT EXISTS retired_group_ids (
+		group_id TEXT PRIMARY KEY, retired_at BIGINT NOT NULL
+	)`,
+	`DROP TABLE IF EXISTS legacy_workload_groups`,
 	`CREATE TABLE IF NOT EXISTS artifacts (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		owner TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('dataset','model')),
@@ -57,6 +61,8 @@ var migrations = []string{
   entry_type TEXT NOT NULL, amount_micros BIGINT NOT NULL, balance_after_micros BIGINT NOT NULL,
   reference_id TEXT NOT NULL, note TEXT NOT NULL, created_by TEXT NOT NULL, created_at BIGINT NOT NULL
  )`,
+	`CREATE INDEX IF NOT EXISTS usage_group_time ON usage_buckets (group_id,bucket_start)`,
+	`CREATE INDEX IF NOT EXISTS ledger_group_time ON ledger_entries (group_id,created_at)`,
 	`CREATE TABLE IF NOT EXISTS billing_orders (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), provider TEXT NOT NULL,
   external_id TEXT NOT NULL, amount_micros BIGINT NOT NULL, status TEXT NOT NULL,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
@@ -27,14 +28,13 @@ func (s *Store) DeleteGroup(ctx context.Context, id, actor string, checkWorkload
 			for _, ref := range []struct{ from, reason string }{
 				{"group_members WHERE group_id=?", "group still has members"},
 				{"tenants WHERE default_group_id=?", "group is a tenant's default group"},
-				{"legacy_workload_groups WHERE group_id=?", "group is assigned to legacy workloads"},
 				{"usage_buckets WHERE group_id=?", "group has usage history"},
 				{"ledger_entries WHERE group_id=?", "group has ledger entries"},
 				{"billing_orders WHERE group_id=?", "group has billing orders"},
 				{"job_history WHERE group_id=?", "group has job history"},
 				{"artifact_imports WHERE group_id=?", "group has artifact imports"},
 				{"artifact_uploads WHERE group_id=?", "group has artifact uploads"},
-				{"artifacts WHERE owner='group/' || ?", "group owns artifacts"},
+				{"artifacts WHERE owner='group/' || ? AND NOT deleted", "group owns artifacts"},
 			} {
 				var exists bool
 				query := "SELECT EXISTS (SELECT 1 FROM " + ref.from + ")"
@@ -51,6 +51,10 @@ func (s *Store) DeleteGroup(ctx context.Context, id, actor string, checkWorkload
 			if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM groups WHERE id=?"), id); err != nil {
 				return err
 			}
+			// The ID is retired, so a new group never takes it again.
+			if _, err := tx.ExecContext(ctx, s.bind("INSERT INTO retired_group_ids (group_id,retired_at) VALUES (?,?) ON CONFLICT DO NOTHING"), id, time.Now().Unix()); err != nil {
+				return err
+			}
 			return s.audit(ctx, tx, actor, "group.delete", id, "{}")
 		})
 	})
@@ -58,7 +62,7 @@ func (s *Store) DeleteGroup(ctx context.Context, id, actor string, checkWorkload
 
 func (s *Store) groupIDRetired(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	var retired bool
-	err := tx.QueryRowContext(ctx, s.bind("SELECT EXISTS (SELECT 1 FROM audit_logs WHERE action='group.delete' AND target=?)"), id).Scan(&retired)
+	err := tx.QueryRowContext(ctx, s.bind("SELECT EXISTS (SELECT 1 FROM retired_group_ids WHERE group_id=?)"), id).Scan(&retired)
 	return retired, err
 }
 
