@@ -150,6 +150,10 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 			if *rows[0].ExitCode != 0 {
 				t.Fatalf("replayed exit code: %d", *rows[0].ExitCode)
 			}
+			// The child Job's start time arrives through the evidence path.
+			if rows[0].StartedAt == nil || !rows[0].StartedAt.Equal(child.Status.StartTime.Time) {
+				t.Fatalf("replayed start time = %v, want %v", rows[0].StartedAt, child.Status.StartTime.Time)
+			}
 			if rows[0].CloneConfig == nil || encodeCloneConfig(*rows[0].CloneConfig) != encodeCloneConfig(clone) {
 				t.Fatalf("archived clone config = %+v", rows[0].CloneConfig)
 			}
@@ -212,14 +216,14 @@ func TestJobHistoryStartTimeIsTheFirstAttempt(t *testing.T) {
 
 func TestSingleReplicaFailureReason(t *testing.T) {
 	ctx := t.Context()
-	failed := func(parallelism int64, reason string) (*unstructured.Unstructured, *batch.Job) {
+	failed := func(parallelism, maxRestarts int64, reason string) (*unstructured.Unstructured, *batch.Job) {
 		template := map[string]any{"spec": map[string]any{}}
 		if parallelism > 0 {
 			template["spec"].(map[string]any)["parallelism"] = parallelism
 		}
 		set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
 			"spec": map[string]any{"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": template}},
-				"failurePolicy": map[string]any{"maxRestarts": int64(0), "restartStrategy": "Recreate"}},
+				"failurePolicy": map[string]any{"maxRestarts": maxRestarts, "restartStrategy": "Recreate"}},
 			"status": map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": reason}}}}}
 		set.SetName("train")
 		set.SetNamespace("u-alice")
@@ -232,14 +236,16 @@ func TestSingleReplicaFailureReason(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		parallelism int64
+		maxRestarts int64
 		reason      string
 		want        string
 	}{
-		{1, "ReachedMaxRestarts", "BackoffLimitExceeded"},
-		{0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
-		{2, "ReachedMaxRestarts", "ReachedMaxRestarts"},
+		{1, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"},
+		{0, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
+		{2, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // no restart budget: both pods died, nothing restarted
+		{2, 3, "ReachedMaxRestarts", "ReachedMaxRestarts"},   // restarts configured and exhausted
 	} {
-		set, child := failed(tc.parallelism, tc.reason)
+		set, child := failed(tc.parallelism, tc.maxRestarts, tc.reason)
 		client := fake.NewSimpleClientset(child)
 		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
@@ -250,7 +256,7 @@ func TestSingleReplicaFailureReason(t *testing.T) {
 		}
 		m.Jobs.refineFailureReason(ctx, set, &job)
 		if job.Reason != tc.want {
-			t.Fatalf("parallelism %d: reason = %q, want %q", tc.parallelism, job.Reason, tc.want)
+			t.Fatalf("parallelism %d maxRestarts %d: reason = %q, want %q", tc.parallelism, tc.maxRestarts, job.Reason, tc.want)
 		}
 	}
 }

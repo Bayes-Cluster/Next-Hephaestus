@@ -94,6 +94,16 @@ func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 	j := api.JobInfo{Name: o.GetName(), UID: string(o.GetUID()), Kind: kind, Flavor: o.GetLabels()[flavorLabel], Queue: o.GetLabels()[queueLabel], Status: status, Pods: []api.PodStatusInfo{}}
 	j.CloneConfig = decodeCloneConfig(o.GetAnnotations())
 	j.Group = o.GetLabels()[groupLabel]
+	if set, ok := o.(*unstructured.Unstructured); ok {
+		replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+		if len(replicated) > 0 {
+			if entry, ok := replicated[0].(map[string]any); ok {
+				if parallelism, found, _ := unstructured.NestedInt64(entry, "template", "spec", "parallelism"); found {
+					j.Replicas = ptr.To(int32(parallelism))
+				}
+			}
+		}
+	}
 	if ts := o.GetCreationTimestamp(); !ts.IsZero() {
 		j.CreatedAt = &ts.Time
 	}
@@ -198,15 +208,13 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 		return nil, err
 	}
 	setOwners := map[types.UID]types.UID{}
-	if len(jobs) > 0 {
-		children, err := m.listJobs(ctx, ns, meta.ListOptions{})
-		if err != nil {
-			return nil, err
-		}
-		for _, child := range children.Items {
-			if jobSetChild(&child) {
-				setOwners[child.UID] = meta.GetControllerOf(&child).UID
-			}
+	children, err := m.listJobs(ctx, ns, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for _, child := range children.Items {
+		if jobSetChild(&child) {
+			setOwners[child.UID] = meta.GetControllerOf(&child).UID
 		}
 	}
 	setByName := map[string]types.UID{}
@@ -216,14 +224,20 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	podsBySet := map[types.UID][]api.PodStatusInfo{}
 	for _, p := range pods.Items {
 		// Attribute by the owning child Job's UID first; a pod whose child left
-		// the map falls back to the set-name label, but terminating pods (a
-		// cancelled run with the same name) never attribute to the new JobSet.
+		// the map falls back to the set-name label, but only with the object's
+		// own UID label (or none) and never while terminating — a cancelled
+		// namesake's pods must not attribute to the resubmitted JobSet.
 		var set types.UID
 		if owner := meta.GetControllerOf(&p); owner != nil && owner.Kind == "Job" {
 			set = setOwners[owner.UID]
 		}
 		if set == "" && p.DeletionTimestamp == nil {
-			set = setByName[p.Labels[jobSetLabel]]
+			uid, listed := setByName[p.Labels[jobSetLabel]]
+			if listed {
+				if podUID := p.Labels[jobSetUIDLabel]; podUID == "" || podUID == string(uid) {
+					set = uid
+				}
+			}
 		}
 		if set != "" {
 			podsBySet[set] = append(podsBySet[set], podStatus(p))
@@ -239,14 +253,6 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	}
 	for _, w := range jobs {
 		j := jobInfo(w.object, w.kind, w.status)
-		if set, ok := w.object.(*unstructured.Unstructured); ok {
-			replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
-			if len(replicated) > 0 {
-				if parallelism, found, _ := unstructured.NestedInt64(replicated[0].(map[string]any), "template", "spec", "parallelism"); found {
-					j.Replicas = ptr.To(int32(parallelism))
-				}
-			}
-		}
 		key := ownerKey{jobSetKind, j.Name, w.object.GetUID()}
 		list := podsBySet[w.object.GetUID()]
 		for _, pod := range list {

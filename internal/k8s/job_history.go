@@ -251,16 +251,17 @@ func (m *dependencies) persistJobHistory(ctx context.Context, job api.JobRecord)
 	return m.historyStore.RecordJob(ctx, job)
 }
 
-// refineFailureReason surfaces the child Job's cause for a failed single-replica
-// job: with maxRestarts 0 the JobSet reports its generic restart reason where a
-// batch Job said BackoffLimitExceeded or DeadlineExceeded. Multi-replica groups
-// keep the JobSet reason because a group restart is what failed them.
+// refineFailureReason surfaces the child Job's cause whenever no restart budget
+// was configured: with maxRestarts 0 the JobSet reports its generic restart
+// reason where a batch Job said BackoffLimitExceeded or DeadlineExceeded,
+// whatever the replica count. When restarts were configured and exhausted, the
+// JobSet reason is the cause and stays.
 func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Object, job *api.JobRecord) {
 	if job.Kind != api.KindJob || job.Status != "Failed" {
 		return
 	}
 	switch job.Reason {
-	case "ReachedMaxRestarts", "JobSetFailed", "RestartJobSet":
+	case "ReachedMaxRestarts", "FailedJobs", "DeadlineExceeded", "FailJobSetFailurePolicyAction":
 	default:
 		return
 	}
@@ -268,32 +269,35 @@ func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Obje
 	if !ok || set.GetKind() != jobSetKind {
 		return
 	}
-	replicas := int64(1)
-	replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
-	if len(replicated) > 0 {
-		if entry, ok := replicated[0].(map[string]any); ok {
-			parallelism, found, _ := unstructured.NestedInt64(entry, "template", "spec", "parallelism")
-			if found {
-				replicas = parallelism
-			}
-		}
-	}
-	if replicas > 1 {
+	if maxRestarts, found, _ := unstructured.NestedInt64(set.Object, "spec", "failurePolicy", "maxRestarts"); found && maxRestarts > 0 {
 		return
 	}
 	children, err := m.listJobs(ctx, set.GetNamespace(), meta.ListOptions{})
 	if err != nil {
 		return
 	}
-	for _, child := range children.Items {
-		if !jobSetChild(&child) || !meta.IsControlledBy(&child, object) {
-			continue
-		}
-		for _, c := range child.Status.Conditions {
-			if c.Type == batch.JobFailed && c.Status == core.ConditionTrue {
-				job.Reason = c.Reason
-				return
+	find := func(children *batch.JobList) bool {
+		for _, child := range children.Items {
+			if !jobSetChild(&child) || !meta.IsControlledBy(&child, object) {
+				continue
 			}
+			for _, c := range child.Status.Conditions {
+				if c.Type == batch.JobFailed && c.Status == core.ConditionTrue {
+					job.Reason = c.Reason
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if find(children) {
+		return
+	}
+	// The informer cache can lag the child's JobFailed condition; one live
+	// list closes that before the record settles on the JobSet reason.
+	if m.workloadCache != nil && m.workloadCache.jobs.HasSynced() {
+		if live, err := m.client.BatchV1().Jobs(set.GetNamespace()).List(ctx, meta.ListOptions{}); err == nil {
+			find(live)
 		}
 	}
 }
