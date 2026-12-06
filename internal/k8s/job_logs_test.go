@@ -29,6 +29,11 @@ func TestJobLogCaptureRetriesOnlyMissingContainers(t *testing.T) {
 	expired := false
 	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://kubernetes.test"}, restfake.CreateHTTPClient(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
+		if strings.Contains(r.URL.Path, "/jobs/") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"metadata":{"name":"child","uid":"job","ownerReferences":[{"apiVersion":"jobset.x-k8s.io/v1alpha2","kind":"JobSet","name":"set","uid":"set-uid","controller":true}]}}`))
+			return w.Result(), nil
+		}
 		if !strings.HasSuffix(r.URL.Path, "/log") {
 			w.Header().Set("Content-Type", "application/json")
 			uid := "pod-uid"
@@ -70,14 +75,14 @@ func TestJobLogCaptureRetriesOnlyMissingContainers(t *testing.T) {
 	terminated := core.ContainerState{Terminated: &core.ContainerStateTerminated{Reason: "OOMKilled"}}
 	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "pod", Namespace: "ns", UID: "pod-uid", Labels: map[string]string{kindLabel: api.KindJob}},
 		Status: core.PodStatus{InitContainerStatuses: []core.ContainerStatus{{Name: "init", State: terminated}}, ContainerStatuses: []core.ContainerStatus{{Name: "main", State: terminated, LastTerminationState: terminated}}}}
-	owner := &meta.OwnerReference{Kind: "Job", UID: "job"}
+	owner := &meta.OwnerReference{Kind: "Job", Name: "child", UID: "job"}
 	if err := m.archiveJobPod(ctx, pod, owner); err == nil {
 		t.Fatal("expected log fetch failure")
 	}
 	if err := m.archiveJobPod(ctx, pod, owner); err != nil {
 		t.Fatal(err)
 	}
-	logs, err := db.JobLogs(ctx, "job", "pod")
+	logs, err := db.JobLogs(ctx, "set-uid", "pod")
 	if err != nil || len(logs) != 3 || calls["init"] != 1 || calls["main"] != 2 {
 		t.Fatalf("snapshots=%d calls=%v err=%v", len(logs), calls, err)
 	}
@@ -94,10 +99,14 @@ func TestJobLogCaptureRetriesOnlyMissingContainers(t *testing.T) {
 	}
 	replaceOnRead = true
 	owner.UID = "another-job"
+	// Attribute the replacement owner to its JobSet, as the evidence path does.
+	if err := db.RecordHistoryOwner(ctx, "ns", "another-job", "another-set"); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.archiveJobPod(ctx, pod, owner); err != nil {
 		t.Fatal(err)
 	}
-	logs, err = db.JobLogs(ctx, "another-job", "")
+	logs, err = db.JobLogs(ctx, "another-set", "")
 	if err != nil || len(logs) != 0 {
 		t.Fatalf("replacement logs were archived: %d, %v", len(logs), err)
 	}
@@ -105,8 +114,35 @@ func TestJobLogCaptureRetriesOnlyMissingContainers(t *testing.T) {
 	if err := m.archiveJobPod(ctx, pod, owner); err != nil {
 		t.Fatalf("expired log retries blocked cleanup: %v", err)
 	}
-	logs, err = db.JobLogs(ctx, "another-job", "")
+	logs, err = db.JobLogs(ctx, "another-set", "")
 	if err != nil || len(logs) != 3 || !strings.Contains(logs[1].Reason, "logs unavailable") || !strings.Contains(logs[2].Reason, "logs unavailable") {
 		t.Fatalf("missing expired failure diagnostics: %d, %v", len(logs), err)
+	}
+}
+
+func TestArchiveJobPodGoneOwner(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://kubernetes.test"}, restfake.CreateHTTPClient(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if strings.Contains(r.URL.Path, "/jobs/") {
+			http.Error(w, "not found", 404)
+			return w.Result(), nil
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"name":"pod","uid":"pod-uid"}}`))
+		return w.Result(), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := dependencies{client: client, historyStore: db}
+	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "pod", Namespace: "ns", UID: "pod-uid", Labels: map[string]string{kindLabel: api.KindJob}}}
+	// A helper Job with no JobSet parent and no recorded owner has nothing to attribute.
+	if err := m.archiveJobPod(ctx, pod, &meta.OwnerReference{Kind: "Job", Name: "gone", UID: "gone"}); err != nil {
+		t.Fatalf("gone owner must not retry: %v", err)
 	}
 }

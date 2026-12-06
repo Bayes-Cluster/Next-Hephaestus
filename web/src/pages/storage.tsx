@@ -68,7 +68,7 @@ function CreateVolume({ classes, error, controls, onCreated }: {
 
 const volumeColumn = dataTableColumns<Volume>()
 const workloadCollections: Record<string, string> = {
-  devpod: "devpods", job: "jobs", jobset: "jobs", workflow: "workflows",
+  devpod: "devpods", job: "jobs", workflow: "workflows",
 }
 const volumeColumns = volumeColumn.columns([
   volumeColumn.accessor("name", { header: "Name", meta: { className: "font-medium" } }),

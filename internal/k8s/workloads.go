@@ -75,15 +75,6 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	if req.Kind == "" {
-		req.Kind = api.KindJob
-	}
-	if req.Kind != api.KindJob && req.Kind != api.KindJobSet {
-		return api.JobInfo{}, invalid("kind must be job or jobset")
-	}
-	if req.Kind == api.KindJobSet && (req.ActiveDeadlineSeconds != nil || req.BackoffLimit != nil) {
-		return api.JobInfo{}, invalid("active_deadline_seconds and backoff_limit are unsupported for JobSets")
-	}
 	const maxDeadlineSeconds = math.MaxInt64 / int64(time.Second)
 	if req.ActiveDeadlineSeconds != nil && (*req.ActiveDeadlineSeconds <= 0 || *req.ActiveDeadlineSeconds > maxDeadlineSeconds) {
 		return api.JobInfo{}, invalid("active_deadline_seconds must be between 1 and %d", maxDeadlineSeconds)
@@ -93,6 +84,10 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	if retries < 0 || retries > maxJobRetries {
 		return api.JobInfo{}, invalid("backoff_limit must be between 0 and %d", maxJobRetries)
 	}
+	replicas := ptr.Deref(req.Replicas, 1)
+	if replicas < 1 {
+		return api.JobInfo{}, invalid("replicas must be at least 1")
+	}
 	if req.Name == "" {
 		name, err := randomName("job-")
 		if err != nil {
@@ -100,23 +95,18 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 		}
 		req.Name = name
 	}
-	// Leave room for the replicated Job and indexed pod hostname suffixes.
-	maxName := 63
-	if req.Kind == api.KindJobSet {
-		maxName = 45
-	}
-	if !config.IsLabel(req.Name) || len(req.Name) > maxName {
-		return api.JobInfo{}, invalid("name must be an RFC 1123 label of at most %d characters", maxName)
-	}
-	replicas := ptr.Deref(req.Replicas, 1)
-	if replicas < 1 || (req.Kind == api.KindJob && replicas > 1) {
-		return api.JobInfo{}, invalid("invalid replica count for %s", req.Kind)
+	// Child Jobs and indexed pods embed the name; the JobSet webhook admits only
+	// names whose longest generated pod name stays a DNS-1035 label.
+	maxName := 47 - len(strconv.Itoa(int(replicas-1)))
+	if len(validation.IsDNS1035Label(req.Name)) != 0 || len(req.Name) > maxName {
+		return api.JobInfo{}, invalid("name must be a DNS-1035 label starting with a lowercase letter, of at most %d characters for %d replicas",
+			maxName, replicas)
 	}
 	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	flavor, err := resolveFlavor(ctx, catalog.Flavors, req.Flavor, req.Kind)
+	flavor, err := resolveFlavor(ctx, catalog.Flavors, req.Flavor, api.KindJob)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -157,22 +147,21 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 			addJobLogLauncher(&template.Spec, logImage)
 		}
 	}
-	if err := m.storage.applyStorage(ctx, settings.Server, namespace, req.WorkloadStorage, flavor, req.Kind == api.KindJobSet && replicas > 1, &template.Spec, &prefetch); err != nil {
+	if err := m.storage.applyStorage(ctx, settings.Server, namespace, req.WorkloadStorage, flavor, replicas > 1, &template.Spec, &prefetch); err != nil {
 		return api.JobInfo{}, err
 	}
 
-	// Both workload kinds share one API name in the tenant.
+	// The name is unique per tenant across the single JobSet-backed kind.
 	if _, err := m.getObject(ctx, namespace, req.Name); err == nil {
 		return api.JobInfo{}, api.Error{Code: "ALREADY_EXISTS", Message: "job already exists"}
 	} else if !apie.IsNotFound(err) {
 		return api.JobInfo{}, err
 	}
 
-	kind := "Job"
-	version := "batch/v1"
+	kind, version := jobSetKind, jobSetVersion
 	// The queue label sends every flavor of the group to its ClusterQueue.
-	labels := map[string]string{queueLabel: config.QueueName(group.ID), groupLabel: group.ID, flavorLabel: flavor.Name}
-	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: req.Kind, flavorLabel: flavor.Name, meterNameLabel: req.Name, groupLabel: group.ID}
+	labels := map[string]string{queueLabel: config.QueueName(group.ID), groupLabel: group.ID, flavorLabel: flavor.Name, managedLabel: managedValue, kindLabel: api.KindJob}
+	template.Labels = map[string]string{managedLabel: managedValue, kindLabel: api.KindJob, flavorLabel: flavor.Name, meterNameLabel: req.Name, groupLabel: group.ID}
 	metadata := meta.ObjectMeta{Name: req.Name, Namespace: namespace, Labels: labels, Annotations: template.Annotations}
 	if metadata.Annotations == nil {
 		metadata.Annotations = map[string]string{}
@@ -184,23 +173,11 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 		metadata.Finalizers = []string{historyFinalizer}
 		template.Finalizers = metadata.Finalizers
 	}
-	var object meta.Object
-	if req.Kind == api.KindJob {
-		job := &batch.Job{ObjectMeta: metadata, Spec: batch.JobSpec{
-			Suspend: ptr.To(true), Template: template, BackoffLimit: ptr.To(retries),
-			ActiveDeadlineSeconds:   req.ActiveDeadlineSeconds,
-			TTLSecondsAfterFinished: ptr.To(settings.Workload.FinishedTTLSeconds),
-		}}
-		object, err = m.client.BatchV1().Jobs(namespace).Create(ctx, job, meta.CreateOptions{})
-	} else {
-		kind, version = jobSetKind, jobSetVersion
-		labels[managedLabel], labels[kindLabel] = managedValue, api.KindJobSet
-		set, convErr := buildJobSet(metadata, template, replicas, settings.Workload.FinishedTTLSeconds)
-		if convErr != nil {
-			return api.JobInfo{}, convErr
-		}
-		object, err = m.dynamic.Resource(JobSets).Namespace(namespace).Create(ctx, set, meta.CreateOptions{})
+	set, convErr := buildJobSet(metadata, template, replicas, retries, req.ActiveDeadlineSeconds, settings.Workload.FinishedTTLSeconds)
+	if convErr != nil {
+		return api.JobInfo{}, convErr
 	}
+	object, err := m.dynamic.Resource(JobSets).Namespace(namespace).Create(ctx, set, meta.CreateOptions{})
 	if err != nil {
 		return api.JobInfo{}, err
 	}
@@ -211,33 +188,43 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	}
 	if err != nil {
 		return api.JobInfo{}, rollbackSubmission(ctx, err, func(cleanup context.Context) error {
-			return m.deleteObject(cleanup, namespace, req.Name, req.Kind, object.GetUID())
+			return m.deleteObject(cleanup, namespace, req.Name, object.GetUID())
 		})
 	}
 	m.recordJob(ctx, object, false)
-	return jobInfo(object, req.Kind, "Queued"), nil
+	return jobInfo(object, api.KindJob, "Queued"), nil
 }
 
-func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replicas, finishedTTLSeconds int32) (*unstructured.Unstructured, error) {
+func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replicas, retries int32, deadline *int64, finishedTTLSeconds int32) (*unstructured.Unstructured, error) {
 	size := strconv.Itoa(int(replicas))
-	addr := fmt.Sprintf("%s-worker-0-0.%s.%s.svc.cluster.local", metadata.Name, metadata.Name, metadata.Namespace)
+	addr, network := "127.0.0.1", map[string]any{"enableDNSHostnames": false, "publishNotReadyAddresses": false}
+	if replicas > 1 {
+		addr = fmt.Sprintf("%s-worker-0-0.%s.%s.svc.cluster.local", metadata.Name, metadata.Name, metadata.Namespace)
+		network = map[string]any{"enableDNSHostnames": true, "publishNotReadyAddresses": true}
+	}
 	index := &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: jobIndexField}}
 	env := []core.EnvVar{
 		{Name: "WORLD_SIZE", Value: size}, {Name: "NNODES", Value: size},
 		{Name: "RANK", ValueFrom: index}, {Name: "NODE_RANK", ValueFrom: index},
-		{Name: "MASTER_ADDR", Value: addr}, {Name: "COORDINATOR_ADDR", Value: addr},
-		{Name: "MASTER_PORT", Value: "29500"}, {Name: "COORDINATOR_PORT", Value: "29500"},
+		{Name: "MASTER_ADDR", Value: addr}, {Name: "MASTER_PORT", Value: "29500"},
 	}
 	container := &template.Spec.Containers[0]
 	container.Env = slices.DeleteFunc(container.Env, func(v core.EnvVar) bool {
 		return slices.ContainsFunc(env, func(required core.EnvVar) bool { return v.Name == required.Name })
 	})
 	container.Env = append(container.Env, env...)
+	// A single replica retries on its own; a group fails fast and the JobSet
+	// recreates every child Job while Kueue keeps the admission.
+	backoff, restarts := retries, int64(0)
+	if replicas > 1 {
+		backoff, restarts = 0, int64(retries)
+	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&batch.JobTemplateSpec{
 		ObjectMeta: meta.ObjectMeta{Finalizers: metadata.Finalizers},
 		Spec: batch.JobSpec{
 			Template: template, Parallelism: &replicas, Completions: &replicas,
-			CompletionMode: ptr.To(batch.IndexedCompletion), BackoffLimit: ptr.To(int32(0)),
+			CompletionMode: ptr.To(batch.IndexedCompletion), BackoffLimit: ptr.To(backoff),
+			ActiveDeadlineSeconds:   deadline,
 			TTLSecondsAfterFinished: &finishedTTLSeconds,
 		},
 	})
@@ -247,12 +234,12 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	set := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": jobSetVersion, "kind": jobSetKind,
 		"spec": map[string]any{
-			"suspend":        true,
-			"network":        map[string]any{"enableDNSHostnames": true, "publishNotReadyAddresses": true},
-			"coordinator":    map[string]any{"replicatedJob": "worker", "jobIndex": int64(0), "podIndex": int64(0)},
-			"failurePolicy":  map[string]any{"maxRestarts": int64(0)},
-			"successPolicy":  map[string]any{"operator": "All", "targetReplicatedJobs": []any{"worker"}},
-			"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": raw}},
+			"suspend":                 true,
+			"network":                 network,
+			"failurePolicy":           map[string]any{"maxRestarts": restarts, "restartStrategy": "Recreate"},
+			"successPolicy":           map[string]any{"operator": "All", "targetReplicatedJobs": []any{"worker"}},
+			"ttlSecondsAfterFinished": int64(finishedTTLSeconds),
+			"replicatedJobs":          []any{map[string]any{"name": "worker", "replicas": int64(1), "template": raw}},
 		},
 	}}
 	set.SetName(metadata.Name)
@@ -445,10 +432,7 @@ func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, in
 	return core.PodTemplateSpec{Spec: spec}
 }
 
-func (m *Jobs) deleteObject(ctx context.Context, ns, name, kind string, uid types.UID) error {
+func (m *Jobs) deleteObject(ctx context.Context, ns, name string, uid types.UID) error {
 	opts := meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid}, PropagationPolicy: ptr.To(meta.DeletePropagationBackground)}
-	if kind == api.KindJob {
-		return m.client.BatchV1().Jobs(ns).Delete(ctx, name, opts)
-	}
 	return m.dynamic.Resource(JobSets).Namespace(ns).Delete(ctx, name, opts)
 }

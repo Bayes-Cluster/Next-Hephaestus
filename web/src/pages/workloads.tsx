@@ -29,7 +29,6 @@ const collections = [
 ] as const
 
 const jobStatuses = ["Pending", "Queued", "Running", "Succeeded", "Failed", "Deleted"]
-const jobTypes = ["job", "jobset"]
 type WorkloadItem = Pick<JobInfo, "name" | "status"> & Partial<JobInfo & DevPodInfo & WorkflowInfo>
 type WorkloadRow = WorkloadItem & {
   href: string; active: boolean; workloadGroup?: string; groupLabel?: string; elapsed: string; idle: string; remaining: string
@@ -206,13 +205,11 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
   const jobs = kind === "jobs"
   const uid = jobs ? params.get("uid") : null
   const status = filter(params.get("status"), jobStatuses)
-  const jobKind = filter(params.get("type"), jobTypes)
   // Each visited page adds the cursor it continued after.
   const pages = params.getAll("after")
   const request = new URLSearchParams({ limit: "51" })
   if (group) request.set("group", group)
   if (status) request.set("status", status)
-  if (jobKind) request.set("kind", jobKind)
   if (pages.length) request.set("after", pages.at(-1)!)
   const now = useMinuteClock()
   const query = useQuery<WorkloadItem[] | null>(devPods ? devPodsPath : jobs ? `${jobsWithHistoryPath}&${request}` : `/api/v1/${kind}`,
@@ -246,7 +243,7 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
     updated.delete("after")
   })
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
-  const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status && !jobKind
+  const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status
   const renderList = (jobTrigger?: React.ReactNode) => <>
     {toolbar && createDevPod && createPortal(<div ref={createTrigger} className={empty ? "[&>button]:hidden" : undefined}>{createDevPod}</div>, toolbar)}
     {toolbar && !empty && jobTrigger && createPortal(jobTrigger, toolbar)}
@@ -256,14 +253,6 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
         <SelectContent>
           <SelectItem value="all">All statuses</SelectItem>
           {jobStatuses.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-        </SelectContent>
-      </Select>
-      <Select value={jobKind || "all"} onValueChange={(value) => setFilter("type", value === "all" ? "" : value)}>
-        <SelectTrigger aria-label="Job type" size="sm"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All types</SelectItem>
-          <SelectItem value="job">Job</SelectItem>
-          <SelectItem value="jobset">JobSet</SelectItem>
         </SelectContent>
       </Select>
     </div>}

@@ -18,7 +18,7 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 	if err != nil {
 		return nil, err
 	}
-	live, err := s.jobs.Jobs.ListJobs(ctx, user.Namespace, api.JobListOptions{Kind: options.Kind})
+	live, err := s.jobs.Jobs.ListJobs(ctx, user.Namespace, api.JobListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -49,8 +49,7 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 			return nil, err
 		}
 		for _, record := range records {
-			if (record.Kind != api.KindJob && record.Kind != api.KindJobSet) ||
-				(options.Kind != "" && !strings.EqualFold(options.Kind, record.Kind)) {
+			if record.Kind != api.KindJob {
 				continue
 			}
 			i, present := byUID[record.UID]
@@ -58,10 +57,15 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 				if !record.Terminal && record.DeletedAt == nil {
 					continue
 				}
+				var replicas *int32
+				if record.CloneConfig != nil {
+					replicas = record.CloneConfig.Replicas
+				}
 				i = len(live)
 				live = append(live, api.JobInfo{
 					Name: record.Name, UID: record.UID, Kind: record.Kind, Flavor: record.Flavor,
 					Status: record.Status, CreatedAt: &record.CreatedAt, Historical: true, Pods: []api.PodStatusInfo{},
+					Replicas: replicas,
 				})
 			}
 			job := &live[i]

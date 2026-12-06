@@ -27,7 +27,7 @@ type CatalogFlavor = FlavorInfo & {
 }
 
 const splitList = (value: string) => value.split(",").map((part) => part.trim()).filter(Boolean)
-const supportedKinds = "job, jobset, devpod, workflow"
+const supportedKinds = "job, devpod, workflow"
 const operatorChoices = ["Equal", "Exists"]
 const effectChoices = ["NoSchedule", "PreferNoSchedule", "NoExecute"]
 // pick keeps a saved choice that the form still offers and falls back for any other.

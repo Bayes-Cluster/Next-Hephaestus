@@ -26,8 +26,7 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 	if err != nil {
 		return err
 	}
-	if len(jobs) != 1 || jobs[0].Namespace != user.Namespace ||
-		(jobs[0].Kind != api.KindJob && jobs[0].Kind != api.KindJobSet) {
+	if len(jobs) != 1 || jobs[0].Namespace != user.Namespace || jobs[0].Kind != api.KindJob {
 		return denied("NOT_FOUND", "job not found")
 	}
 	limit := 500

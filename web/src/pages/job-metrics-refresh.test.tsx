@@ -253,7 +253,7 @@ test("the toolbar compares jobs, switches tag, toggles the axes and removes a ru
     collection: "complete",
   })) : Promise.resolve(Response.json([
     { uid: "run-2", name: "eval", kind: "job" },
-    { uid: "run-3", name: "sweep", kind: "jobset" },
+    { uid: "run-3", name: "sweep", kind: "job" },
   ])))
   render(<QueryClientProvider client={new QueryClient()}><JobMetrics job={job} group="lab" live={false} /></QueryClientProvider>)
 

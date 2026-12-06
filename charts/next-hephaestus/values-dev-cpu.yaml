@@ -95,10 +95,10 @@ config:
       description: 2 vCPU and 4 GiB RAM
       cpu: "2"
       memory: 4Gi
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
     - name: cpu-medium
       description: 4 vCPU and 8 GiB RAM
       cpu: "4"
       memory: 8Gi
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
   datasets: []

@@ -1,5 +1,38 @@
 # Production GPU operations
 
+## Upgrade to the unified job backend
+
+Jobs are submitted as Kubernetes JobSets under one user-facing `Job` kind.
+This server refuses the old split, so before the new server starts:
+
+1. Cancel running jobs and wait until no user `batch/Job` carrying the
+   `next-hephaestus.io/flavor` label and no JobSet remains in tenant
+   namespaces. The old server releases the `next-hephaestus.io/job-history`
+   finalizer itself when jobs are cancelled before shutdown. The finalizer
+   sits on three kinds of leftovers — the JobSet, its pods, and the old-style
+   user `batch/Job` (JobSet child Jobs never carry it) — and the new server
+   releases it only on JobSets and pods. A leftover user Job would stay
+   Terminating forever, invisible to Heph and blocking group deletion, so
+   strip the finalizer from all three with
+   `kubectl patch <jobsets|jobs|pods> <name> --type=merge -p '{"metadata":{"finalizers":[]}}'`.
+2. Required: remove `jobset` from your own configuration (`config.flavors`,
+   `supported_kinds`) **and** re-save every affected flavor in Admin →
+   Catalog. The new server refuses `jobset` at startup, and chart values do
+   not reach an already-seeded catalog — every persisted flavor keeps
+   advertising `jobset` until it is re-saved, and a `jobset`-only flavor such
+   as `ddp-2x` then rejects every job submission.
+3. Upgrade every `heph` CLI: binaries older than this change fail every
+   `POST /api/v1/jobs` with `unknown field "kind"`, and the `--kind` flag
+   and the `heph jobset` alias no longer exist. After upgrading, rerun
+   `heph skills install` so agents get the updated instructions.
+4. Job names are now DNS-1035 labels starting with a lowercase letter,
+   capped at `47 - digits(replicas - 1)` characters (46 for up to 10
+   replicas). Names the old split accepted — digit-leading, or up to 63
+   characters — are refused at submission, so rename such jobs on resubmit.
+
+Historic rows keep `workload_kind = "jobset"` in billing buckets and stay
+readable by UID in `job_history`; no data migration runs.
+
 ## Deploy the chart
 
 1. Prepare Kubernetes 1.33 with an enforcing NetworkPolicy CNI, NVIDIA drivers and container runtime, HAMi in classic device-plugin mode on the shared pool, and whole-device allocation on a separate exclusive pool. Label the nodes `next-hephaestus.io/gpu-pool=shared` or `next-hephaestus.io/gpu-pool=exclusive`. Install Kubernetes SIG JobSet and a Kueue release that serves `kueue.x-k8s.io/v1beta2` on Kubernetes 1.33. Install Argo Workflows if you run pipelines. [SIG JobSet installation](https://jobset.sigs.k8s.io/docs/installation/)
@@ -12,6 +45,8 @@
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    ```
 2. Merge the following settings into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues under `queues.resources` in `charts/next-hephaestus/values-prod-gpu.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
+A `failurePolicy.maxRestarts` group restart re-arms `waitForPodsReady`; a
+restart that exceeds the timeout is evicted and requeued, losing the slot.
 
    ```yaml
    apiVersion: config.kueue.x-k8s.io/v1beta2
@@ -105,8 +140,12 @@ on the authenticated submission request.
 also needs `git.credential_hosts` membership and HTTPS on port 443 to receive
 credentials. Managed Git keeps its existing origin and internal clone routing.
 Eligible credentials are stored in a workload-owned Secret mounted read-only
-in the clone init container. The expiry sweeper removes expired Job, JobSet,
-and Workflow credential Secrets after their one-hour lifetime.
+in the clone init container. The expiry sweeper removes expired JobSet and
+Workflow credential Secrets after their one-hour lifetime. Note the lifetime:
+a member Job created more than an hour after submission — a `backoff_limit`
+retry, a `failurePolicy` restart, or admission after a long queue wait —
+finds the credential swept and hangs in `ContainerCreating` on private or
+managed repositories. Rerun instead of waiting it out.
 
 ## Artifact storage
 
@@ -164,34 +203,23 @@ results.
 If this deployment runs pipelines, enable the Argo Workflow Pod cleanup
 settings above on the installed controller.
 
-`workload.finished_ttl_seconds` sets the retention period for newly submitted
-batch Jobs and JobSet member Jobs. It defaults to 86400 seconds (24 hours) and
-accepts positive whole seconds. Existing Jobs and JobSet templates keep their
-original specs.
-
-Kubernetes starts the timer when each Job gets a terminal `Complete` or
-`Failed` condition. After the TTL, the Job becomes eligible for cascading
-deletion with its Pods. For a distributed submission, all worker Pods belong
-to one indexed member Job, so the first worker Pod to exit does not start a
-separate TTL. See [Kubernetes Job cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/).
-
-The JobSet v0.13.1 controller copies the member Job spec from the template
-and does not recreate missing member Jobs once the outer JobSet is terminal.
-The member TTL leaves the outer JobSet and its JobSet-owned Kueue Workload
-in place. Deleting the outer JobSet also allows Kubernetes to garbage-collect
-its Workload. Keep enough retention for the JobSet controller to observe the
-member Job's terminal condition, including during controller downtime. If a
-member expires before the outer JobSet is marked terminal, the controller can
-recreate it. A very short TTL can also delete a batch Job before Hephaestus
-records its terminal event.
+Every job runs as a Kubernetes JobSet: the JobSet carries a top-level
+`spec.ttlSecondsAfterFinished` and its indexed member Job carries the same
+TTL. `workload.finished_ttl_seconds` sets that retention period for newly
+submitted jobs; it defaults to 86400 seconds (24 hours) and accepts positive
+whole seconds. After the member Job reaches a terminal condition, the member
+expires on the TTL and the outer JobSet — together with its Kueue Workload
+and headless Service — is cleaned up right after it, so nothing lingers to
+block group deletion. Keep enough retention for Hephaestus to record the
+terminal event and archive logs; a very short TTL deletes Pods before their
+logs are captured.
 [JobSet controller](https://github.com/kubernetes-sigs/jobset/blob/v0.13.1/pkg/controllers/jobset_controller.go)
 [Kueue Workload ownership](https://github.com/kubernetes-sigs/kueue/blob/v0.19.0/pkg/controller/jobframework/reconciler.go#L1346-L1372)
 
-`heph ps` lists batch Jobs until deletion and can still show the outer
-JobSet after its member Jobs are gone. `heph logs` reads from Pods, so collect
-the logs before the Job TTL expires. Earlier Pod removal or log rotation
-can shorten availability. Use the persisted `ledger_entries` for historical
-billing and `platform_events` for audit history after Kubernetes cleanup.
+`heph logs` reads from Pods, so collect the logs before the TTL expires.
+Earlier Pod removal or log rotation can shorten availability. Use the
+persisted `ledger_entries` for historical billing and `platform_events` for
+audit history after Kubernetes cleanup.
 
 ## PostgreSQL migration and backup
 
@@ -213,7 +241,7 @@ Log in to the dev endpoint before `make verify-cpu`. CPU mode defaults to `cpu-s
 
 | Symptom | Check |
 | --- | --- |
-| DevPod or JobSet stays queued | Inspect the tenant LocalQueue, ClusterQueue and Kueue Workload conditions. Compare requested CPU, memory, GPU and transformed HAMi resources with queue quota and node allocatable values. |
+| DevPod or job stays queued | Inspect the tenant LocalQueue, ClusterQueue and Kueue Workload conditions. Compare requested CPU, memory, GPU and transformed HAMi resources with queue quota and node allocatable values. |
 | `ImagePullBackOff` on prefetch or export | Use a registry accessible from every eligible node and confirm the helper image matches the server. `--skip-s3-prefetch` skips the DevPod init container for local-image dev setups. The export helper still needs a pullable image or the image preloaded on its eligible nodes. |
 | S3 `SignatureDoesNotMatch` or prefetch stalls | Check the public origin, preserved Host and path, region, clock skew, NetworkPolicy and S3 reachability from the assigned node. |
 | MCP returns 401 | Check the token expiry, issuer and audience, and that the ingress forwards `Authorization`. |
@@ -339,7 +367,7 @@ only the helper emptyDir. Its UID can write a default root-owned emptyDir. The m
 container mounts the helper read-only. The Pod uses its existing workspace ownership
 and mount permissions.
 
-For a workspace-enabled Job or JobSet, the training container writes
+For a workspace-enabled job, the training container writes
 `/heph-run/logs/<pod>.log`. Its `/heph-run` mount points to the workspace PVC
 subdirectory `runs/<job>/<id>`. Open that workspace at `/workspace` to access
 `/workspace/runs/<job>/<id>/logs/<pod>.log`, the path shown by the Web copy action.

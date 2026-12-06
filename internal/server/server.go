@@ -325,7 +325,7 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 	out, err := s.doJobs(r.Context(), user, api.JobListOptions{
 		History: r.URL.Query().Get("history") == "true",
 		After:   r.URL.Query().Get("after"), Group: r.URL.Query().Get("group"),
-		Limit: limit, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"),
+		Limit: limit, Status: r.URL.Query().Get("status"),
 	})
 	return storageResult(w, http.StatusOK, out, err)
 }
@@ -529,7 +529,13 @@ func publicError(err error) api.Error {
 	case apie.IsAlreadyExists(err), apie.IsConflict(err):
 		return api.Error{Code: "ALREADY_EXISTS", Message: "resource already exists or changed"}
 	case apie.IsBadRequest(err), apie.IsInvalid(err):
-		return api.Error{Code: "INVALID_ARGUMENT", Message: "Kubernetes rejected the request"}
+		// Admission errors name their cause (name limits, DNS rules); keep the
+		// 400 and cap the quoted message.
+		message := err.Error()
+		if len(message) > 300 {
+			message = message[:300]
+		}
+		return api.Error{Code: "INVALID_ARGUMENT", Message: message}
 	default:
 		return api.Error{Code: "INTERNAL", Message: "request failed"}
 	}

@@ -47,7 +47,7 @@ func (s server) resolveJobLogs(ctx context.Context, user api.UserInfo, name stri
 		return nil, jobLogSources{}, err
 	}
 	for _, record := range history {
-		if record.Namespace != user.Namespace || record.Name != name || (record.Kind != api.KindJob && record.Kind != api.KindJobSet) {
+		if record.Namespace != user.Namespace || record.Name != name || record.Kind != api.KindJob {
 			continue
 		}
 		logs, err := s.db.JobLogs(ctx, record.UID, pod)

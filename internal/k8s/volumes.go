@@ -322,7 +322,7 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 				replicas, _, _ := unstructured.NestedSlice(job.Object, "spec", "replicatedJobs")
 				for _, raw := range replicas {
 					if replica, ok := raw.(map[string]any); ok {
-						recordRaw(replica, api.VolumeUse{Kind: api.KindJobSet, Name: job.GetName()}, "template", "spec", "template", "spec", "volumes")
+						recordRaw(replica, api.VolumeUse{Kind: api.KindJob, Name: job.GetName()}, "template", "spec", "template", "spec", "volumes")
 					}
 				}
 			}

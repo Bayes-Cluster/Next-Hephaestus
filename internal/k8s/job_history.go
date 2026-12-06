@@ -185,7 +185,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 			return err
 		}
 	}
-	for _, informer := range []cache.SharedIndexInformer{c.jobs, c.deployments, c.resources[JobSets], c.resources[Workflows]} {
+	for _, informer := range []cache.SharedIndexInformer{c.deployments, c.resources[JobSets], c.resources[Workflows]} {
 		if informer == nil {
 			continue
 		}
@@ -199,6 +199,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 					return
 				}
 				queue.Add(&snapshot{job.UID, func(ctx context.Context) error {
+					m.refineFailureReason(ctx, object, &job)
 					return m.saveDeletingHistory(ctx, object, historyEvidence{Job: &job}, deleted)
 				}})
 			}
@@ -227,6 +228,7 @@ func (m *dependencies) recordJob(ctx context.Context, object meta.Object, delete
 	if !ok {
 		return
 	}
+	m.refineFailureReason(ctx, object, &job)
 	job.InitialSnapshot = true
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -249,11 +251,58 @@ func (m *dependencies) persistJobHistory(ctx context.Context, job api.JobRecord)
 	return m.historyStore.RecordJob(ctx, job)
 }
 
+// refineFailureReason surfaces the child Job's cause for a failed single-replica
+// job: with maxRestarts 0 the JobSet reports its generic restart reason where a
+// batch Job said BackoffLimitExceeded or DeadlineExceeded. Multi-replica groups
+// keep the JobSet reason because a group restart is what failed them.
+func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Object, job *api.JobRecord) {
+	if job.Kind != api.KindJob || job.Status != "Failed" {
+		return
+	}
+	switch job.Reason {
+	case "ReachedMaxRestarts", "JobSetFailed", "RestartJobSet":
+	default:
+		return
+	}
+	set, ok := object.(*unstructured.Unstructured)
+	if !ok || set.GetKind() != jobSetKind {
+		return
+	}
+	replicas := int64(1)
+	replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+	if len(replicated) > 0 {
+		if entry, ok := replicated[0].(map[string]any); ok {
+			parallelism, found, _ := unstructured.NestedInt64(entry, "template", "spec", "parallelism")
+			if found {
+				replicas = parallelism
+			}
+		}
+	}
+	if replicas > 1 {
+		return
+	}
+	children, err := m.listJobs(ctx, set.GetNamespace(), meta.ListOptions{})
+	if err != nil {
+		return
+	}
+	for _, child := range children.Items {
+		if !jobSetChild(&child) || !meta.IsControlledBy(&child, object) {
+			continue
+		}
+		for _, c := range child.Status.Conditions {
+			if c.Type == batch.JobFailed && c.Status == core.ConditionTrue {
+				job.Reason = c.Reason
+				return
+			}
+		}
+	}
+}
+
 func (m *dependencies) historyExitCode(ctx context.Context, object meta.Object, job api.JobRecord) *int32 {
 	owners := map[types.UID]bool{object.GetUID(): true}
 	opts := meta.ListOptions{LabelSelector: labels.Set{meterNameLabel: job.Name}.String()}
 	switch job.Kind {
-	case api.KindJobSet:
+	case api.KindJob:
 		children, err := m.listJobs(ctx, job.Namespace, meta.ListOptions{})
 		if err == nil {
 			for _, child := range children.Items {
@@ -307,23 +356,6 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 		CreatedAt: object.GetCreationTimestamp().Time, RunDirectory: object.GetAnnotations()[runDirectoryAnnotation],
 	}
 	switch obj := object.(type) {
-	case *batch.Job:
-		if !isUserJob(obj) {
-			return job, false
-		}
-		job.Kind, job.Status = api.KindJob, describeJob(obj).status
-		if job.Status == "Pending" && obj.Spec.Suspend != nil && *obj.Spec.Suspend {
-			job.Status = "Queued"
-		}
-		if obj.Status.StartTime != nil {
-			job.StartedAt = &obj.Status.StartTime.Time
-		}
-		for _, c := range obj.Status.Conditions {
-			if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
-				job.Reason, job.FinishedAt = c.Reason, &c.LastTransitionTime.Time
-				break
-			}
-		}
 	case *apps.Deployment:
 		if labels[managedLabel] != managedValue || labels[kindLabel] != api.KindDevPod {
 			return job, false
@@ -349,7 +381,7 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 		}
 		switch obj.GetKind() {
 		case jobSetKind:
-			job.Kind, job.Status = api.KindJobSet, describeJobSet(obj).status
+			job.Kind, job.Status = api.KindJob, describeJobSet(obj).status
 			replicas, _, _ := unstructured.NestedSlice(obj.Object, "status", "replicatedJobsStatus")
 			for _, raw := range replicas {
 				replica, _ := raw.(map[string]any)
@@ -390,11 +422,11 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 					}
 				}
 			}
+			stamp, _, _ := unstructured.NestedString(obj.Object, "status", "startedAt")
+			job.StartedAt = historyTime(stamp)
 		default:
 			return job, false
 		}
-		stamp, _, _ := unstructured.NestedString(obj.Object, "status", "startedAt")
-		job.StartedAt = historyTime(stamp)
 	default:
 		return job, false
 	}

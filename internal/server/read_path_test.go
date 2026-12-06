@@ -18,9 +18,9 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
-	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -41,6 +41,7 @@ type countingRig struct {
 	handler http.Handler
 	db      *store.Store
 	client  *fake.Clientset
+	dyn     *dynamicfake.FakeDynamicClient
 	mu      sync.Mutex
 	log     []string
 }
@@ -54,7 +55,7 @@ func newRig(t *testing.T, cfg *config.Config, client *fake.Clientset, dyn *dynam
 	db := phase4Store(t)
 	options := Options{Store: db, EnsureTTL: ttl}
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, options)
-	rig := &countingRig{handler: h, db: db, client: client}
+	rig := &countingRig{handler: h, db: db, client: client, dyn: dyn}
 	count := func(action clienttesting.Action) (bool, runtime.Object, error) {
 		rig.mu.Lock()
 		rig.log = append(rig.log, action.GetResource().Resource)
@@ -239,6 +240,16 @@ func TestConcurrentReadsShareOneEnsure(t *testing.T) {
 	}
 }
 
+func TestSubmitRejectsUnknownKindField(t *testing.T) {
+	rig := rig(t, time.Minute)
+	joinGroup(t, rig.db, "alice", "lab")
+	body := `{"name":"new-job","kind":"job","flavor":"cpu-small","image":"pytorch-cpu","command":["true"],"git":{"repo_url":"https://github.com/org/repo.git","commit_sha":"` + strings.Repeat("a", 40) + `"}}`
+	w := rig.call(t, http.MethodPost, "/api/v1/jobs", "alice-token", body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `unknown field \"kind\"`) {
+		t.Fatalf("POST with kind = %d: %s", w.Code, w.Body)
+	}
+}
+
 func TestMutationsAlwaysEnsure(t *testing.T) {
 	rig := rig(t, time.Minute)
 	joinGroup(t, rig.db, "alice", "lab")
@@ -331,13 +342,15 @@ func TestFailedEnsureIsNotCached(t *testing.T) {
 	}
 }
 
-// seedJob plants a finished batch Job so a GET /api/v1/jobs listing has a stable body.
+// seedJob plants a finished JobSet so a GET /api/v1/jobs listing has a stable body.
 func seedJob(t *testing.T, rig *countingRig, name string) {
 	t.Helper()
-	if _, err := rig.client.BatchV1().Jobs("u-alice").Create(t.Context(), &batch.Job{
-		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "u-alice", UID: types.UID(name),
-			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"}},
-	}, meta.CreateOptions{}); err != nil {
+	set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "jobset.x-k8s.io/v1alpha2", "kind": "JobSet"}}
+	set.SetName(name)
+	set.SetNamespace("u-alice")
+	set.SetUID(types.UID(name))
+	set.SetLabels(map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"})
+	if _, err := rig.dyn.Resource(k8s.JobSets).Namespace("u-alice").Create(t.Context(), set, meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }

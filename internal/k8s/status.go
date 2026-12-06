@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 )
 
 type workload struct {
@@ -28,25 +29,14 @@ type workload struct {
 }
 
 func (m *Jobs) getObject(ctx context.Context, ns, name string) (workload, error) {
-	job, err := m.client.BatchV1().Jobs(ns).Get(ctx, name, meta.GetOptions{})
-	if err == nil && isUserJob(job) {
-		return describeJob(job), nil
-	}
-	if err != nil && !apie.IsNotFound(err) {
-		return workload{}, err
-	}
 	set, err := m.dynamic.Resource(JobSets).Namespace(ns).Get(ctx, name, meta.GetOptions{})
 	if err == nil {
 		return describeJobSet(set), nil
 	}
-	if apie.IsNotFound(err) {
-		err = apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
+	if !apie.IsNotFound(err) {
+		return workload{}, err
 	}
-	return workload{}, err
-}
-
-func isUserJob(job *batch.Job) bool {
-	return job.Labels[flavorLabel] != "" && !jobSetChild(job)
+	return workload{}, apie.NewNotFound(schema.GroupResource{Resource: "jobs"}, name)
 }
 
 func jobSetChild(job *batch.Job) bool {
@@ -76,7 +66,7 @@ func describeJob(j *batch.Job) workload {
 }
 
 func describeJobSet(j *unstructured.Unstructured) workload {
-	w := workload{object: j, kind: api.KindJobSet, status: "Pending"}
+	w := workload{object: j, kind: api.KindJob, status: "Pending"}
 	conditions, _, _ := unstructured.NestedSlice(j.Object, "status", "conditions")
 	for _, raw := range conditions {
 		c, _ := raw.(map[string]any)
@@ -111,28 +101,17 @@ func jobInfo(o meta.Object, kind, status string) api.JobInfo {
 }
 
 func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptions) ([]api.JobInfo, error) {
-	jobs, err := m.listJobs(ctx, ns, meta.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
 	sets, err := m.listDynamic(ctx, JobSets, ns, meta.ListOptions{})
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}
-	all := make([]workload, 0, len(jobs.Items))
-	for i := range jobs.Items {
-		if isUserJob(&jobs.Items[i]) {
-			all = append(all, describeJob(&jobs.Items[i]))
-		}
+	if sets == nil {
+		sets = &unstructured.UnstructuredList{}
 	}
-	if sets != nil {
-		for i := range sets.Items {
-			all = append(all, describeJobSet(&sets.Items[i]))
-		}
+	all := make([]workload, 0, len(sets.Items))
+	for i := range sets.Items {
+		all = append(all, describeJobSet(&sets.Items[i]))
 	}
-	all = slices.DeleteFunc(all, func(w workload) bool {
-		return options.Kind != "" && !strings.EqualFold(options.Kind, w.kind)
-	})
 	sort.Slice(all, func(i, j int) bool {
 		a, b := all[i].object.GetCreationTimestamp(), all[j].object.GetCreationTimestamp()
 		if a.Equal(&b) {
@@ -192,7 +171,7 @@ func (m *Jobs) DeleteJob(ctx context.Context, ns, name, expectedUID string) erro
 	if expectedUID != "" && expectedUID != string(uid) {
 		return api.Error{Code: "CONFLICT", Message: "Job instance changed. Reopen the job to continue."}
 	}
-	return m.deleteObject(ctx, ns, name, w.kind, uid)
+	return m.deleteObject(ctx, ns, name, uid)
 }
 
 type ownerKey struct {
@@ -207,7 +186,7 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 		return results, nil
 	}
 	var podOptions meta.ListOptions
-	if len(jobs) == 1 && jobs[0].kind == api.KindJobSet {
+	if len(jobs) == 1 {
 		podOptions.LabelSelector = labels.Set{jobSetLabel: jobs[0].object.GetName()}.String()
 	}
 	pods, err := m.listPods(ctx, ns, podOptions)
@@ -218,12 +197,8 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}
-	podByOwner := map[ownerKey][]api.PodStatusInfo{}
 	setOwners := map[types.UID]types.UID{}
-	for _, w := range jobs {
-		if w.kind != api.KindJobSet {
-			continue
-		}
+	if len(jobs) > 0 {
 		children, err := m.listJobs(ctx, ns, meta.ListOptions{})
 		if err != nil {
 			return nil, err
@@ -233,17 +208,25 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 				setOwners[child.UID] = meta.GetControllerOf(&child).UID
 			}
 		}
-		break
+	}
+	setByName := map[string]types.UID{}
+	for _, w := range jobs {
+		setByName[w.object.GetName()] = w.object.GetUID()
 	}
 	podsBySet := map[types.UID][]api.PodStatusInfo{}
 	for _, p := range pods.Items {
-		if owner := meta.GetControllerOf(&p); owner != nil {
-			if set := setOwners[owner.UID]; owner.Kind == "Job" && set != "" {
-				podsBySet[set] = append(podsBySet[set], podStatus(p))
-				continue
-			}
-			key := ownerKey{owner.Kind, owner.Name, owner.UID}
-			podByOwner[key] = append(podByOwner[key], podStatus(p))
+		// Attribute by the owning child Job's UID first; a pod whose child left
+		// the map falls back to the set-name label, but terminating pods (a
+		// cancelled run with the same name) never attribute to the new JobSet.
+		var set types.UID
+		if owner := meta.GetControllerOf(&p); owner != nil && owner.Kind == "Job" {
+			set = setOwners[owner.UID]
+		}
+		if set == "" && p.DeletionTimestamp == nil {
+			set = setByName[p.Labels[jobSetLabel]]
+		}
+		if set != "" {
+			podsBySet[set] = append(podsBySet[set], podStatus(p))
 		}
 	}
 	admission := map[ownerKey]*api.AdmissionInfo{}
@@ -256,18 +239,19 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	}
 	for _, w := range jobs {
 		j := jobInfo(w.object, w.kind, w.status)
-		kind := "Job"
-		if w.kind == api.KindJobSet {
-			kind = jobSetKind
-		}
-		key := ownerKey{kind, j.Name, w.object.GetUID()}
-		list := podByOwner[key]
-		if w.kind == api.KindJobSet {
-			list = podsBySet[w.object.GetUID()]
-			for _, pod := range list {
-				if j.Status == "Pending" && pod.Phase == string(core.PodRunning) {
-					j.Status = "Running"
+		if set, ok := w.object.(*unstructured.Unstructured); ok {
+			replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+			if len(replicated) > 0 {
+				if parallelism, found, _ := unstructured.NestedInt64(replicated[0].(map[string]any), "template", "spec", "parallelism"); found {
+					j.Replicas = ptr.To(int32(parallelism))
 				}
+			}
+		}
+		key := ownerKey{jobSetKind, j.Name, w.object.GetUID()}
+		list := podsBySet[w.object.GetUID()]
+		for _, pod := range list {
+			if j.Status == "Pending" && pod.Phase == string(core.PodRunning) {
+				j.Status = "Running"
 			}
 		}
 		if len(list) > 0 {

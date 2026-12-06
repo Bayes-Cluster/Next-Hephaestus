@@ -6,8 +6,11 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -53,7 +56,9 @@ func TestSubmitGitCloneRoute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			client := fake.NewSimpleClientset()
-			m := New(client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), cfg)
+			dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+				map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
+			m := New(client, dyn, cfg)
 			const ns, token = "u-alice", "test-oauth"
 			req := api.SubmitJobRequest{Name: "git-route", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
 				Git: api.GitContext{RepoURL: tc.repo, CommitSHA: strings.Repeat("a", 40)}}
@@ -67,11 +72,17 @@ func TestSubmitGitCloneRoute(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			job, err := client.BatchV1().Jobs(ns).Get(ctx, req.Name, meta.GetOptions{})
+			set, err := dyn.Resource(JobSets).Namespace(ns).Get(ctx, req.Name, meta.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			pod := job.Spec.Template.Spec
+			replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+			template, _, _ := unstructured.NestedMap(replicated[0].(map[string]any), "template")
+			var jobTemplate batch.JobTemplateSpec
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(template, &jobTemplate); err != nil {
+				t.Fatal(err)
+			}
+			pod := jobTemplate.Spec.Template.Spec
 			init := pod.InitContainers[0]
 			if init.Command[4] != tc.clone || !strings.Contains(init.Command[2], "http.followRedirects=false") {
 				t.Fatalf("unexpected clone command %v", init.Command)

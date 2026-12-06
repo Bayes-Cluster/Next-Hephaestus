@@ -17,9 +17,12 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -88,17 +91,25 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	jobSet := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "jobset.x-k8s.io/v1alpha2", "kind": "JobSet"}}
+	jobSet.SetName("alice-job")
+	jobSet.SetNamespace("u-alice")
+	jobSet.SetUID("alice-job-uid")
+	jobSet.SetLabels(map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"})
+	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job-worker-0", Namespace: "u-alice", UID: "alice-child-uid",
+		OwnerReferences: []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)}}}}
 	client := fake.NewSimpleClientset(
-		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid",
-			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"}}},
-		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", UID: "alice-pod-uid", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
-			{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)},
-		}}},
+		child,
+		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", UID: "alice-pod-uid", Namespace: "u-alice",
+			Labels: map[string]string{"jobset.sigs.k8s.io/jobset-name": "alice-job"},
+			OwnerReferences: []meta.OwnerReference{
+				{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job-worker-0", UID: "alice-child-uid", Controller: ptr.To(true)},
+			}}},
 		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unrelated", Namespace: "u-alice"}},
 	)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
-	})
+	}, jobSet)
 	reads := 0
 	logs := logSource(func(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 		reads++
@@ -219,5 +230,19 @@ func TestVolumeRoutesEnforceTenantIsolationAndQuota(t *testing.T) {
 		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.want) {
 			t.Errorf("%s %s as %s = %d %s, want %d with %q", tc.method, tc.path, tc.token, res.Code, res.Body.String(), tc.status, tc.want)
 		}
+	}
+}
+
+func TestPublicErrorPassesAdmissionMessagesThrough(t *testing.T) {
+	err := apie.NewInvalid(schema.GroupKind{Group: "jobset.x-k8s.io", Kind: "JobSet"}, "training",
+		field.ErrorList{field.TooLongMaxLength(field.NewPath("spec", "name"), strings.Repeat("x", 400), 63)})
+	got := publicError(err)
+	if got.Code != "INVALID_ARGUMENT" || got.Message != err.Error() || !strings.Contains(got.Message, "may not be more than 63") {
+		t.Fatalf("publicError(invalid) = %+v (full error: %v)", got, err)
+	}
+	long := apie.NewBadRequest(strings.Repeat("x", 400) + " name must start with a lowercase letter")
+	capped := publicError(long)
+	if capped.Code != "INVALID_ARGUMENT" || len(capped.Message) != 300 || !strings.HasPrefix(long.Error()[:300], capped.Message) {
+		t.Fatalf("publicError(long) capped to %d characters", len(capped.Message))
 	}
 }

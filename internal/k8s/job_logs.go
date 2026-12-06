@@ -16,30 +16,29 @@ import (
 )
 
 func (m *dependencies) archiveJobPod(ctx context.Context, pod *core.Pod, owner *meta.OwnerReference) error {
-	kind := pod.Labels[kindLabel]
-	if owner.Kind != "Job" || (kind != api.KindJob && kind != api.KindJobSet) {
+	if owner.Kind != "Job" || pod.Labels[kindLabel] != api.KindJob {
 		return nil
 	}
 	jobUID := string(owner.UID)
-	if kind == api.KindJobSet {
-		job, err := m.client.BatchV1().Jobs(pod.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
-		if err != nil && !apie.IsNotFound(err) {
+	job, err := m.client.BatchV1().Jobs(pod.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
+	if err != nil && !apie.IsNotFound(err) {
+		return err
+	}
+	if err == nil && job.UID == owner.UID {
+		parent := meta.GetControllerOf(job)
+		if parent == nil || parent.Kind != jobSetKind || parent.UID == "" {
+			// Helper Jobs (imports, exports, browse) have no JobSet parent.
+			return nil
+		}
+		jobUID = string(parent.UID)
+	} else {
+		jobUID, err = m.historyStore.HistoryOwner(ctx, pod.Namespace, jobUID)
+		if err != nil {
 			return err
 		}
-		if err == nil && job.UID == owner.UID {
-			parent := meta.GetControllerOf(job)
-			if parent == nil || parent.Kind != jobSetKind || parent.UID == "" {
-				return nil
-			}
-			jobUID = string(parent.UID)
-		} else {
-			jobUID, err = m.historyStore.HistoryOwner(ctx, pod.Namespace, jobUID)
-			if err != nil {
-				return err
-			}
-			if jobUID == "" {
-				return fmt.Errorf("waiting for JobSet ownership of Pod %s", pod.Name)
-			}
+		if jobUID == "" {
+			// The owning Job is gone and was never attributed to a JobSet.
+			return nil
 		}
 	}
 	pods := m.client.CoreV1().Pods(pod.Namespace)

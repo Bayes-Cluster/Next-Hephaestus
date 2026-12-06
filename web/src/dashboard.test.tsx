@@ -397,7 +397,7 @@ test("Overview refreshes quota and usage for a workload event", async () => {
 })
 
 test.each([
-  ["job.failed", "jobset", [
+  ["job.failed", "job", [
     "/api/v1/quota", "/api/v1/usage", "/api/v1/jobs", "/api/v1/jobs?status=failed",
     "/api/v1/jobs/training", "/api/v1/jobs/training/logs?tail_lines=100", "/api/v1/jobs/training/metrics",
   ]],
@@ -1379,11 +1379,11 @@ test.each([
     metrics: [{ pod: "distributed-worker", status: "disabled" }],
     details: ["Completed · Exit code 0"], sampling: "Metrics collection disabled", action: "Delete job",
   },
-])("JobSet drawer shows $status diagnostics and sampling status", async ({ status, pods, admission, metrics, details, sampling, action }) => {
+])("Job drawer shows $status diagnostics and sampling status", async ({ status, pods, admission, metrics, details, sampling, action }) => {
   history.replaceState({}, "", "/workloads/jobs/distributed")
   const path = "/api/v1/jobs/distributed"
   mockAPI(member, {
-    [path]: { name: "distributed", uid: "distributed-uid", kind: "jobset", queue: "training", status, pods, admission },
+    [path]: { name: "distributed", uid: "distributed-uid", kind: "job", queue: "training", status, pods, admission },
     [`${path}/metrics`]: { name: "distributed", pods: metrics },
   })
   render(<App />)
@@ -1432,10 +1432,10 @@ test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the 
   expect(fetch).toHaveBeenCalledWith(`${base}/train?uid=train-old`, expect.objectContaining({ method: "DELETE" }))
 })
 
-test("deleting a completed JobSet from a direct link reports failure and supports retry", async () => {
+test("deleting a completed job from a direct link reports failure and supports retry", async () => {
   history.replaceState({}, "", "/workloads/jobs/distributed")
   const base = "/api/v1/jobs"
-  const job = { name: "distributed", uid: "set-old", kind: "jobset", status: "Succeeded", pods: [] }
+  const job = { name: "distributed", uid: "set-old", kind: "job", status: "Succeeded", pods: [] }
   let jobs = [job]
   let attempts = 0
   function remove() {
@@ -1461,11 +1461,11 @@ test("deleting a completed JobSet from a direct link reports failure and support
   expect(location.pathname).toBe("/workloads/jobs")
 })
 
-test("revisiting a removed JobSet waits for fresh details, metrics and logs", async () => {
+test("revisiting a removed job waits for fresh details, metrics and logs", async () => {
   history.replaceState({}, "", "/workloads/jobs")
   const base = "/api/v1/jobs"
   const path = `${base}/distributed`
-  const oldJob = { name: "distributed", uid: "old", kind: "jobset", status: "Succeeded", pods: [], queue: "previous-queue" }
+  const oldJob = { name: "distributed", uid: "old", kind: "job", status: "Succeeded", pods: [], queue: "previous-queue" }
   const newJob = { ...oldJob, uid: "new", status: "Running", queue: "current-queue" }
   let current = oldJob
   let metrics = { name: "distributed", pods: [{ pod: "previous-pod", status: "unavailable" }] }
@@ -2118,7 +2118,7 @@ test("Workloads shows cleaned jobs alongside a live job with the same name", asy
 
 // The record GET /api/v1/job-history/{uid} returns for a job whose object left the cluster.
 const archivedTrain = {
-  uid: "old", tenantId: "riley", group: "lab", namespace: "u-riley", name: "train", kind: "jobset", flavor: "gpu-large",
+  uid: "old", tenantId: "riley", group: "lab", namespace: "u-riley", name: "train", kind: "job", flavor: "gpu-large",
   status: "Failed", terminal: true, reason: "OOMKilled", exitCode: 137, runDirectory: "runs/train/8d2a71", createdAt: "2026-12-01T00:00:00Z",
   startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:05:00Z",
 }
@@ -2251,7 +2251,7 @@ test("saving a version refreshes the artifact detail warmed under another group"
 test("a cleaned-up job and a live job with the same name each open their own instance", async () => {
   const fetch = mockAPI(member, {
     "/api/v1/jobs?history=true": [liveTrain, {
-      name: "train", uid: "old", status: "Failed", group: "lab", historical: true, exit_code: 137, kind: "jobset",
+      name: "train", uid: "old", status: "Failed", group: "lab", historical: true, exit_code: 137, kind: "job",
       started_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:05:00Z", reason: "OOMKilled",
     }],
     "GET /api/v1/jobs/train?uid=old": instanceChanged,
@@ -2263,7 +2263,7 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   render(<App />)
   fireEvent.click(within(await screen.findByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" }))
   let drawer = within(await screen.findByRole("dialog", { name: "train" }))
-  for (const value of ["JobSet", "gpu-large", "137", "OOMKilled", "/workspace/runs/train/8d2a71"]) expect(await drawer.findByText(value)).toBeVisible()
+  for (const value of ["Job", "gpu-large", "137", "OOMKilled", "/workspace/runs/train/8d2a71"]) expect(await drawer.findByText(value)).toBeVisible()
   expect(drawer.queryByRole("button", { name: "Job actions" })).toBeNull()
   // The link names the instance and the group whose history keeps it.
   expect(search()).toEqual({ uid: "old", group: "lab" })
@@ -2758,7 +2758,7 @@ test.each([{
 test.each([false, true])("Create Job restores focus to its opener and still opens the created detail (empty: %s)", async (empty) => {
   history.replaceState({}, "", "/workloads/jobs")
   const created = { ...liveTrain, name: "new-job", uid: "new-job" }
-  mockAPI(member, {
+  const fetch = mockAPI(member, {
     "/api/v1/jobs": empty ? [] : [liveTrain],
     "/api/v1/images": [{ name: "pytorch", image: "heph/pytorch:latest" }],
     "/api/v1/flavors": [{ name: "cpu-small", supported_kinds: ["job"] }],
@@ -2774,13 +2774,32 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   fireEvent.keyDown(within(dialog).getByLabelText("Name"), { key: "Escape" })
   await waitFor(() => expect(opener).toHaveFocus())
   fireEvent.click(opener)
-  const form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  let form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  // The replica count is kept as typed and the name limit follows it.
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "" } })
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "12" } })
+  // Closing and reopening resets the count instead of leaking the earlier one.
+  fireEvent.keyDown(form.getByLabelText("Name"), { key: "Escape" })
+  await waitFor(() => expect(opener).toHaveFocus())
+  fireEvent.click(opener)
+  form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  expect(form.getByLabelText("Replicas")).toHaveValue(1)
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
   await chooseCombobox("Image", /pytorch/)
   await chooseCombobox("Flavor", /cpu-small/)
+  fireEvent.click(form.getByRole("checkbox", { name: "Mount workspace" }))
   fireEvent.change(form.getByLabelText(/Command arguments/), { target: { value: "train" } })
   fireEvent.click(form.getByRole("button", { name: "Create Job" }))
   await screen.findByRole("dialog", { name: "new-job" })
   expect(location.pathname).toBe("/workloads/jobs/new-job")
+  const post = fetch.mock.calls.find(([url]) => String(url) === "/api/v1/jobs")!
+  const posted = JSON.parse(String((post[1] as RequestInit).body))
+  expect(posted).not.toHaveProperty("kind")
+  expect(posted.replicas).toBe(2)
+  expect(posted.mount_workspace).toBe(false)
 })
 
 test.each(["active", "archived", "missing image", "missing flavor", "missing artifact"])(
@@ -2830,10 +2849,12 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
     fireEvent.change(form.getByLabelText("Name"), { target: { value: "train-copy" } })
     fireEvent.click(form.getByRole("button", { name: "Create Job" }))
     await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs/train-copy?uid=copy&group=lab"))
-    expect(posts().map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{
-      group: "lab", name: "train-copy", kind: "job", image: "pytorch", flavor,
+    const posted = posts().map(([, init]) => JSON.parse(String(init?.body)))
+    expect(posted).toEqual([{
+      group: "lab", name: "train-copy", image: "pytorch", flavor,
       command: clone_config.command, bindings,
     }])
+    expect(posted[0]).not.toHaveProperty("kind")
   },
 )
 
@@ -3034,38 +3055,35 @@ test("a pinned job is read from history only once the viewer's group is known", 
 
 test("job filters and pages live in the URL", async () => {
   const path = "/api/v1/jobs?history=true&limit=51"
-  const first = Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Failed", kind: "jobset", historical: true }))
+  const first = Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Failed", kind: "job", historical: true }))
   const fetch = mockAPI(member, {
-    [`${scoped(path)}&status=Failed&kind=jobset`]: first,
-    [`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Failed", kind: "jobset", historical: true }],
+    [`${scoped(path)}&status=Failed`]: first,
+    [`${scoped(path)}&status=Failed&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Failed", kind: "job", historical: true }],
   })
   history.replaceState({}, "", "/workloads/jobs")
   const loaded = render(<App />)
   await choose(await screen.findByLabelText("Job status"), "Failed")
-  await choose(screen.getByLabelText("Job type"), "JobSet")
   expect(await screen.findByText("job-0")).toBeVisible()
-  expect(search()).toEqual({ status: "Failed", type: "jobset" })
+  expect(search()).toEqual({ status: "Failed" })
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   expect(await screen.findByText("second-page")).toBeVisible()
   // A page is only reachable through a link that names the group the cursor came from.
-  expect(search()).toEqual({ status: "Failed", type: "jobset", group: "lab", after: "cursor-49" })
+  expect(search()).toEqual({ status: "Failed", group: "lab", after: "cursor-49" })
   // A reload of the shared URL restores the filters and the page.
   loaded.unmount()
   render(<App />)
   expect(await screen.findByText("second-page")).toBeVisible()
   expect(screen.getByLabelText("Job status")).toHaveTextContent("Failed")
-  expect(screen.getByLabelText("Job type")).toHaveTextContent("JobSet")
-  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&kind=jobset&after=cursor-49`)
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&status=Failed&after=cursor-49`)
   fireEvent.click(screen.getByRole("button", { name: "Previous" }))
   expect(await screen.findByText("job-0")).toBeVisible()
-  expect(search()).toEqual({ status: "Failed", type: "jobset", group: "lab" })
+  expect(search()).toEqual({ status: "Failed", group: "lab" })
   expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled()
   // A new filter starts again at the first page.
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   await screen.findByText("second-page")
   await choose(screen.getByLabelText("Job status"), "All statuses")
-  expect(search()).toEqual({ type: "jobset", group: "lab" })
-  expect(fetch.mock.calls.map(([url]) => url)).toContain(`${scoped(path)}&kind=jobset`)
+  expect(search()).toEqual({ group: "lab" })
 })
 
 test("an unknown filter in a shared link is ignored", async () => {
@@ -3074,8 +3092,7 @@ test("an unknown filter in a shared link is ignored", async () => {
   render(<App />)
   expect(await screen.findByText("No jobs")).toBeVisible()
   expect(screen.getByLabelText("Job status")).toHaveTextContent("All statuses")
-  expect(screen.getByLabelText("Job type")).toHaveTextContent("Job")
-  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs?history=true&limit=51&group=lab&kind=job")
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/v1/jobs?history=true&limit=51&group=lab")
 })
 
 test("a job row opens its own instance in the URL and closing returns to the filtered list", async () => {
@@ -3674,7 +3691,7 @@ test("Overview links to active workloads and keeps connection commands behind Co
 })
 
 test("Overview lists running and blocked workloads first and drops the Namespace card", async () => {
-  const sweep = { name: "sweep", uid: "sweep-uid", kind: "jobset", status: "Queued", group: "lab", pods: [], admission: { admitted: false, reason: "Pending", message: "Waiting for quota" } }
+  const sweep = { name: "sweep", uid: "sweep-uid", kind: "job", status: "Queued", group: "lab", pods: [], admission: { admitted: false, reason: "Pending", message: "Waiting for quota" } }
   const fetch = mockAPI(member, {
     "/api/v1/jobs": [
       { name: "train", uid: "train-uid", kind: "job", status: "Running", group: "lab", pods: [] },
@@ -3703,7 +3720,7 @@ test("Overview lists running and blocked workloads first and drops the Namespace
     ["pipeline", "Workflow", "Running"],
   ])
   expect(blocked.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([
-    ["sweep", "JobSet", "Queued", "Waiting for quota"],
+    ["sweep", "Job", "Queued", "Waiting for quota"],
     ["boot", "Job", "Pending", "—"],
     ["hold", "DevPod", "StoppedBilling hold", "—"],
     ["crash", "DevPod", "Failed", "—"],
@@ -3866,7 +3883,7 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
     })
   }
   fireEvent.click(screen.getByRole("button", { name: "Add flavor" }))
-  expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, jobset, devpod, workflow")
+  expect(screen.getByRole("textbox", { name: "Supported kinds" })).toHaveValue("job, devpod, workflow")
   // A flavor no longer selects a queue: every flavor of a group shares its ClusterQueue.
   expect(screen.queryByLabelText("Local queue")).toBeNull()
   // Resources are a number and a unit, and the rate an amount per hour in the rate card's currency.

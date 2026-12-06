@@ -42,7 +42,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		case "GET /api/v1/images":
 			io.WriteString(w, `[{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}]`)
 		case "GET /api/v1/jobs":
-			if r.URL.Query().Get("status") != "queued" || r.URL.Query().Get("kind") != "jobset" {
+			if r.URL.Query().Get("status") != "queued" {
 				t.Error("missing job filters")
 			}
 			if r.URL.Query().Get("limit") != "2" {
@@ -63,8 +63,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			if !strings.Contains(string(body), `"repo_url":"https://github.com/example/project.git"`) {
 				t.Error("missing Git context")
 			}
-			if !strings.Contains(string(body), `"group-flavor"`) && (!strings.Contains(string(body), `"kind":"jobset"`) || !strings.Contains(string(body), `"replicas":2`)) {
-				t.Error("missing JobSet kind or replica count")
+			if !strings.Contains(string(body), `"group-flavor"`) && !strings.Contains(string(body), `"replicas":2`) {
+				t.Error("missing replica count")
 			}
 			w.WriteHeader(201)
 			io.WriteString(w, `{"name":"demo"}`)
@@ -182,9 +182,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_volume", "deleted", map[string]any{"name": "cache"}},
 		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
 		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
-		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "kind": "jobset", "replicas": 2, "command": []string{"python", "train.py"}}},
-		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "group-flavor", "image": "python", "kind": "job", "group": "lab", "command": []string{"true"}}},
-		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "kind": "jobset", "history": true}},
+		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "replicas": 2, "command": []string{"python", "train.py"}}},
+		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "group-flavor", "image": "python", "group": "lab", "command": []string{"true"}}},
+		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "history": true}},
 		{"get_job", "demo", map[string]any{"name": "demo"}},
 		{"get_job_logs", "training", map[string]any{"name": "demo", "tail_lines": 8, "uid": "old-demo"}},
 		{"cancel_job", "demo", map[string]any{"name": "demo", "uid": "old-demo"}},

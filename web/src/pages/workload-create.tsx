@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { Combobox, FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { formatCPU, formatCredits, formatMemory, number } from "@/lib/format"
@@ -85,9 +86,27 @@ export function initialBinding(source?: string): Binding[] | undefined {
   return source ? [{ type: "artifact", source, mount_path: "", mode: "ro" }] : undefined
 }
 
+// Rendered inside the dialog so every open starts from the initial values
+// instead of reusing whatever the previous dialog left in the fields.
+function JobFormFields({ initial }: { initial?: CloneConfig & { flavor?: string } }) {
+  const [raw, setRaw] = useState(String(Math.max(1, initial?.replicas ?? 1)))
+  const [workspace, setWorkspace] = useState(true)
+  const count = Math.max(1, Math.trunc(Number(raw)) || 1)
+  return <>
+    <TextField label="Name" name="name" placeholder="Auto-generated"
+      maxLength={47 - String(count - 1).length} pattern="[a-z]([-a-z0-9]*[a-z0-9])?" />
+    <TextField label="Replicas" name="replicas" type="number" min={1} value={raw}
+      onChange={(event) => setRaw(event.target.value)} />
+    <label className="flex items-center gap-2 text-sm">
+      <Checkbox name="mount_workspace" checked={workspace} onCheckedChange={(checked) => setWorkspace(checked === true)} />
+      Mount workspace
+    </label>
+  </>
+}
+
 export function CreateJob({ group, onCreated, initial, binding, onBindingClose, renderTrigger }: {
   group?: string; onCreated: (job: JobInfo) => void
-  initial?: CloneConfig & { flavor?: string; kind?: string }
+  initial?: CloneConfig & { flavor?: string }
   binding?: string; onBindingClose?: () => void
   renderTrigger?: (trigger: React.ReactNode) => React.ReactNode
 }) {
@@ -122,17 +141,19 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
         : commandText.split("\n").map((argument) => argument.trim()).filter(Boolean)
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
+      const count = Math.max(1, Math.trunc(Number(form.get("replicas")) || 1))
       const result = await mutate("/api/v1/jobs", "POST", {
-        group, name: formText(form, "name"), kind: initial?.kind ?? "job", image, flavor, command,
-        replicas: initial?.replicas, bindings,
+        group, name: formText(form, "name"), image, flavor, command,
+        replicas: count === 1 ? undefined : count,
+        mount_workspace: form.has("mount_workspace") ? undefined : false, bindings,
       })
       const job: JobInfo = await result.json()
       created.current = true
       onCreated(job)
     }}>
-      <TextField label="Name" name="name" placeholder="Auto-generated" />
+      <JobFormFields initial={initial} />
       <Combobox name="image" label="Image" defaultValue={initial?.image} options={(images.data ?? []).map(({ name, image }) => ({ value: name, description: image }))} />
-      <FlavorField flavors={(flavors.data ?? []).filter((item) => item.supported_kinds?.includes(initial?.kind ?? "job"))} initial={initial?.flavor} />
+      <FlavorField flavors={(flavors.data ?? []).filter((item) => item.supported_kinds?.includes("job"))} initial={initial?.flavor} />
       <label className="grid gap-2 text-sm">Command arguments (one per line)
         <Textarea name="command" required defaultValue={initialCommand} />
       </label>

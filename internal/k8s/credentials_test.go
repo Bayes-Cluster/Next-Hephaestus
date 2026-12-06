@@ -20,7 +20,7 @@ func TestDeleteExpiredGitCredentials(t *testing.T) {
 			TypeMeta: meta.TypeMeta{APIVersion: "v1", Kind: "Secret"},
 			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "u-alice", UID: "secret-uid",
 				Annotations:     map[string]string{gitCredentialExpiry: expires.Format(time.RFC3339)},
-				OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "training", UID: "job-uid"}},
+				OwnerReferences: []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "training", UID: "job-uid"}},
 			},
 		}
 		if managed {

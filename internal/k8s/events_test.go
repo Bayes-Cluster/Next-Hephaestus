@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 )
 
 func TestJobHistorySnapshotAfterSQLDeadline(t *testing.T) {
@@ -73,26 +74,37 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	now := meta.Now()
 	clone := api.WorkloadCloneConfig{Image: "pytorch-cpu", Command: []string{"python", "train.py"},
 		Bindings: []api.DataBinding{{Type: "artifact", Source: "group/lab/weights@v2", MountPath: "/weights", Mode: "ro"}}}
-	job := &batch.Job{
-		ObjectMeta: meta.ObjectMeta{Name: "training", Namespace: u.Namespace, UID: "original", DeletionTimestamp: &now,
-			Finalizers: []string{historyFinalizer}, Labels: map[string]string{groupLabel: "lab", flavorLabel: "small"},
-			Annotations: map[string]string{cloneConfigAnnotation: encodeCloneConfig(clone)}},
-		Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}},
-	}
+	set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
+		"status": map[string]any{"conditions": []any{map[string]any{"type": "Completed", "status": "True"}}}}}
+	set.SetName("training")
+	set.SetNamespace(u.Namespace)
+	set.SetUID("original")
+	set.SetDeletionTimestamp(&now)
+	set.SetFinalizers([]string{historyFinalizer})
+	set.SetLabels(map[string]string{managedLabel: managedValue, groupLabel: "lab", flavorLabel: "small"})
+	set.SetAnnotations(map[string]string{cloneConfigAnnotation: encodeCloneConfig(clone)})
+	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "training-worker-0", Namespace: u.Namespace, UID: "child",
+		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(set, schema.GroupVersionKind{Group: "jobset.x-k8s.io", Version: "v1alpha2", Kind: "JobSet"})}},
+		Status: batch.JobStatus{StartTime: &now}}
 	pod := &core.Pod{
 		ObjectMeta: meta.ObjectMeta{Name: "training-pod", Namespace: u.Namespace, UID: "pod",
 			DeletionTimestamp: &now, Finalizers: []string{historyFinalizer},
 			Labels:          map[string]string{managedLabel: managedValue},
-			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(job, batch.SchemeGroupVersion.WithKind("Job"))}},
+			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(child, batch.SchemeGroupVersion.WithKind("Job"))}},
 		Status: core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{
 			Name: containerName, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}},
 		}}},
 	}
-	client := fake.NewSimpleClientset(job, pod)
+	client := fake.NewSimpleClientset(child, pod)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList",
+			{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set)
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	start := func(db *store.Store) context.CancelFunc {
 		run, cancel := context.WithCancel(ctx)
 		t.Cleanup(cancel)
-		m := New(client, nil, &config.Config{})
+		m := New(client, dyn, cfg)
 		if err := m.Observer.ConfigureWorkloadCache(run); err != nil {
 			t.Fatal(err)
 		}
@@ -105,9 +117,9 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	failed := start(db)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		pending, err := client.BatchV1().Jobs(u.Namespace).Get(ctx, job.Name, meta.GetOptions{})
+		pending, err := dyn.Resource(JobSets).Namespace(u.Namespace).Get(ctx, set.GetName(), meta.GetOptions{})
 		pendingPod, podErr := client.CoreV1().Pods(u.Namespace).Get(ctx, pod.Name, meta.GetOptions{})
-		if err == nil && podErr == nil && len(pending.Finalizers) == 0 && len(pendingPod.Finalizers) == 0 {
+		if err == nil && podErr == nil && len(pending.GetFinalizers()) == 0 && len(pendingPod.Finalizers) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -116,7 +128,7 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	failed()
-	if err := client.BatchV1().Jobs(u.Namespace).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
+	if err := dyn.Resource(JobSets).Namespace(u.Namespace).Delete(ctx, set.GetName(), meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.CoreV1().Pods(u.Namespace).Delete(ctx, pod.Name, meta.DeleteOptions{}); err != nil {
@@ -148,6 +160,101 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	t.Fatal("history snapshot was not replayed")
 }
 
+func TestJobHistoryStartTimeIsTheFirstAttempt(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	if err := db.RecordJob(ctx, api.JobRecord{UID: "restarted", TenantID: u.ID, Group: "lab", Namespace: u.Namespace,
+		Name: "train", Kind: api.KindJob, Status: "Running"}); err != nil {
+		t.Fatal(err)
+	}
+	// Each child Job attempt contributes its own start through the owner map;
+	// a recreated child starts later and the upsert keeps the earliest.
+	if err := db.RecordHistoryOwner(ctx, u.Namespace, "child-1", "restarted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryOwner(ctx, u.Namespace, "child-2", "restarted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryStart(ctx, "child-1", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryStart(ctx, "child-2", first.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordJob(ctx, api.JobRecord{UID: "queued", TenantID: u.ID, Group: "lab", Namespace: u.Namespace,
+		Name: "waiting", Kind: api.KindJob, Status: "Queued"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.JobHistory(ctx, u.ID, "lab", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byUID := map[string]api.JobRecord{}
+	for _, row := range rows {
+		byUID[row.UID] = row
+	}
+	if got := byUID["restarted"].StartedAt; got == nil || !got.Equal(first) {
+		t.Fatalf("restarted start time = %v, want the first attempt %v", got, first)
+	}
+	if byUID["queued"].StartedAt != nil {
+		t.Fatalf("never-admitted job has a start time: %v", byUID["queued"].StartedAt)
+	}
+}
+
+func TestSingleReplicaFailureReason(t *testing.T) {
+	ctx := t.Context()
+	failed := func(parallelism int64, reason string) (*unstructured.Unstructured, *batch.Job) {
+		template := map[string]any{"spec": map[string]any{}}
+		if parallelism > 0 {
+			template["spec"].(map[string]any)["parallelism"] = parallelism
+		}
+		set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
+			"spec": map[string]any{"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": template}},
+				"failurePolicy": map[string]any{"maxRestarts": int64(0), "restartStrategy": "Recreate"}},
+			"status": map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": reason}}}}}
+		set.SetName("train")
+		set.SetNamespace("u-alice")
+		set.SetUID("set-uid")
+		set.SetLabels(map[string]string{managedLabel: managedValue, groupLabel: "lab", flavorLabel: "small"})
+		child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "train-worker-0", Namespace: "u-alice", UID: "child",
+			OwnerReferences: []meta.OwnerReference{{APIVersion: jobSetVersion, Kind: jobSetKind, Name: "train", UID: "set-uid", Controller: ptr.To(true)}}},
+			Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "BackoffLimitExceeded"}}}}
+		return set, child
+	}
+	for _, tc := range []struct {
+		parallelism int64
+		reason      string
+		want        string
+	}{
+		{1, "ReachedMaxRestarts", "BackoffLimitExceeded"},
+		{0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
+		{2, "ReachedMaxRestarts", "ReachedMaxRestarts"},
+	} {
+		set, child := failed(tc.parallelism, tc.reason)
+		client := fake.NewSimpleClientset(child)
+		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
+		m := New(client, dyn, &config.Config{})
+		job, ok := jobRecord(set, false)
+		if !ok || job.Reason != tc.reason {
+			t.Fatalf("jobRecord = %+v, ok = %v", job, ok)
+		}
+		m.Jobs.refineFailureReason(ctx, set, &job)
+		if job.Reason != tc.want {
+			t.Fatalf("parallelism %d: reason = %q, want %q", tc.parallelism, job.Reason, tc.want)
+		}
+	}
+}
+
 func TestTerminalEventsInformer(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, "sqlite", ":memory:")
@@ -160,18 +267,19 @@ func TestTerminalEventsInformer(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := map[string]string{queueLabel: "default", flavorLabel: "small", managedLabel: managedValue, groupLabel: "lab"}
-	job := func(uid types.UID) *batch.Job {
-		return &batch.Job{
-			ObjectMeta: meta.ObjectMeta{Name: "training", Namespace: u.Namespace, UID: uid, Labels: labels},
-			Status:     batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}},
-		}
-	}
 	object := func(name, kind, version string, status map[string]any) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": version, "kind": kind, "status": status}}
 		o.SetName(name)
 		o.SetNamespace(u.Namespace)
 		o.SetUID(types.UID(name))
 		o.SetLabels(labels)
+		return o
+	}
+	training := func(uid types.UID) *unstructured.Unstructured {
+		o := object("training", "JobSet", "jobset.x-k8s.io/v1alpha2", map[string]any{
+			"conditions": []any{map[string]any{"type": "Completed", "status": "True"}},
+		})
+		o.SetUID(uid)
 		return o
 	}
 	set := object("set", "JobSet", "jobset.x-k8s.io/v1alpha2", map[string]any{
@@ -185,9 +293,9 @@ func TestTerminalEventsInformer(t *testing.T) {
 		DeletionTimestamp: &now, Finalizers: []string{historyFinalizer},
 		Labels: map[string]string{managedLabel: managedValue, kindLabel: api.KindDevPod, groupLabel: "lab"}}}
 	markDevPodStop(dev, stopDeleted)
-	client := fake.NewSimpleClientset(job("original"), dev)
+	client := fake.NewSimpleClientset(dev)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow, successfulWorkflow)
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, training("original"), set, workflow, successfulWorkflow)
 	cfg := &config.Config{}
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	manager := New(client, dyn, cfg)
@@ -231,24 +339,12 @@ func TestTerminalEventsInformer(t *testing.T) {
 	stop := start()
 	waitForEvents(3)
 	stop()
-	if err := client.BatchV1().Jobs(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{}); err != nil {
+	if err := dyn.Resource(JobSets).Namespace(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.BatchV1().Jobs(u.Namespace).Create(ctx, job("replacement"), meta.CreateOptions{}); err != nil {
+	if _, err := dyn.Resource(JobSets).Namespace(u.Namespace).Create(ctx, training("replacement"), meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		jobs, err := manager.Jobs.listJobs(ctx, u.Namespace, meta.ListOptions{})
-		if err == nil && len(jobs.Items) == 1 && jobs.Items[0].UID == "replacement" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cache stopped following jobs after event worker stopped: %v, %v", jobs, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	waitForEvents(3)
 	historyDeadline := time.Now().Add(5 * time.Second)
 	for {
 		rows, err := db.JobHistory(ctx, u.ID, "lab", "")

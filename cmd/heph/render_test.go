@@ -21,7 +21,7 @@ func TestTerminalRendering(t *testing.T) {
 		value any
 		want  []string
 	}{
-		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job, jobset"}},
+		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job"}},
 		{"jobs", []api.JobInfo{{Name: "example", Status: "Running", CreatedAt: &created, Pods: []api.PodStatusInfo{{Phase: "Running"}}}}, []string{"Pods", "example", "Running", "12s ago"}},
 		{"devpods empty", []api.DevPodInfo{}, []string{"No DevPods yet.", "heph dev create <name>"}},
 		{"job metrics", api.WorkloadMetrics{Pods: []api.PodMetrics{
@@ -30,7 +30,7 @@ func TestTerminalRendering(t *testing.T) {
 		}}, []string{"Metrics", "worker-0", "250m", "1 KiB", "12s ago", "worker-1", "Pending"}},
 		{"empty job metrics", api.WorkloadMetrics{}, []string{"Metrics", "No metric samples yet."}},
 		{"devpod metrics", devPodDetails{DevPodInfo: api.DevPodInfo{Name: "workspace"}, Metrics: api.WorkloadMetrics{Pods: []api.PodMetrics{{Pod: "workspace-0", Status: "Pending"}}}}, []string{"DevPod", "workspace", "Metrics", "Sampled", "workspace-0", "Pending"}},
-		{"job summary", api.JobInfo{Name: "example", Kind: "jobset", Status: "Queued"}, []string{"Job", "example", "jobset", "Status", "Queued"}},
+		{"job summary", api.JobInfo{Name: "example", Kind: "job", Status: "Queued"}, []string{"Job", "example", "job", "Status", "Queued"}},
 		{"groups", []api.GroupMembership{{ID: "lab", Role: "member", Default: true}, {ID: "research", Role: "admin"}}, []string{"Name", "Role", "Default", "lab", "member", "default", "research", "admin", "--"}},
 		{"groups empty", []api.GroupMembership{}, []string{"No groups yet.", "Ask a platform administrator to add you to one."}},
 		{"ledger", api.BillingLedger{Total: 1, Entries: []api.LedgerEntry{{EntryType: "charge", TenantID: "alice", AmountMicros: -120}}}, []string{"Member", "alice", "-120", "1 total"}},
@@ -49,7 +49,7 @@ func TestTerminalRendering(t *testing.T) {
 		{"artifact import", api.ArtifactImport{Job: "import-1", Version: api.ArtifactVersion{Name: "training", Owner: "alice", Version: 1}}, []string{"alice/training", "v1", "import-1"}},
 		{"workflow nodes", api.WorkflowInfo{Name: "pipeline", Status: "Succeeded", Nodes: []api.WorkflowNode{{Name: "training", Phase: "Succeeded"}}}, []string{"Workflow", "pipeline", "Nodes", "training", "Succeeded"}},
 		{"quota", api.QuotaResponse{ClusterQueue: api.QueueInfo{Name: "cpu", NominalQuota: map[string]map[string]string{"default": {"memory": "20Gi"}}}}, []string{"Queue", "Nominal", "Used", "Reserved", "20 GiB"}},
-		{"events", []api.PlatformEvent{{ID: 7, Kind: "job.succeeded", ResourceKind: "jobset", ResourceName: "example", Message: "Finished", CreatedAt: created}}, []string{"Resource", "jobset/example", "Finished", "12s ago"}},
+		{"events", []api.PlatformEvent{{ID: 7, Kind: "job.succeeded", ResourceKind: "job", ResourceName: "example", Message: "Finished", CreatedAt: created}}, []string{"Resource", "job/example", "Finished", "12s ago"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -73,14 +73,14 @@ func Example_terminalRenderer() {
 	rate := int64(70_000)
 	var out bytes.Buffer
 	renderer := newTerminalRenderer(&out, time.Time{})
-	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job", "jobset"}}})
+	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job"}}})
 	fmt.Print(out.String())
 	// Output:
-	// ┌───────────┬─────┬────────┬─────┬──────────┬──────────┬─────────────┐
-	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~$/month │ Kinds       │
-	// ├───────────┼─────┼────────┼─────┼──────────┼──────────┼─────────────┤
-	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51/mo   │ job, jobset │
-	// └───────────┴─────┴────────┴─────┴──────────┴──────────┴─────────────┘
+	// ┌───────────┬─────┬────────┬─────┬──────────┬──────────┬───────┐
+	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~$/month │ Kinds │
+	// ├───────────┼─────┼────────┼─────┼──────────┼──────────┼───────┤
+	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51/mo   │ job   │
+	// └───────────┴─────┴────────┴─────┴──────────┴──────────┴───────┘
 }
 
 func TestSourceHelpShowsSecretKeys(t *testing.T) {

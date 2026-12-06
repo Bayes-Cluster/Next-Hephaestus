@@ -193,9 +193,6 @@ func (c *Client) Jobs(ctx context.Context, options api.JobListOptions) (out []ap
 	if options.Status != "" {
 		query.Set("status", options.Status)
 	}
-	if options.Kind != "" {
-		query.Set("kind", options.Kind)
-	}
 	if options.History {
 		query.Set("history", "true")
 	}

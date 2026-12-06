@@ -184,7 +184,6 @@ func TestRemoteMCP(t *testing.T) {
 					args["group"] = tc.group
 				}
 				if tool == "submit_job" {
-					args["kind"] = "job"
 					args["git"] = api.GitContext{RepoURL: repo, CommitSHA: commit}
 					args["command"] = []string{"true"}
 				} else {
@@ -223,11 +222,11 @@ func TestRemoteMCP(t *testing.T) {
 				if tc.wantError || tool != "submit_job" {
 					return
 				}
-				created, err := client.BatchV1().Jobs(alice.Namespace).Get(t.Context(), tc.name, meta.GetOptions{})
+				created, err := dyn.Resource(k8s.JobSets).Namespace(alice.Namespace).Get(t.Context(), tc.name, meta.GetOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if queue := created.Labels["kueue.x-k8s.io/queue-name"]; queue != config.QueueName("lab") {
+				if queue := created.GetLabels()["kueue.x-k8s.io/queue-name"]; queue != config.QueueName("lab") {
 					t.Fatalf("%s: queued through %q, want the group queue %q", tc.name, queue, config.QueueName("lab"))
 				}
 			}
@@ -246,7 +245,7 @@ func TestRemoteMCP(t *testing.T) {
 		pat := session(raw)
 		emptyGitToken := ""
 		gitToken.Store(&emptyGitToken)
-		args := map[string]any{"name": "pat-job", "kind": "job", "flavor": "cpu-small", "image": "pytorch-cpu",
+		args := map[string]any{"name": "pat-job", "flavor": "cpu-small", "image": "pytorch-cpu",
 			"git":     api.GitContext{RepoURL: "https://private.example.com/alice/demo.git", CommitSHA: strings.Repeat("a", 40)},
 			"command": []string{"true"}}
 		if got := call(pat, "submit_job", args); strings.Contains(got, raw) {

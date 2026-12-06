@@ -44,7 +44,7 @@ flowchart LR
         subgraph UserNS["Per-User Namespace: u-<username>"]
             LQ["LocalQueue"]
             PVC["workspace-pvc + dataset-*(RO)"]
-            Job["batch/Job & JobSet"]
+            Job["Job (one JobSet-backed kind)"]
             DevPod["Interactive Dev Pod (Phase 2)"]
             Argo["Argo Workflow (Phase 2)"]
         end
@@ -196,7 +196,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 | `GET` | `/api/v1/flavors` | List available compute profiles |
 | `GET` | `/api/v1/datasets` | List datasets the caller is authorized to mount |
 | `GET` | `/api/v1/quota` | Query `LocalQueue` and `ClusterQueue` usage and limits |
-| `POST` | `/api/v1/jobs` | Submit a `batch/Job` (`kind: "job"`) or an Indexed `JobSet` (`kind: "jobset"`, `replicas` defaults to 1) |
+| `POST` | `/api/v1/jobs` | Submit a job (one JobSet-backed kind; `replicas` defaults to 1) |
 | `GET` | `/api/v1/jobs` | List workloads in the caller's namespace |
 | `GET` | `/api/v1/jobs/{name}` | Get workload details, Pod statuses, and Kueue admission/pending reason |
 | `DELETE` | `/api/v1/jobs/{name}` | Cancel and delete a workload |
@@ -292,7 +292,7 @@ Send the token in the `Authorization: Bearer` header. The server checks the toke
 - `heph login --server <url>` — OAuth2 PKCE login with auto-discovered OIDC settings
 - `heph whoami` — Verify identity and trigger tenant onboarding
 - `heph flavors` / `heph datasets` / `heph quota` — Inspect cluster catalog and queue status
-- `heph run --flavor <f> --image <img> [--kind job|jobset] [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
+- `heph run --flavor <f> --image <img> [--replicas N] [--dataset d] [--dirty] -- <cmd...>` — Submit current Git repository
 - `heph run --dev studio [--profile train] -- <cmd...>` — Upload the current directory to a DevPod and stream the command there instead of submitting
 - `heph ps` / `heph logs <name> [-f] [--pod <p>] [--tail 200]` / `heph cancel <name>`
 - `heph dev create --name studio --flavor cpu-small --image pytorch-cpu --port 8888` / `heph dev ls` / `heph dev shell studio` / `heph dev exec --sync studio -- <cmd...>` / `heph dev port-forward studio 8888:8888` / `heph dev delete studio`
@@ -307,7 +307,7 @@ Send the token in the `Authorization: Bearer` header. The server checks the toke
 | `get_quota` | Inspect queue quotas, active usage, and pending workloads | none |
 | `list_flavors` | List available CPU / HAMi vGPU / exclusive GPU profiles | none |
 | `list_datasets` | List authorized read-only datasets | none |
-| `submit_job` | Submit a local Git repo (auto-detecting remote, HEAD, optional diff) as `Job` or `JobSet` | `working_dir`, `flavor`, `image`, `command`, `kind?`, `replicas?`, `datasets?`, `include_dirty_diff?`, `name?`, `env?` |
+| `submit_job` | Submit a local Git repo (auto-detecting remote, HEAD, optional diff) as a `Job` | `working_dir`, `flavor`, `image`, `command`, `replicas?`, `datasets?`, `include_dirty_diff?`, `name?`, `env?` |
 | `list_jobs` | List user jobs and admission/running states | `limit?` |
 | `get_job` | Inspect job Pods, exit status, and Kueue admission condition | `name` |
 | `get_job_logs` | Fetch recent logs for diagnostics (OOM, NCCL/gloo, dependency errors) | `name`, `pod?`, `tail_lines?` |
@@ -407,7 +407,7 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 - **Minimalist Information Architecture** (no marketing copy or verbose descriptions):
   - **User Workspace**:
     - *Overview*: tenant namespace, Kueue quota gauges, credit balance / monthly spend, active workload counts.
-    - *Jobs*: table of `Job` / `PyTorchJob`, status & Kueue admission badges, log drawer (SSE live tail), cancel action.
+    - *Jobs*: table of `Job` rows (one JobSet-backed kind), status & Kueue admission badges, log drawer (SSE live tail), cancel action.
     - *DevPods*: create/delete DevPods, one-click **Web Terminal** (`xterm.js` over `/api/v1/devpods/{name}/exec`), one-click **TensorBoard / Jupyter Proxy** links (cookie-authenticated).
     - *Workflows*: Argo Workflows list, visual DAG node status graph, per-node log viewer, delete action.
     - *Billing*: current balance, usage breakdown by workload/flavor, append-only ledger history, CSV export.
@@ -514,6 +514,10 @@ Phase 8 removes the last Kubeflow dependency (`PyTorchJob` / `training-operator`
 
 ### 11.1 Distributed Workloads via Kubernetes SIG `JobSet` (Zero Kubeflow)
 
+> History of the Phase 8 migration; the current model submits every job as one
+> JobSet-backed `Job` kind without the user-facing `kind: "jobset"` split and
+> without `spec.coordinator` (the server injects `MASTER_ADDR` itself).
+
 - Replace `kubeflow.org/v1` `PyTorchJob` with Kubernetes SIG-Apps **`jobset.x-k8s.io/v1alpha2` `JobSet`** (`kind: "jobset"`).
 - **Zero backward compatibility**: remove `KindPyTorch`, `--workers`, `kubeflow.org/pytorchjobs` RBAC, and `training-operator` prerequisites from API, CLI, MCP, overlays, and acceptance scripts.
 - **Unified replica model**: `replicas` (`--replicas N`, default `1`) creates a single `replicatedJob: worker` with `completionMode: Indexed`, `parallelism: N`, `completions: N`, `spec.suspend: true` (for native Kueue Gang Scheduling via `kueue.x-k8s.io/queue-name`), `network.enableDNSHostnames: true`, `network.publishNotReadyAddresses: true`, and `coordinator: {replicatedJob: worker, jobIndex: 0, podIndex: 0}`.
@@ -522,8 +526,8 @@ Phase 8 removes the last Kubeflow dependency (`PyTorchJob` / `training-operator`
   - Every `JobSet` Pod receives standard distributed env vars via Downward API:
     - `WORLD_SIZE`, `NNODES` = `N`
     - `RANK`, `NODE_RANK` = `metadata.annotations['batch.kubernetes.io/job-completion-index']` (`0..N-1`)
-    - `MASTER_ADDR`, `COORDINATOR_ADDR` = `<name>-worker-0-0.<name>.<ns>.svc.cluster.local`
-    - `MASTER_PORT`, `COORDINATOR_PORT` = `29500`
+    - `MASTER_ADDR` = `<name>-worker-0-0.<name>.<ns>.svc.cluster.local` (`127.0.0.1` for one replica, with DNS hostnames off)
+    - `MASTER_PORT` = `29500`
   - Works identically for PyTorch (`torchrun`), JAX (`jax.distributed.initialize`), DeepSpeed, Megatron-LM, MPI, and arbitrary multi-node scripts.
 
 ### 11.2 CNI-Agnostic Networking & Managed Gitea In-Cluster Cloning
@@ -609,7 +613,7 @@ Because interactive coding, job submission, log streaming, and DevPod workflows 
 - **Design Tokens (`web/src/index.css`)**: OKLCH neutral monochrome palette (`--radius: 0.625rem`, `--sidebar*`, `--chart-1..5`, crisp light/dark surfaces) and `studio-admin` gradient KPI `MetricCards` (`bg-linear-to-t from-primary/5 to-card shadow-xs`, icon badge, `text-3xl tabular-nums`).
 - **`Cluster & GPUs`**: top cluster KPI strip (`Ready Nodes`, `Free GPUs` with allocated/unknown/free-memory breakdown, `Queue Workloads`, `Active Tenants`) above a responsive grid of node cards (readiness, roles, taints, CPU/RAM, GPU model, `N of M free`, and one slot per GPU — hollow when free, filled by its reserved share when allocated, dashed when HAMi has no telemetry — with per-device allocation and utilization on hover/focus) and Kueue ClusterQueues.
 - **`Users & Tenants`**: search input and status filter toolbar, plus `Balance` and `Billing` columns joined from `/api/v1/admin/billing` alongside approval/suspension, governance editing, local-user CRUD, and Gitea Auth Sources link.
-- **`Catalog`**: aligned with `job, jobset, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
+- **`Catalog`**: aligned with `job, devpod, workflow` (zero legacy `pytorch` defaults), displaying computed `$/hr` and `~$/mo` rates on Flavors.
 - **`Billing Admin` & `Audit`**: `studio-admin` KPI cards, card-framed tables, and client-side keyword search on `Audit`.
 
 ### 13.3 OAuth2 Sign-in and Account Avatars

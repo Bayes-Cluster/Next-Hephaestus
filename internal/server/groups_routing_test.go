@@ -71,11 +71,11 @@ func TestSubmissionRoutesThroughTheSelectedGroup(t *testing.T) {
 	}
 	queueOf := func(name string) string {
 		t.Helper()
-		j, err := client.BatchV1().Jobs(alice.Namespace).Get(ctx, name, meta.GetOptions{})
+		set, err := dyn.Resource(k8s.JobSets).Namespace(alice.Namespace).Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return j.Labels["kueue.x-k8s.io/queue-name"] + " " + j.Labels["next-hephaestus.io/group"]
+		return set.GetLabels()["kueue.x-k8s.io/queue-name"] + " " + set.GetLabels()["next-hephaestus.io/group"]
 	}
 	// An omitted group is the default group, and a named one must be one of the caller's.
 	checkRequest(t, h, bear("POST", "/api/v1/jobs", "alice", groupJob(cfg, "default", "", "")), 201, "")

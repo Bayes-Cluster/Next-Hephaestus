@@ -38,7 +38,7 @@ func NewServer(c *client.Client) *sdk.Server {
 			}
 			return map[string]int{"synced": count}, nil
 		})
-		mcp.AddTool(server, "submit_job", "Submit a Job or Indexed JobSet using the Git checkout in a local directory", func(ctx context.Context, in localJobInput) (api.JobInfo, error) {
+		mcp.AddTool(server, "submit_job", "Submit a Job using the Git checkout in a local directory", func(ctx context.Context, in localJobInput) (api.JobInfo, error) {
 			req, err := in.Request(ctx)
 			if err != nil {
 				return api.JobInfo{}, err
