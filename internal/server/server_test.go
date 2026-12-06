@@ -18,6 +18,7 @@ import (
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -88,17 +89,25 @@ func TestTenantIsolationAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	jobSet := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "jobset.x-k8s.io/v1alpha2", "kind": "JobSet"}}
+	jobSet.SetName("alice-job")
+	jobSet.SetNamespace("u-alice")
+	jobSet.SetUID("alice-job-uid")
+	jobSet.SetLabels(map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"})
+	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job-worker-0", Namespace: "u-alice", UID: "alice-child-uid",
+		OwnerReferences: []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)}}}}
 	client := fake.NewSimpleClientset(
-		&batch.Job{ObjectMeta: meta.ObjectMeta{Name: "alice-job", Namespace: "u-alice", UID: "alice-job-uid",
-			Labels: map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "lab"}}},
-		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", UID: "alice-pod-uid", Namespace: "u-alice", OwnerReferences: []meta.OwnerReference{
-			{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job", UID: "alice-job-uid", Controller: ptr.To(true)},
-		}}},
+		child,
+		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "alice-pod", UID: "alice-pod-uid", Namespace: "u-alice",
+			Labels: map[string]string{"jobset.sigs.k8s.io/jobset-name": "alice-job"},
+			OwnerReferences: []meta.OwnerReference{
+				{APIVersion: "batch/v1", Kind: "Job", Name: "alice-job-worker-0", UID: "alice-child-uid", Controller: ptr.To(true)},
+			}}},
 		&core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unrelated", Namespace: "u-alice"}},
 	)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
-	})
+	}, jobSet)
 	reads := 0
 	logs := logSource(func(ctx context.Context, ns, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 		reads++

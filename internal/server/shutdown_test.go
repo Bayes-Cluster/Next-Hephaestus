@@ -116,9 +116,13 @@ func testLongRequestCancellation(t *testing.T, disconnectMCP, workflow bool) {
 				case <-stopFixture:
 					return nil, context.Canceled
 				}
-				body = `{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"finite","labels":{"next-hephaestus.io/flavor":"cpu-small"}}}`
+				body = `{"apiVersion":"jobset.x-k8s.io/v1alpha2","kind":"JobSet","metadata":{"name":"finite","labels":{"next-hephaestus.io/flavor":"cpu-small"}}}`
 			case "pods":
 				body = `{"apiVersion":"v1","kind":"PodList","items":[]}`
+			case "jobs":
+				body = `{"apiVersion":"batch/v1","kind":"JobList","items":[]}`
+			case "workloads":
+				body = `{"apiVersion":"kueue.x-k8s.io/v1beta1","kind":"WorkloadList","items":[]}`
 			case "rest-wait", "mcp-wait":
 				return nil, hold(r.Context(), name)
 			default:
@@ -134,8 +138,12 @@ func testLongRequestCancellation(t *testing.T, disconnectMCP, workflow bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	upstreamDyn, err := dynamic.NewForConfigAndClient(restConfig, upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
 	services := k8s.New(client, dyn, cfg)
-	services.Jobs = k8s.New(jobsClient, dyn, cfg).Jobs
+	services.Jobs = k8s.New(jobsClient, upstreamDyn, cfg).Jobs
 	waitPath := "/api/v1/jobs/rest-wait/wait?timeout_seconds=25"
 	if workflow {
 		workflowClient, err := dynamic.NewForConfigAndClient(restConfig, upstream)

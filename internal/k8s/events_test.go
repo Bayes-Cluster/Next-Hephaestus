@@ -73,26 +73,37 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	now := meta.Now()
 	clone := api.WorkloadCloneConfig{Image: "pytorch-cpu", Command: []string{"python", "train.py"},
 		Bindings: []api.DataBinding{{Type: "artifact", Source: "group/lab/weights@v2", MountPath: "/weights", Mode: "ro"}}}
-	job := &batch.Job{
-		ObjectMeta: meta.ObjectMeta{Name: "training", Namespace: u.Namespace, UID: "original", DeletionTimestamp: &now,
-			Finalizers: []string{historyFinalizer}, Labels: map[string]string{groupLabel: "lab", flavorLabel: "small"},
-			Annotations: map[string]string{cloneConfigAnnotation: encodeCloneConfig(clone)}},
-		Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}},
-	}
+	set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
+		"status": map[string]any{"conditions": []any{map[string]any{"type": "Completed", "status": "True"}}}}}
+	set.SetName("training")
+	set.SetNamespace(u.Namespace)
+	set.SetUID("original")
+	set.SetDeletionTimestamp(&now)
+	set.SetFinalizers([]string{historyFinalizer})
+	set.SetLabels(map[string]string{managedLabel: managedValue, groupLabel: "lab", flavorLabel: "small"})
+	set.SetAnnotations(map[string]string{cloneConfigAnnotation: encodeCloneConfig(clone)})
+	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "training-worker-0", Namespace: u.Namespace, UID: "child",
+		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(set, schema.GroupVersionKind{Group: "jobset.x-k8s.io", Version: "v1alpha2", Kind: "JobSet"})}},
+		Status: batch.JobStatus{StartTime: &now}}
 	pod := &core.Pod{
 		ObjectMeta: meta.ObjectMeta{Name: "training-pod", Namespace: u.Namespace, UID: "pod",
 			DeletionTimestamp: &now, Finalizers: []string{historyFinalizer},
 			Labels:          map[string]string{managedLabel: managedValue},
-			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(job, batch.SchemeGroupVersion.WithKind("Job"))}},
+			OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(child, batch.SchemeGroupVersion.WithKind("Job"))}},
 		Status: core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{
 			Name: containerName, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}},
 		}}},
 	}
-	client := fake.NewSimpleClientset(job, pod)
+	client := fake.NewSimpleClientset(child, pod)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList",
+			{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set)
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	start := func(db *store.Store) context.CancelFunc {
 		run, cancel := context.WithCancel(ctx)
 		t.Cleanup(cancel)
-		m := New(client, nil, &config.Config{})
+		m := New(client, dyn, cfg)
 		if err := m.Observer.ConfigureWorkloadCache(run); err != nil {
 			t.Fatal(err)
 		}
@@ -105,9 +116,9 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	failed := start(db)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		pending, err := client.BatchV1().Jobs(u.Namespace).Get(ctx, job.Name, meta.GetOptions{})
+		pending, err := dyn.Resource(JobSets).Namespace(u.Namespace).Get(ctx, set.GetName(), meta.GetOptions{})
 		pendingPod, podErr := client.CoreV1().Pods(u.Namespace).Get(ctx, pod.Name, meta.GetOptions{})
-		if err == nil && podErr == nil && len(pending.Finalizers) == 0 && len(pendingPod.Finalizers) == 0 {
+		if err == nil && podErr == nil && len(pending.GetFinalizers()) == 0 && len(pendingPod.Finalizers) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -116,7 +127,7 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	failed()
-	if err := client.BatchV1().Jobs(u.Namespace).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
+	if err := dyn.Resource(JobSets).Namespace(u.Namespace).Delete(ctx, set.GetName(), meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.CoreV1().Pods(u.Namespace).Delete(ctx, pod.Name, meta.DeleteOptions{}); err != nil {
@@ -160,18 +171,19 @@ func TestTerminalEventsInformer(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := map[string]string{queueLabel: "default", flavorLabel: "small", managedLabel: managedValue, groupLabel: "lab"}
-	job := func(uid types.UID) *batch.Job {
-		return &batch.Job{
-			ObjectMeta: meta.ObjectMeta{Name: "training", Namespace: u.Namespace, UID: uid, Labels: labels},
-			Status:     batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}},
-		}
-	}
 	object := func(name, kind, version string, status map[string]any) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": version, "kind": kind, "status": status}}
 		o.SetName(name)
 		o.SetNamespace(u.Namespace)
 		o.SetUID(types.UID(name))
 		o.SetLabels(labels)
+		return o
+	}
+	training := func(uid types.UID) *unstructured.Unstructured {
+		o := object("training", "JobSet", "jobset.x-k8s.io/v1alpha2", map[string]any{
+			"conditions": []any{map[string]any{"type": "Completed", "status": "True"}},
+		})
+		o.SetUID(uid)
 		return o
 	}
 	set := object("set", "JobSet", "jobset.x-k8s.io/v1alpha2", map[string]any{
@@ -185,9 +197,9 @@ func TestTerminalEventsInformer(t *testing.T) {
 		DeletionTimestamp: &now, Finalizers: []string{historyFinalizer},
 		Labels: map[string]string{managedLabel: managedValue, kindLabel: api.KindDevPod, groupLabel: "lab"}}}
 	markDevPodStop(dev, stopDeleted)
-	client := fake.NewSimpleClientset(job("original"), dev)
+	client := fake.NewSimpleClientset(dev)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set, workflow, successfulWorkflow)
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList", Workflows: "WorkflowList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, training("original"), set, workflow, successfulWorkflow)
 	cfg := &config.Config{}
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
 	manager := New(client, dyn, cfg)
@@ -231,24 +243,12 @@ func TestTerminalEventsInformer(t *testing.T) {
 	stop := start()
 	waitForEvents(3)
 	stop()
-	if err := client.BatchV1().Jobs(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{}); err != nil {
+	if err := dyn.Resource(JobSets).Namespace(u.Namespace).Delete(ctx, "training", meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.BatchV1().Jobs(u.Namespace).Create(ctx, job("replacement"), meta.CreateOptions{}); err != nil {
+	if _, err := dyn.Resource(JobSets).Namespace(u.Namespace).Create(ctx, training("replacement"), meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		jobs, err := manager.Jobs.listJobs(ctx, u.Namespace, meta.ListOptions{})
-		if err == nil && len(jobs.Items) == 1 && jobs.Items[0].UID == "replacement" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cache stopped following jobs after event worker stopped: %v, %v", jobs, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	waitForEvents(3)
 	historyDeadline := time.Now().Add(5 * time.Second)
 	for {
 		rows, err := db.JobHistory(ctx, u.ID, "lab", "")

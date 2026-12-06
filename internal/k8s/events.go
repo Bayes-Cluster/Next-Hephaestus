@@ -12,7 +12,6 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
-	batch "k8s.io/api/batch/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
@@ -130,14 +129,6 @@ func (m *Observer) RunPlatformEvents(ctx context.Context) {
 		})
 	}
 	c := m.workloadCache
-	addHandler(c.jobs, func(obj any) (terminalEvent, bool) {
-		j := obj.(*batch.Job)
-		if _, queued := j.Labels[queueLabel]; !queued || jobSetChild(j) {
-			return terminalEvent{}, false
-		}
-		w := describeJob(j)
-		return terminalObservation(w.object, w.kind, w.status)
-	})
 	if sets := c.resources[JobSets]; sets != nil {
 		addHandler(sets, func(obj any) (terminalEvent, bool) {
 			set := obj.(*unstructured.Unstructured)

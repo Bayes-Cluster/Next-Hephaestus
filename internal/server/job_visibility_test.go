@@ -55,13 +55,30 @@ func TestUserJobVisibility(t *testing.T) {
 			Status: batch.JobStatus{Active: 1}}
 	}
 	userLabels := map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": group}
-	userJob := job("train", userLabels)
-	finished := job("finished", userLabels)
-	finished.Status = batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}}
+	jobSetObject := func(name, uid string, status map[string]any) *unstructured.Unstructured {
+		o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "jobset.x-k8s.io/v1alpha2", "kind": "JobSet", "spec": map[string]any{"suspend": false}}}
+		o.SetName(name)
+		o.SetNamespace(ns)
+		o.SetUID(types.UID(uid))
+		merged := map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"}
+		for k, v := range userLabels {
+			merged[k] = v
+		}
+		o.SetLabels(merged)
+		if status != nil {
+			o.Object["status"] = status
+		}
+		return o
+	}
+	userJob := jobSetObject("train", "train", nil)
+	finished := jobSetObject("finished", "finished", map[string]any{
+		"conditions": []any{map[string]any{"type": "Completed", "status": "True"}}})
 	exportJob := job("heph-export-fixture-1", nil)
 	importJob := job("artifact-import-fixture", map[string]string{"kueue.x-k8s.io/queue-name": config.QueueName(group)})
 	child := job("distributed-worker-0", userLabels)
 	child.OwnerReferences = []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "distributed", UID: "distributed-uid", Controller: ptr.To(true)}}
+	trainChild := job("train-worker-0", userLabels)
+	trainChild.OwnerReferences = []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "train", UID: "train", Controller: ptr.To(true)}}
 	pod := func(j *batch.Job) *core.Pod {
 		return &core.Pod{ObjectMeta: meta.ObjectMeta{Name: j.Name + "-pod", Namespace: ns,
 			OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: j.Name, UID: j.UID, Controller: ptr.To(true)}}},
@@ -69,7 +86,9 @@ func TestUserJobVisibility(t *testing.T) {
 	}
 	worker := pod(child)
 	worker.Labels = map[string]string{"jobset.sigs.k8s.io/jobset-name": "distributed"}
-	client := fake.NewSimpleClientset(userJob, finished, exportJob, importJob, child, pod(exportJob), pod(importJob), worker)
+	trainPod := pod(trainChild)
+	trainPod.Labels = map[string]string{"jobset.sigs.k8s.io/jobset-name": "train"}
+	client := fake.NewSimpleClientset(exportJob, importJob, child, trainChild, pod(exportJob), pod(importJob), worker, trainPod)
 	resource := func(version, kind, namespace, name string) *unstructured.Unstructured {
 		obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": version, "kind": kind}}
 		obj.SetName(name)
@@ -82,7 +101,7 @@ func TestUserJobVisibility(t *testing.T) {
 	cluster := resource(cfg.Tenant.KueueAPIVersion, "ClusterQueue", "", cfg.Tenant.DefaultClusterQueue)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList", tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
-	}, set, cluster, localQueue(cfg.Tenant.KueueAPIVersion, ns, group, cfg.Tenant.DefaultClusterQueue))
+	}, userJob, finished, set, cluster, localQueue(cfg.Tenant.KueueAPIVersion, ns, group, cfg.Tenant.DefaultClusterQueue))
 	logs := logSource(func(_ context.Context, _ string, pod string, opts core.PodLogOptions) (io.ReadCloser, error) {
 		if pod == "finished-pod" {
 			if opts.Timestamps {
@@ -110,7 +129,7 @@ func TestUserJobVisibility(t *testing.T) {
 		var names []string
 		for _, j := range jobs {
 			names = append(names, j.Name)
-			if j.Name == "distributed" && (j.Kind != api.KindJobSet || j.Status != "Running" || len(j.Pods) != 1 || j.Pods[0].Name != worker.Name) {
+			if j.Name == "distributed" && (j.Kind != api.KindJob || j.Status != "Running" || len(j.Pods) != 1 || j.Pods[0].Name != worker.Name) {
 				t.Errorf("JobSet aggregate = %+v", j)
 			}
 		}
@@ -129,23 +148,27 @@ func TestUserJobVisibility(t *testing.T) {
 	})
 	request(t, "GET", "/api/v1/jobs/distributed", 200, worker.Name)
 	t.Run("history after pod and job deletion", func(t *testing.T) {
-		completed := job("train", userLabels)
-		completed.UID = "previous-train"
+		completed := jobSetObject("train", "previous-train", map[string]any{
+			"conditions": []any{map[string]any{"type": "Completed", "status": "True", "reason": "Complete"}}})
 		now := time.Now()
 		deleting := meta.NewTime(now)
-		completed.CreationTimestamp = meta.NewTime(now.Add(-time.Minute))
-		completed.DeletionTimestamp = &deleting
-		completed.Labels = map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": group}
-		completed.Status = batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue, Reason: "Complete"}}}
-		completedPod := pod(completed)
+		completed.SetCreationTimestamp(meta.NewTime(now.Add(-time.Minute)))
+		completed.SetDeletionTimestamp(&deleting)
+		completedChild := job("train-worker-0", userLabels)
+		completedChild.UID = "previous-child"
+		completedChild.OwnerReferences = []meta.OwnerReference{{APIVersion: "jobset.x-k8s.io/v1alpha2", Kind: "JobSet", Name: "train", UID: "previous-train", Controller: ptr.To(true)}}
+		completedPod := pod(completedChild)
 		completedPod.Name = "previous-train-pod"
 		completedPod.UID = "previous-pod"
 		completedPod.Labels = map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"}
 		completedPod.Status = core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{
 			Name: "workload", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}},
 		}}}
-		cleanupClient := fake.NewSimpleClientset(completed, completedPod)
-		observer := k8s.New(cleanupClient, nil, cfg).Observer
+		cleanupDyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+				tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList"}, completed)
+		cleanupClient := fake.NewSimpleClientset(completedChild, completedPod)
+		observer := k8s.New(cleanupClient, cleanupDyn, cfg).Observer
 		run, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		if err := observer.ConfigureWorkloadCache(run); err != nil {
@@ -156,7 +179,7 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		observer.StartWorkloadCache(run)
 		for deadline := now.Add(5 * time.Second); ; {
-			records, err := db.JobHistory(run, alice.ID, group, string(completed.UID))
+			records, err := db.JobHistory(run, alice.ID, group, string(completed.GetUID()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -177,7 +200,7 @@ func TestUserJobVisibility(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := cleanupClient.BatchV1().Jobs(ns).Delete(run, completed.Name, meta.DeleteOptions{}); err != nil {
+		if err := cleanupDyn.Resource(k8s.JobSets).Namespace(ns).Delete(run, completed.GetName(), meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := cleanupClient.CoreV1().Pods(ns).Delete(run, completedPod.Name, meta.DeleteOptions{}); err != nil {
@@ -217,7 +240,7 @@ func TestUserJobVisibility(t *testing.T) {
 	request(t, "GET", "/api/v1/jobs/finished/wait?timeout_seconds=1", 200, "Succeeded")
 	t.Run("JobLogArchive", func(t *testing.T) {
 		ctx := t.Context()
-		job := api.JobRecord{UID: string(finished.UID), Name: finished.Name, Namespace: ns, TenantID: alice.ID, Group: group, Kind: api.KindJob, Terminal: true, Status: "Succeeded"}
+		job := api.JobRecord{UID: string(finished.GetUID()), Name: finished.GetName(), Namespace: ns, TenantID: alice.ID, Group: group, Kind: api.KindJob, Terminal: true, Status: "Succeeded"}
 		if err := db.RecordJob(ctx, job); err != nil {
 			t.Fatal(err)
 		}
@@ -227,8 +250,8 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		path := "/api/v1/jobs/finished/logs?group=lab"
 		request(t, "GET", path, 200, "archived diagnostic")
-		retry := pod(finished)
-		retry.UID = "retry-uid"
+		retry := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "finished-pod", Namespace: ns, UID: "retry-uid",
+			Labels: map[string]string{"jobset.sigs.k8s.io/jobset-name": "finished"}}}
 		if _, err := client.CoreV1().Pods(ns).Create(ctx, retry, meta.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -262,12 +285,13 @@ func TestUserJobVisibility(t *testing.T) {
 			}
 		}
 		other := finished.DeepCopy()
-		other.Labels["next-hephaestus.io/group"] = "other"
-		if err := client.BatchV1().Jobs(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
+		other.SetLabels(map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "other",
+			"next-hephaestus.io/managed-by": "next-hephaestus"})
+		if err := dyn.Resource(k8s.JobSets).Namespace(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		other.UID = "replacement"
-		if _, err := client.BatchV1().Jobs(ns).Create(ctx, other, meta.CreateOptions{}); err != nil {
+		other.SetUID("replacement")
+		if _, err := dyn.Resource(k8s.JobSets).Namespace(ns).Create(ctx, other, meta.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		request(t, "GET", path+"&uid="+job.UID, 200, "archived diagnostic")
@@ -280,7 +304,7 @@ func TestUserJobVisibility(t *testing.T) {
 				t.Fatal("archive fallback queried cross-group Pods")
 			}
 		}
-		if err := client.BatchV1().Jobs(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
+		if err := dyn.Resource(k8s.JobSets).Namespace(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		w = request(t, "GET", path+"&uid="+job.UID, 200, "OOMKilled")
@@ -312,7 +336,7 @@ func TestUserJobVisibility(t *testing.T) {
 			}
 		})
 	}
-	for _, target := range []struct{ name, uid string }{{userJob.Name, string(userJob.UID)}, {set.GetName(), string(set.GetUID())}} {
+	for _, target := range []struct{ name, uid string }{{userJob.GetName(), string(userJob.GetUID())}, {set.GetName(), string(set.GetUID())}} {
 		t.Run(target.name+" UID precondition", func(t *testing.T) {
 			path := "/api/v1/jobs/" + target.name
 			request(t, "GET", "/api/v1/jobs", 200, `"uid":"`+target.uid+`"`)

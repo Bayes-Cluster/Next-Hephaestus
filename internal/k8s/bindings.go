@@ -150,7 +150,7 @@ func (m *Storage) addBindings(ctx context.Context, ns string, bindings []api.Dat
 				return err
 			}
 			if !multiMountAllowed(claim.Spec.AccessModes) {
-				return invalid("bind source requires ReadWriteMany or ReadOnlyMany for a multi-replica JobSet")
+				return invalid("bind source requires ReadWriteMany or ReadOnlyMany for a multi-replica job")
 			}
 		}
 		key := fmt.Sprintf("bind-%s", binding.claim)

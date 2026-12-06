@@ -99,11 +99,11 @@ func TestGroupsFromBeforeDisplayNames(t *testing.T) {
 	const groups, all, created, noContent = "/api/v1/groups", "/api/v1/admin/groups", http.StatusCreated, http.StatusNoContent
 	routedThrough := func(name string) string {
 		t.Helper()
-		job, err := client.BatchV1().Jobs(alice.Namespace).Get(ctx, name, meta.GetOptions{})
+		set, err := dyn.Resource(k8s.JobSets).Namespace(alice.Namespace).Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return job.Labels["kueue.x-k8s.io/queue-name"] + " " + job.Labels["next-hephaestus.io/group"]
+		return set.GetLabels()["kueue.x-k8s.io/queue-name"] + " " + set.GetLabels()["next-hephaestus.io/group"]
 	}
 
 	// An existing group keeps its ID and is first shown by it.

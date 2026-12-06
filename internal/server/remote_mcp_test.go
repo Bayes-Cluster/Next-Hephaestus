@@ -223,11 +223,11 @@ func TestRemoteMCP(t *testing.T) {
 				if tc.wantError || tool != "submit_job" {
 					return
 				}
-				created, err := client.BatchV1().Jobs(alice.Namespace).Get(t.Context(), tc.name, meta.GetOptions{})
+				created, err := dyn.Resource(k8s.JobSets).Namespace(alice.Namespace).Get(t.Context(), tc.name, meta.GetOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if queue := created.Labels["kueue.x-k8s.io/queue-name"]; queue != config.QueueName("lab") {
+				if queue := created.GetLabels()["kueue.x-k8s.io/queue-name"]; queue != config.QueueName("lab") {
 					t.Fatalf("%s: queued through %q, want the group queue %q", tc.name, queue, config.QueueName("lab"))
 				}
 			}

@@ -12,7 +12,6 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
-	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,9 +60,6 @@ func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error)
 			continue
 		}
 		kind, name, flavor := p.Labels[kindLabel], p.Labels[meterNameLabel], p.Labels[flavorLabel]
-		if p.Labels[managedLabel] != managedValue {
-			kind, name, flavor = m.legacyBatchPod(ctx, &p)
-		}
 		if kind == api.KindDevPod && name == "" {
 			name = p.Labels[devPodLabel]
 			if d, lookupErr := m.devPods.devDeployment(ctx, p.Namespace, name); lookupErr == nil {
@@ -125,28 +121,6 @@ func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error)
 		}
 	}
 	return out, err
-}
-
-func (m *Observer) legacyBatchPod(ctx context.Context, p *core.Pod) (kind, name, flavor string) {
-	owner := meta.GetControllerOf(p)
-	if owner == nil || owner.Kind != "Job" || owner.APIVersion != "batch/v1" {
-		return "", "", ""
-	}
-	var job *batch.Job
-	var err error
-	if m.workloadCache == nil || !m.workloadCache.jobs.HasSynced() {
-		job, err = m.client.BatchV1().Jobs(p.Namespace).Get(ctx, owner.Name, meta.GetOptions{})
-	} else {
-		job, err = cachedGet[*batch.Job](m.workloadCache.jobs, p.Namespace, owner.Name, batch.Resource("jobs"))
-	}
-	if err != nil || job.UID != owner.UID || jobSetChild(job) {
-		return "", "", ""
-	}
-	labels := job.Labels
-	if labels[flavorLabel] == "" || labels[queueLabel] == "" {
-		return "", "", ""
-	}
-	return api.KindJob, owner.Name, labels[flavorLabel]
 }
 
 // ReconcileDevPodBilling puts DevPods of suspended groups on billing hold and turns the hold

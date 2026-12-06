@@ -253,7 +253,7 @@ func (m *dependencies) historyExitCode(ctx context.Context, object meta.Object, 
 	owners := map[types.UID]bool{object.GetUID(): true}
 	opts := meta.ListOptions{LabelSelector: labels.Set{meterNameLabel: job.Name}.String()}
 	switch job.Kind {
-	case api.KindJobSet:
+	case api.KindJob:
 		children, err := m.listJobs(ctx, job.Namespace, meta.ListOptions{})
 		if err == nil {
 			for _, child := range children.Items {
@@ -307,23 +307,6 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 		CreatedAt: object.GetCreationTimestamp().Time, RunDirectory: object.GetAnnotations()[runDirectoryAnnotation],
 	}
 	switch obj := object.(type) {
-	case *batch.Job:
-		if !isUserJob(obj) {
-			return job, false
-		}
-		job.Kind, job.Status = api.KindJob, describeJob(obj).status
-		if job.Status == "Pending" && obj.Spec.Suspend != nil && *obj.Spec.Suspend {
-			job.Status = "Queued"
-		}
-		if obj.Status.StartTime != nil {
-			job.StartedAt = &obj.Status.StartTime.Time
-		}
-		for _, c := range obj.Status.Conditions {
-			if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
-				job.Reason, job.FinishedAt = c.Reason, &c.LastTransitionTime.Time
-				break
-			}
-		}
 	case *apps.Deployment:
 		if labels[managedLabel] != managedValue || labels[kindLabel] != api.KindDevPod {
 			return job, false
@@ -349,7 +332,7 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 		}
 		switch obj.GetKind() {
 		case jobSetKind:
-			job.Kind, job.Status = api.KindJobSet, describeJobSet(obj).status
+			job.Kind, job.Status = api.KindJob, describeJobSet(obj).status
 			replicas, _, _ := unstructured.NestedSlice(obj.Object, "status", "replicatedJobsStatus")
 			for _, raw := range replicas {
 				replica, _ := raw.(map[string]any)
@@ -390,11 +373,11 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 					}
 				}
 			}
+			stamp, _, _ := unstructured.NestedString(obj.Object, "status", "startedAt")
+			job.StartedAt = historyTime(stamp)
 		default:
 			return job, false
 		}
-		stamp, _, _ := unstructured.NestedString(obj.Object, "status", "startedAt")
-		job.StartedAt = historyTime(stamp)
 	default:
 		return job, false
 	}

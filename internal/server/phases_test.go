@@ -152,7 +152,7 @@ func TestPhaseEndpoints(t *testing.T) {
 			}
 		}
 		removeGroup := []byte(`{"metadata":{"labels":{"next-hephaestus.io/group":null}}}`)
-		if _, err := client.BatchV1().Jobs("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
+		if _, err := dyn.Resource(k8s.JobSets).Namespace("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := client.AppsV1().Deployments("u-alice").Patch(ctx, "scoped-lab", "application/merge-patch+json", removeGroup, meta.PatchOptions{}); err != nil {
