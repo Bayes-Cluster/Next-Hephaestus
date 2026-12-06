@@ -55,13 +55,20 @@ func browseQuery(r *http.Request) (string, bool, int, error) {
 }
 
 func (s server) browseArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	// The group scope decides which configured datasets the listing names; a platform
-	// administrator outside every group has none, and the permission to read a pending
-	// version's files comes from the administrator read below.
+	// The group scope decides which configured datasets the listing names. A platform
+	// administrator outside every group has none, and reads pending versions through the
+	// administrator read; an administrator who belongs to a group keeps that group's scope.
 	ctx := r.Context()
 	if u.Role != "admin" {
 		var err error
 		if ctx, err = s.groupRequest(r, u); err != nil {
+			return err
+		}
+	} else if grouped, err := s.groupRequest(r, u); err == nil {
+		ctx = grouped
+	} else {
+		var detail api.Error
+		if !errors.As(err, &detail) || detail.Code != "NOT_FOUND" {
 			return err
 		}
 	}

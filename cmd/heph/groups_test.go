@@ -159,6 +159,61 @@ func TestGroupCommands(t *testing.T) {
 	}
 }
 
+// TestGroupMemberResolvesThroughTheRoster pins finding 5: member set and rm resolve the
+// username against the group's roster, which carries suspended and pending members too, so a
+// suspended member can still be demoted or removed from the CLI.
+func TestGroupMemberResolvesThroughTheRoster(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var sent []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Method+" "+r.URL.RequestURI())
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/groups/lab":
+			_, _ = w.Write([]byte(`{"id":"lab","display_name":"Lab","members":[{"tenant_id":"t-riley","username":"riley","role":"admin"},` +
+				`{"tenant_id":"t-bob","username":"bob","role":"member"}]}`))
+		case "PUT /api/v1/groups/lab/members/t-bob", "DELETE /api/v1/groups/lab/members/t-bob":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cmd := &cobra.Command{Use: "heph"}
+	cmd.PersistentFlags().Bool("json", false, "")
+	cmd.AddCommand(groupsCommand(func() (*heph.Client, error) { return heph.NewClient(server.URL, nil) }))
+	cmd.SetArgs([]string{"group", "member", "rm", "lab", "bob"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	setOut := runMemberCommand(t, server.URL, "set", "lab", "bob", "--role", "member")
+	if setOut == "" {
+		t.Error("member set produced no output")
+	}
+	for _, want := range []string{
+		"DELETE /api/v1/groups/lab/members/t-bob",
+		"PUT /api/v1/groups/lab/members/t-bob",
+	} {
+		if !slices.Contains(sent, want) {
+			t.Errorf("requests = %q, missing %q", sent, want)
+		}
+	}
+}
+
+// runMemberCommand runs one member subcommand against its own server.
+func runMemberCommand(t *testing.T, url string, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := &cobra.Command{Use: "heph"}
+	cmd.PersistentFlags().Bool("json", false, "")
+	cmd.AddCommand(groupsCommand(func() (*heph.Client, error) { return heph.NewClient(url, nil) }))
+	cmd.SetOut(&out)
+	cmd.SetArgs(append([]string{"group", "member"}, args...))
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
 func TestRunSelectsTheGroup(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, args := range [][]string{

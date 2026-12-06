@@ -116,7 +116,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	publish.Flags().StringVar(&publishGroup, "group", "", "group ID of the artifact")
 	var in api.ImportArtifactRequest
 	load := namedCommand(client, "import", "Copy data into a private artifact version", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		a, err := resolveArtifact(ctx, c, kind, name, in.Group)
+		a, err := resolveCreatorArtifact(ctx, c, kind, name, in.Group)
 		if err != nil {
 			return err
 		}

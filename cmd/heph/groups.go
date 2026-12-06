@@ -116,14 +116,24 @@ func groupsCommand(client func() (*heph.Client, error)) *cobra.Command {
 
 // resolveMember turns a username into the tenant ID a membership change needs. The group's own
 // roster answers first and carries suspended and pending members too; adding a member not in
-// the group falls back to the member lookup, which lists active tenants only.
+// the group falls back to the member lookup, which lists active tenants only. Two tenants
+// sharing a username are refused rather than resolved to one of them.
 func resolveMember(ctx context.Context, c *heph.Client, group, user, adding string) (string, error) {
-	if roster, err := c.GetGroup(ctx, group); err == nil {
-		for _, member := range roster.Members {
-			if member.Username == user {
-				return member.TenantID, nil
+	roster, err := c.GetGroup(ctx, group)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	for _, member := range roster.Members {
+		if member.Username == user {
+			if id != "" {
+				return "", fmt.Errorf("username %q matches several tenants", user)
 			}
+			id = member.TenantID
 		}
+	}
+	if id != "" {
+		return id, nil
 	}
 	if adding == "" {
 		return "", fmt.Errorf("no member named %q in %q", user, group)
@@ -132,7 +142,6 @@ func resolveMember(ctx context.Context, c *heph.Client, group, user, adding stri
 	if err != nil {
 		return "", err
 	}
-	id := ""
 	for _, candidate := range candidates {
 		if candidate.Username == user {
 			if id != "" {

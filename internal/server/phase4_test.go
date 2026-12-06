@@ -190,6 +190,48 @@ func TestArtifactBrowseForAdministratorOutsideGroups(t *testing.T) {
 	}
 }
 
+// TestArtifactBrowseForAdministratorInTheGroup pins the other side: an administrator who is a
+// member of the group keeps the group's dataset scope, so the static dataset restricted to
+// that group is still offered instead of answering not-found.
+func TestArtifactBrowseForAdministratorInTheGroup(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets = []config.Dataset{{DatasetInfo: config.DatasetInfo{Name: "data", MountPath: "/data/data"}, PVCName: "data-pvc", AllowedGroups: []string{"lab"}}}
+	cfg.Tenant.AutoApprove = false
+	cfg.StoragePool.SharedStorageClass = "shared"
+	cfg.Auth.AdminUsernames = []string{"admin"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-alice": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := phase4Store(t)
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+	})
+	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	joinGroup(t, db, "alice", "lab")
+	admin := joinGroup(t, db, "admin", "lab")
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "lab", admin.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req := httptest.NewRequest("GET", "/api/v1/artifact-versions/static-data-v1/files?group=lab", nil).WithContext(rctx)
+	req.Header.Set("Authorization", "Bearer fixture-admin")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	// The transfer behind the preview cannot run against the fake cluster, so the scoped read
+	// ends unavailable instead of the group-scope not-found.
+	if w.Code == http.StatusNotFound || strings.Contains(w.Body.String(), "artifact or version is unavailable") {
+		t.Fatalf("browse of the group dataset as a member administrator = %d %s", w.Code, w.Body)
+	}
+}
+
 func TestArtifactImportGroup(t *testing.T) {
 	ctx := t.Context()
 	cfg, err := config.Load("../../configs/server.example.yaml")
@@ -365,12 +407,22 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A group administrator and a platform administrator both act under the group, so the
-	// ledger assertions below can cover every visibility over HTTP.
-	lead := joinGroup(t, db, "lead", group)
+	// ledger assertions below can cover every visibility over HTTP. They join the existing
+	// group through identity upserts, which keeps the audit log free of stray creates.
+	lead, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "heph:dev-static", Subject: "lead", Username: "lead"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := db.SetGroupMember(ctx, platform, group, lead.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	joinGroup(t, db, "admin", group)
+	adminUser, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "heph:dev-static", Subject: "admin", Username: "admin"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, platform, group, adminUser.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Meter(ctx, id, group, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +610,24 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"ghost","entry_type":"grant","amount_micros":5}`), 404, "group not found")
 	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"lab","entry_type":"grant","amount_micros":5,"note":"bonus"}`), 201,
 		`"group_id":"lab","tenant_id":"`+listing.Tenants[0].ID+`","entry_type":"grant","amount_micros":5,"balance_after_micros":30,"reference_id":"","note":"bonus","created_by":"admin"`)
-	checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"total":5`)
+	// The audit log holds one membership write per joined tenant of lab: alice, lead and admin.
+	w = checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"action":"group.member.set"`)
+	var audit struct {
+		Total   int `json:"total"`
+		Entries []api.AuditEntry
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &audit); err != nil {
+		t.Fatal(err)
+	}
+	memberSets := 0
+	for _, entry := range audit.Entries {
+		if entry.Action == "group.member.set" && entry.Target == group {
+			memberSets++
+		}
+	}
+	if memberSets != 3 {
+		t.Fatalf("lab membership writes in the audit log = %d, want 3", memberSets)
+	}
 }
 
 func TestBrowserOAuthAndCSRF(t *testing.T) {

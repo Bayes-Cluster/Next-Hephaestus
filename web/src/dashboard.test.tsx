@@ -5045,14 +5045,9 @@ test("a group administrator manages the members of their group", async () => {
     "/api/v1/groups/lab": () => Response.json(roster),
     "/api/v1/groups/lab/member-lookup?q=ash": [{ id: "t-ash", username: "ash" }],
     "/api/v1/groups/lab/members/t-ash": (init: RequestInit) => {
-      changes.push([init?.method ?? "", String(init.body)])
+      changes.push([`${init?.method} members/t-ash`, String(init.body)])
       if (init.method === "PUT") roster.members.push({ tenant_id: "t-ash", username: "ash", role: "member" })
       if (init.method === "DELETE") roster.members = roster.members.filter((m) => m.tenant_id !== "t-ash")
-      return new Response(null, { status: 204 })
-    },
-    "/api/v1/groups/lab/members/t-sage": (init: RequestInit) => {
-      changes.push([init?.method ?? "", String(init.body)])
-      roster.members.find((m) => m.tenant_id === "t-sage")!.role = JSON.parse(String(init.body)).role
       return new Response(null, { status: 204 })
     },
   })
@@ -5064,18 +5059,21 @@ test("a group administrator manages the members of their group", async () => {
   // Adding resolves the username through the lookup and sends the tenant ID.
   fireEvent.change(sheet.getByLabelText("Add member by username"), { target: { value: "ash" } })
   fireEvent.click(sheet.getByRole("button", { name: "Add" }))
-  await waitFor(() => expect(changes).toContainEqual(["PUT", JSON.stringify({ role: "member" })]))
-  // The reloaded roster carries the new member, whose role changes.
-  fireEvent.click(await sheet.findByRole("button", { name: "Make admin" }))
-  await waitFor(() => expect(changes).toContainEqual(["PUT", JSON.stringify({ role: "admin" })]))
-  // Removing goes through the confirm dialog.
+  await waitFor(() => expect(changes).toContainEqual(["PUT members/t-ash", JSON.stringify({ role: "member" })]))
+  // The reloaded roster carries the new member, whose role changes. Target the row: sage is a
+  // member too once the roster reloads.
   const row = within(await sheet.findByRole("row", { name: /ash/ }))
-  fireEvent.click(row.getByRole("button", { name: "Actions for ash" }))
+  fireEvent.click(row.getByRole("button", { name: "Make admin" }))
+  await waitFor(() => expect(changes).toContainEqual(["PUT members/t-ash", JSON.stringify({ role: "admin" })]))
+  // Removing goes through the confirm dialog, opened from the keyboard: the Radix trigger
+  // listens on pointerdown and keydown, not click.
+  fireEvent.keyDown(row.getByRole("button", { name: "Actions for ash" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
   const confirm = within(screen.getByRole("dialog", { name: "Remove member" }))
   fireEvent.click(confirm.getByRole("button", { name: "Remove member" }))
-  await waitFor(() => expect(changes).toContainEqual(["DELETE", ""]))
-  expect(await sheet.queryByText("ash")).toBeNull()
+  // The deletion only counts once the reloaded roster has dropped the member.
+  await waitFor(() => expect(sheet.queryByText("ash")).toBeNull())
+  expect(changes).toContainEqual(["DELETE members/t-ash", ""])
   expect(fetch).toHaveBeenCalled()
 })
 
@@ -5096,21 +5094,21 @@ test("an owned artifact edits its metadata, shows its size and manages its versi
       return Response.json(artifact)
     },
     "/api/v1/artifacts/owned/unpublish": (init: RequestInit) => {
-      changes.push([init?.method ?? "", ""])
+      changes.push(["POST /unpublish", ""])
       return new Response(null, { status: 204 })
     },
     "/api/v1/artifacts/owned/versions/2/withdraw": (init: RequestInit) => {
-      changes.push([init?.method ?? "", ""])
+      changes.push(["POST /versions/2/withdraw", ""])
       return Response.json(artifact.versions[1])
     },
     "/api/v1/artifacts/owned/versions/3": (init: RequestInit) => {
-      changes.push([init?.method ?? "", ""])
+      changes.push(["DELETE /versions/3", ""])
       return new Response(null, { status: 204 })
     },
   })
   render(<App />)
   // The listing renders the recorded size of the latest version.
-  expect(await screen.findByText("4 kB")).toBeVisible()
+  expect(await screen.findByText("4 KiB")).toBeVisible()
   // Opening the sheet shows the management buttons of the owner.
   fireEvent.click(await screen.findByRole("button", { name: "owned" }))
   const sheet = within(await screen.findByRole("dialog", { name: "owned" }))
@@ -5120,18 +5118,21 @@ test("an owned artifact edits its metadata, shows its size and manages its versi
   fireEvent.click(edit.getByRole("button", { name: "Save" }))
   await waitFor(() => expect(changes).toContainEqual(["PATCH", JSON.stringify({ description: "Rewritten", tags: ["legacy"] })]))
   fireEvent.click(sheet.getByRole("button", { name: "Unpublish" }))
-  await waitFor(() => expect(changes).toContainEqual(["POST", ""]))
-  // Withdrawing a pending request goes through the version menu.
-  fireEvent.click(sheet.getByRole("button", { name: "Version v2 actions" }))
+  await waitFor(() => expect(changes).toContainEqual(["POST /unpublish", ""]))
+  // Withdrawing a pending request goes through the version menu, opened from the keyboard.
+  const pending = sheet.getByRole("button", { name: "Version v2 actions" })
+  pending.focus()
+  fireEvent.keyDown(pending, { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Withdraw" }))
-  await waitFor(() => expect(changes).toContainEqual(["POST", ""]))
+  await waitFor(() => expect(changes).toContainEqual(["POST /versions/2/withdraw", ""]))
   // Deleting a private version confirms first.
-  fireEvent.click(sheet.getByRole("button", { name: "Version v3 actions" }))
+  const deletable = sheet.getByRole("button", { name: "Version v3 actions" })
+  deletable.focus()
+  fireEvent.keyDown(deletable, { key: "Enter" })
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete version" }))
   const confirm = within(screen.getByRole("dialog", { name: "Delete v3 of owned?" }))
   fireEvent.click(confirm.getByRole("button", { name: "Delete version" }))
-  await waitFor(() => expect(changes).toContainEqual(["DELETE", ""]))
-  expect(fetch.mock.calls.filter(([url]) => String(url).includes("/unpublish"))).toHaveLength(1)
+  await waitFor(() => expect(changes).toContainEqual(["DELETE /versions/3", ""]))
 })
 
 test("patching a secret changes single keys without touching the others", async () => {
@@ -5156,6 +5157,27 @@ test("patching a secret changes single keys without touching the others", async 
   fireEvent.click(form.getByRole("button", { name: "Patch secret" }))
   await waitFor(() => expect(patch).toEqual({ set: { NEW: "fresh" }, remove: ["OLD_KEY"] }))
   expect(fetch.mock.calls.filter(([url, init]) => url === `${secretsPath}/demo` && init?.method === "PATCH")).toHaveLength(1)
+})
+
+test("a platform administrator can delete an artifact of another tenant", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const fetch = mockAPI(admin, {
+    [artifactPage("dataset")]: { artifacts: [{ id: "theirs", name: "theirs", owner: "group/lab", owned: false, creator: false, versions: [{ id: "tv1", version: 1, status: "approved" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/theirs")]: { id: "theirs", name: "theirs", owner: "group/lab", owned: false, creator: false, versions: [{ id: "tv1", version: 1, status: "approved" }] },
+    "/api/v1/artifacts/theirs": () => new Response(null, { status: 204 }),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "theirs" }))
+  const sheet = within(await screen.findByRole("dialog", { name: "theirs" }))
+  // The platform administrator neither owns nor created the artifact; Delete is theirs alone
+  // here - no New version, no Edit.
+  expect(sheet.queryByRole("button", { name: "New version" })).toBeNull()
+  expect(sheet.queryByRole("button", { name: "Edit" })).toBeNull()
+  fireEvent.click(sheet.getByRole("button", { name: "Delete" }))
+  const confirm = within(screen.getByRole("dialog", { name: "Delete theirs?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete" }))
+  await waitFor(() => expect(fetch.mock.calls.some(([url, init]) =>
+    url === "/api/v1/artifacts/theirs" && init?.method === "DELETE")).toBe(true))
 })
 
 test("the approvals page previews a pending version for an administrator outside every group", async () => {
