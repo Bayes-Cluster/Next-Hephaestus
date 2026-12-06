@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -19,6 +20,7 @@ func (s server) registerData(mux *routes) {
 	mux.HandleFunc("DELETE /api/v1/data", s.protected(s.deleteData))
 	mux.HandleFunc("GET /api/v1/secrets", s.protected(s.listSecrets))
 	mux.HandleFunc("PUT /api/v1/secrets/{name}", s.protected(s.setSecret))
+	mux.HandleFunc("PATCH /api/v1/secrets/{name}", s.protected(s.patchSecret))
 	mux.HandleFunc("DELETE /api/v1/secrets/{name}", s.protected(s.deleteSecret))
 	mux.HandleFunc("GET /api/v1/storage-sources", s.protected(s.listSources))
 	mux.HandleFunc("POST /api/v1/storage-sources", s.protected(s.addSource))
@@ -27,6 +29,7 @@ func (s server) registerData(mux *routes) {
 	mux.HandleFunc("GET /api/v1/exports", s.protected(s.listExports))
 	mux.HandleFunc("GET /api/v1/exports/{id}", s.protected(s.getExport))
 	mux.HandleFunc("POST /api/v1/exports/{id}/retry", s.protected(s.retryExport))
+	mux.HandleFunc("POST /api/v1/exports/{id}/cancel", s.protected(s.cancelExport))
 }
 
 func dataTenant(u api.UserInfo) error {
@@ -151,8 +154,40 @@ func (s server) setSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	return storageResult(w, http.StatusOK, out, err)
 }
 
+// deleteSecret refuses a secret a storage source references; a source whose secret disappears
+// could no longer authenticate its exports.
 func (s server) deleteSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	return storageResult(w, http.StatusNoContent, nil, s.jobs.Storage.DeleteSecret(r.Context(), u.Namespace, r.PathValue("name")))
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	name := r.PathValue("name")
+	sources, err := s.db.StorageSources(r.Context(), u.TenantID)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if source.SecretName == name {
+			return denied("CONFLICT", fmt.Sprintf("storage source %q references this secret", source.Name))
+		}
+	}
+	return storageResult(w, http.StatusNoContent, nil, s.jobs.Storage.DeleteSecret(r.Context(), u.Namespace, name))
+}
+
+// patchSecret merges single keys into a user secret and removes others, without replacing the
+// keys the request leaves out.
+func (s server) patchSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	var in struct {
+		Set    map[string]string `json:"set"`
+		Remove []string          `json:"remove"`
+	}
+	if err := readRequest(w, r, 512<<10, &in); err != nil {
+		return err
+	}
+	if len(in.Set) == 0 && len(in.Remove) == 0 {
+		return invalid("set at least one key or remove one")
+	}
+	out, err := s.jobs.Storage.PatchSecret(r.Context(), u.Namespace, r.PathValue("name"), in.Set, in.Remove)
+	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) requireDataStore(u api.UserInfo) error {
@@ -275,6 +310,22 @@ func (s server) getExport(w http.ResponseWriter, r *http.Request, u api.UserInfo
 func (s server) retryExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	out, err := s.doRetryExport(r.Context(), u, r.PathValue("id"))
 	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+// cancelExport cancels a queued or running export. A running attempt stops within one lease
+// renewal, because the renewal refuses to overwrite a canceled row.
+func (s server) cancelExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	changed, err := s.db.CancelExport(r.Context(), u.TenantID, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return denied("NOT_FOUND", "no queued or running export with this id")
+	}
+	return storageResult(w, http.StatusNoContent, nil, nil)
 }
 
 func (s server) doRetryExport(ctx context.Context, u api.UserInfo, id string) (api.DataExport, error) {

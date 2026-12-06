@@ -33,10 +33,12 @@ func (s *Store) ensureAvatarSeed(ctx context.Context, t *api.AdminTenantInfo) er
 }
 
 // FinalizeAvatar persists the chosen source and first available PNG before any remote upload.
+// The source only locks once a PNG exists: a Gravatar miss leaves the account unlocked, so any
+// source can still be chosen or retried.
 func (s *Store) FinalizeAvatar(ctx context.Context, id, source, image string) (api.AdminTenantInfo, error) {
 	t, err := scanTenant(s.db.QueryRowContext(ctx, s.bind(`UPDATE tenants SET avatar_source=?,
 		avatar_png=CASE WHEN avatar_png='' THEN ? ELSE avatar_png END
-		WHERE id=? AND (avatar_source='' OR avatar_source=?) RETURNING `+tenantFields), source, image, id, source))
+		WHERE id=? AND (avatar_source='' OR avatar_source=? OR avatar_png='') RETURNING `+tenantFields), source, image, id, source))
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := s.Tenant(ctx, id); err != nil {
 			return t, err

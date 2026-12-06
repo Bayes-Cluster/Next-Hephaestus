@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { mutate, resource, useQuery } from "@/lib/api"
 import { formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
-import { readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
+import { PatchSecretDialog, readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
 
 type Volume = {
   name: string
@@ -26,6 +26,7 @@ type Volume = {
 type StorageDialog = { action: "create" | "set" }
   | { action: "expand"; volume: Volume }
   | { action: "delete"; volume: Volume }
+  | { action: "patch-secret"; name: string; keys: string[] }
   | { action: "delete-secret"; name: string }
 
 type DialogControls = { onClose: () => void; onCloseAutoFocus: (event: Event) => void }
@@ -174,8 +175,12 @@ export function Storage() {
     <TabsContent value="secrets" className="min-w-0">
       <QueryState query={secrets}>
         <DataTable columns={secretColumns} data={secrets.data} rowId={(secret) => secret.name} empty="No secrets"
-          actions={{ render: ({ name }) => <DeleteMenu name={name} disabled={secrets.loading}
-            onDelete={(button) => openDialog({ action: "delete-secret", name }, button)} /> }} />
+          actions={{ render: (secret) => <div className="flex justify-end gap-1">
+            <Button size="sm" variant="outline" aria-label={`Patch ${secret.name}`} disabled={secrets.loading}
+              onClick={(event) => openDialog({ action: "patch-secret", name: secret.name, keys: secret.keys }, event.currentTarget)}>Patch</Button>
+            <DeleteMenu name={secret.name} disabled={secrets.loading}
+              onDelete={(button) => openDialog({ action: "delete-secret", name: secret.name }, button)} />
+          </div> }} />
       </QueryState>
     </TabsContent>
     {dialog?.action === "create" && <CreateVolume classes={classes.data ?? []} error={classes.error} controls={dialogControls}
@@ -189,6 +194,8 @@ export function Storage() {
       <QuantityField name="size" label="New size" units={memoryUnits} defaultValue={dialog.volume.size} required />
     </FormDialog>}
     {dialog?.action === "set" && <SetSecretDialog {...dialogControls} onSaved={() => void secrets.refetch()} />}
+    {dialog?.action === "patch-secret" && <PatchSecretDialog name={dialog.name} keys={dialog.keys} {...dialogControls}
+      onSaved={() => void secrets.refetch()} />}
     {deleteName && <ConfirmDialog title={`Delete ${deleteName}?`} submit={deleteVolume ? "Delete volume" : "Delete secret"}
       description={deleteVolume ? "Deleting the volume can permanently remove its data." : undefined} {...dialogControls}
       onConfirm={async () => {

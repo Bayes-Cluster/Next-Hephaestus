@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Plus, Trash2, X } from "lucide-react"
 import { FormDialog, TextField, formText } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { ApiError, get, mutate, resource } from "@/lib/api"
 
 export type SecretMetadata = { name: string; keys: string[] }
@@ -43,6 +44,20 @@ export function SetSecretDialog({ onSaved, ...dialogControls }: {
       onSaved()
     }}>
     <TextField name="name" label="Name" required maxLength={63} autoComplete="off" />
+    <SecretKeyFields rows={rows} setRows={setRows} nextRow={nextRow} />
+  </FormDialog>
+}
+
+// SecretKeyFields is the shared key-row editor of the set and patch dialogs.
+function SecretKeyFields({ rows, setRows, nextRow }: {
+  rows: { id: number; value: string }[]
+  setRows: (rows: { id: number; value: string }[]) => void
+  nextRow: React.RefObject<number>
+}) {
+  function setValue(id: number, value: string) {
+    setRows(rows.map((row) => row.id === id ? { id, value } : row))
+  }
+  return <>
     {rows.map(({ id, value }, index) => {
       const valueName = `value-${id}`
       const multiline = /[\r\n]/.test(value)
@@ -75,5 +90,42 @@ export function SetSecretDialog({ onSaved, ...dialogControls }: {
     })}
     <Button type="button" size="sm" variant="outline" className="justify-self-start"
       onClick={() => setRows([...rows, { id: nextRow.current++, value: "" }])}><Plus />Add key</Button>
+  </>
+}
+
+// PatchSecretDialog changes single keys of an existing secret: the keys it names are set, the
+// keys listed for removal are dropped, and every other key stays as it is.
+export function PatchSecretDialog({ name, keys, onSaved, ...dialogControls }: {
+  name: string
+  keys: string[]
+  onSaved: () => void
+  onClose: () => void
+  onCloseAutoFocus: (event: Event) => void
+}) {
+  const [rows, setRows] = useState([{ id: 0, value: "" }])
+  const nextRow = useRef(1)
+  const [remove, setRemove] = useState<string[]>([])
+  return <FormDialog title={`Patch ${name}`} submit="Patch secret"
+    description="Sets the keys named here and removes the ticked ones; every other key stays."
+    {...dialogControls} onSubmit={async (form) => {
+      const set = Object.fromEntries(rows
+        .map(({ id, value }) => [formText(form, `key-${id}`), value] as const)
+        .filter(([key, value]) => key && value))
+      if (Object.keys(set).length + remove.length === 0) throw new Error("Set a key or tick one to remove.")
+      try {
+        await mutate(resource("secrets", name), "PATCH", { set, remove })
+      } catch (error) {
+        throw new Error(error instanceof ApiError && error.status === 404 ? "The secret no longer exists." : "Could not patch secret.")
+      }
+      onSaved()
+    }}>
+    <SecretKeyFields rows={rows} setRows={setRows} nextRow={nextRow} />
+    {keys.length > 0 && <div role="group" aria-label="Remove existing keys" className="grid gap-1 rounded-md border p-3">
+      {keys.map((key) => <label key={key} className="flex items-center gap-2 text-sm">
+        <Checkbox checked={remove.includes(key)} onCheckedChange={(checked) =>
+          setRemove(checked === true ? [...remove, key] : remove.filter((k) => k !== key))} />
+        <span className="font-mono wrap-anywhere">{key}</span>
+      </label>)}
+    </div>}
   </FormDialog>
 }
