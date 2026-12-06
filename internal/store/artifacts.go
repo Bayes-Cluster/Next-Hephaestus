@@ -22,6 +22,17 @@ const artifactGroupAccess = `(owner NOT LIKE 'group/%' OR EXISTS (
 	SELECT 1 FROM group_members m WHERE owner=('group/' || m.group_id) AND m.tenant_id=?
 ))`
 
+// owningGroupMember is true when the caller belongs to the group that owns the artifact, which
+// for a personal artifact is never.
+const owningGroupMember = `EXISTS (
+	SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=?
+)`
+
+// groupAdminAccess is true when the caller administers the group that owns the artifact.
+const groupAdminAccess = `EXISTS (
+	SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=? AND m.role='admin'
+)`
+
 type importColumns struct {
 	status, message, job sql.NullString
 	canRetryArchive      bool
@@ -37,13 +48,23 @@ func (c importColumns) state() *api.ArtifactImportState {
 // approvedArtifact is true for an artifact with an approved version.
 const approvedArtifact = "EXISTS (SELECT 1 FROM artifact_versions p WHERE p.artifact_id=a.id AND p.status='approved')"
 
-// readableArtifact is true for each artifact a caller may read by ID: one they created, one
-// owned by a group they belong to, or one with an approved version.
-const readableArtifact = "NOT a.deleted AND " + artifactGroupAccess + " AND (a.tenant_id=? OR " + approvedArtifact + ")"
+// readArtifact admits the caller to an artifact: its creator while still in the owning group,
+// any member of the owning group — including versions that are not approved — or anyone when
+// an approved version exists.
+const readArtifact = "NOT a.deleted AND ((a.tenant_id=? AND " + artifactGroupAccess + ") OR " + approvedArtifact + " OR " + owningGroupMember + ")"
+
+// readVersion narrows the versions of an admitted artifact the caller sees: all of their own
+// and of their group's, the approved ones of everyone else's.
+const readVersion = "(a.tenant_id=? AND " + artifactGroupAccess + " OR v.status='approved' OR " + owningGroupMember + ")"
+
+// manageArtifact admits the creator while still in the owning group and a group administrator;
+// the statements that carry a platform-administrator override add it beside this predicate.
+const manageArtifact = "((a.tenant_id=? AND " + artifactGroupAccess + ") OR " + groupAdminAccess + ")"
 
 // A listing acts under one group. It holds the caller's personal artifacts, the artifacts that
 // group owns and the public artifacts, and only these rows are ever filtered, searched or paged.
-const listedArtifact = "NOT a.deleted AND (a.tenant_id=? OR " + approvedArtifact + ") AND (a.owner NOT LIKE 'group/%' OR (a.owner=? AND " + artifactGroupAccess + "))"
+const listedArtifact = "NOT a.deleted AND ((a.tenant_id=? AND " + artifactGroupAccess + ") OR " + approvedArtifact +
+	" OR (a.owner=? AND " + owningGroupMember + "))"
 
 func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
@@ -53,11 +74,13 @@ func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	return v, err
 }
 
-// scanArtifact reads a row of artifactFields followed by the tenant that created the artifact.
+// scanArtifact reads a row of artifactFields followed by the managed and creator flags and the
+// tenant that created the artifact.
 func scanArtifact(row scanner, tenantID string) (api.Artifact, error) {
 	var a api.Artifact
 	var tags, owner string
-	if err := row.Scan(&a.ID, &a.Owner, &a.Name, &a.Type, &a.Description, &tags, &owner); err != nil {
+	var managed bool
+	if err := row.Scan(&a.ID, &a.Owner, &a.Name, &a.Type, &a.Description, &tags, &managed, &owner); err != nil {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(tags), &a.Tags); err != nil {
@@ -66,9 +89,17 @@ func scanArtifact(row scanner, tenantID string) (api.Artifact, error) {
 	if a.Tags == nil {
 		a.Tags = []string{}
 	}
-	a.Owned = owner == tenantID
+	a.Owned = managed
+	a.Creator = owner == tenantID
 	return a, nil
 }
+
+// managedFields selects the artifact columns scanArtifact reads: the artifact's own fields, the
+// manage permission of the caller (its creator or, for a group artifact, a group
+// administrator), and the creator tenant.
+const managedFields = artifactFields + `,(a.tenant_id=? OR EXISTS (
+	SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=? AND m.role='admin'
+)),a.tenant_id`
 
 func (s *Store) CreateArtifact(ctx context.Context, tenantID, owner, kind, name, description string, tags []string) (api.Artifact, api.ArtifactVersion, error) {
 	if tags == nil {
@@ -326,8 +357,8 @@ func (s *Store) finishArtifactImport(ctx context.Context, versionID, source stri
 // waited for a save would otherwise miss the import the save committed meanwhile.
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND ((tenant_id=? AND `+artifactGroupAccess+`) OR ?) AND NOT deleted`),
-			id, tenantID, tenantID, admin)
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND NOT deleted
+			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
@@ -377,8 +408,8 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 		return nil, 0, err
 	}
 	// A limit of zero leaves the count alone, for a page filled before the registry's rows.
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactFields+",a.tenant_id FROM artifacts a"+where+
-		" ORDER BY a.owner,a.name,a.id LIMIT ? OFFSET ?"), append(args, opt.Limit, opt.Offset)...)
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+managedFields+" FROM artifacts a"+where+
+		" ORDER BY a.owner,a.name,a.id LIMIT ? OFFSET ?"), append([]any{tenantID, tenantID}, append(args, opt.Limit, opt.Offset)...)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -410,15 +441,15 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 
 func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" WHERE v.id=? AND "+readableArtifact+" AND (a.tenant_id=? OR v.status='approved') AND (i.status IS NULL OR i.status='imported')"),
-		id, tenantID, tenantID, tenantID))
+		" WHERE v.id=? AND "+readArtifact+" AND "+readVersion+" AND (i.status IS NULL OR i.status='imported')"),
+		id, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID))
 }
 
 // Artifact returns by ID one artifact the caller may read, inside or outside the listing of
 // any one group, or sql.ErrNoRows.
 func (s *Store) Artifact(ctx context.Context, tenantID, id string) (api.Artifact, error) {
-	a, err := scanArtifact(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactFields+",a.tenant_id FROM artifacts a WHERE a.id=? AND "+readableArtifact),
-		id, tenantID, tenantID), tenantID)
+	a, err := scanArtifact(s.db.QueryRowContext(ctx, s.bind("SELECT "+managedFields+" FROM artifacts a WHERE a.id=? AND "+readArtifact),
+		tenantID, tenantID, id, tenantID, tenantID, tenantID), tenantID)
 	if err != nil {
 		return a, err
 	}
@@ -442,9 +473,9 @@ func (s *Store) artifactVersions(ctx context.Context, tenantID string, ids []str
 		out[id] = []api.ArtifactVersion{}
 		args = append(args, id)
 	}
-	args = append(args, tenantID)
+	args = append(args, tenantID, tenantID, tenantID)
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id IN ("+
-		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+") AND (a.tenant_id=? OR v.status='approved')"+
+		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+") AND "+readVersion+
 		" ORDER BY a.owner,a.name,a.id,v.version"), args...)
 	if err != nil {
 		return nil, err
@@ -462,6 +493,9 @@ func (s *Store) artifactVersions(ctx context.Context, tenantID string, ids []str
 
 // UpdateArtifact changes the description or tags of an artifact its creator can still reach, and
 // returns the artifact. An omitted field keeps its value and empty tags remove every tag.
+// UpdateArtifact changes the description or tags of an artifact its creator or its group's
+// administrator can still reach, and returns the artifact. An omitted field keeps its value and
+// empty tags remove every tag.
 func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.ArtifactPatch) (api.Artifact, error) {
 	var tags *string
 	if p.Tags != nil {
@@ -473,7 +507,7 @@ func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.A
 		tags = &value
 	}
 	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifacts SET description=COALESCE(?,description),tags_json=COALESCE(?,tags_json)"+
-		" WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess), p.Description, tags, id, tenantID, tenantID)
+		" WHERE id=? AND NOT deleted AND "+manageArtifact), p.Description, tags, id, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.Artifact{}, err
 	}
@@ -526,7 +560,7 @@ func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, ver
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=FALSE WHERE id=? AND NOT deleted
-			AND ((tenant_id=? AND `+artifactGroupAccess+`) OR (? AND owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, admin)
+			AND (`+manageArtifact+` OR (? AND owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}

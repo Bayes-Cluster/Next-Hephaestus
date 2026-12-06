@@ -32,6 +32,7 @@ type Artifact = {
   owner: string
   name: string
   owned?: boolean
+  creator?: boolean
   description?: string
   tags?: string[]
   versions: ArtifactVersion[]
@@ -291,19 +292,21 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           </div>
           {a.description && <p className="whitespace-pre-wrap wrap-anywhere text-sm">{a.description}</p>}
           {error && <ErrorAlert>{error}</ErrorAlert>}
-          {a.owned && <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>
-            <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
-              onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
+          {(a.owned || a.creator) && <div className="flex flex-wrap gap-2">
+            {/* Creating and filling versions stays with the creator, whose claim holds the
+                data; managing the artifact is the creator's and the group administrator's. */}
+            {a.creator && <Button size="sm" variant="outline" disabled={busy}
+              onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>}
+            {a.owned && <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
+              onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>}
           </div>}
           <DataTable columns={versionColumns} rowId={(v) => v.id} enableSorting={false} empty="No versions"
             data={a.versions.map((v) => {
               const ready = !v.import || v.import.status === "imported"
-              const workload = v.status === "approved" || (a.owned && !groupOwned && v.status === "private" && ready)
-              const upload = a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive)
-              const recover = a.owned && v.import?.status === "recovery_paused"
-              const importable = a.owned && v.status === "private" && !v.import
+              const workload = v.status === "approved" || (a.creator && !groupOwned && v.status === "private" && ready)
+              const upload = a.creator && v.status === "private" && (!v.import || v.import.can_retry_archive)
+              const recover = a.creator && v.import?.status === "recovery_paused"
+              const importable = a.creator && v.status === "private" && !v.import
               const publish = a.owned && (v.status === "private" || v.status === "rejected")
               const actions = <div className="flex justify-end gap-1">
                 {ready && <FileBrowser key={JSON.stringify([v.id, group])}

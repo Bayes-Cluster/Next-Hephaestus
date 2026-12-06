@@ -118,16 +118,17 @@ func TestArtifactListingActsUnderOneGroup(t *testing.T) {
 	}) {
 		t.Fatalf("alice's page = %q", artifactNames(rows))
 	}
-	// Carol belongs to both groups. Each listing holds its own group's artifacts, even the
-	// one Carol created in the other group, beside the personal and public artifacts.
-	if rows, _ := artifactPage(t, db, "carol", "lab", all); !slices.Equal(artifactNames(rows), personal) {
+	// Carol belongs to both groups. Each listing holds its own group's artifacts — including
+	// versions that are not approved yet — beside the personal and public artifacts. A member
+	// who neither created nor administers the artifact owns none of it.
+	if rows, _ := artifactPage(t, db, "carol", "lab", all); !slices.Equal(artifactNames(rows), append(slices.Clone(personal),
+		"group/lab/shared [v1:private]")) {
 		t.Fatalf("carol's lab page = %q", artifactNames(rows))
 	}
 	if rows, _ := artifactPage(t, db, "carol", "other", all); !slices.Equal(artifactNames(rows), append(slices.Clone(personal),
 		"group/other/notes [v1:private owned]", "group/other/team [v1:approved]")) {
 		t.Fatalf("carol's other page = %q", artifactNames(rows))
 	}
-	// A private version of a group artifact reaches the other members only once it is approved.
 	publish(t, db, "alice", shared.ID, 1)
 	if rows, _ := artifactPage(t, db, "carol", "lab", all); !slices.Equal(artifactNames(rows), append(slices.Clone(personal),
 		"group/lab/shared [v1:approved]")) {
@@ -280,6 +281,14 @@ func TestArtifactMetadataUpdate(t *testing.T) {
 	if _, err := db.UpdateArtifact(ctx, "bob", a.ID, api.ArtifactPatch{Description: ptr.To("Not mine")}); err == nil ||
 		!strings.Contains(err.Error(), "artifact is unavailable") {
 		t.Fatalf("another member changed the artifact: %v", err)
+	}
+	// The group's administrator manages what a member created.
+	if err := db.SetGroupMember(ctx, platform, "lab", "carol", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := db.UpdateArtifact(ctx, "carol", a.ID, api.ArtifactPatch{Description: ptr.To("Administered")}); err != nil ||
+		!updated.Owned || updated.Description != "Administered" {
+		t.Fatalf("group administrator update = %+v, %v", updated, err)
 	}
 	updated, err := db.UpdateArtifact(ctx, "alice", a.ID, api.ArtifactPatch{Description: ptr.To("Payments 2019-2024\nready")})
 	if err != nil || updated.Description != "Payments 2019-2024\nready" || !slices.Equal(updated.Tags, []string{"nlp"}) ||

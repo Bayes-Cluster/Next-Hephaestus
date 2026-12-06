@@ -17,6 +17,7 @@ type Artifact struct {
 	ID          string            `json:"id"`
 	Owner       string            `json:"owner"`
 	Owned       bool              `json:"owned,omitempty"`
+	Creator     bool              `json:"creator,omitempty"`
 	Name        string            `json:"name"`
 	Type        string            `json:"type"`
 	Description string            `json:"description"`
