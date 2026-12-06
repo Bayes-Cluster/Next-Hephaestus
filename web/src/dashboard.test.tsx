@@ -2774,9 +2774,23 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   fireEvent.keyDown(within(dialog).getByLabelText("Name"), { key: "Escape" })
   await waitFor(() => expect(opener).toHaveFocus())
   fireEvent.click(opener)
-  const form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  let form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  // The replica count is kept as typed and the name limit follows it.
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "45")
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "" } })
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "12" } })
+  // Closing and reopening resets the count instead of leaking the earlier one.
+  fireEvent.keyDown(form.getByLabelText("Name"), { key: "Escape" })
+  await waitFor(() => expect(opener).toHaveFocus())
+  fireEvent.click(opener)
+  form = within(await screen.findByRole("dialog", { name: "Create Job" }))
+  expect(form.getByLabelText("Replicas")).toHaveValue("1")
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
+  fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
   await chooseCombobox("Image", /pytorch/)
   await chooseCombobox("Flavor", /cpu-small/)
+  fireEvent.click(form.getByRole("checkbox", { name: "Mount workspace" }))
   fireEvent.change(form.getByLabelText(/Command arguments/), { target: { value: "train" } })
   fireEvent.click(form.getByRole("button", { name: "Create Job" }))
   await screen.findByRole("dialog", { name: "new-job" })
@@ -2784,7 +2798,8 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   const post = fetch.mock.calls.find(([url]) => String(url) === "/api/v1/jobs")!
   const posted = JSON.parse(String((post[1] as RequestInit).body))
   expect(posted).not.toHaveProperty("kind")
-  expect(posted.replicas).toBeUndefined()
+  expect(posted.replicas).toBe(2)
+  expect(posted.mount_workspace).toBe(false)
 })
 
 test.each(["active", "archived", "missing image", "missing flavor", "missing artifact"])(
