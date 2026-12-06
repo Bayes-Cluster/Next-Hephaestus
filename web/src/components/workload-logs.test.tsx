@@ -81,12 +81,12 @@ test("the pod selector adds and drops the pod parameter", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
   await screen.findByText("tail")
 
-  // Radix Select opens on pointer down.
-  fireEvent.mouseDown(screen.getByRole("button", { name: "Pod" }))
+  // The Radix Select trigger has the combobox role and opens on click.
+  fireEvent.click(await screen.findByRole("combobox", { name: "Pod" }))
   fireEvent.click(await screen.findByRole("option", { name: "worker-1" }))
   await waitFor(() => expect(paths.at(-1)).toContain("pod=worker-1"))
 
-  fireEvent.mouseDown(screen.getByRole("button", { name: "Pod" }))
+  fireEvent.click(await screen.findByRole("combobox", { name: "Pod" }))
   fireEvent.click(await screen.findByRole("option", { name: "All pods" }))
   await waitFor(() => expect(paths.at(-1)).not.toContain("pod="))
 })
