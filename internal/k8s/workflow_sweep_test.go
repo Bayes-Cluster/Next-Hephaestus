@@ -1,18 +1,23 @@
 package k8s
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func sweepWorkflow(name, uid string, age time.Duration, marker bool, deleting bool) *unstructured.Unstructured {
@@ -104,5 +109,87 @@ func TestWorkflowSubmissionSweep(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Kind != "workflow.failed" || events[0].ResourceName != "stuck" {
 		t.Fatalf("events = %+v, want the interrupted submission event", events)
+	}
+}
+
+// A cluster without the Workflow resource has nothing to sweep: the first list without the
+// kind warns once and no further attempt is made inside the retry window — no error logs.
+func TestWorkflowSubmissionSweepWithoutWorkflowResource(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.Context(), "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	alice, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "test", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup(t.Context(), api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	// The Workflow resource does not exist on the cluster (Argo Workflows not installed): the
+	// list answers the API server's not-found for the resource. A dynamicfake without the list
+	// kind would panic instead of answering.
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		Workflows: "WorkflowList",
+	})
+	dyn.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(Workflows.GroupResource(), "")
+	})
+	services := New(fake.NewSimpleClientset(), dyn, cfg)
+	services.WorkflowService.historyStore = db
+	services.WorkflowService.enqueueHistory = func(api.JobRecord) {}
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	if err := services.WorkflowService.sweepInterruptedSubmissions(t.Context()); err != nil {
+		t.Fatalf("first sweep: %v", err)
+	}
+	if err := services.WorkflowService.sweepInterruptedSubmissions(t.Context()); err != nil {
+		t.Fatalf("second sweep inside the retry window: %v", err)
+	}
+
+	// No repeated attempts: the second sweep returned early, so only one list ran.
+	lists := 0
+	for _, action := range dyn.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "workflows" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Fatalf("list actions = %d, want exactly one", lists)
+	}
+
+	// Any other list error keeps today's behaviour: the sweep returns it for the worker to log.
+	dyn.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+	})
+	// Outside the retry window the sweep lists again and surfaces the other error.
+	services.WorkflowService.sweepNoResource.Store(0)
+	if err := services.WorkflowService.sweepInterruptedSubmissions(t.Context()); err == nil {
+		t.Fatal("an other list error was swallowed")
+	}
+
+	warnings := 0
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line != "" {
+			warnings++
+			if !strings.Contains(line, "no Workflow resource") {
+				t.Fatalf("unexpected log line: %s", line)
+			}
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("warnings = %d, want exactly one", warnings)
 	}
 }

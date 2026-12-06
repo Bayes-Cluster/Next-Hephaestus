@@ -194,6 +194,40 @@ func TestWaitDevPodMCPBound(t *testing.T) {
 	}
 }
 
+// A refused window keeps the wait alive once an observation exists: the 503 on the second
+// window is retried and the terminal answer wins, instead of the wait ending with the 503.
+func TestWaitJobRetriesRefusedWindow(t *testing.T) {
+	var windows []string
+	next := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		windows = append(windows, r.URL.Query().Get("timeout_seconds"))
+		next++
+		switch next {
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"name":"demo","uid":"u1","status":"Pending"}`))
+		case 2:
+			// A bodiless gateway 503: refused, not answered.
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"name":"demo","uid":"u1","status":"Succeeded"}`))
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := client.WaitJob(t.Context(), "demo", 0)
+	if err != nil || job.Status != "Succeeded" {
+		t.Fatalf("job=%+v err=%v", job, err)
+	}
+	if len(windows) < 3 {
+		t.Fatalf("windows = %v, want the refused window retried", windows)
+	}
+}
+
 // A window request runs out its own window-plus-grace bound even when the caller's deadline
 // lands inside the window: the deadline is checked between windows. A fake server that sleeps
 // the full window while the deadline is shorter separates the two.

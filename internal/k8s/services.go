@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
@@ -52,6 +53,10 @@ type WorkflowService struct {
 	jobs      *Jobs
 	storage   *Storage
 	transfers *Transfers
+	// sweepNoResource records when the submission sweep last found no Workflow resource on
+	// the cluster (unix seconds, 0 = unknown), so it looks again no more often than its retry
+	// interval without erroring.
+	sweepNoResource atomic.Int64
 }
 
 type Storage struct {
