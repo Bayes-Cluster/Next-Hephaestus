@@ -63,7 +63,7 @@ func TestGroupArtifactBinding(t *testing.T) {
 	if err != nil || v.Status != "copying" {
 		t.Fatalf("publish = %+v, %v", v, err)
 	}
-	if err := db.FinishArtifactCopy(ctx, v.ID, 1, true); err != nil {
+	if err := db.FinishArtifactCopy(ctx, v.ID, 1, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load("../../configs/server.example.yaml")
@@ -478,7 +478,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 			if err := db.StartArtifactUpload(ctx, v.ArtifactID, u); err != nil {
 				t.Fatalf("retry: %v", err)
 			}
-			if err := db.FinishArtifactImport(ctx, v.ID, false, "test cleanup"); err != nil {
+			if err := db.FinishArtifactImport(ctx, v.ID, false, "test cleanup", 0); err != nil {
 				t.Fatal(err)
 			}
 		}
