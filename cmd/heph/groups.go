@@ -69,7 +69,7 @@ func groupsCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		group, err := c.Group(cmd.Context(), args[0])
+		group, err := c.GetGroup(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}
@@ -117,7 +117,7 @@ func groupsCommand(client func() (*heph.Client, error)) *cobra.Command {
 // resolveMember turns a username into the tenant ID a membership change needs, through the
 // group's member lookup. A username that matches several active tenants is refused.
 func resolveMember(ctx context.Context, c *heph.Client, group, user string) (string, error) {
-	candidates, err := c.MemberLookup(ctx, group, user)
+	candidates, err := c.LookupGroupMembers(ctx, group, user)
 	if err != nil {
 		return "", err
 	}

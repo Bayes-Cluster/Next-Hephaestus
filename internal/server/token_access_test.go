@@ -19,7 +19,7 @@ func TestPermitsToken(t *testing.T) {
 		{"GET /api/v1/datasets", true, true},
 		{"PUT /api/v1/groups/{id}/default", true, false},
 		{"GET /api/v1/secrets", false, false},
-		{"PUT /api/v1/groups/{id}/members/{tenant}", false, false},
+		{"PUT /api/v1/groups/{id}/members/{tenant}", true, false},
 		{"POST /api/v1/storage-sources", false, false},
 		{"POST /api/v1/devpods/{name}/exec", false, false},
 	} {

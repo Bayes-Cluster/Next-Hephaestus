@@ -24,7 +24,7 @@ export type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
-  size_bytes: number
+  size_bytes?: number
   import?: { status: string; error?: string; can_retry_archive?: boolean }
 }
 

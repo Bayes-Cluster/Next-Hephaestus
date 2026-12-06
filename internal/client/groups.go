@@ -23,8 +23,9 @@ func (c *Client) SetDefaultGroup(ctx context.Context, group string) error {
 	return c.json(ctx, http.MethodPut, path+"/default", nil, nil)
 }
 
-// Group reads one group with its members. The caller must be a platform or group administrator.
-func (c *Client) Group(ctx context.Context, group string) (out api.Group, err error) {
+// GetGroup reads one group with its members. The caller must be a platform or group
+// administrator.
+func (c *Client) GetGroup(ctx context.Context, group string) (out api.Group, err error) {
 	path, err := resourcePath("/groups", group)
 	if err != nil {
 		return out, err
@@ -33,8 +34,8 @@ func (c *Client) Group(ctx context.Context, group string) (out api.Group, err er
 	return out, err
 }
 
-// MemberLookup finds active tenants by username for a group administrator adding a member.
-func (c *Client) MemberLookup(ctx context.Context, group, q string) (out []api.GroupMemberCandidate, err error) {
+// LookupGroupMembers finds active tenants by username for a group administrator adding a member.
+func (c *Client) LookupGroupMembers(ctx context.Context, group, q string) (out []api.GroupMemberCandidate, err error) {
 	path, err := resourcePath("/groups", group)
 	if err != nil {
 		return out, err
