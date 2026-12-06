@@ -69,6 +69,9 @@ test("the pod selector adds and drops the pod parameter", async () => {
   const paths: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     paths.push(String(path))
+    // The plain tail answers the fixed text the assertion matches; the other reads carry the
+    // path so the test can tell which request each answer served.
+    if (paths.length === 1) return new Response("tail\n", { headers: { "Content-Type": "text/plain" } })
     return new Response(`tail for ${path}`, { headers: { "Content-Type": "text/plain" } })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

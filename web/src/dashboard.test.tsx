@@ -1884,7 +1884,9 @@ test("the empty Workflows tab submits the first workflow", async () => {
   })
   render(<App />)
   expect(await screen.findByText("No workflows")).toBeVisible()
-  fireEvent.click(await screen.findByRole("button", { name: "Submit Workflow" }))
+  // jsdom applies no stylesheet, so the toolbar's hidden copy of the trigger is still in the
+  // accessibility tree; the empty state's is the last one in the DOM.
+  fireEvent.click((await screen.findAllByRole("button", { name: "Submit Workflow" })).at(-1)!)
   fireEvent.change(await screen.findByLabelText("Manifest YAML"), {
     target: { value: "apiVersion: argoproj.io/v1alpha1\nentrypoint: main\n" },
   })
