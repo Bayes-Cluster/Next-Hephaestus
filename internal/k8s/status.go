@@ -108,9 +108,6 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptio
 	for i := range sets.Items {
 		all = append(all, describeJobSet(&sets.Items[i]))
 	}
-	all = slices.DeleteFunc(all, func(w workload) bool {
-		return options.Kind != "" && !strings.EqualFold(options.Kind, w.kind)
-	})
 	sort.Slice(all, func(i, j int) bool {
 		a, b := all[i].object.GetCreationTimestamp(), all[j].object.GetCreationTimestamp()
 		if a.Equal(&b) {

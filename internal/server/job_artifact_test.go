@@ -50,7 +50,7 @@ func TestSaveJobArtifact(t *testing.T) {
 	for _, record := range []api.JobRecord{
 		{UID: "finished", TenantID: alice.ID, Group: group, Namespace: ns, Name: "train", Kind: api.KindJob,
 			Status: "Succeeded", Terminal: true, CreatedAt: hourAgo, RunDirectory: "runs/train/finished"},
-		{UID: "rerun", TenantID: alice.ID, Group: group, Namespace: ns, Name: "train", Kind: api.KindJobSet,
+		{UID: "rerun", TenantID: alice.ID, Group: group, Namespace: ns, Name: "train", Kind: api.KindJob,
 			Status: "Succeeded", Terminal: true, CreatedAt: hourAgo, RunDirectory: "runs/train/rerun"},
 		{UID: "running", TenantID: alice.ID, Group: group, Namespace: ns, Name: "train", Kind: api.KindJob,
 			Status: "Running", CreatedAt: time.Now(), RunDirectory: "runs/train/running"},

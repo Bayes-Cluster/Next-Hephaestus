@@ -201,13 +201,13 @@ config:
       memory: 4Gi
       max_shm_size: 1Gi
       max_scratch_size: 10Gi
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
     - name: cpu-medium
       cpu: "4"
       memory: 8Gi
       max_shm_size: 2Gi
       max_scratch_size: 20Gi
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
     - name: gpu-quarter
       cpu: "4"
       memory: 16Gi
@@ -241,7 +241,7 @@ config:
       max_scratch_size: 50Gi
       node_selector:
         next-hephaestus.io/gpu-pool: exclusive
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
     - name: gpu-4x
       cpu: "32"
       memory: 128Gi
@@ -251,5 +251,5 @@ config:
       max_scratch_size: 100Gi
       node_selector:
         next-hephaestus.io/gpu-pool: exclusive
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
 

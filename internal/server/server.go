@@ -325,7 +325,7 @@ func (s server) list(w http.ResponseWriter, r *http.Request, user api.UserInfo, 
 	out, err := s.doJobs(r.Context(), user, api.JobListOptions{
 		History: r.URL.Query().Get("history") == "true",
 		After:   r.URL.Query().Get("after"), Group: r.URL.Query().Get("group"),
-		Limit: limit, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"),
+		Limit: limit, Status: r.URL.Query().Get("status"),
 	})
 	return storageResult(w, http.StatusOK, out, err)
 }

@@ -222,7 +222,7 @@ config:
       isolation_profile: exclusive-gpu
       node_selector:
         next-hephaestus.io/gpu-pool: exclusive
-      supported_kinds: [job, jobset, devpod, workflow]
+      supported_kinds: [job, devpod, workflow]
     - name: ddp-2x
       description: Two exclusive 24 GiB GPUs per PyTorch replica
       cpu: "16"
@@ -231,7 +231,7 @@ config:
       isolation_profile: exclusive-gpu
       node_selector:
         next-hephaestus.io/gpu-pool: exclusive
-      supported_kinds: [jobset]
+      supported_kinds: [job]
     - name: mig-1g-10gb
       description: One NVIDIA 1g.10gb MIG instance
       cpu: "4"

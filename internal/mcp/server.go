@@ -65,7 +65,7 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	AddTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
 	AddTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, in groupInput) ([]api.DatasetInfo, error) { return c.Datasets(ctx, in.Group) })
 	if registerSubmissions == nil {
-		AddTool(server, "submit_job", "Submit a Job or Indexed JobSet with explicit Git repository, commit, and optional patch", c.Submit)
+		AddTool(server, "submit_job", "Submit a Job with explicit Git repository, commit, and optional patch", c.Submit)
 		AddTool(server, "submit_workflow", WorkflowDescription, c.SubmitWorkflow)
 	} else {
 		registerSubmissions(server)

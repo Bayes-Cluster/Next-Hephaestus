@@ -146,7 +146,6 @@ func newRoot() *cobra.Command {
 	})
 	ps.Flags().IntVar(&jobOptions.Limit, "limit", 0, "maximum number of matching jobs")
 	ps.Flags().StringVar(&jobOptions.Status, "status", "", "filter by job status")
-	ps.Flags().StringVar(&jobOptions.Kind, "kind", "", "filter by workload kind (job or jobset)")
 	ps.Flags().BoolVar(&jobOptions.History, "history", false, "include historical jobs")
 	ps.Flags().StringVar(&jobOptions.After, "after", "", "continue after a job history cursor")
 	ps.Flags().StringVar(&jobOptions.Group, "group", "", "filter job history by group")
@@ -197,7 +196,7 @@ func newRoot() *cobra.Command {
 	var wait, followRun bool
 	var waitTimeout time.Duration
 	var devPod string
-	run := &cobra.Command{Use: "run [flags] [-- command [args...]]", Aliases: []string{"job", "jobset"}, Short: "Submit the current Git checkout as a job", RunE: func(cmd *cobra.Command, args []string) error {
+	run := &cobra.Command{Use: "run [flags] [-- command [args...]]", Aliases: []string{"job"}, Short: "Submit the current Git checkout as a job", RunE: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("dev") && devPod == "" {
 			return fmt.Errorf("specify a non-empty --dev DevPod name")
 		}
@@ -231,9 +230,6 @@ func newRoot() *cobra.Command {
 		}
 		if reqInput.Group, err = resolveGroup(cmd, reqInput.Group); err != nil {
 			return err
-		}
-		if cmd.CalledAs() == "jobset" && !cmd.Flags().Changed("kind") {
-			reqInput.Kind = api.KindJobSet
 		}
 		if err := applyStorage(&reqInput.WorkloadStorage); err != nil {
 			return err
@@ -297,9 +293,8 @@ func newRoot() *cobra.Command {
 	flags.StringVar(&input.Name, "name", "", "job name")
 	flags.StringVar(&input.Flavor, "flavor", "", "compute flavor")
 	flags.StringVar(&input.Image, "image", "", "workload image")
-	flags.StringVar(&input.Kind, "kind", api.KindJob, "workload kind (job or jobset)")
 	flags.StringVar(&input.Group, "group", "", "group to charge and queue under (default: heph.yaml, default_group, then your default group on the server)")
-	flags.Int32Var(&replicas, "replicas", 1, "number of indexed JobSet pods")
+	flags.Int32Var(&replicas, "replicas", 1, "number of replicas")
 	flags.Int64Var(&timeout, "timeout", 0, "Job runtime limit in seconds after admission")
 	flags.Int32Var(&retries, "retries", 0, "Job retry limit (0 to 5)")
 	flags.StringArrayVar(&input.Datasets, "dataset", nil, "dataset to mount (repeatable)")

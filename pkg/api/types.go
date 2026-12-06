@@ -4,7 +4,6 @@ import "time"
 
 const (
 	KindJob          = "job"
-	KindJobSet       = "jobset"
 	KindDevPod       = "devpod"
 	KindWorkflow     = "workflow"
 	DefaultTailLines = 200
@@ -16,7 +15,6 @@ type JobListOptions struct {
 	History bool   `json:"history,omitempty" jsonschema:"Include persisted job history"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum matching jobs"`
 	Status  string `json:"status,omitempty" jsonschema:"Job status (pending, queued, running, succeeded, or failed)"`
-	Kind    string `json:"kind,omitempty" jsonschema:"Workload kind (job or jobset)"`
 }
 
 type ErrorResponse struct {
@@ -130,14 +128,13 @@ type SubmitJobRequest struct {
 	BackoffLimit          *int32            `json:"backoff_limit,omitempty" jsonschema:"Job retry limit (0 to 5, default 0)"`
 	Group                 string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 	Name                  string            `json:"name,omitempty"`
-	Kind                  string            `json:"kind"`
 	Flavor                string            `json:"flavor"`
 	Image                 string            `json:"image"`
 	Command               []string          `json:"command"`
 	Env                   map[string]string `json:"env,omitempty"`
 	Datasets              []string          `json:"datasets,omitempty"`
 	Git                   GitContext        `json:"git"`
-	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"JobSet replica count (minimum 1, default 1)"`
+	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"Replica count (minimum 1, default 1)"`
 }
 
 type GitContext struct {

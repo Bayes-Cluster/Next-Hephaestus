@@ -184,7 +184,6 @@ func TestRemoteMCP(t *testing.T) {
 					args["group"] = tc.group
 				}
 				if tool == "submit_job" {
-					args["kind"] = "job"
 					args["git"] = api.GitContext{RepoURL: repo, CommitSHA: commit}
 					args["command"] = []string{"true"}
 				} else {
@@ -246,7 +245,7 @@ func TestRemoteMCP(t *testing.T) {
 		pat := session(raw)
 		emptyGitToken := ""
 		gitToken.Store(&emptyGitToken)
-		args := map[string]any{"name": "pat-job", "kind": "job", "flavor": "cpu-small", "image": "pytorch-cpu",
+		args := map[string]any{"name": "pat-job", "flavor": "cpu-small", "image": "pytorch-cpu",
 			"git":     api.GitContext{RepoURL: "https://private.example.com/alice/demo.git", CommitSHA: strings.Repeat("a", 40)},
 			"command": []string{"true"}}
 		if got := call(pat, "submit_job", args); strings.Contains(got, raw) {

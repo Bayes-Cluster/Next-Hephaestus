@@ -240,6 +240,16 @@ func TestConcurrentReadsShareOneEnsure(t *testing.T) {
 	}
 }
 
+func TestSubmitRejectsUnknownKindField(t *testing.T) {
+	rig := rig(t, time.Minute)
+	joinGroup(t, rig.db, "alice", "lab")
+	body := `{"name":"new-job","kind":"job","flavor":"cpu-small","image":"pytorch-cpu","command":["true"],"git":{"repo_url":"https://github.com/org/repo.git","commit_sha":"` + strings.Repeat("a", 40) + `"}}`
+	w := rig.call(t, http.MethodPost, "/api/v1/jobs", "alice-token", body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `unknown field \"kind\"`) {
+		t.Fatalf("POST with kind = %d: %s", w.Code, w.Body)
+	}
+}
+
 func TestMutationsAlwaysEnsure(t *testing.T) {
 	rig := rig(t, time.Minute)
 	joinGroup(t, rig.db, "alice", "lab")

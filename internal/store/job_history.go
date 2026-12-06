@@ -132,7 +132,7 @@ func (s *Store) JobHistory(ctx context.Context, tenantID, group, uid string) ([]
 				job.ExitCode = &exit.Int32
 			}
 		}
-		if job.StartedAt == nil && started.Valid && job.Kind == api.KindJobSet {
+		if job.StartedAt == nil && started.Valid && job.Kind == api.KindJob {
 			stamp := time.Unix(0, started.Int64).UTC()
 			job.StartedAt = &stamp
 		}

@@ -14,8 +14,7 @@ type SubmitInput struct {
 	Flavor                string            `json:"flavor"`
 	Image                 string            `json:"image"`
 	Command               []string          `json:"command"`
-	Kind                  string            `json:"kind,omitempty" jsonschema:"Workload kind: job or jobset"`
-	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"Number of indexed JobSet pods (minimum 1, default 1)"`
+	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"Replica count (minimum 1, default 1)"`
 	Datasets              []string          `json:"datasets,omitempty"`
 	IncludeDirtyDiff      bool              `json:"include_dirty_diff,omitempty"`
 	Name                  string            `json:"name,omitempty"`
@@ -31,11 +30,7 @@ func (s SubmitInput) Request(ctx context.Context) (api.SubmitJobRequest, error) 
 	if err != nil {
 		return api.SubmitJobRequest{}, err
 	}
-	kind := s.Kind
-	if kind == "" {
-		kind = api.KindJob
-	}
-	req := api.SubmitJobRequest{Name: s.Name, Kind: kind, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git,
+	req := api.SubmitJobRequest{Name: s.Name, Flavor: s.Flavor, Image: s.Image, Command: s.Command, Env: s.Env, Datasets: s.Datasets, Git: git,
 		WorkloadStorage: s.WorkloadStorage, Replicas: s.Replicas, Group: s.Group,
 		ActiveDeadlineSeconds: s.ActiveDeadlineSeconds, BackoffLimit: s.BackoffLimit}
 	return req, nil

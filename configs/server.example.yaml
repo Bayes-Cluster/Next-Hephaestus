@@ -134,13 +134,13 @@ flavors:
     description: "2 vCPU / 4 GiB RAM (testing, preprocessing, lightweight scripts)"
     cpu: "2"
     memory: "4Gi"
-    supported_kinds: ["job", "jobset", "devpod", "workflow"]
+    supported_kinds: ["job", "devpod", "workflow"]
 
   - name: "cpu-medium"
     description: "4 vCPU / 8 GiB RAM"
     cpu: "4"
     memory: "8Gi"
-    supported_kinds: ["job", "jobset", "devpod", "workflow"]
+    supported_kinds: ["job", "devpod", "workflow"]
 
   # Production GPU flavors (K8s 1.33 classic HAMi / K8s 1.36+ HAMi DRA compat):
   # - name: "vgpu-8g-25c"
@@ -156,13 +156,13 @@ flavors:
   #   supported_kinds: ["job"]
   #
   # - name: "gpu-1x"
-  #   description: "Exclusive single GPU (supports distributed JobSet)"
+  #   description: "Exclusive single GPU (supports distributed jobs)"
   #   cpu: "8"
   #   memory: "32Gi"
   #   gpu: 1
   #   gpu_mem_mib: 24576
   #   gpu_cores: 100
-  #   supported_kinds: ["job", "jobset"]
+  #   supported_kinds: ["job"]
 
 datasets:
   - name: "demo-data"

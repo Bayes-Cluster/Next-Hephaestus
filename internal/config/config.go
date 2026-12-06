@@ -396,7 +396,7 @@ func ValidateFlavor(f api.FlavorInfo) error {
 		return fmt.Errorf("invalid flavor %q", f.Name)
 	}
 	for _, k := range f.SupportedKinds {
-		if k != api.KindJob && k != api.KindJobSet && k != api.KindDevPod && k != api.KindWorkflow {
+		if k != api.KindJob && k != api.KindDevPod && k != api.KindWorkflow {
 			return fmt.Errorf("invalid workload kind %q in flavor %q", k, f.Name)
 		}
 	}
