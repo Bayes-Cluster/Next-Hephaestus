@@ -113,15 +113,18 @@ func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u 
 				}
 			} else {
 				// A replay of a confirmed upload answers from the import's state: the same
-				// confirm is a 202, but a failed or superseded import is not.
-				phase, err := s.db.ImportPhase(ctx, upload.VersionID)
+				// confirm is a 202, but a failed import answers the error it failed with and a
+				// superseded upload is not this one.
+				phase, importError, err := s.db.ImportState(ctx, upload.VersionID)
 				if err != nil {
 					return err
 				}
 				switch phase {
 				case "importing", "recovery_paused", "imported":
+				case "failed":
+					return denied("UPLOAD_EXPIRED", "Import failed"+importErrorClause(importError)+". Upload the archive again.")
 				default:
-					return denied("UPLOAD_EXPIRED", "Upload expired. Upload the archive again.")
+					return denied("CONFLICT", "This upload was superseded by another. Upload the archive again.")
 				}
 			}
 			write(w, http.StatusAccepted, map[string]string{"job": k8s.ArchiveImportJob(upload.ID)})
@@ -129,4 +132,13 @@ func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u 
 		}()
 	})
 	return err
+}
+
+// importErrorClause names the failure a replayed confirm answers with, when the transfer
+// helper recorded one.
+func importErrorClause(importError string) string {
+	if importError == "" {
+		return ""
+	}
+	return " (" + importError + ")"
 }
