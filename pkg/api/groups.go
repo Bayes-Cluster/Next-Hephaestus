@@ -31,6 +31,13 @@ type GroupMember struct {
 	Role     string `json:"role"`
 }
 
+// GroupMemberCandidate is one active tenant a group administrator may add to their group,
+// found by a username prefix search.
+type GroupMemberCandidate struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
 // CreateGroupRequest names a new group. The server derives its ID from the display name.
 type CreateGroupRequest struct {
 	DisplayName string `json:"display_name"`

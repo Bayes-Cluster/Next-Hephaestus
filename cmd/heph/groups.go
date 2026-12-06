@@ -26,7 +26,7 @@ func groupCommand[T any](client func() (*heph.Client, error), use, short string,
 }
 
 // groupsCommand adds `heph group`, which lists the caller's groups and selects the default group
-// that workloads without a group are charged to.
+// that workloads without a group are charged to. Administrators of a group manage its members.
 func groupsCommand(client func() (*heph.Client, error)) *cobra.Command {
 	command := &cobra.Command{Use: "group", Short: "List your groups and select the default group"}
 	list := &cobra.Command{Use: "ls", Short: "List the groups you belong to", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -64,6 +64,74 @@ func groupsCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		return printStatus(cmd, "Default group set to "+args[0]+".", map[string]string{"group": args[0], "status": "default"})
 	}}
-	command.AddCommand(list, use)
+	get := &cobra.Command{Use: "get group", Short: "Show a group you administer with its members", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := client()
+		if err != nil {
+			return err
+		}
+		group, err := c.Group(cmd.Context(), args[0])
+		if err != nil {
+			return err
+		}
+		return printOutput(cmd, group)
+	}}
+	member := &cobra.Command{Use: "member", Short: "Manage the members of a group you administer"}
+	var role string
+	set := &cobra.Command{Use: "set group user", Short: "Add a member or change their role", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		if role != "admin" && role != "member" {
+			return fmt.Errorf("--role must be admin or member")
+		}
+		c, err := client()
+		if err != nil {
+			return err
+		}
+		tenant, err := resolveMember(cmd.Context(), c, args[0], args[1])
+		if err != nil {
+			return err
+		}
+		if err := c.SetGroupMember(cmd.Context(), args[0], tenant, role); err != nil {
+			return err
+		}
+		return printStatus(cmd, args[1]+" is now a "+role+" of "+args[0]+".", map[string]string{"group": args[0], "tenant": tenant, "role": role})
+	}}
+	set.Flags().StringVar(&role, "role", "member", "member role: admin or member")
+	remove := &cobra.Command{Use: "rm group user", Short: "Remove a member", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := client()
+		if err != nil {
+			return err
+		}
+		tenant, err := resolveMember(cmd.Context(), c, args[0], args[1])
+		if err != nil {
+			return err
+		}
+		if err := c.RemoveGroupMember(cmd.Context(), args[0], tenant); err != nil {
+			return err
+		}
+		return printStatus(cmd, args[1]+" is no longer a member of "+args[0]+".", map[string]string{"group": args[0], "tenant": tenant, "status": "removed"})
+	}}
+	member.AddCommand(set, remove)
+	command.AddCommand(list, use, get, member)
 	return command
+}
+
+// resolveMember turns a username into the tenant ID a membership change needs, through the
+// group's member lookup. A username that matches several active tenants is refused.
+func resolveMember(ctx context.Context, c *heph.Client, group, user string) (string, error) {
+	candidates, err := c.MemberLookup(ctx, group, user)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	for _, candidate := range candidates {
+		if candidate.Username == user {
+			if id != "" {
+				return "", fmt.Errorf("username %q matches several tenants; pass the tenant ID instead", user)
+			}
+			id = candidate.ID
+		}
+	}
+	if id == "" {
+		return "", fmt.Errorf("no active user named %q", user)
+	}
+	return id, nil
 }

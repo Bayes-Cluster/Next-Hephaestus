@@ -206,14 +206,23 @@ func scanBucket(row scanner) (b api.UsageBucket, err error) {
 	return
 }
 
-func (s *Store) Ledger(ctx context.Context, groupID string, limit, offset int) ([]api.LedgerEntry, int, error) {
+// Ledger returns one page of a group's entries and their total. A member tenant sees only its
+// own rows (member set, which also hides the group-level top-ups that carry no tenant); an
+// empty member lists every row.
+func (s *Store) Ledger(ctx context.Context, groupID, member string, limit, offset int) ([]api.LedgerEntry, int, error) {
+	own, ownArgs := "", []any{}
+	if member != "" {
+		own, ownArgs = " AND l.tenant_id=?", []any{member}
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM ledger_entries WHERE group_id=?"), groupID).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM ledger_entries l WHERE l.group_id=?"+own),
+		append([]any{groupID}, ownArgs...)...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT l.id,COALESCE(l.tenant_id,''),COALESCE(t.username,''),l.entry_type,l.amount_micros,l.balance_after_micros,l.reference_id,l.note,l.created_by,l.created_at
 		FROM ledger_entries l LEFT JOIN tenants t ON t.id=l.tenant_id
-		WHERE l.group_id=? ORDER BY l.created_at DESC,l.id LIMIT ? OFFSET ?`), groupID, limit, offset)
+		WHERE l.group_id=?`+own+` ORDER BY l.created_at DESC,l.id LIMIT ? OFFSET ?`),
+		append([]any{groupID}, append(ownArgs, limit, offset)...)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -231,8 +240,14 @@ func (s *Store) Ledger(ctx context.Context, groupID string, limit, offset int) (
 	return out, total, rows.Err()
 }
 
-func (s *Store) Usage(ctx context.Context, groupID string, from, to time.Time) ([]api.UsageBucket, error) {
-	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+bucketColumns+" FROM usage_buckets WHERE group_id=? AND bucket_start>=? AND bucket_start<? ORDER BY bucket_start DESC,id"), groupID, from.Unix(), to.Unix())
+// Usage returns a group's usage buckets; a member tenant sees only its own (member set).
+func (s *Store) Usage(ctx context.Context, groupID, member string, from, to time.Time) ([]api.UsageBucket, error) {
+	own, ownArgs := "", []any{}
+	if member != "" {
+		own, ownArgs = " AND tenant_id=?", []any{member}
+	}
+	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+bucketColumns+" FROM usage_buckets WHERE group_id=?"+own+" AND bucket_start>=? AND bucket_start<? ORDER BY bucket_start DESC,id"),
+		append([]any{groupID}, append(ownArgs, from.Unix(), to.Unix())...)...)
 	if err != nil {
 		return nil, err
 	}

@@ -53,6 +53,9 @@ const administration: Page[] = [
   { path: "/admin/billing", title: "Billing Admin", icon: Coins, Page: BillingAdmin },
   { path: "/admin/audit", title: "Audit", icon: ScrollText, Page: Audit },
 ]
+// A group administrator sees only the Groups page: its member and role management is theirs,
+// the platform fields stay with the platform administrator.
+const groupAdministration: Page[] = [administration[2]]
 const workspace: Page[] = [
   { path: "/overview", title: "Overview", icon: LayoutDashboard, Page: Overview },
   { path: "/workloads", pattern: "/workloads/:kind?/:name?", title: "Workloads", icon: Layers, Page: Workloads },
@@ -129,13 +132,14 @@ function Dashboard(props: DashboardProps) {
   const isAdmin = props.me.role === "admin"
   // The selected group outlives navigation between pages.
   const scope = useLinkedGroup(useGroupScope(!blocked(props.me.status)))
-  const pages = isAdmin ? [...workspace, ...administration] : workspace
+  const groupAdmin = !isAdmin && scope.memberships.some((membership) => membership.role === "admin")
+  const pages = isAdmin ? [...workspace, ...administration] : groupAdmin ? [...workspace, ...groupAdministration] : workspace
   return useRoutes([
     ...pages.map((page) => ({
       path: page.pattern ?? page.path,
       element: <DashboardPage {...props} page={page} scope={scope} />,
     })),
-    { path: "*", element: <Navigate replace to={isAdmin ? administration[0].path : workspace[0].path} /> },
+    { path: "*", element: <Navigate replace to={isAdmin || groupAdmin ? administration[2].path : workspace[0].path} /> },
   ])
 }
 
@@ -164,7 +168,8 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
   const heading = blockedAccount ? "Account" : page.title
   const groups = blockedAccount ? [] : [
     { label: "Workspace", items: workspace },
-    ...(isAdmin ? [{ label: "Admin", items: administration }] : []),
+    ...(isAdmin ? [{ label: "Admin", items: administration }]
+      : scope.memberships.some((membership) => membership.role === "admin") ? [{ label: "Admin", items: groupAdministration }] : []),
   ]
   const billing = useGroupQuery<BillingSummary>("/api/v1/billing/summary", scope.group)
   // A group page waits until the memberships name the group to act under. Overview keeps

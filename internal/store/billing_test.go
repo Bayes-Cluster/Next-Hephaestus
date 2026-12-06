@@ -55,7 +55,7 @@ func TestPostgresConcurrentGroupSettlement(t *testing.T) {
 	if err != nil || group.BalanceMicros != 250 {
 		t.Fatalf("group = %+v, %v", group, err)
 	}
-	entries, total, err := db.Ledger(ctx, "lab", 10, 0)
+	entries, total, err := db.Ledger(ctx, "lab", "", 10, 0)
 	if err != nil || total != 2 || len(entries) != 2 || entries[0].ReferenceID == entries[1].ReferenceID {
 		t.Fatalf("ledger = %+v, total = %d, err = %v", entries, total, err)
 	}
@@ -170,7 +170,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 	type entry struct{ Kind, Tenant, CreatedBy string }
 	ledger := func(group string) (map[entry]bool, int, map[int64]bool) {
 		t.Helper()
-		entries, total, err := db.Ledger(ctx, group, 100, 0)
+		entries, total, err := db.Ledger(ctx, group, "", 100, 0)
 		if err != nil || len(entries) != total {
 			t.Fatalf("%s ledger = %+v, %v", group, entries, err)
 		}
@@ -193,7 +193,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 	}
 	usage := func(group string) map[string]string {
 		t.Helper()
-		buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
+		buckets, err := db.Usage(ctx, group, "", start, start.Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -340,7 +340,7 @@ func TestConcurrentGroupCreditsKeepEveryUnit(t *testing.T) {
 	if err != nil || group.BalanceMicros != credits {
 		t.Fatalf("balance = %+v, %v; want %d", group, err, credits)
 	}
-	entries, total, err := db.Ledger(ctx, "lab", credits, 0)
+	entries, total, err := db.Ledger(ctx, "lab", "", credits, 0)
 	// A serialized ledger never repeats or skips a running balance.
 	balances := map[int64]bool{}
 	for _, e := range entries {

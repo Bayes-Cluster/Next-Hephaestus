@@ -56,6 +56,27 @@ func (s server) doBillingSummary(ctx context.Context) (api.BillingSummary, error
 		BalanceMicros: g.BalanceMicros, MonthSpendMicros: month, TotalSpendMicros: total, WarningSince: g.WarningSince, Breakdown: breakdown}, nil
 }
 
+// billingMemberScope resolves whose rows the caller sees: everyone for a platform or group
+// administrator, their own for a plain member. The store hides group-level top-up rows from a
+// member along with the other tenants.
+func (s server) billingMemberScope(ctx context.Context, u api.UserInfo) (string, error) {
+	if u.Role == "admin" {
+		return "", nil
+	}
+	role, err := s.db.GroupRole(ctx, u.TenantID, config.Group(ctx).ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// withGroup already proved membership; treat the impossible as a member scope.
+		return u.TenantID, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if role == "admin" {
+		return "", nil
+	}
+	return u.TenantID, nil
+}
+
 func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	limit, offset, err := page(r)
 	if err != nil {
@@ -65,7 +86,11 @@ func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	if err != nil {
 		return err
 	}
-	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, limit, offset)
+	member, err := s.billingMemberScope(ctx, u)
+	if err != nil {
+		return err
+	}
+	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, member, limit, offset)
 	if err == nil {
 		write(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
 	}
@@ -86,6 +111,10 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		return err
 	}
 	group := config.Group(ctx).ID
+	member, err := s.billingMemberScope(ctx, u)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	from, to := monthStart(now), now
 	q := r.URL.Query()
@@ -115,7 +144,7 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		days, err := s.db.DailyUsage(ctx, group, from, to)
 		return storageResult(w, http.StatusOK, api.DailyBillingUsage{Daily: days}, err)
 	}
-	buckets, err := s.db.Usage(ctx, group, from, to)
+	buckets, err := s.db.Usage(ctx, group, member, from, to)
 	if err != nil {
 		return err
 	}

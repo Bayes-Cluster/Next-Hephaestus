@@ -86,7 +86,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	if err := (billing.Engine{Store: db, Source: m.Observer, Config: cfg}).Tick(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	usage, err := db.Usage(ctx, "lab", now, now.Add(time.Minute))
+	usage, err := db.Usage(ctx, "lab", "", now, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

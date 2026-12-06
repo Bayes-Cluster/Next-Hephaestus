@@ -39,6 +39,10 @@ export interface GroupMember {
   username: string
   role: Role
 }
+export interface GroupMemberCandidate {
+  id: string
+  username: string
+}
 export interface Group {
   id: string
   display_name: string

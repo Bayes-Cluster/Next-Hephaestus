@@ -33,6 +33,10 @@ type Service interface {
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
 	WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error)
 	Groups(ctx context.Context) (out []api.GroupMembership, err error)
+	GetGroup(ctx context.Context, group string) (out api.Group, err error)
+	LookupGroupMembers(ctx context.Context, group, q string) (out []api.GroupMemberCandidate, err error)
+	RemoveGroupMember(ctx context.Context, group, tenant string) error
+	SetGroupMember(ctx context.Context, group, tenant, role string) error
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)

@@ -427,7 +427,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 2 || len(ledger.Entries) != 2 {
 		t.Fatalf("ledger = %s, want two entries, decode error: %v", w.Body, err)
 	}
-	buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
+	buckets, err := db.Usage(ctx, group, "", start, start.Add(time.Minute))
 	if err != nil || len(buckets) != 2 {
 		t.Fatalf("group usage = %+v, %v", buckets, err)
 	}

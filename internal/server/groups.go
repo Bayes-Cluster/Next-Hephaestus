@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -28,6 +29,7 @@ func (s server) registerGroups(mux *routes) {
 	mux.HandleFunc("GET /api/v1/groups", protect(s.listGroups))
 	mux.HandleFunc("PUT /api/v1/groups/{id}/default", protect(s.selectDefaultGroup))
 	mux.HandleFunc("GET /api/v1/groups/{id}", protect(s.getGroup))
+	mux.HandleFunc("GET /api/v1/groups/{id}/member-lookup", protect(s.memberLookup))
 	mux.HandleFunc("PUT /api/v1/groups/{id}/members/{tenant}", protect(s.setGroupMember))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{tenant}", protect(s.removeGroupMember))
 	mux.HandleFunc("GET /api/v1/admin/groups", protect(s.adminGroups))
@@ -115,6 +117,20 @@ func (s server) removeGroupMember(w http.ResponseWriter, r *http.Request, u api.
 		return err
 	}
 	return storageResult(w, http.StatusNoContent, nil, s.db.RemoveGroupMember(r.Context(), u, r.PathValue("id"), r.PathValue("tenant")))
+}
+
+// memberLookup finds active tenants by username for a group administrator about to add a
+// member, so they never need the platform tenant list. It returns IDs and usernames only.
+func (s server) memberLookup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := requireGroupAdmin(u); err != nil {
+		return err
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		return invalid("q is required")
+	}
+	candidates, err := s.db.MemberLookup(r.Context(), u, r.PathValue("id"), q, 10)
+	return storageResult(w, http.StatusOK, candidates, err)
 }
 
 func (s server) adminGroups(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {

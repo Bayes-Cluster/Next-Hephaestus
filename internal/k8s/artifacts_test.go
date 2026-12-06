@@ -200,7 +200,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 	if err := engine.Tick(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	research, err := db.Usage(ctx, "research", now, now.Add(time.Minute))
+	research, err := db.Usage(ctx, "research", "", now, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 		research[0].CPUMillis != 250 || research[0].MemoryMiB != 256 || research[0].CostMicros != 2000 {
 		t.Fatalf("research usage = %+v", research)
 	}
-	lab, err := db.Usage(ctx, "lab", now, now.Add(time.Minute))
+	lab, err := db.Usage(ctx, "lab", "", now, now.Add(time.Minute))
 	if err != nil || len(lab) != 0 {
 		t.Fatalf("lab usage = %+v, %v", lab, err)
 	}
