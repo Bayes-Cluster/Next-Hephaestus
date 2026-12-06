@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { invalidateWorkloadCounts, mutate } from "@/lib/api"
+import { isJobTerminal } from "@/lib/status"
 import type { JobInfo } from "@/lib/types"
 
 export const jobsWithHistoryPath = "/api/v1/jobs?history=true"
@@ -25,7 +26,7 @@ export function JobAction({ path, job, disabled, onJobRemoved }: {
   const shown = useRef(true)
   const [action, setAction] = useState<Action>()
   useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
-  const terminal = job.status === "Failed" || job.status === "Succeeded"
+  const terminal = isJobTerminal(job.status)
   const label = terminal ? "Delete job" : "Cancel job"
   const unavailable = disabled || !job.uid
   const removal = useMutation({

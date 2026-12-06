@@ -51,6 +51,12 @@ export function useDashboardEvents(sessionKey: string | undefined) {
       invalidate((path) => workloadSummaryPaths.includes(path) || billingPaths.includes(path) || matchesWorkload(path), true)
     }, { ...options, once: true })
 
+    // A failing stream usually means a dead session cookie: re-check me once, and the query's
+    // own 401 transitions to the sign-in page.
+    stream.addEventListener("error", () => {
+      void client.invalidateQueries({ queryKey: ["api", "/api/v1/me"] })
+    }, options)
+
     for (const [collection, kinds] of Object.entries(workloadEvents)) {
       const onWorkload = ({ data }: MessageEvent<string>) => {
         let event: { resource_name?: unknown } | null

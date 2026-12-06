@@ -59,8 +59,13 @@ export function PersonalSettings({ onClose }: { onClose: () => void }) {
     })
   }
 
-  return <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+  // While the one-time secret is on screen, closing it accidentally (an outside click or Esc)
+  // must not discard it: only the Done button does.
+  const keepSecret = (open: boolean) => { if (!open && !secret) onClose() }
+  return <Dialog open onOpenChange={keepSecret}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+      onInteractOutside={(event) => { if (secret) event.preventDefault() }}
+      onEscapeKeyDown={(event) => { if (secret) event.preventDefault() }}>
       <DialogHeader>
         <DialogTitle>Personal settings</DialogTitle>
         <DialogDescription>API tokens</DialogDescription>

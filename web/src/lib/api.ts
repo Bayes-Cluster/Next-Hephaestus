@@ -6,11 +6,26 @@ export class ApiError extends Error {
   }
 }
 
+// Unauthorized responses drive the session transition: nearly every mutation is a bare mutate()
+// inside a form submit, where a QueryCache hook would never fire, so request() itself reports
+// them. /api/v1/me and the auth endpoints are the session's own machinery.
+const unauthorizedListeners = new Set<() => void>()
+
+export function onUnauthorized(fn: () => void) {
+  unauthorizedListeners.add(fn)
+  return () => unauthorizedListeners.delete(fn)
+}
+
+function sessionless(path: string) {
+  return path === "/api/v1/me" || path.startsWith("/auth/")
+}
+
 export async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: "include" })
   if (response.ok) return response
   const body = await response.json().catch(() => null)
   const message = body?.error?.message ?? body?.message
+  if (response.status === 401 && !sessionless(path)) for (const fn of unauthorizedListeners) fn()
   throw new ApiError(response.status, typeof message === "string" ? message : `Request failed (${response.status}).`)
 }
 
