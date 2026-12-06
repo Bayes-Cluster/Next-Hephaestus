@@ -30,7 +30,7 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 	if err != nil || len(imports) != 1 || imports[0].CreatedAt.Before(time.Now().Add(-time.Minute)) {
 		t.Fatalf("missing confirmation timestamp: %+v, %v", imports, err)
 	}
-	if err := db.FinishArtifactImport(ctx, v.ID, false, "invalid archive"); err != nil {
+	if err := db.FinishArtifactImport(ctx, v.ID, false, "invalid archive", 0); err != nil {
 		t.Fatal(err)
 	}
 	u.ID = "upload-two"
@@ -40,7 +40,7 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 	if err := db.ConfirmArtifactUpload(ctx, v.ArtifactID, u, "archive:retry"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactImport(ctx, v.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, v.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.PrivateArtifactVersion(ctx, "alice", v.ArtifactID, 1)
