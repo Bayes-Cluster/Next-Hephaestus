@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +14,20 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
+
+// limiterErrorText is client-go's refusal when the rate limiter's wait would exceed the
+// context deadline (rest/request.go wraps it as "client rate limiter Wait returned an
+// error"). client-go exports no type for it, so the text is matched — a unit test drives the
+// installed client-go's real limiter and pins the match, so an upgrade breaks the test and
+// not the wait.
+const limiterErrorText = "client rate limiter Wait returned an error"
+
+// bodyReadErrorTexts are client-go's transport failures that surface while reading a
+// response body (rest/request.go's stream-error and unexpected-error branches).
+var bodyReadErrorTexts = []string{
+	"stream error when reading response body",
+	"unexpected error when reading response body",
+}
 
 // clientSideRead reports whether a read error came from the client's own machinery — the
 // Kubernetes client's rate limiter, a request timeout, a transport failure — rather than being
@@ -33,8 +48,17 @@ func clientSideRead(err error) bool {
 		// keeps today's answer.
 		return false
 	}
-	if strings.Contains(err.Error(), "client rate limiter Wait returned an error") {
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A bare deadline is a request that ran out of time, not an answer.
 		return true
+	}
+	if strings.Contains(err.Error(), limiterErrorText) {
+		return true
+	}
+	for _, text := range bodyReadErrorTexts {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
@@ -55,10 +79,13 @@ func waitForTerminal[T interface{ Terminal() bool }](ctx context.Context, wake <
 	observed := false
 	var clientErr error
 	// atDeadline answers the deadline, or UNAVAILABLE when nothing was ever observed because
-	// every read failed for a client-side reason — a client can retry that.
+	// every read failed for a client-side reason — a client can retry that. The message stays
+	// free of the read error's text (a transport failure names the API server), and the
+	// underlying failure is logged so saturation is visible to the operator.
 	atDeadline := func() error {
 		if !observed && clientErr != nil {
-			return denied("UNAVAILABLE", "the workload could not be read while waiting: "+clientErr.Error())
+			slog.Warn("workload wait answered without an observation", "error", clientErr.Error())
+			return denied("UNAVAILABLE", "the Kubernetes client is busy; retry")
 		}
 		return ctx.Err()
 	}
