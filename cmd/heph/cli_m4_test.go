@@ -46,6 +46,10 @@ func TestSyncTransient(t *testing.T) {
 		{fmt.Errorf("Put %q: connection refused", "http://x"), false},
 		{io.EOF, true},
 		{errors.New("oauth2: token expired"), false},
+		// A proxy's bodiless gateway rejection is the proxy, not the workload.
+		{errors.New("server returned HTTP 502 Bad Gateway"), true},
+		{errors.New("server returned HTTP 503 Service Unavailable"), true},
+		{errors.New("server returned HTTP 500 Internal Server Error"), false},
 	} {
 		if got := syncTransient(tc.err); got != tc.transient {
 			t.Errorf("syncTransient(%v) = %v", tc.err, got)

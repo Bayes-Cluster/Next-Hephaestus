@@ -30,14 +30,19 @@ func main() {
 	defer stop()
 	root := newRoot()
 	if err := root.ExecuteContext(ctx); err != nil {
-		code := exitCodeOf(err)
-		if on, flagErr := root.PersistentFlags().GetBool("json"); flagErr == nil && on {
-			_ = printJSON(os.Stderr, map[string]any{"error": errorMessage(err)})
-		} else {
-			fmt.Fprintln(os.Stderr, err)
-		}
-		os.Exit(code)
+		os.Exit(reportError(root, err))
 	}
+}
+
+// reportError prints a failed command's error the way --json asks and returns the exit status.
+func reportError(root *cobra.Command, err error) int {
+	code := exitCodeOf(err)
+	if on, flagErr := root.PersistentFlags().GetBool("json"); flagErr == nil && on {
+		_ = printJSON(root.ErrOrStderr(), map[string]any{"error": errorMessage(err)})
+	} else {
+		fmt.Fprintln(root.ErrOrStderr(), err)
+	}
+	return code
 }
 
 // errorMessage carries an api.Error's code next to its message when the failure has one.
