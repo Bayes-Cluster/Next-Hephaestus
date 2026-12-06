@@ -61,7 +61,11 @@ func (e *exitError) Unwrap() error { return e.err }
 func exitCodeOf(err error) int {
 	var typed *exitError
 	if errors.As(err, &typed) {
-		return min(max(typed.code, 0), 255)
+		// A negative code is a signal, which has no meaningful status to exit with.
+		if typed.code < 1 {
+			return 1
+		}
+		return min(typed.code, 255)
 	}
 	return 1
 }

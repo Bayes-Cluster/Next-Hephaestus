@@ -68,7 +68,7 @@ func (r terminalRenderer) write(value any) error {
 	var output string
 	switch v := value.(type) {
 	case []api.FlavorInfo:
-		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "~$/month", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
+		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "~rate/month", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
 	case []api.ImageInfo:
 		output = r.list([]string{"Name", "Image", "Ports", "Description"}, "images", -1, rowsFor(v, func(i api.ImageInfo) []string {
 			return []string{i.Name, i.Image, ports(i.DefaultPorts), i.Description}

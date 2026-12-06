@@ -155,8 +155,9 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 }
 
 // syncTransient reports whether an upload error is worth retrying in --watch: the server's
-// transient codes, or a connection-level transport failure such as a server restart. A
-// credential failure surfaces as a plain error and ends the watch; main prints it once.
+// transient codes, a proxy's 502 or 503 without an API error body, or a connection-level
+// transport failure such as a server restart. A credential failure surfaces as a plain error
+// and ends the watch; main prints it once.
 func syncTransient(err error) bool {
 	var apiErr api.Error
 	if errors.As(err, &apiErr) {
@@ -166,8 +167,30 @@ func syncTransient(err error) bool {
 		}
 		return false
 	}
+	// A proxy's rejection without an API error body is the gateway, not the watch.
+	if status, ok := proxyStatus(err); ok && (status == 502 || status == 503) {
+		return true
+	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// proxyStatus reads the status out of the client's code-less "server returned HTTP …" errors.
+func proxyStatus(err error) (int, bool) {
+	message := err.Error()
+	prefix := "server returned HTTP "
+	at := strings.Index(message, prefix)
+	if at < 0 {
+		return 0, false
+	}
+	rest := message[at+len(prefix):]
+	if strings.HasPrefix(rest, "502 ") {
+		return 502, true
+	}
+	if strings.HasPrefix(rest, "503 ") {
+		return 503, true
+	}
+	return 0, false
 }
 
 // syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The

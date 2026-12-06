@@ -76,11 +76,11 @@ func Example_terminalRenderer() {
 	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", EstimatedHourlyRateMicros: &rate, RateCurrency: "USD", SupportedKinds: []string{"job"}}})
 	fmt.Print(out.String())
 	// Output:
-	// ┌───────────┬─────┬────────┬─────┬──────────┬───────────┬───────┐
-	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~$/month  │ Kinds │
-	// ├───────────┼─────┼────────┼─────┼──────────┼───────────┼───────┤
-	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51.10/mo │ job   │
-	// └───────────┴─────┴────────┴─────┴──────────┴───────────┴───────┘
+	// ┌───────────┬─────┬────────┬─────┬──────────┬─────────────┬───────┐
+	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~rate/month │ Kinds │
+	// ├───────────┼─────┼────────┼─────┼──────────┼─────────────┼───────┤
+	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51.10/mo   │ job   │
+	// └───────────┴─────┴────────┴─────┴──────────┴─────────────┴───────┘
 }
 
 func TestSourceHelpShowsSecretKeys(t *testing.T) {

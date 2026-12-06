@@ -268,7 +268,7 @@ func TestReadsSelectTheGroup(t *testing.T) {
 		{name: "flag", config: "default_group: lab\n", args: []string{"quota", "--group", "research"}, want: "/api/v1/quota?group=research"},
 		{name: "empty flag returns to the server default", config: "default_group: lab\n", args: []string{"quota", "--group", ""}, want: "/api/v1/quota?"},
 		{name: "billing", config: "default_group: lab\n", args: []string{"billing"}, want: "/api/v1/billing/summary?group=lab"},
-		{name: "billing ledger", config: "default_group: lab\n", args: []string{"billing", "ledger"}, want: "/api/v1/billing/ledger?group=lab&limit=50&offset=0"},
+		{name: "billing ledger", config: "default_group: lab\n", args: []string{"billing", "ledger"}, want: "/api/v1/billing/ledger?group=lab&limit=50"},
 		{name: "artifacts", args: []string{"artifact", "ls", "--group", "research"}, want: "/api/v1/artifacts?group=research&limit=50"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

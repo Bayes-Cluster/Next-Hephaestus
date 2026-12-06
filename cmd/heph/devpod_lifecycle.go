@@ -151,7 +151,9 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 				return fmt.Errorf("DevPod command timed out")
 			}
 			if out.ExitCode != 0 {
-				return &exitError{code: out.ExitCode, err: fmt.Errorf("DevPod command exited with status %d", out.ExitCode)}
+				// A negative capture is a signal with no status to exit by.
+				code := max(out.ExitCode, 1)
+				return &exitError{code: code, err: fmt.Errorf("DevPod command exited with status %d", out.ExitCode)}
 			}
 			return nil
 		},
