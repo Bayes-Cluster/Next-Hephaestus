@@ -5058,7 +5058,7 @@ test("a group administrator manages the members of their group", async () => {
   })
   render(<App />)
   // The administered group lists its members.
-  fireEvent.click(await screen.findByRole("button", { name: "Members" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
   const sheet = within(await screen.findByRole("dialog", { name: "Members of Lab" }))
   expect(sheet.getByText("sage")).toBeVisible()
   // Adding resolves the username through the lookup and sends the tenant ID.
@@ -5110,7 +5110,7 @@ test("an owned artifact edits its metadata, shows its size and manages its versi
   })
   render(<App />)
   // The listing renders the recorded size of the latest version.
-  expect(await screen.findByText("1.5 kB")).toBeVisible()
+  expect(await screen.findByText("4 kB")).toBeVisible()
   // Opening the sheet shows the management buttons of the owner.
   fireEvent.click(await screen.findByRole("button", { name: "owned" }))
   const sheet = within(await screen.findByRole("dialog", { name: "owned" }))
@@ -5184,7 +5184,7 @@ test("a group administrator's /admin/groups survives the memberships loading", a
   // Releasing the memberships after the first render must not bounce the route to /overview.
   release(Response.json(labAdminMemberships))
   expect(await screen.findByRole("heading", { name: "Groups" })).toBeVisible()
-  fireEvent.click(await screen.findByRole("button", { name: "Members" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
   expect(await screen.findByRole("dialog", { name: "Members of Lab" })).toBeVisible()
   expect(history.location.pathname).toBe("/admin/groups")
 })

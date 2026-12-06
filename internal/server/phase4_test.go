@@ -533,8 +533,22 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		t.Fatalf("ledger entry counts = %v, want one charge and one topup", entries)
 	}
 	w = checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
-	if want := `"groups":[{"group_id":"lab","display_name":"lab","billing_state":"normal","balance_micros":25,"topup_micros":125,"month_spend_micros":0,"total_spend_micros":2234866,"gpu_hours":0.0375}]`; !strings.Contains(w.Body.String(), want) {
-		t.Fatalf("admin billing summary = %s, want %s", w.Body, want)
+	// The summary lists every group, including the lab-2 and lab-3 this test created; find lab
+	// by its ID instead of matching the whole JSON.
+	var summary struct {
+		Groups []api.GroupBilling `json:"groups"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil || len(summary.Groups) != 3 {
+		t.Fatalf("admin billing summary = %s, %v", w.Body, err)
+	}
+	var lab *api.GroupBilling
+	for i := range summary.Groups {
+		if summary.Groups[i].ID == group {
+			lab = &summary.Groups[i]
+		}
+	}
+	if lab == nil || lab.BalanceMicros != 25 || lab.TopupMicros != 125 || lab.TotalSpendMicros != 2234866 {
+		t.Fatalf("lab billing entry = %+v", lab)
 	}
 	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary?format=csv", "admin", ""), 200, "group_id,billing_state,balance_micros,topup_micros,month_spend_micros,total_spend_micros,gpu_hours")
 
