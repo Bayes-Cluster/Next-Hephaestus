@@ -141,10 +141,22 @@ func TestDevPodWaitSurvivesClientSideReadErrors(t *testing.T) {
 	d.Spec.Template.Spec.Containers = []core.Container{{Ports: []core.ContainerPort{{ContainerPort: 8888}}}}
 
 	t.Run("observation kept", func(t *testing.T) {
+		db := phase4Store(t)
+		alice, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		clientset := fake.NewSimpleClientset(d)
 		var gets atomic.Int64
+		// After the first read (the observation) record an event for the tenant: the wait's
+		// subscription wakes and re-reads, and the reactor fails that read with the limiter's
+		// error — the branch under test.
 		clientset.PrependReactor("get", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
-			if gets.Add(1) > 1 {
+			if gets.Add(1) == 1 {
+				event := api.PlatformEvent{ResourceKind: api.KindDevPod, ResourceName: "studio",
+					Kind: "devpod.updated", Severity: "info", Title: "wake"}
+				_ = db.RecordEvent(t.Context(), alice.ID, "wake-1", event)
+			} else if gets.Load() > 1 {
 				return true, nil, limiterErr
 			}
 			return false, nil, nil
@@ -153,7 +165,7 @@ func TestDevPodWaitSurvivesClientSideReadErrors(t *testing.T) {
 			tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
 		})
 		services := k8s.New(clientset, dyn, cfg)
-		handler := New(cfg, verifier, tenant.New(clientset, dyn, cfg), services, nil, nil, Options{Store: phase4Store(t)})
+		handler := New(cfg, verifier, tenant.New(clientset, dyn, cfg), services, nil, nil, Options{Store: db})
 		server := httptest.NewServer(handler)
 		defer server.Close()
 
@@ -180,6 +192,9 @@ func TestDevPodWaitSurvivesClientSideReadErrors(t *testing.T) {
 		}
 		if res.StatusCode != http.StatusOK || out.Error != nil || out.Name != "studio" || out.Status != "Queued" {
 			t.Fatalf("observation wait: status %d, code %+v, info %+v, body %s", res.StatusCode, out.Error, out.DevPodInfo, body)
+		}
+		if gets.Load() < 2 {
+			t.Fatalf("deployment gets = %d, want a failed re-read after the observation", gets.Load())
 		}
 	})
 

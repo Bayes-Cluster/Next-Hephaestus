@@ -159,6 +159,27 @@ func TestWorkflowSubmissionSweepWithoutWorkflowResource(t *testing.T) {
 		t.Fatalf("second sweep inside the retry window: %v", err)
 	}
 
+	// No repeated attempts: the second sweep returned early, so only one list ran.
+	lists := 0
+	for _, action := range dyn.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "workflows" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Fatalf("list actions = %d, want exactly one", lists)
+	}
+
+	// Any other list error keeps today's behaviour: the sweep returns it for the worker to log.
+	dyn.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+	})
+	// Outside the retry window the sweep lists again and surfaces the other error.
+	services.WorkflowService.sweepNoResource.Store(0)
+	if err := services.WorkflowService.sweepInterruptedSubmissions(t.Context()); err == nil {
+		t.Fatal("an other list error was swallowed")
+	}
+
 	warnings := 0
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		if line != "" {
