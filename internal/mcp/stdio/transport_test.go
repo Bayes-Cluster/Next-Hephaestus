@@ -12,7 +12,6 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	stdio "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -79,6 +78,4 @@ func TestStdioDisconnectCancelsWaits(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the MCP call survived the disconnect")
 	}
-	// The session's type checks: LogEvent-style tool payloads stay decodable.
-	var _ = api.LogEvent{}
 }

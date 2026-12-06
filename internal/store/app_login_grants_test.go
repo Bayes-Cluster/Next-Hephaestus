@@ -28,6 +28,12 @@ func TestAppLoginGrantLifecycle(t *testing.T) {
 	if err != nil || redeemed {
 		t.Fatalf("replay = %v, %v, want refused", redeemed, err)
 	}
+	// The refusal is the RowsAffected()==0 path, distinct from a write error: the row stays
+	// exactly as the first redemption wrote it.
+	var count int
+	if err := db.db.QueryRow(`SELECT COUNT(*) FROM app_login_grants WHERE grant_hash='grant-a'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("grant rows after the replay = %d, %v", count, err)
+	}
 
 	// An expired grant is dead on arrival.
 	expiredAt := time.Now().Add(-time.Minute).Unix()

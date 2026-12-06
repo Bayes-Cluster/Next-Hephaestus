@@ -79,11 +79,17 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 	if err := db.StartArtifactUpload(ctx, v2.ArtifactID, second); err != nil {
 		t.Fatal(err)
 	}
-	if phase, _, err := db.ImportState(ctx, v2.ID); err != nil || phase != "awaiting_upload" {
-		t.Fatalf("phase = %q, %v", phase, err)
+	if phase, key, _, err := db.ImportState(ctx, v2.ID); err != nil || phase != "awaiting_upload" || key != "upload:take-over" {
+		t.Fatalf("phase = %q, key = %q, %v", phase, key, err)
 	}
 	if err := db.ConfirmArtifactUpload(ctx, v2.ArtifactID, second, "archive:new"); err != nil {
 		t.Fatal(err)
+	}
+	// The row carries B's key in a live phase, so a handler replaying A's confirm reads the
+	// mismatch and answers CONFLICT instead of a 202 naming A's import Job.
+	phase, key, _, err := db.ImportState(ctx, v2.ID)
+	if err != nil || phase != "importing" || key != "upload:take-over" {
+		t.Fatalf("state after B = %q/%q, %v", phase, key, err)
 	}
 	imports, listErr := db.ArtifactImports(ctx)
 	if listErr != nil || len(imports) != 1 || imports[0].Group != "research" {

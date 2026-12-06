@@ -113,15 +113,18 @@ func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u 
 				}
 			} else {
 				// A replay of a confirmed upload answers from the import's state: the same
-				// confirm is a 202, but a failed import answers the error it failed with and a
-				// superseded upload is not this one.
-				phase, importError, err := s.db.ImportState(ctx, upload.VersionID)
+				// confirm is a 202 — the row must still carry this upload's key — while a
+				// failed import answers the error it failed with and a superseded upload is
+				// not this one.
+				phase, key, importError, err := s.db.ImportState(ctx, upload.VersionID)
 				if err != nil {
 					return err
 				}
-				switch phase {
-				case "importing", "recovery_paused", "imported":
-				case "failed":
+				switch {
+				case key != "upload:"+upload.ID:
+					return denied("CONFLICT", "This upload was superseded by another. Upload the archive again.")
+				case phase == "importing" || phase == "recovery_paused" || phase == "imported":
+				case phase == "failed":
 					return denied("UPLOAD_EXPIRED", "Import failed"+importErrorClause(importError)+". Upload the archive again.")
 				default:
 					return denied("CONFLICT", "This upload was superseded by another. Upload the archive again.")

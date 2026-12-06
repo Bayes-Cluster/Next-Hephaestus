@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -33,8 +34,10 @@ func TestArtifactImportStates(t *testing.T) {
 	if err != nil || got.Import == nil || got.Import.Status != "awaiting_upload" {
 		t.Fatalf("awaiting read = %+v, %v", got.Import, err)
 	}
-	if err := db.DeleteArtifact(ctx, "alice", v.ArtifactID, false); err == nil {
-		t.Fatal("deletion was admitted while an upload was awaiting")
+	err = db.DeleteArtifact(ctx, "alice", v.ArtifactID, false)
+	var conflict api.Error
+	if !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
+		t.Fatalf("deletion while awaiting = %v, want CONFLICT", err)
 	}
 
 	// Confirm moves to importing, the reconciler can pause it, and the API read follows.
@@ -60,20 +63,31 @@ func TestArtifactImportStates(t *testing.T) {
 	if err != nil || got.Import == nil || got.Import.Status != "recovery_paused" {
 		t.Fatalf("paused read = %+v, %v", got.Import, err)
 	}
-	if err := db.DeleteArtifact(ctx, "alice", v.ArtifactID, false); err == nil {
-		t.Fatal("deletion was admitted while recovery was paused")
+	err = db.DeleteArtifact(ctx, "alice", v.ArtifactID, false)
+	if !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
+		t.Fatalf("deletion while paused = %v, want CONFLICT", err)
 	}
 
-	// The cleanup keeps the archive object of a paused import: only an upload with no live
-	// import row, or whose awaiting row expired, is cleaned.
+	// The cleanup keeps the archive object of a paused import: even with the upload long
+	// expired, the live import row spares it. A control upload with no live row is listed.
+	_, control, err := db.CreateArtifact(ctx, "alice", "alice", "model", "control", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlUpload := ArtifactUpload{ID: "control-upload", VersionID: control.ID, TenantID: "alice", Group: "lab", Size: 1, Expires: time.Now().Add(-2 * time.Minute).Unix()}
+	if err := db.StartArtifactUpload(ctx, control.ArtifactID, controlUpload); err != nil {
+		t.Fatal(err)
+	}
+	// Push the paused import's upload past its expiry the same way a long pause would.
+	if _, err := db.db.Exec(`UPDATE artifact_uploads SET expires=? WHERE id=?`, time.Now().Add(-2*time.Minute).Unix(), u.ID); err != nil {
+		t.Fatal(err)
+	}
 	uploads, err := db.ExpiredArtifactUploads(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, upload := range uploads {
-		if upload.ID == u.ID {
-			t.Fatal("the cleanup would delete the object of a paused import")
-		}
+	if len(uploads) != 1 || uploads[0].ID != controlUpload.ID {
+		t.Fatalf("cleanup list = %+v, want only the control upload", uploads)
 	}
 
 	// Resuming puts the import back into the driving set under its own group only.

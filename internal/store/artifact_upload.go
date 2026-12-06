@@ -101,14 +101,14 @@ func (s *Store) ArtifactUpload(ctx context.Context, id, tenant, artifact string)
 	return u, err
 }
 
-// ImportState reads the phase and the stored failure of a version's import row, both empty
-// when the version has none.
-func (s *Store) ImportState(ctx context.Context, versionID string) (phase, importError string, err error) {
-	err = s.db.QueryRowContext(ctx, s.bind(`SELECT phase,error FROM artifact_imports WHERE version_id=?`), versionID).Scan(&phase, &importError)
+// ImportState reads the phase, idempotency key and stored failure of a version's import row,
+// all empty when the version has none.
+func (s *Store) ImportState(ctx context.Context, versionID string) (phase, key, importError string, err error) {
+	err = s.db.QueryRowContext(ctx, s.bind(`SELECT phase,idempotency_key,error FROM artifact_imports WHERE version_id=?`), versionID).Scan(&phase, &key, &importError)
 	if err == sql.ErrNoRows {
-		return "", "", nil
+		return "", "", "", nil
 	}
-	return phase, importError, err
+	return phase, key, importError, err
 }
 
 func (s *Store) ConfirmArtifactUpload(ctx context.Context, artifact string, u ArtifactUpload, source string) error {

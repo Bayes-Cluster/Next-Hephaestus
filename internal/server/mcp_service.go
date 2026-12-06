@@ -162,12 +162,15 @@ func (s remoteService) BillingLedger(ctx context.Context, group string, limit, o
 		return api.BillingLedger{}, denied("UNAVAILABLE", "persistent storage is unavailable")
 	}
 	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, limit, offset)
+	if err != nil {
+		return api.BillingLedger{}, remoteError(err)
+	}
 	if entries == nil {
 		entries = []api.LedgerEntry{}
 	}
-	rates, err := s.activeRates(ctx)
-	if err != nil {
-		return api.BillingLedger{}, err
+	rates, ratesErr := s.activeRates(ctx)
+	if ratesErr != nil {
+		return api.BillingLedger{}, remoteError(ratesErr)
 	}
 	return api.BillingLedger{Entries: entries, Total: total, Currency: rates.Currency}, remoteError(err)
 }
@@ -184,12 +187,15 @@ func (s remoteService) MonthBillingUsage(ctx context.Context, group string) (api
 	}
 	now := time.Now().UTC()
 	buckets, err := s.db.Usage(ctx, config.Group(ctx).ID, monthStart(now), now)
+	if err != nil {
+		return api.BillingUsage{}, remoteError(err)
+	}
 	if buckets == nil {
 		buckets = []api.UsageBucket{}
 	}
-	rates, err := s.activeRates(ctx)
-	if err != nil {
-		return api.BillingUsage{}, err
+	rates, ratesErr := s.activeRates(ctx)
+	if ratesErr != nil {
+		return api.BillingUsage{}, remoteError(ratesErr)
 	}
 	return api.BillingUsage{Buckets: buckets, Currency: rates.Currency}, remoteError(err)
 }
@@ -496,7 +502,7 @@ func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds 
 		return api.JobInfo{}, err
 	}
 	if !validRemoteName(name) {
-		return api.JobInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+		return api.JobInfo{}, invalidRemoteName()
 	}
 	out, err := s.doWaitJob(ctx, u, name, time.Duration(timeoutSeconds)*time.Second)
 	return out, remoteError(err)
@@ -539,7 +545,7 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 		return api.WorkflowInfo{}, err
 	}
 	if !validRemoteName(name) {
-		return api.WorkflowInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+		return api.WorkflowInfo{}, invalidRemoteName()
 	}
 	workflow, err := s.doWaitWorkflow(ctx, user, name, timeout)
 	return workflow, remoteError(err)
