@@ -57,10 +57,15 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 				if !record.Terminal && record.DeletedAt == nil {
 					continue
 				}
+				var replicas *int32
+				if record.CloneConfig != nil {
+					replicas = record.CloneConfig.Replicas
+				}
 				i = len(live)
 				live = append(live, api.JobInfo{
 					Name: record.Name, UID: record.UID, Kind: record.Kind, Flavor: record.Flavor,
 					Status: record.Status, CreatedAt: &record.CreatedAt, Historical: true, Pods: []api.PodStatusInfo{},
+					Replicas: replicas,
 				})
 			}
 			job := &live[i]

@@ -2785,7 +2785,7 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   await waitFor(() => expect(opener).toHaveFocus())
   fireEvent.click(opener)
   form = within(await screen.findByRole("dialog", { name: "Create Job" }))
-  expect(form.getByLabelText("Replicas")).toHaveValue("1")
+  expect(form.getByLabelText("Replicas")).toHaveValue(1)
   expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
   await chooseCombobox("Image", /pytorch/)

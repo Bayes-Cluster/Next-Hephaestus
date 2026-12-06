@@ -192,7 +192,8 @@ func TestUserJobVisibility(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		for _, record := range []api.JobRecord{
-			{UID: "unknown-exit", TenantID: alice.ID, Group: group, Namespace: ns, Name: "unknown", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now.Add(-time.Hour), DeletedAt: &now},
+			{UID: "unknown-exit", TenantID: alice.ID, Group: group, Namespace: ns, Name: "unknown", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now.Add(-time.Hour), DeletedAt: &now,
+				CloneConfig: &api.WorkloadCloneConfig{Image: "pytorch", Command: []string{"true"}, Replicas: ptr.To(int32(2))}},
 			{UID: "hidden-group", TenantID: alice.ID, Group: "hidden", Namespace: ns, Name: "hidden", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now, DeletedAt: &now},
 			{UID: "other-tenant", TenantID: "bob", Group: group, Namespace: "u-bob", Name: "private", Kind: api.KindJob, Status: "Failed", Terminal: true, CreatedAt: now, DeletedAt: &now},
 		} {
@@ -217,6 +218,7 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		if len(rows) != 5 || byUID["train"]["name"] != "train" || byUID["previous-train"]["name"] != "train" ||
 			byUID["previous-train"]["exit_code"] != float64(0) || byUID["unknown-exit"]["exit_code"] != nil ||
+			byUID["unknown-exit"]["replicas"] != float64(2) ||
 			byUID["hidden-group"] != nil || byUID["other-tenant"] != nil {
 			t.Fatalf("unexpected merged history: %+v", rows)
 		}
