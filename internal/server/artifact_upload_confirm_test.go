@@ -36,10 +36,13 @@ func TestArtifactUploadConfirmReplay(t *testing.T) {
 	alice := joinGroup(t, db, "alice", "lab")
 	client := fake.NewSimpleClientset()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	// The confirm endpoint requires object storage to be wired even on its replay path, which
-	// never contacts it; a stub S3 satisfies the lookup.
+	// The confirm endpoint requires object storage to be wired: the handler's own first
+	// confirm stats the uploaded object through it, and the replay path skips the stat. The
+	// stub answers the stat with the size the upload declared and a non-empty ETag.
 	s3Stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"stub-etag"`)
+		w.Header().Set("Content-Length", "8")
+		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer s3Stub.Close()
@@ -63,13 +66,10 @@ func TestArtifactUploadConfirmReplay(t *testing.T) {
 		return v, u
 	}
 
-	// Two confirms of the same upload both answer 202: the first moves the row to importing,
-	// the replay re-reads it as its own confirm. The confirms run at the store — the handler's
-	// own first confirm needs object storage, which the replay path does not.
+	// Two confirms of the same upload both answer 202: the first is the handler's own — it
+	// stats the object through the storage client, moves the row to importing and marks the
+	// upload confirmed — and the replay re-reads it as its own confirm.
 	v, race := start(t, "race")
-	if err := db.ConfirmArtifactUpload(ctx, v.ArtifactID, race, "archive:race"); err != nil {
-		t.Fatal(err)
-	}
 	for range 2 {
 		r := httptest.NewRequest("POST", "/api/v1/artifacts/"+v.ArtifactID+"/uploads/"+race.ID, nil)
 		r.Header.Set("Authorization", "Bearer alice-token")

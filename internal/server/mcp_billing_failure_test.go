@@ -3,14 +3,17 @@ package server
 import (
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -23,6 +26,25 @@ import (
 // A failing store read answers an error, not an empty success: with the ledger table gone the
 // ledger read fails while the usage read still answers, and with the rate card gone the usage
 // read fails too — each through its own error arm.
+func TestScratchStat(t *testing.T) {
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"stub-etag"`)
+		w.Header().Set("Content-Length", "8")
+		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer stub.Close()
+	cfgObj := config.ObjectStorage{Enabled: true, Endpoint: stub.URL, PublicEndpoint: stub.URL, Bucket: "hephaestus", AccessKey: "test", SecretKey: "test"}
+	s3client, err := storage.New(cfgObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := s3client.StatArtifactUpload(t.Context(), "u-alice", "scratch", 8)
+	if err != nil || obj.ETag != "stub-etag" || obj.Size != 8 {
+		t.Fatalf("stat = %+v, %v", obj, err)
+	}
+}
+
 func TestMCPBillingReadsReportStoreErrors(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "billing-fail.db")
 	ctx := t.Context()

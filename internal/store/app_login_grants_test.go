@@ -11,8 +11,8 @@ func apiUserInfo(name string) api.UserInfo {
 	return api.UserInfo{Issuer: "test", Subject: name, Username: name}
 }
 
-// An expired app-login grant does not redeem twice in a row undetected, is refused once its
-// expiry passes, and is purged by the session sweep so the table cannot grow.
+// The store records the first redemption of any grant, whatever its expiry — refusing an
+// expired grant is the server's job — and the session sweep purges expired rows.
 func TestAppLoginGrantLifecycle(t *testing.T) {
 	db := groupStore(t)
 	ctx := t.Context()
@@ -35,10 +35,12 @@ func TestAppLoginGrantLifecycle(t *testing.T) {
 		t.Fatalf("grant rows after the replay = %d, %v", count, err)
 	}
 
-	// An expired grant is dead on arrival.
+	// The store records the first redemption of an expired grant, too — it answers
+	// redeemed=true with the expiry stored as given.
 	expiredAt := time.Now().Add(-time.Minute).Unix()
-	if _, err := db.RedeemAppLoginGrant(ctx, "grant-expired", alice.ID, expiredAt); err != nil {
-		t.Fatal(err)
+	redeemed, err = db.RedeemAppLoginGrant(ctx, "grant-expired", alice.ID, expiredAt)
+	if err != nil || !redeemed {
+		t.Fatalf("expired first redemption = %v, %v, want recorded", redeemed, err)
 	}
 	alive, err := db.SessionAlive(ctx, "missing-hash")
 	if err != nil || alive {
