@@ -7,8 +7,9 @@ import (
 )
 
 func addVolumeTools(s *sdk.Server, c Service) {
-	AddTool(s, "list_volumes", "List tenant volumes and the workloads using them", func(ctx context.Context, _ empty) ([]api.VolumeInfo, error) {
-		return c.ListVolumes(ctx)
+	AddTool(s, "list_volumes", "List tenant volumes and the workloads using them", func(ctx context.Context, _ empty) (items[api.VolumeInfo], error) {
+		volumes, err := c.ListVolumes(ctx)
+		return listOf(volumes), err
 	})
 	AddTool(s, "create_volume", "Create a persistent volume in the tenant namespace", c.CreateVolume)
 	type resizeInput struct {

@@ -95,6 +95,22 @@ func (c *Client) SaveJobArtifact(ctx context.Context, uid string, req api.SaveJo
 	return out, err
 }
 
+// RetryArchiveRecovery resumes an artifact import whose archive recovery is paused.
+func (c *Client) RetryArchiveRecovery(ctx context.Context, id string, version int, group string) (map[string]string, error) {
+	path, err := resourcePath("/artifacts", id)
+	if err != nil {
+		return nil, err
+	}
+	body := struct {
+		Version int    `json:"version"`
+		Group   string `json:"group,omitempty"`
+	}{Version: version, Group: group}
+	if err := c.json(ctx, http.MethodPost, path+"/retry-recovery", body, nil); err != nil {
+		return nil, err
+	}
+	return map[string]string{"id": id, "status": "recovery_requested"}, nil
+}
+
 func (c *Client) artifactAction(ctx context.Context, id, suffix string, body, out any) error {
 	path, err := resourcePath("/artifacts", id)
 	if err != nil {

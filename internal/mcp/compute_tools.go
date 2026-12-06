@@ -16,22 +16,26 @@ type workflowLogsInput struct {
 }
 
 func addComputeTools(s *sdk.Server, c Service) {
-	sdk.AddTool(s, &sdk.Tool{Name: "get_devpod_logs", Description: "Read recent DevPod logs"}, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	AddTool(s, "get_devpod_logs", "Read recent DevPod logs", func(ctx context.Context, in struct {
 		Name      string `json:"name"`
 		TailLines *int   `json:"tail_lines,omitempty"`
-	}) (*sdk.CallToolResult, any, error) {
+	}) (logsOutput, error) {
 		tail := api.DefaultTailLines
 		if in.TailLines != nil {
 			tail = *in.TailLines
 		}
 		var out strings.Builder
-		if err := c.DevPodLogExcerpt(ctx, in.Name, tail, &logExcerpt{w: &out, remaining: 1 << 20}); err != nil {
-			return nil, nil, err
+		excerpt := &logExcerpt{w: &out, remaining: 1 << 20}
+		if err := c.DevPodLogExcerpt(ctx, in.Name, tail, excerpt); err != nil {
+			return logsOutput{}, err
 		}
-		return textResult(out.String()), nil, nil
+		return logsOutput{Logs: out.String(), Truncated: excerpt.remaining == 0}, nil
 	})
 	AddTool(s, "create_devpod", "Create an interactive development pod. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time", c.CreateDevPod)
-	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
+	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) (items[api.DevPodInfo], error) {
+		pods, err := c.ListDevPods(ctx)
+		return listOf(pods), err
+	})
 	AddTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })
 	AddTool(s, "delete_devpod", "Delete a development pod and retain its workspace", deleteTool(c.DeleteDevPod))
 	AddTool(s, "stop_devpod", "Stop a DevPod and retain its workspace", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
@@ -71,7 +75,10 @@ func addComputeTools(s *sdk.Server, c Service) {
 		return c.ExecDevPod(ctx, in.Name, in.DevPodExecRequest)
 	})
 
-	AddTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) ([]api.WorkflowInfo, error) { return c.ListWorkflows(ctx) })
+	AddTool(s, "list_workflows", "List Argo workflows", func(ctx context.Context, _ empty) (items[api.WorkflowInfo], error) {
+		workflows, err := c.ListWorkflows(ctx)
+		return listOf(workflows), err
+	})
 	AddTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
 	AddTool(s, "wait_for_workflow", "Wait for an Argo workflow to finish or return its latest status at the timeout", func(ctx context.Context, in struct {
 		Name           string `json:"name"`
@@ -98,16 +105,17 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_usage", "Read a group's active workload counts, quotas, and isolation profiles", func(ctx context.Context, in groupInput) (api.UsageSummary, error) {
 		return c.Usage(ctx, in.Group)
 	})
-	sdk.AddTool(s, &sdk.Tool{Name: "get_workflow_logs", Description: "Read recent logs from Argo workflow nodes"}, func(ctx context.Context, _ *sdk.CallToolRequest, in workflowLogsInput) (*sdk.CallToolResult, any, error) {
+	AddTool(s, "get_workflow_logs", "Read recent logs from Argo workflow nodes", func(ctx context.Context, in workflowLogsInput) (logsOutput, error) {
 		tail := api.DefaultTailLines
 		if in.TailLines != nil {
 			tail = *in.TailLines
 		}
 		var out strings.Builder
-		if err := c.WorkflowLogs(ctx, in.Name, in.Node, tail, false, &logExcerpt{w: &out, remaining: 1 << 20}); err != nil {
-			return nil, nil, err
+		excerpt := &logExcerpt{w: &out, remaining: 1 << 20}
+		if err := c.WorkflowLogs(ctx, in.Name, in.Node, tail, false, excerpt); err != nil {
+			return logsOutput{}, err
 		}
-		return textResult(out.String()), nil, nil
+		return logsOutput{Logs: out.String(), Truncated: excerpt.remaining == 0}, nil
 	})
 }
 

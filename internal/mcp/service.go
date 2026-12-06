@@ -11,6 +11,12 @@ const WorkflowDescription = "Submit an Argo container workflow with sequential s
 // Service supplies the operations exposed by MCP tools.
 type Service interface {
 	BillingSummary(ctx context.Context, group string) (out api.BillingSummary, err error)
+	BillingLedger(ctx context.Context, group string, limit, offset int) (out api.BillingLedger, err error)
+	MonthBillingUsage(ctx context.Context, group string) (out api.BillingUsage, err error)
+	GetArtifact(ctx context.Context, id string) (out api.Artifact, err error)
+	SaveJobArtifact(ctx context.Context, uid string, req api.SaveJobArtifactRequest, group string) (api.ArtifactImport, error)
+	RetryArchiveRecovery(ctx context.Context, id string, version int, group string) (map[string]string, error)
+	GetExport(ctx context.Context, id string) (out api.DataExport, err error)
 	Cancel(ctx context.Context, name string) error
 	CancelWorkflow(ctx context.Context, name string) error
 	CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error)

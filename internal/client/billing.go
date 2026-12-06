@@ -26,3 +26,9 @@ func (c *Client) BillingUsage(ctx context.Context, group, from, to string) (out 
 	err = c.json(ctx, http.MethodGet, "/billing/usage?"+q.Encode(), nil, &out)
 	return
 }
+
+// MonthBillingUsage reads the month-to-date usage buckets for a group; the server defaults
+// the window when from and to are absent.
+func (c *Client) MonthBillingUsage(ctx context.Context, group string) (api.BillingUsage, error) {
+	return c.BillingUsage(ctx, group, "", "")
+}

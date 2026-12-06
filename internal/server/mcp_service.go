@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -91,6 +92,94 @@ func (s remoteService) ImportArtifact(ctx context.Context, id string, req api.Im
 	}
 	out, err := s.doImportArtifact(ctx, user, id, req)
 	return out, remoteArtifactError(err)
+}
+
+// GetArtifact reads one artifact by ID, wherever the caller may read it, including the static
+// artifacts the platform serves itself.
+func (s remoteService) GetArtifact(ctx context.Context, id string) (api.Artifact, error) {
+	ctx, user, err := s.prepareArtifact(ctx)
+	if err != nil {
+		return api.Artifact{}, err
+	}
+	a, err := s.db.Artifact(ctx, user.TenantID, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		for _, static := range s.jobs.Transfers.StaticArtifacts(ctx) {
+			if static.ID == id {
+				a, err = static, nil
+				break
+			}
+		}
+	}
+	return a, remoteArtifactError(err)
+}
+
+func (s remoteService) SaveJobArtifact(ctx context.Context, uid string, req api.SaveJobArtifactRequest, group string) (api.ArtifactImport, error) {
+	ctx, user, err := s.prepareArtifact(ctx)
+	if err != nil {
+		return api.ArtifactImport{}, err
+	}
+	out, err := s.doSaveJobArtifact(ctx, user, group, uid, req)
+	return out, remoteArtifactError(err)
+}
+
+func (s remoteService) RetryArchiveRecovery(ctx context.Context, id string, version int, group string) (map[string]string, error) {
+	ctx, user, err := s.prepareGroup(ctx, false, false, group)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.db.PrivateArtifactVersion(ctx, user.TenantID, id, version)
+	if err != nil {
+		return nil, remoteArtifactError(err)
+	}
+	if err := s.db.ResumeArchiveRecovery(ctx, user.TenantID, config.Group(ctx).ID, v.ID); err != nil {
+		return nil, remoteArtifactError(err)
+	}
+	return map[string]string{"id": id, "status": "recovery_requested"}, nil
+}
+
+func (s remoteService) GetExport(ctx context.Context, id string) (api.DataExport, error) {
+	ctx, user, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return api.DataExport{}, err
+	}
+	if err := s.requireDataStore(user); err != nil {
+		return api.DataExport{}, err
+	}
+	out, err := s.findExport(ctx, user, id)
+	return out, remoteError(err)
+}
+
+func (s remoteService) BillingLedger(ctx context.Context, group string, limit, offset int) (api.BillingLedger, error) {
+	ctx, _, err := s.prepareGroup(ctx, false, false, group)
+	if err != nil {
+		return api.BillingLedger{}, err
+	}
+	if s.db == nil {
+		return api.BillingLedger{}, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, limit, offset)
+	if entries == nil {
+		entries = []api.LedgerEntry{}
+	}
+	return api.BillingLedger{Entries: entries, Total: total}, remoteError(err)
+}
+
+// MonthBillingUsage reads the month-to-date usage buckets. The daily aggregate keeps its own
+// response shape on REST and is not part of this tool.
+func (s remoteService) MonthBillingUsage(ctx context.Context, group string) (api.BillingUsage, error) {
+	ctx, _, err := s.prepareGroup(ctx, false, false, group)
+	if err != nil {
+		return api.BillingUsage{}, err
+	}
+	if s.db == nil {
+		return api.BillingUsage{}, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	now := time.Now().UTC()
+	buckets, err := s.db.Usage(ctx, config.Group(ctx).ID, monthStart(now), now)
+	if buckets == nil {
+		buckets = []api.UsageBucket{}
+	}
+	return api.BillingUsage{Buckets: buckets}, remoteError(err)
 }
 
 func (s remoteService) WhoAmI(ctx context.Context) (api.UserInfo, error) {

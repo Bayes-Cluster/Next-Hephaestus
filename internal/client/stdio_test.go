@@ -51,7 +51,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			if r.URL.Query().Get("history") != "true" {
 				t.Error("missing history")
 			}
-			io.WriteString(w, `[{"name":"demo"}]`)
+			io.WriteString(w, `[{"name":"demo","pods":[]}]`)
 		case "POST /api/v1/jobs":
 			if r.Header.Get("X-Heph-Git-Username") != "cnb" || r.Header.Get("X-Heph-Git-Token") != "fixture-secret" {
 				t.Error("Job submission omitted local helper credential")
@@ -67,9 +67,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 				t.Error("missing replica count")
 			}
 			w.WriteHeader(201)
-			io.WriteString(w, `{"name":"demo"}`)
+			io.WriteString(w, `{"name":"demo","pods":[]}`)
 		case "GET /api/v1/jobs/demo":
-			io.WriteString(w, `{"name":"demo"}`)
+			io.WriteString(w, `{"name":"demo","pods":[]}`)
 		case "GET /api/v1/jobs/demo/logs":
 			if r.URL.Query().Get("uid") != "old-demo" {
 				t.Error("missing expected log UID")
@@ -84,9 +84,9 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			}
 			w.WriteHeader(204)
 		case "POST /api/v1/devpods", "GET /api/v1/devpods/dev":
-			io.WriteString(w, `{"name":"dev"}`)
+			io.WriteString(w, `{"name":"dev","ports":[]}`)
 		case "GET /api/v1/devpods":
-			io.WriteString(w, `[{"name":"dev"}]`)
+			io.WriteString(w, `[{"name":"dev","ports":[]}]`)
 		case "GET /api/v1/devpods/dev/logs":
 			if r.URL.Query().Get("tail_lines") != "7" {
 				t.Errorf("unexpected DevPod log query: %s", r.URL.RawQuery)
@@ -104,22 +104,22 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			if !strings.Contains(string(body), `"dag":[{"name":"train","command":["true"]}]`) {
 				t.Error("missing workflow DAG")
 			}
-			io.WriteString(w, `{"name":"pipe"}`)
+			io.WriteString(w, `{"name":"pipe","nodes":[]}`)
 		case "GET /api/v1/workflows/pipe":
-			io.WriteString(w, `{"name":"pipe"}`)
+			io.WriteString(w, `{"name":"pipe","nodes":[]}`)
 		case "GET /api/v1/workflows":
-			io.WriteString(w, `[{"name":"pipe"}]`)
+			io.WriteString(w, `[{"name":"pipe","nodes":[]}]`)
 		case "GET /api/v1/workflows/pipe/logs":
 			if r.URL.Query().Get("node") != "train" || r.URL.Query().Get("tail_lines") != "7" {
 				t.Error("missing workflow log options")
 			}
 			io.WriteString(w, "node-output")
 		case "GET /api/v1/usage":
-			io.WriteString(w, `{"namespace":"u-alice","active_devpods":1}`)
+			io.WriteString(w, `{"namespace":"u-alice","active_devpods":1,"isolation_profiles":[]}`)
 		case "GET /api/v1/volumes":
-			io.WriteString(w, `[{"name":"cache"}]`)
+			io.WriteString(w, `[{"name":"cache","mounted_by":[]}]`)
 		case "POST /api/v1/volumes", "PATCH /api/v1/volumes/cache":
-			io.WriteString(w, `{"name":"cache","size":"2Gi"}`)
+			io.WriteString(w, `{"name":"cache","size":"2Gi","mounted_by":[]}`)
 		case "DELETE /api/v1/volumes/cache":
 			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v1/billing/summary":
@@ -180,8 +180,8 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"create_volume", "cache", map[string]any{"name": "cache", "size": "2Gi"}},
 		{"resize_volume", "2Gi", map[string]any{"name": "cache", "size": "2Gi"}},
 		{"delete_volume", "deleted", map[string]any{"name": "cache"}},
-		{"get_quota", "default", nil}, {"list_flavors", "[]", nil}, {"list_datasets", "[]", nil},
-		{"list_images", `{"name":"ubuntu-dev","image":"ubuntu:24.04","description":"General-purpose development"}`, nil},
+		{"get_quota", "default", nil}, {"list_flavors", `{"items":[]}`, nil}, {"list_datasets", `{"items":[]}`, nil},
+		{"list_images", `"name":"ubuntu-dev"`, nil},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "cpu-small", "image": "python", "replicas": 2, "command": []string{"python", "train.py"}}},
 		{"submit_job", "demo", map[string]any{"working_dir": dir, "use_local_git_credential": true, "flavor": "group-flavor", "image": "python", "group": "lab", "command": []string{"true"}}},
 		{"list_jobs", "demo", map[string]any{"limit": 2, "status": "queued", "history": true}},
@@ -201,7 +201,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
 		{"get_usage", "u-alice", nil},
 		{"get_billing_summary", `"balance_micros":50`, nil},
-		{"list_groups", `"id":"lab","display_name":"Lab","role":"member","default":true`, nil},
+		{"list_groups", `"id":"lab"`, nil},
 		{"set_default_group", `"group":"lab","status":"default"`, map[string]any{"group": "lab"}},
 	} {
 		result, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tc.name, Arguments: tc.args})

@@ -1,0 +1,121 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+// The seven tools this card adds to MCP answer through the same router as REST: reads return
+// typed objects with the arrays the schema requires, and failures carry the API error codes.
+func TestMCPNewTools(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Web.PublicURL = "https://heph.example.com"
+	cfg.Auth.IssuerURL = "https://identity.example.com"
+	cfg.Tenant.AutoApprove = true
+	cfg.StoragePool.SharedStorageClass = "juicefs-sc"
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := phase4Store(t)
+	alice, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup(t.Context(), api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(t.Context(), api.UserInfo{Role: "admin"}, "lab", alice.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetDefaultGroup(t.Context(), alice.ID, "lab"); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	handler := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+
+	var gitToken atomic.Pointer[string]
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "test"}, nil).Connect(t.Context(),
+		&sdk.StreamableClientTransport{Endpoint: "http://test/mcp", HTTPClient: &http.Client{
+			Transport: remoteFixtureTransport{handler: handler, token: "alice-token", gitToken: &gitToken},
+		}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	call := func(name string, args map[string]any) (string, bool) {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return result.Content[0].(*sdk.TextContent).Text, result.IsError
+	}
+
+	// get_artifact returns the created artifact with the non-nil arrays the schema requires.
+	created, failed := call("create_artifact", map[string]any{"name": "birds", "type": "dataset"})
+	if failed || !strings.Contains(created, `"name":"birds"`) {
+		t.Fatalf("create_artifact = %s (error %v)", created, failed)
+	}
+	var made api.Artifact
+	if err := json.Unmarshal([]byte(created), &made); err != nil || made.ID == "" {
+		t.Fatalf("create_artifact text %q: %v", created, err)
+	}
+	got, failed := call("get_artifact", map[string]any{"id": made.ID})
+	if failed || strings.Contains(got, `"versions":null`) || strings.Contains(got, `"tags":null`) {
+		t.Fatalf("get_artifact = %s (error %v), want non-nil arrays", got, failed)
+	}
+	if !strings.Contains(got, `"tags":[]`) || !strings.Contains(got, `"versions":[`) {
+		t.Fatalf("get_artifact = %s", got)
+	}
+
+	// update_artifact keeps the PATCH semantics without making tags required in the schema.
+	if got, failed := call("update_artifact", map[string]any{"id": made.ID, "tags": []string{"songbirds"}}); failed || !strings.Contains(got, `"tags":["songbirds"]`) {
+		t.Fatalf("update_artifact = %s (error %v)", got, failed)
+	}
+	patched, failed := call("update_artifact", map[string]any{"id": made.ID})
+	if failed || strings.Contains(patched, `"tags":null`) || !strings.Contains(patched, `"tags":["songbirds"]`) {
+		t.Fatalf("update_artifact omitted tags changed them: %s (error %v)", patched, failed)
+	}
+
+	// The reads under an empty group ledger answer with the empty arrays, not nulls.
+	if got, failed := call("get_billing_ledger", map[string]any{"group": "lab"}); failed || got != `{"entries":[],"total":0}` {
+		t.Fatalf("get_billing_ledger = %s (error %v)", got, failed)
+	}
+	if got, failed := call("get_billing_usage", map[string]any{"group": "lab"}); failed || got != `{"buckets":[]}` {
+		t.Fatalf("get_billing_usage = %s (error %v)", got, failed)
+	}
+
+	// Failures carry the API error codes.
+	if got, failed := call("get_export", map[string]any{"id": "missing"}); !failed || !strings.Contains(got, "NOT_FOUND") {
+		t.Fatalf("get_export = %s (error %v), want NOT_FOUND", got, failed)
+	}
+	if got, failed := call("retry_archive_recovery", map[string]any{"id": "missing", "version": 1}); !failed || !strings.Contains(got, "NOT_FOUND") {
+		t.Fatalf("retry_archive_recovery = %s (error %v), want NOT_FOUND", got, failed)
+	}
+	if got, failed := call("save_job_artifact", map[string]any{"uid": "u1", "name": "birds", "type": "dataset", "idempotency_key": "bad key!"}); !failed || !strings.Contains(got, "INVALID_ARGUMENT") {
+		t.Fatalf("save_job_artifact = %s (error %v), want INVALID_ARGUMENT", got, failed)
+	}
+	if got, failed := call("wait_for_devpod", map[string]any{"name": "ghost", "timeout_seconds": 1}); !failed || !strings.Contains(got, "NOT_FOUND") {
+		t.Fatalf("wait_for_devpod = %s (error %v), want NOT_FOUND", got, failed)
+	}
+}
