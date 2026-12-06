@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	kmeta "k8s.io/apimachinery/pkg/api/meta"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -19,6 +21,10 @@ const inputsPendingAnnotation = "next-hephaestus.io/inputs-pending"
 // submissionSweepThreshold is how long an inputs-pending Workflow may wait before the sweep
 // declares the submission interrupted.
 const submissionSweepThreshold = 10 * time.Minute
+
+// sweepRetryInterval is how often the sweep looks again after it found no Workflow resource
+// on the cluster — for example when Argo Workflows is not installed.
+const sweepRetryInterval = 10 * time.Minute
 
 // RunWorkflowSubmissionSweep fails the submissions a server crash abandoned: a Workflow that
 // still carries the inputs-pending marker and its suspend well past the threshold can never
@@ -44,9 +50,23 @@ func (m *WorkflowService) RunWorkflowSubmissionSweep(ctx context.Context) {
 }
 
 func (m *WorkflowService) sweepInterruptedSubmissions(ctx context.Context) error {
+	// A cluster without the Workflow resource at all — Argo Workflows not installed — has
+	// nothing to sweep. Warn once, then look again no more often than the retry interval,
+	// without error logs; any other list error keeps today's ERROR.
+	if last := m.sweepNoResource.Load(); last != 0 && time.Since(time.Unix(last, 0)) < sweepRetryInterval {
+		return nil
+	}
 	list, err := m.dynamic.Resource(Workflows).List(ctx, meta.ListOptions{
 		LabelSelector: labels.Set{managedLabel: managedValue}.String()})
 	if err != nil {
+		if kmeta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			if m.sweepNoResource.CompareAndSwap(0, time.Now().Unix()) {
+				slog.Warn("workflow submission sweep found no Workflow resource on the cluster; " +
+					"it will look again every " + sweepRetryInterval.String())
+			}
+			m.sweepNoResource.Store(time.Now().Unix())
+			return nil
+		}
 		return err
 	}
 	threshold := time.Now().Add(-submissionSweepThreshold)
