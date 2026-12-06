@@ -215,7 +215,7 @@ type CreateDevPodRequest struct {
 
 type DevPodInfo struct {
 	CloneConfig        *WorkloadCloneConfig `json:"clone_config,omitempty"`
-	Group              string               `json:"-"`
+	Group              string               `json:"group,omitempty"`
 	Name               string               `json:"name"`
 	UID                string               `json:"uid"`
 	Flavor             string               `json:"flavor"`
@@ -253,11 +253,12 @@ type TerminalStart struct {
 }
 
 type TerminalMessage struct {
-	Type    string `json:"type"`
-	Data    []byte `json:"data,omitempty"`
-	Width   uint16 `json:"width,omitempty"`
-	Height  uint16 `json:"height,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type     string `json:"type"`
+	Data     []byte `json:"data,omitempty"`
+	Width    uint16 `json:"width,omitempty"`
+	Height   uint16 `json:"height,omitempty"`
+	Message  string `json:"message,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
 }
 
 type SubmitWorkflowRequest struct {
@@ -286,7 +287,7 @@ type WorkflowStep struct {
 }
 
 type WorkflowInfo struct {
-	Group      string         `json:"-"`
+	Group      string         `json:"group,omitempty"`
 	Name       string         `json:"name"`
 	Status     string         `json:"status"`
 	CreatedAt  time.Time      `json:"created_at"`

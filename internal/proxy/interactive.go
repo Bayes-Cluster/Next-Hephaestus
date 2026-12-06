@@ -324,15 +324,18 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, run func(context.Cont
 	}
 	if err != nil {
 		message := "DevPod terminal exited with an error"
+		frame := api.TerminalMessage{Type: "error", Message: message}
 		var exit utilexec.ExitError
 		var detail api.Error
 		if errors.As(err, &exit) {
-			message = fmt.Sprintf("DevPod command exited with status %d", exit.ExitStatus())
+			code := exit.ExitStatus()
+			frame.ExitCode = &code
+			frame.Message = fmt.Sprintf("DevPod command exited with status %d", code)
 		} else if errors.As(err, &detail) {
-			message = detail.Message
+			frame.Message = detail.Message
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		_ = conn.WriteJSON(api.TerminalMessage{Type: "error", Message: message})
+		_ = conn.WriteJSON(frame)
 	} else if start != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		_ = conn.WriteJSON(api.TerminalMessage{Type: "done"})

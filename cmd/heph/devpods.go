@@ -252,7 +252,13 @@ func runTerminal(ctx context.Context, input io.Reader, output, stderr io.Writer,
 				return err
 			}
 		case "error":
-			return errors.New(msg.Message)
+			// The remote exit code rides its own field: nil or 0 and a negative one (a signal)
+			// both end as exit 1, the rest forwards the remote status.
+			code := 1
+			if msg.ExitCode != nil && *msg.ExitCode > 0 {
+				code = *msg.ExitCode
+			}
+			return &exitError{code: code, err: errors.New(msg.Message)}
 		}
 	}
 }

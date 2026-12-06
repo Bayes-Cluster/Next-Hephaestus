@@ -67,7 +67,14 @@ func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	}
 	entries, total, err := s.db.Ledger(ctx, config.Group(ctx).ID, limit, offset)
 	if err == nil {
-		write(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
+		rates, ratesErr := s.activeRates(ctx)
+		if ratesErr != nil {
+			return ratesErr
+		}
+		if entries == nil {
+			entries = []api.LedgerEntry{}
+		}
+		write(w, http.StatusOK, api.BillingLedger{Entries: entries, Total: total, Currency: rates.Currency})
 	}
 	return err
 }
@@ -120,7 +127,14 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		return err
 	}
 	if format != "csv" {
-		write(w, http.StatusOK, api.BillingUsage{Buckets: buckets})
+		rates, err := s.activeRates(ctx)
+		if err != nil {
+			return err
+		}
+		if buckets == nil {
+			buckets = []api.UsageBucket{}
+		}
+		write(w, http.StatusOK, api.BillingUsage{Buckets: buckets, Currency: rates.Currency})
 		return nil
 	}
 	csv := csvWriter(w, "usage.csv")

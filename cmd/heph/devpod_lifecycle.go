@@ -151,7 +151,7 @@ func devPodExecCommand(client func() (*heph.Client, error)) *cobra.Command {
 				return fmt.Errorf("DevPod command timed out")
 			}
 			if out.ExitCode != 0 {
-				return fmt.Errorf("DevPod command exited with status %d", out.ExitCode)
+				return &exitError{code: out.ExitCode, err: fmt.Errorf("DevPod command exited with status %d", out.ExitCode)}
 			}
 			return nil
 		},

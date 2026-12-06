@@ -28,10 +28,25 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := newRoot().ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(exitCodeOf(err))
+	root := newRoot()
+	if err := root.ExecuteContext(ctx); err != nil {
+		code := exitCodeOf(err)
+		if on, flagErr := root.PersistentFlags().GetBool("json"); flagErr == nil && on {
+			_ = printJSON(os.Stderr, map[string]any{"error": errorMessage(err)})
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
 	}
+}
+
+// errorMessage carries an api.Error's code next to its message when the failure has one.
+func errorMessage(err error) map[string]string {
+	var detail api.Error
+	if errors.As(err, &detail) {
+		return map[string]string{"code": detail.Code, "message": detail.Message}
+	}
+	return map[string]string{"message": err.Error()}
 }
 
 // exitError ends the CLI with a specific status after main prints its message.
@@ -68,6 +83,9 @@ func newRoot() *cobra.Command {
 		Short: "Print the heph version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if jsonEnabled(cmd) {
+				return printJSON(cmd.OutOrStdout(), map[string]string{"version": cmd.Root().Version})
+			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), cmd.Root().Version)
 			return err
 		},

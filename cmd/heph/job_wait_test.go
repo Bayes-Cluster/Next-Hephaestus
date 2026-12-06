@@ -61,7 +61,8 @@ func TestJobWaitCLI(t *testing.T) {
 		args, requests           []string
 	}{
 		{name: "succeeded", status: "Succeeded", args: wait, requests: []string{get25}},
-		{name: "failed", status: "Failed", diagnostic: `job "demo" failed`, args: wait, requests: []string{get25}},
+		// With --json the error line is a JSON object, so the quotes in the message are escaped.
+		{name: "failed", status: "Failed", diagnostic: `job \"demo\" failed`, args: wait, requests: []string{get25}},
 		{name: "timeout", status: "Running", diagnostic: "timed out", code: 124, args: append(slices.Clone(wait), "--wait-timeout=200ms"), requests: []string{get1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

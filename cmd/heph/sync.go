@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 )
@@ -132,10 +135,16 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 					return err
 				case <-pending:
 					pending = nil
-					if err := upload(); err != nil && ctx.Err() == nil {
-						fmt.Fprintln(cmd.ErrOrStderr(), "Workspace sync:", err)
-						schedule(time.Second)
+					err := upload()
+					if err == nil {
+						continue
 					}
+					if !syncTransient(err) || ctx.Err() != nil {
+						// Permanent errors end the watch: the error prints once, from main.
+						return err
+					}
+					fmt.Fprintln(cmd.ErrOrStderr(), "Workspace sync:", err)
+					schedule(time.Second)
 				}
 			}
 		}}
@@ -145,10 +154,25 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 	return cmd
 }
 
+// syncTransient reports whether an upload error is worth retrying in --watch: the server's
+// transient codes, or a connection-level transport failure such as a server restart. A
+// credential failure surfaces as a plain error and ends the watch; main prints it once.
+func syncTransient(err error) bool {
+	var apiErr api.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "BAD_GATEWAY", "UNAVAILABLE", "NOT_READY":
+			return true
+		}
+		return false
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The
 // summary goes to stderr because stdout carries the output of the command that follows.
-func syncDevPodWorkspace(cmd *cobra.Command, c *heph.Client, name, dest string) error {
-	count, err := c.SyncWorkspace(cmd.Context(), name, dest, ".")
+func syncDevPodWorkspace(cmd *cobra.Command, c *heph.Client, name, dest string) error {	count, err := c.SyncWorkspace(cmd.Context(), name, dest, ".")
 	if err != nil {
 		return err
 	}
