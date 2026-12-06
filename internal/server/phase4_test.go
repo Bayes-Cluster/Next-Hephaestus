@@ -543,9 +543,10 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		ledger.Entries[0].EntryType != "charge" || string(ledger.Entries[0].Username) != `"alice"` {
 		t.Fatalf("ledger = %s, want one own charge, decode error: %v", w.Body, err)
 	}
-	// The full ledger, top-up included, is the administrators' view over HTTP too.
+	// The full ledger, top-up included, is the administrators' view over HTTP too: each names
+	// the group explicitly, since the bootstrap administrator has no default group.
 	for _, who := range []string{"lead", "admin"} {
-		w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", who, ""), 200, "")
+		w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?group=lab&limit=10", who, ""), 200, "")
 		if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 2 || len(ledger.Entries) != 2 {
 			t.Fatalf("%s ledger = %s, want both entries, decode error: %v", who, w.Body, err)
 		}
