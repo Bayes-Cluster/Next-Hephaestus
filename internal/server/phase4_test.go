@@ -322,7 +322,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	}
 	cfg.Datasets, cfg.Tenant.AutoApprove = nil, false
 	cfg.Auth.AdminUsernames = []string{"admin"}
-	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-lead": "lead", "fixture-member": "alice"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-bob": "bob", "fixture-lead": "lead", "fixture-member": "alice"}
 	cfg.Billing = config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}
 	v, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
@@ -448,11 +448,13 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		!slices.Equal(rows[2], []string{raw.Buckets[1].ID, id, "window", "", "", "", "2026-04-01T23:59:00Z", "0", "0", "1.5", "1234567", "0"}) {
 		t.Fatalf("usage CSV = %v, %v", rows, err)
 	}
-	// A tenant outside the group learns nothing about its balance, usage or ledger.
+	// A tenant outside the group learns nothing about its balance, usage or ledger. Bob has
+	// authenticated but joined no group; the platform administrator is a member here and reads
+	// every row.
 	for _, path := range []string{"/api/v1/billing/summary?group=lab", "/api/v1/billing/ledger?group=lab", usage + "&group=lab"} {
-		checkRequest(t, h, bear("GET", path, "admin", ""), 404, "group not found")
+		checkRequest(t, h, bear("GET", path, "bob", ""), 404, "group not found")
 	}
-	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "admin", ""), 404, "no default group")
+	checkRequest(t, h, bear("GET", "/api/v1/billing/summary", "bob", ""), 404, "no default group")
 	if _, err := db.AdvanceArrears(ctx, time.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
