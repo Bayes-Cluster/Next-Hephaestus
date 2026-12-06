@@ -3,6 +3,7 @@ package k8s
 import (
 	"database/sql"
 	"errors"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -138,8 +139,10 @@ func TestArchivedGroupDevPodLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ns, name = "u-alice", "studio"
+	labels := maps.Clone(devSelector)
+	labels[devPodLabel], labels[groupLabel] = name, "lab"
 	d := &apps.Deployment{
-		ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: map[string]string{devPodLabel: name, groupLabel: "lab"}},
+		ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: labels},
 		Spec: apps.DeploymentSpec{Replicas: ptr.To[int32](1), Template: core.PodTemplateSpec{
 			ObjectMeta: meta.ObjectMeta{Labels: map[string]string{devPodLabel: name, groupLabel: "lab"}}}},
 	}

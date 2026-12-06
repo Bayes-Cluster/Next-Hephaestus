@@ -135,7 +135,8 @@ func TestArtifactListingActsUnderOneGroup(t *testing.T) {
 		t.Fatalf("carol's lab page after the group publication = %q", artifactNames(rows))
 	}
 	if rows, _ := artifactPage(t, db, "bob", "other", all); !slices.Equal(artifactNames(rows), []string{
-		"alice/released [v1:approved]", "bob/alpha [v1:private owned]", "bob/open [v1:approved owned]", "group/other/team [v1:approved owned]",
+		"alice/released [v1:approved]", "bob/alpha [v1:private owned]", "bob/open [v1:approved owned]",
+		"group/other/notes [v1:private]", "group/other/team [v1:approved owned]",
 	}) {
 		t.Fatalf("bob's page = %q", artifactNames(rows))
 	}

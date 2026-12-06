@@ -411,15 +411,21 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	if _, _, err := m.DevPods.OpenDevPod(ctx, ns, name, 0); !errors.As(err, &detail) || detail.Code != "DEV_POD_STOPPED" {
 		t.Fatalf("runtime stop auto-woke: %v", err)
 	}
-	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)}); err == nil || reason() != stopRuntime {
-		t.Fatalf("accepted a negative runtime limit: %v", err)
+	// A negative limit turns the runtime limit off: the update succeeds without resuming the
+	// stopped DevPod.
+	off, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)})
+	if err != nil || off.MaxRuntimeMinutes != -1 {
+		t.Fatalf("runtime off update = %+v, %v", off, err)
 	}
-	// Only an explicit start resumes it, and that restarts the runtime clock:
-	// half a minute later is past the old limit but inside the new one.
+	if got := reason(); got != stopRuntime {
+		t.Fatalf("runtime off update resumed the DevPod: %q", got)
+	}
+	// Only an explicit start resumes it, and from then on no reap applies, however far past
+	// the old one-minute limit the clock reads.
 	if _, err := m.DevPods.StartDevPod(ctx, ns, name); err != nil {
 		t.Fatal(err)
 	}
-	reap(time.Now().Add(30 * time.Second))
+	reap(start.Add(6 * time.Hour))
 	if got := reason(); got != "" {
 		t.Fatalf("resumed DevPod stopped again with %q", got)
 	}

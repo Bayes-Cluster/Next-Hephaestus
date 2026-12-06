@@ -123,7 +123,9 @@ func TestGroupArtifactAPI(t *testing.T) {
 			t.Fatalf("listing for %s = %+v, %v, want %d", id, items, err, want)
 		}
 	}
-	checkListing(carol.ID, 0)
+	// Carol is a member of lab (joined above): the approved read rule shows her the group's
+	// private, unpublished artifact under its own group.
+	checkListing(carol.ID, 1)
 	publish := endpoint + "/" + a.ID + "/publish"
 	checkRequest(t, h, post(publish, "bob", `{"version":1}`), 409, "artifact is unavailable")
 	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 202, `"status":"copying"`)
