@@ -1,13 +1,13 @@
 import { useRef, useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
 import { Link } from "react-router"
-import { Choice, ConfirmDialog, FormDialog, PageToolbar, QuantityField, QueryState, Status, TextField, formText, memoryUnits, quantityText } from "@/components/dashboard"
+import { Choice, ConfirmDialog, ErrorAlert, FormDialog, PageToolbar, QuantityField, QueryState, Status, TextField, formText, memoryUnits, quantityText } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { mutate, resource, useQuery } from "@/lib/api"
+import { messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { formatBytes, formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
 import { readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
@@ -151,6 +151,7 @@ export function Storage() {
   const exports = useQuery<DataExport[]>("/api/v1/exports", undefined, { enabled: tab === "exports" })
   const query = showVolumes ? volumes : tab === "secrets" ? secrets : tab === "data" ? data : tab === "sources" ? sources : exports
   const [dialog, setDialog] = useState<StorageDialog>()
+  const [retryError, setRetryError] = useState("")
   const primary = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
@@ -181,8 +182,12 @@ export function Storage() {
       <TabsTrigger value="sources">Sources</TabsTrigger>
       <TabsTrigger value="exports">Exports</TabsTrigger>
     </TabsList>} actions={<Button ref={primary} size="sm" disabled={query.loading && !query.data}
-      onClick={(event) => openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)}>
-      <Plus />{showVolumes ? "Create volume" : "Set secret"}
+      onClick={(event) => {
+        // The primary action belongs to the tab it creates in; the other tabs refresh instead.
+        if (!showVolumes && tab !== "secrets") { query.refetch().then(() => {}); return }
+        openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)
+      }}>
+      <Plus />{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : "Refresh"}
     </Button>} />
     <span role="status" className="sr-only">{query.data && query.refreshing && "Refreshing…"}</span>
     <TabsContent value="volumes" className="min-w-0">
@@ -210,7 +215,8 @@ export function Storage() {
       <QueryState query={data}>
         <DataTable columns={dataColumns} rowId={(object) => `${object.prefix ? "*" : ""}${object.path}`} empty="No objects"
           data={[...(data.data?.objects ?? []).map((object) => ({ ...object, prefix: false })),
-            ...(data.data?.prefixes ?? []).map((prefix) => ({ path: prefix, size: 0, prefix: true }))]}
+            // A prefix is not an object: it has no size of its own.
+            ...(data.data?.prefixes ?? []).map((prefix) => ({ path: prefix, size: null as unknown as number, prefix: true }))]}
           actions={{ render: ({ path, prefix }) => <DeleteMenu name={prefix ? `${path}*` : path} disabled={data.loading}
             onDelete={(button) => openDialog({ action: "delete-data", path, recursive: prefix }, button)} /> }} />
       </QueryState>
@@ -227,7 +233,11 @@ export function Storage() {
         <DataTable columns={exportColumns} data={exports.data} rowId={(row) => row.id} empty="No exports yet"
           actions={{ render: (row) => <Button size="sm" variant="outline" aria-label={`Retry export ${row.destination}`}
             disabled={exports.loading || row.status !== "failed"}
-            onClick={() => void mutate(resource("exports", row.id) + "/retry", "POST").then(() => exports.refetch())}>Retry</Button> }} />
+            onClick={() => {
+              setRetryError("")
+              mutate(resource("exports", row.id) + "/retry", "POST").then(() => exports.refetch()).catch((err) => setRetryError(messageOf(err)))
+            }}>Retry</Button> }} />
+        {retryError && <ErrorAlert>{retryError}</ErrorAlert>}
       </QueryState>
     </TabsContent>
     {dialog?.action === "create" && <CreateVolume classes={classes.data ?? []} error={classes.error} controls={dialogControls}

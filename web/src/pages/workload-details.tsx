@@ -11,7 +11,7 @@ import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { groupLabel } from "@/lib/groups"
-import { isLiveStatus, isWorkflowTerminal } from "@/lib/status"
+import { isImportTransferring, isLiveStatus, isWorkflowTerminal } from "@/lib/status"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -219,7 +219,7 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
     enabled: Boolean(saved),
     refetchInterval: (query) => {
       const status = query.state.data?.versions.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
-      return status === "importing" ? 2000 : false
+      return isImportTransferring(status ?? "") ? 2000 : false
     },
   })
   const version = detail.data?.versions.find((version) => version.id === saved?.id) ?? saved
@@ -280,10 +280,9 @@ function CopyLogPath({ path, pod }: { path: string; pod: string }) {
 type WorkflowAction = "Terminate" | "Delete"
 
 export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: () => void }) {
-  // Terminate converges to a terminal phase on its own, so the drawer polls until it does.
-  const [converging, setConverging] = useState(false)
   // Terminate converges to a terminal phase on its own; the drawer polls until it does, and
   // otherwise leaves the refreshes to the event stream.
+  const [converging, setConverging] = useState(false)
   const query = useQuery<WorkflowInfo | null>(path, get, {
     refetchInterval: ({ state }) => converging && state.data && !isWorkflowTerminal(state.data.status) ? 3000 : false,
   })

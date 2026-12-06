@@ -117,8 +117,9 @@ export function StorageFields() {
       <Combobox label="Volume" name="mount_volume"
         options={bound.map(({ name }) => ({ value: name }))} />
       <TextField label={index === 0 ? "Mount path" : undefined} name="mount_path" required />
+      {/* The checkbox carries its row so the reader can pair it with the right mount. */}
       <label className="flex items-center gap-2 text-sm">
-        <Checkbox name="mount_read_only" />Read-only
+        <Checkbox name="mount_read_only" value={String(index)} />Read-only
       </label>
     </div>)}
     <Button type="button" variant="outline" onClick={() => setMountRows(mountRows + 1)}>Add volume mount</Button>
@@ -139,13 +140,15 @@ export function readStorageForm(form: FormData): { env?: Record<string, string>;
   const mounts: MountSpec[] = []
   const volumeNames = form.getAll("mount_volume")
   const paths = form.getAll("mount_path")
-  const readonlys = form.getAll("mount_read_only")
+  // Only the checked read-only boxes reach the form, and each carries its row index.
+  const readonlyRows = new Set(form.getAll("mount_read_only").map(String))
   volumeNames.forEach((volume, index) => {
     const name = String(volume).trim()
     const mountPath = String(paths[index] ?? "").trim()
     if (!name && !mountPath) return
     if (!name || !mountPath.startsWith("/")) throw new Error("Select a volume and enter an absolute mount path.")
-    mounts.push({ type: "volume", name, mount_path: mountPath, read_only: readonlys[index] === "on" })
+    // The server's mount types are vol, dataset, s3 and ext-s3; a volume mount is vol.
+    mounts.push({ type: "vol", name, mount_path: mountPath, read_only: readonlyRows.has(String(index)) })
   })
   const envSecrets = form.getAll("env_secret").map(String)
   return {

@@ -25,10 +25,25 @@ describe("readStorageForm", () => {
     const data = new FormData()
     data.append("mount_volume", "cache")
     data.append("mount_path", "/cache")
-    data.append("mount_read_only", "on")
+    data.append("mount_read_only", "0")
     data.append("mount_volume", "")
     data.append("mount_path", "")
-    expect(readStorageForm(data)).toEqual({ mounts: [{ type: "volume", name: "cache", mount_path: "/cache", read_only: true }] })
+    expect(readStorageForm(data)).toEqual({ mounts: [{ type: "vol", name: "cache", mount_path: "/cache", read_only: true }] })
+  })
+
+  // Only the checked boxes reach the form, and each carries its row: with two mounts where
+  // only the second is read-only, the flags land on the right rows.
+  it("pairs read-only flags with their own rows", () => {
+    const data = new FormData()
+    data.append("mount_volume", "cache")
+    data.append("mount_path", "/cache")
+    data.append("mount_volume", "models")
+    data.append("mount_path", "/models")
+    data.append("mount_read_only", "1")
+    expect(readStorageForm(data)).toEqual({ mounts: [
+      { type: "vol", name: "cache", mount_path: "/cache", read_only: false },
+      { type: "vol", name: "models", mount_path: "/models", read_only: true },
+    ] })
   })
 
   it("refuses a mount without a volume or an absolute path", () => {

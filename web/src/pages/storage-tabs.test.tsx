@@ -33,10 +33,11 @@ test("data, sources and exports tabs", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><Storage /></QueryClientProvider>)
 
-  // Radix Tabs activate on pointer down, not on click.
+  // Radix Tabs activate on pointer down, not on click. The prefix row shows its path; only
+  // the delete action is labelled with the wildcard the confirmation would use.
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Data" }), { button: 0 })
   expect(await screen.findByText("runs/weights.bin")).toBeInTheDocument()
-  expect(screen.getByText("runs/*")).toBeInTheDocument()
+  expect(screen.getByText("runs/")).toBeInTheDocument()
   fireEvent.click(screen.getAllByRole("button", { name: "Actions for runs/*" })[0])
   fireEvent.click(await screen.findByRole("button", { name: "Delete data" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(

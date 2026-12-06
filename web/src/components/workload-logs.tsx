@@ -79,7 +79,9 @@ function LogTail({ endpoint, missing, pods }: LogProps & FollowProps) {
       (message) => {
         setFollowError(message)
         setFollow(false)
-      })
+      },
+      // The server closes the stream when the log ends: following is over.
+      () => setFollow(false))
   }
 
   async function copyLogs(container: HTMLElement | undefined) {
@@ -95,7 +97,7 @@ function LogTail({ endpoint, missing, pods }: LogProps & FollowProps) {
           onChange={(event) => setFilter(event.target.value)} className="h-8 w-40 bg-background" />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-      {!!pods?.length && <Select value={pod} onValueChange={setPod}>
+      {!!pods?.length && <Select value={pod || "all"} onValueChange={(value) => setPod(value === "all" ? "" : value)}>
         <SelectTrigger aria-label="Pod" size="sm"><SelectValue placeholder="All pods" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All pods</SelectItem>
@@ -168,7 +170,7 @@ async function readLogTail(url: string, signal: AbortSignal): Promise<LogOutput>
 // followLogs streams an SSE log endpoint over fetch — not EventSource, which would reconnect
 // every few seconds after the server closes the stream when the log ends — appending each
 // frame's line until the stream closes, and reporting an `event: error` frame.
-async function followLogs(url: string, signal: AbortSignal, onLine: (line: string) => void, onError: (message: string) => void) {
+async function followLogs(url: string, signal: AbortSignal, onLine: (line: string) => void, onError: (message: string) => void, onEnd: () => void) {
   try {
     const response = await request(url, { signal, cache: "no-store" })
     const reader = response.body?.getReader()
@@ -177,7 +179,10 @@ async function followLogs(url: string, signal: AbortSignal, onLine: (line: strin
     let buffer = ""
     while (true) {
       const { done, value } = await reader.read()
-      if (done) return
+      if (done) {
+        onEnd()
+        return
+      }
       buffer += decoder.decode(value, { stream: true })
       let index
       while ((index = buffer.indexOf("\n\n")) >= 0) {

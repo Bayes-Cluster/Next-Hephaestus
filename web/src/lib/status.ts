@@ -11,6 +11,12 @@ export function isWorkflowTerminal(status: string) {
   return status === "Succeeded" || status === "Failed" || status === "Error"
 }
 
+// A terminating workflow still runs pods until the executor drains them, so the Overview
+// counts it under running.
+export function isWorkflowRunning(status: string) {
+  return status === "Running" || status === "Terminating"
+}
+
 // A live workload record is one still on its way somewhere: history rows, including a Deleted
 // one, are finished.
 export function isLiveStatus(status: string) {

@@ -14,6 +14,7 @@ import { devPodInventoryInterval, devPodsPath, readDevPodInventory } from "@/lib
 import { formatCPU, formatCredits, formatMemory, humanize, number, quantity } from "@/lib/format"
 import type { GroupScope } from "@/lib/groups"
 import { workloadTypes, type BillingSummary, type DevPodInfo, type GroupMembership, type JobInfo, type MeResponse, type QueueInfo, type Quota, type WorkflowInfo } from "@/lib/types"
+import { isWorkflowRunning } from "@/lib/status"
 import { workloadLink } from "@/lib/workload-links"
 import { usageTone } from "@/lib/utils"
 
@@ -159,8 +160,7 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
     ...workflows.map(({ name, status }) => ({ kind: "workflow", name, status, to: workloadLink("workflows", name) })),
   ]
   return {
-    // A terminating workflow still runs pods until the executor drains them.
-    running: rows.filter((row) => row.status === "Running" || row.status === "Terminating"),
+    running: rows.filter((row) => isWorkflowRunning(row.status)),
     blocked: rows.filter((row) => blockedStatuses[row.kind]?.includes(row.status) || row.stopReason === "billing_hold"),
   }
 }

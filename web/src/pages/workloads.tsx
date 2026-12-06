@@ -163,8 +163,8 @@ export function Workloads({ group, scope }: PageProps) {
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
               onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined}
-            submitWorkflow={kind === "workflows" ? (renderTrigger) => <SubmitWorkflow group={group}
-              onCreated={(workflow) => openCreated({ name: workflow.name, uid: workflow.name })} renderTrigger={renderTrigger} /> : undefined} />}
+            submitWorkflow={kind === "workflows" ? <SubmitWorkflow group={group}
+              onCreated={(workflow) => openCreated({ name: workflow.name, uid: workflow.name })} /> : undefined} />}
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
@@ -199,7 +199,7 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
   removed?: ReadonlySet<string>
   createDevPod?: React.ReactNode
   createJob?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
-  submitWorkflow?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
+  submitWorkflow?: React.ReactNode
 }) {
   const client = useQueryClient()
   const createTrigger = useRef<HTMLDivElement>(null)
@@ -247,10 +247,11 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
   })
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
   const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status
-  const renderList = (jobTrigger?: React.ReactNode, workflowTrigger?: React.ReactNode) => <>
+  const submitTrigger = useRef<HTMLDivElement>(null)
+  const renderList = (jobTrigger?: React.ReactNode) => <>
     {toolbar && createDevPod && createPortal(<div ref={createTrigger} className={empty ? "[&>button]:hidden" : undefined}>{createDevPod}</div>, toolbar)}
+    {toolbar && submitWorkflow && createPortal(<div ref={submitTrigger} className={empty ? "[&>button]:hidden" : undefined}>{submitWorkflow}</div>, toolbar)}
     {toolbar && !empty && jobTrigger && createPortal(jobTrigger, toolbar)}
-    {toolbar && !empty && workflowTrigger && createPortal(workflowTrigger, toolbar)}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
       <Select value={status || "all"} onValueChange={(value) => setFilter("status", value === "all" ? "" : value)}>
         <SelectTrigger aria-label="Job status" size="sm"><SelectValue /></SelectTrigger>
@@ -265,6 +266,8 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
         rowId={(item) => `${item.name}:${item.uid ?? ""}`} empty={`No ${label.toLowerCase()}`}
         emptyAction={empty && (jobTrigger ?? (createDevPod && <Button size="sm" onClick={() => createTrigger.current?.querySelector("button")?.click()}>
           Create DevPod
+        </Button>) ?? (submitWorkflow && <Button size="sm" onClick={() => submitTrigger.current?.querySelector("button")?.click()}>
+          Submit Workflow
         </Button>))} enableSorting={!jobs} />
       {jobs && (pages.length > 0 || next) && <div className="mt-2 flex gap-2">
         <Button size="sm" variant="outline" disabled={!pages.length} onClick={() => show((updated) => {
@@ -276,6 +279,5 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
       </div>}
     </QueryState>
   </>
-  if (submitWorkflow) return submitWorkflow((trigger) => renderList(undefined, trigger))
   return createJob ? createJob(renderList) : renderList()
 }

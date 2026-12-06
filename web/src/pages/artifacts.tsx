@@ -108,9 +108,10 @@ function putArchive(transfer: UploadTransfer, file: File, progress: (value: numb
 }
 
 // The upload session is state, not a ref: the submit label and the file input depend on it, so
-// every change re-renders. Closing the dialog aborts the transfer; the server supersedes the
-// awaiting upload row, so the reopened dialog starts a fresh upload at once.
-function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
+// every change re-renders. A running transfer can be cancelled in flight — the controller
+// aborts, the dialog stays open and resets, and the server supersedes the awaiting upload row,
+// so the next upload starts fresh. Closing the dialog aborts the transfer the same way.
+export function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   target: Extract<ArtifactDialog, { action: "upload" }>
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
@@ -120,15 +121,32 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   const [file, setFile] = useState<File>()
   const [session, setSession] = useState<{ transfer: UploadTransfer; uploaded: boolean }>()
   const controller = useRef<AbortController | undefined>(undefined)
+  const cancelled = useRef(false)
   const path = resource("artifacts", target.artifact.id) + "/uploads"
   useEffect(() => () => controller.current?.abort(), [])
 
+  function cancel() {
+    cancelled.current = true
+    controller.current?.abort()
+    controller.current = undefined
+    setSession(undefined)
+    setProgress(undefined)
+  }
+
   async function upload() {
+    cancelled.current = false
     const done = new AbortController()
     controller.current = done
     try {
       await uploadAndConfirm(done.signal)
       await refresh()
+    } catch (err) {
+      if (cancelled.current) {
+        // The user cancelled: the dialog stays open for a fresh upload, so the form reports
+        // no error and keeps running.
+        return false as const
+      }
+      throw err
     } finally {
       controller.current = undefined
     }
@@ -165,6 +183,7 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   return <FormDialog title="Upload archive" description={`${target.artifact.name} v${target.version}`}
     submit={session?.uploaded ? "Confirm import" : session ? "Retry upload" : "Upload and import"}
     submitDisabled={!file} onSubmit={upload}
+    cancelBusy={session && !session.uploaded ? { label: "Cancel upload", onCancel: cancel } : undefined}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
     <label className="grid gap-1 text-sm">
       Archive

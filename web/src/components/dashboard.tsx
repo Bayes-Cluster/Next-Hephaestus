@@ -333,10 +333,13 @@ export function Combobox({ name, label, options, defaultValue = "", value: contr
   </>}</Field>
 }
 
-export function FormDialog({ title, description, submit, destructive, submitDisabled, wide, onClose, onCloseAutoFocus, onSubmit, children }: {
+export function FormDialog({ title, description, submit, destructive, submitDisabled, wide, cancelBusy, onClose, onCloseAutoFocus, onSubmit, children }: {
   title: string; description?: string; submit: string; destructive?: boolean; submitDisabled?: boolean
   // wide gives a form with side-by-side fields the room to show a number next to its unit.
   wide?: boolean
+  // cancelBusy offers a control that stays clickable while the submit runs, for forms whose
+  // work can be abandoned mid-flight, such as an archive upload.
+  cancelBusy?: { label: string; onCancel: () => void }
   onCloseAutoFocus?: (event: Event) => void
   onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
@@ -366,6 +369,7 @@ export function FormDialog({ title, description, submit, destructive, submitDisa
         {error && <ErrorAlert>{error}</ErrorAlert>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          {cancelBusy && <Button type="button" variant="outline" disabled={!busy} onClick={cancelBusy.onCancel}>{cancelBusy.label}</Button>}
           <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy || submitDisabled}>{busy && <LoaderCircle className="animate-spin" />}{submit}</Button>
         </DialogFooter>
       </form>
