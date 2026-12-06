@@ -113,4 +113,10 @@ func TestStdioNewToolGoldens(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &artifact); err != nil || artifact.Name != "weights" || len(artifact.Versions) != 1 {
 		t.Fatalf("artifact decode = %+v, %v", artifact, err)
 	}
+
+	// A path as a name is refused by the client itself, before any request, with the code.
+	got, failed = call("get_artifact", map[string]any{"id": "../etc"})
+	if !failed || !strings.Contains(got, "INVALID_ARGUMENT: invalid resource name") {
+		t.Fatalf("get_artifact with a path name = %s (error %v), want the coded refusal", got, failed)
+	}
 }
