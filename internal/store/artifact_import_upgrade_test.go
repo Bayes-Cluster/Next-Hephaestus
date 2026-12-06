@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,8 +11,9 @@ import (
 )
 
 // legacyImportRows installs the artifact_imports shape the sentinels came from, with one row
-// per state.
-func legacyImportRows(t *testing.T, raw *sql.DB, tenant string, withRecovery bool, versions []api.ArtifactVersion) {
+// per state. The raw connection speaks the driver's own dialect, so the statements use the
+// driver's placeholders and nothing SQLite-specific.
+func legacyImportRows(t *testing.T, raw *sql.DB, driver, tenant string, withRecovery bool, versions []api.ArtifactVersion) {
 	t.Helper()
 	old := `CREATE TABLE artifact_imports (
 		version_id TEXT PRIMARY KEY REFERENCES artifact_versions(id), tenant_id TEXT NOT NULL REFERENCES tenants(id),
@@ -27,6 +29,12 @@ func legacyImportRows(t *testing.T, raw *sql.DB, tenant string, withRecovery boo
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	placeholder := func(n int) string {
+		if driver == "postgres" {
+			return fmt.Sprintf("$%d", n)
+		}
+		return "?"
+	}
 	insert := func(version int, source, key, status string, recovery int) {
 		t.Helper()
 		if !withRecovery && version == 3 {
@@ -37,7 +45,9 @@ func legacyImportRows(t *testing.T, raw *sql.DB, tenant string, withRecovery boo
 		stmt := `INSERT INTO artifact_imports
 			(version_id,tenant_id,group_id,source,job_uid,idempotency_key,status,error,created_at` +
 			map[bool]string{true: ",recovery_until", false: ""}[withRecovery] + `)
-			VALUES (?,?,?,?,?,?,?,'',1000` + map[bool]string{true: ",?", false: ""}[withRecovery] + `)`
+			VALUES (` + placeholder(1) + `,` + placeholder(2) + `,` + placeholder(3) + `,` + placeholder(4) + `,` +
+			placeholder(5) + `,` + placeholder(6) + `,` + placeholder(7) + `,'',1000` +
+			map[bool]string{true: "," + placeholder(8), false: ""}[withRecovery] + `)`
 		args := []any{versions[version-1].ID, tenant, "lab", source, "", key, status}
 		if withRecovery {
 			args = append(args, recovery)
@@ -106,7 +116,10 @@ func TestUpgradeArtifactImportStates(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				legacyImportRows(t, raw, alice.ID, withRecovery, versions)
+				// Closing the raw connection must happen even when the fixture fails mid-way: a
+				// left-open connection blocks the PostgreSQL test database's cleanup.
+				defer raw.Close()
+				legacyImportRows(t, raw, driver, alice.ID, withRecovery, versions)
 				if err := raw.Close(); err != nil {
 					t.Fatal(err)
 				}
