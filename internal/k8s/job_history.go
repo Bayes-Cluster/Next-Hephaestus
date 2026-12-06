@@ -185,7 +185,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 			return err
 		}
 	}
-	for _, informer := range []cache.SharedIndexInformer{c.jobs, c.deployments, c.resources[JobSets], c.resources[Workflows]} {
+	for _, informer := range []cache.SharedIndexInformer{c.deployments, c.resources[JobSets], c.resources[Workflows]} {
 		if informer == nil {
 			continue
 		}
@@ -199,6 +199,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 					return
 				}
 				queue.Add(&snapshot{job.UID, func(ctx context.Context) error {
+					m.refineFailureReason(ctx, object, &job)
 					return m.saveDeletingHistory(ctx, object, historyEvidence{Job: &job}, deleted)
 				}})
 			}
@@ -227,6 +228,7 @@ func (m *dependencies) recordJob(ctx context.Context, object meta.Object, delete
 	if !ok {
 		return
 	}
+	m.refineFailureReason(ctx, object, &job)
 	job.InitialSnapshot = true
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -247,6 +249,53 @@ func (m *dependencies) persistJobHistory(ctx context.Context, job api.JobRecord)
 	}
 	job.TenantID = tenant.ID
 	return m.historyStore.RecordJob(ctx, job)
+}
+
+// refineFailureReason surfaces the child Job's cause for a failed single-replica
+// job: with maxRestarts 0 the JobSet reports its generic restart reason where a
+// batch Job said BackoffLimitExceeded or DeadlineExceeded. Multi-replica groups
+// keep the JobSet reason because a group restart is what failed them.
+func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Object, job *api.JobRecord) {
+	if job.Kind != api.KindJob || job.Status != "Failed" {
+		return
+	}
+	switch job.Reason {
+	case "ReachedMaxRestarts", "JobSetFailed", "RestartJobSet":
+	default:
+		return
+	}
+	set, ok := object.(*unstructured.Unstructured)
+	if !ok || set.GetKind() != jobSetKind {
+		return
+	}
+	replicas := int64(1)
+	replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+	if len(replicated) > 0 {
+		if entry, ok := replicated[0].(map[string]any); ok {
+			parallelism, found, _ := unstructured.NestedInt64(entry, "template", "spec", "parallelism")
+			if found {
+				replicas = parallelism
+			}
+		}
+	}
+	if replicas > 1 {
+		return
+	}
+	children, err := m.listJobs(ctx, set.GetNamespace(), meta.ListOptions{})
+	if err != nil {
+		return
+	}
+	for _, child := range children.Items {
+		if !jobSetChild(&child) || !meta.IsControlledBy(&child, object) {
+			continue
+		}
+		for _, c := range child.Status.Conditions {
+			if c.Type == batch.JobFailed && c.Status == core.ConditionTrue {
+				job.Reason = c.Reason
+				return
+			}
+		}
+	}
 }
 
 func (m *dependencies) historyExitCode(ctx context.Context, object meta.Object, job api.JobRecord) *int32 {

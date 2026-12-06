@@ -13,6 +13,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -441,5 +442,71 @@ func TestSubmissionRunsUnderTheRequestGroup(t *testing.T) {
 	samples, err := m.Observer.BillingSamples(ctx)
 	if err != nil || len(samples) != 1 || samples[0].Namespace != ns || samples[0].GroupID != "lab" || samples[0].Bucket.WorkloadUID != "billed" {
 		t.Fatalf("samples = %+v, %v", samples, err)
+	}
+}
+
+func TestListJobsIgnoresTerminatingNamesakePods(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	now := meta.Now()
+	set := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": jobSetVersion, "kind": jobSetKind, "spec": map[string]any{"suspend": false}}}
+	set.SetName("train")
+	set.SetNamespace("tenant")
+	set.SetUID("uid-new")
+	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "train-worker-0", Namespace: "tenant", UID: "child-new",
+		OwnerReferences: []meta.OwnerReference{{APIVersion: jobSetVersion, Kind: jobSetKind, Name: "train", UID: "uid-new", Controller: ptr.To(true)}}}}
+	// A cancelled run with the same name leaves terminating pods behind; they
+	// must not flip the resubmitted job to Running.
+	oldPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "old-pod", Namespace: "tenant", UID: "old", DeletionTimestamp: &now,
+		Labels:          map[string]string{jobSetLabel: "train", managedLabel: managedValue},
+		OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "old-worker", UID: "child-old", Controller: ptr.To(true)}}},
+		Status: core.PodStatus{Phase: core.PodRunning}}
+	newPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "new-pod", Namespace: "tenant", UID: "new",
+		Labels:          map[string]string{jobSetLabel: "train", managedLabel: managedValue},
+		OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "train-worker-0", UID: "child-new", Controller: ptr.To(true)}}},
+		Status: core.PodStatus{Phase: core.PodRunning}}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		JobSets: "JobSetList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set)
+	jobs := New(fake.NewSimpleClientset(child, oldPod, newPod), dyn, cfg).Jobs
+	got, err := jobs.ListJobs(t.Context(), "tenant", api.JobListOptions{})
+	if err != nil || len(got) != 1 || got[0].Name != "train" || got[0].Status != "Running" {
+		t.Fatalf("jobs = %+v, err = %v", got, err)
+	}
+	if len(got[0].Pods) != 1 || got[0].Pods[0].Name != "new-pod" {
+		t.Fatalf("terminating namesake pod leaked into the new job: %+v", got[0].Pods)
+	}
+}
+
+func TestHelperJobsBlockVolumeAndGroupDeletion(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	helper := func(name, uid string, volumes []core.Volume) *batch.Job {
+		return &batch.Job{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "u-alice", UID: types.UID(uid),
+			Labels: map[string]string{queueLabel: config.QueueName("lab"), groupLabel: "lab"}},
+			Spec: batch.JobSpec{Template: core.PodTemplateSpec{Spec: core.PodSpec{Volumes: volumes}}}}
+	}
+	export := helper("heph-export-1", "export", []core.Volume{{Name: "source",
+		VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: "cache"}}}})
+	importJob := helper("artifact-import-fixture", "import", nil)
+	claim := &core.PersistentVolumeClaim{ObjectMeta: meta.ObjectMeta{Name: "cache", Namespace: "u-alice", UID: "claim",
+		Labels: map[string]string{tenant.VolumeManagerLabel: tenant.UserVolume}}}
+	client := fake.NewSimpleClientset(export, importJob, claim)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		JobSets: "JobSetList", Workflows: "WorkflowList",
+		{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"})
+	m := New(client, dyn, cfg)
+	uses, err := m.Storage.volumeUses(t.Context(), "u-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := uses["cache"]; len(refs) != 1 || refs[0].Kind != api.KindJob || refs[0].Name != "heph-export-1" {
+		t.Fatalf("volume uses = %+v", refs)
+	}
+	if err := m.Storage.DeleteVolume(t.Context(), "u-alice", "cache"); err == nil || !strings.Contains(err.Error(), "heph-export-1") {
+		t.Fatalf("DeleteVolume with a mounted export helper = %v", err)
+	}
+	if err := m.Observer.CheckGroupReferences(t.Context(), "lab"); err == nil || !strings.Contains(err.Error(), "Job") {
+		t.Fatalf("CheckGroupReferences with a running import Job = %v", err)
 	}
 }

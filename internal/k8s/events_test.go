@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 )
 
 func TestJobHistorySnapshotAfterSQLDeadline(t *testing.T) {
@@ -157,6 +158,101 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("history snapshot was not replayed")
+}
+
+func TestJobHistoryStartTimeIsTheFirstAttempt(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "issuer", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	if err := db.RecordJob(ctx, api.JobRecord{UID: "restarted", TenantID: u.ID, Group: "lab", Namespace: u.Namespace,
+		Name: "train", Kind: api.KindJob, Status: "Running"}); err != nil {
+		t.Fatal(err)
+	}
+	// Each child Job attempt contributes its own start through the owner map;
+	// a recreated child starts later and the upsert keeps the earliest.
+	if err := db.RecordHistoryOwner(ctx, u.Namespace, "child-1", "restarted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryOwner(ctx, u.Namespace, "child-2", "restarted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryStart(ctx, "child-1", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordHistoryStart(ctx, "child-2", first.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordJob(ctx, api.JobRecord{UID: "queued", TenantID: u.ID, Group: "lab", Namespace: u.Namespace,
+		Name: "waiting", Kind: api.KindJob, Status: "Queued"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.JobHistory(ctx, u.ID, "lab", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byUID := map[string]api.JobRecord{}
+	for _, row := range rows {
+		byUID[row.UID] = row
+	}
+	if got := byUID["restarted"].StartedAt; got == nil || !got.Equal(first) {
+		t.Fatalf("restarted start time = %v, want the first attempt %v", got, first)
+	}
+	if byUID["queued"].StartedAt != nil {
+		t.Fatalf("never-admitted job has a start time: %v", byUID["queued"].StartedAt)
+	}
+}
+
+func TestSingleReplicaFailureReason(t *testing.T) {
+	ctx := t.Context()
+	failed := func(parallelism int64, reason string) (*unstructured.Unstructured, *batch.Job) {
+		template := map[string]any{"spec": map[string]any{}}
+		if parallelism > 0 {
+			template["spec"].(map[string]any)["parallelism"] = parallelism
+		}
+		set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
+			"spec": map[string]any{"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": template}},
+				"failurePolicy": map[string]any{"maxRestarts": int64(0), "restartStrategy": "Recreate"}},
+			"status": map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": reason}}}}}
+		set.SetName("train")
+		set.SetNamespace("u-alice")
+		set.SetUID("set-uid")
+		set.SetLabels(map[string]string{managedLabel: managedValue, groupLabel: "lab", flavorLabel: "small"})
+		child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "train-worker-0", Namespace: "u-alice", UID: "child",
+			OwnerReferences: []meta.OwnerReference{{APIVersion: jobSetVersion, Kind: jobSetKind, Name: "train", UID: "set-uid", Controller: ptr.To(true)}}},
+			Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "BackoffLimitExceeded"}}}}
+		return set, child
+	}
+	for _, tc := range []struct {
+		parallelism int64
+		reason      string
+		want        string
+	}{
+		{1, "ReachedMaxRestarts", "BackoffLimitExceeded"},
+		{0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
+		{2, "ReachedMaxRestarts", "ReachedMaxRestarts"},
+	} {
+		set, child := failed(tc.parallelism, tc.reason)
+		client := fake.NewSimpleClientset(child)
+		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
+		m := New(client, dyn, &config.Config{})
+		job, ok := jobRecord(set, false)
+		if !ok || job.Reason != tc.reason {
+			t.Fatalf("jobRecord = %+v, ok = %v", job, ok)
+		}
+		m.Jobs.refineFailureReason(ctx, set, &job)
+		if job.Reason != tc.want {
+			t.Fatalf("parallelism %d: reason = %q, want %q", tc.parallelism, job.Reason, tc.want)
+		}
+	}
 }
 
 func TestTerminalEventsInformer(t *testing.T) {

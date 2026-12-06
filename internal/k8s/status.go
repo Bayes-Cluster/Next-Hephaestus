@@ -104,6 +104,9 @@ func (m *Jobs) ListJobs(ctx context.Context, ns string, options api.JobListOptio
 	if err != nil && !apie.IsNotFound(err) {
 		return nil, err
 	}
+	if sets == nil {
+		sets = &unstructured.UnstructuredList{}
+	}
 	all := make([]workload, 0, len(sets.Items))
 	for i := range sets.Items {
 		all = append(all, describeJobSet(&sets.Items[i]))
@@ -211,11 +214,15 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	}
 	podsBySet := map[types.UID][]api.PodStatusInfo{}
 	for _, p := range pods.Items {
-		set, ok := setByName[p.Labels[jobSetLabel]]
-		if !ok {
-			if owner := meta.GetControllerOf(&p); owner != nil {
-				set = setOwners[owner.UID]
-			}
+		// Attribute by the owning child Job's UID first; a pod whose child left
+		// the map falls back to the set-name label, but terminating pods (a
+		// cancelled run with the same name) never attribute to the new JobSet.
+		var set types.UID
+		if owner := meta.GetControllerOf(&p); owner != nil && owner.Kind == "Job" {
+			set = setOwners[owner.UID]
+		}
+		if set == "" && p.DeletionTimestamp == nil {
+			set = setByName[p.Labels[jobSetLabel]]
 		}
 		if set != "" {
 			podsBySet[set] = append(podsBySet[set], podStatus(p))

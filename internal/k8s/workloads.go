@@ -151,7 +151,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 		return api.JobInfo{}, err
 	}
 
-	// Both workload kinds share one API name in the tenant.
+	// The name is unique per tenant across the single JobSet-backed kind.
 	if _, err := m.getObject(ctx, namespace, req.Name); err == nil {
 		return api.JobInfo{}, api.Error{Code: "ALREADY_EXISTS", Message: "job already exists"}
 	} else if !apie.IsNotFound(err) {

@@ -8,18 +8,27 @@ This server refuses the old split, so before the new server starts:
 1. Cancel running jobs and wait until no user `batch/Job` carrying the
    `next-hephaestus.io/flavor` label and no JobSet remains in tenant
    namespaces. The old server releases the `next-hephaestus.io/job-history`
-   finalizer itself when jobs are cancelled before shutdown; strip it from
-   leftovers on all three objects it sits on (the JobSet, its child Jobs and
-   their pods) with
+   finalizer itself when jobs are cancelled before shutdown. The finalizer
+   sits on three kinds of leftovers — the JobSet, its pods, and the old-style
+   user `batch/Job` (JobSet child Jobs never carry it) — and the new server
+   releases it only on JobSets and pods. A leftover user Job would stay
+   Terminating forever, invisible to Heph and blocking group deletion, so
+   strip the finalizer from all three with
    `kubectl patch <jobsets|jobs|pods> <name> --type=merge -p '{"metadata":{"finalizers":[]}}'`.
-2. Remove `jobset` from your own configuration (`config.flavors`,
-   `supported_kinds`); the new server refuses it at startup. Flavors
-   persisted in the catalog are edited in Admin → Catalog, which validates
-   and refuses `jobset` on save.
+2. Required: remove `jobset` from your own configuration (`config.flavors`,
+   `supported_kinds`) **and** re-save every affected flavor in Admin →
+   Catalog. The new server refuses `jobset` at startup, and chart values do
+   not reach an already-seeded catalog — every persisted flavor keeps
+   advertising `jobset` until it is re-saved, and a `jobset`-only flavor such
+   as `ddp-2x` then rejects every job submission.
 3. Upgrade every `heph` CLI: binaries older than this change fail every
    `POST /api/v1/jobs` with `unknown field "kind"`, and the `--kind` flag
    and the `heph jobset` alias no longer exist. After upgrading, rerun
    `heph skills install` so agents get the updated instructions.
+4. Job names are now DNS-1035 labels starting with a lowercase letter,
+   capped at `47 - digits(replicas - 1)` characters (46 for up to 10
+   replicas). Names the old split accepted — digit-leading, or up to 63
+   characters — are refused at submission, so rename such jobs on resubmit.
 
 Historic rows keep `workload_kind = "jobset"` in billing buckets and stay
 readable by UID in `job_history`; no data migration runs.
