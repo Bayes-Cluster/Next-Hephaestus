@@ -20,7 +20,7 @@ import { CreateDevPod, DevPodDetail } from "./devpods"
 import { type PageProps } from "./overview"
 import { JobDetail, WorkflowDetail } from "./workload-details"
 import { jobsWithHistoryPath } from "./job-action"
-import { CreateJob } from "./workload-create"
+import { CreateJob, SubmitWorkflow } from "./workload-create"
 
 const collections = [
   { kind: "devpods", label: "DevPods", Detail: DevPodDetail },
@@ -137,7 +137,7 @@ export function Workloads({ group, scope }: PageProps) {
   }
 
   function openCreated(item: { name: string; uid: string }) {
-    toast.success(`${collection!.kind === "jobs" ? "Job" : "DevPod"} created`)
+    toast.success(`${collection!.kind === "jobs" ? "Job" : collection!.kind === "workflows" ? "Workflow" : "DevPod"} created`)
     // A creation rides no event-stream event, so the lists and summaries this page reads would
     // otherwise keep showing the state before it until the next terminal event.
     const bases = collection!.kind === "jobs" ? ["/api/v1/jobs", "/api/v1/job-history"] : [`/api/v1/${collection!.kind}`]
@@ -162,7 +162,9 @@ export function Workloads({ group, scope }: PageProps) {
             selected={name} removed={kind === "jobs" ? removedJobs : undefined}
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
-              onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined} />}
+              onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined}
+            submitWorkflow={kind === "workflows" ? (renderTrigger) => <SubmitWorkflow group={group}
+              onCreated={(workflow) => openCreated({ name: workflow.name, uid: workflow.name })} renderTrigger={renderTrigger} /> : undefined} />}
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
@@ -191,12 +193,13 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, removed, createDevPod, createJob }: {
+function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, removed, createDevPod, createJob, submitWorkflow }: {
   toolbar: HTMLDivElement | null
   params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
   removed?: ReadonlySet<string>
   createDevPod?: React.ReactNode
   createJob?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
+  submitWorkflow?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
 }) {
   const client = useQueryClient()
   const createTrigger = useRef<HTMLDivElement>(null)
@@ -244,9 +247,10 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
   })
   // The filters stay mounted while the table reloads, so consecutive changes do not flicker.
   const empty = query.data !== undefined && !query.error && !items?.length && !pages.length && !status
-  const renderList = (jobTrigger?: React.ReactNode) => <>
+  const renderList = (jobTrigger?: React.ReactNode, workflowTrigger?: React.ReactNode) => <>
     {toolbar && createDevPod && createPortal(<div ref={createTrigger} className={empty ? "[&>button]:hidden" : undefined}>{createDevPod}</div>, toolbar)}
     {toolbar && !empty && jobTrigger && createPortal(jobTrigger, toolbar)}
+    {toolbar && !empty && workflowTrigger && createPortal(workflowTrigger, toolbar)}
     {jobs && <div className="mb-2 flex flex-wrap gap-2">
       <Select value={status || "all"} onValueChange={(value) => setFilter("status", value === "all" ? "" : value)}>
         <SelectTrigger aria-label="Job status" size="sm"><SelectValue /></SelectTrigger>
@@ -272,5 +276,6 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
       </div>}
     </QueryState>
   </>
+  if (submitWorkflow) return submitWorkflow((trigger) => renderList(undefined, trigger))
   return createJob ? createJob(renderList) : renderList()
 }

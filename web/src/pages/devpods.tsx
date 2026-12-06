@@ -14,7 +14,7 @@ import { isDevPodSettled, isDevPodStopped } from "@/lib/status"
 import { formatCPU, formatDate, formatMemory, number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { WorkloadDetail } from "./workload-details"
-import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
+import { BindingFields, FlavorField, StorageFields, initialBinding, readBindings, readStorageForm, validateCatalogBinding } from "./workload-create"
 
 
 export function CreateDevPod({ group, onCreated, initial, binding, onBindingClose }: {
@@ -62,10 +62,11 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
       const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
+      const storage = readStorageForm(form)
       const response = await mutate(devPodsPath, "POST", {
         ...(group && { group }), ...(name && { name }), image, flavor, ...(bindings.length > 0 && { bindings }), ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
-        ...(maxRuntime && { max_runtime_minutes: maxRuntime }),
+        ...(maxRuntime && { max_runtime_minutes: maxRuntime }), ...storage,
       })
       const pod: DevPodInfo = await response.json()
       await updateDevPodInventory(client, pod, false)
@@ -80,6 +81,7 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
     </QueryState>
     <TextField label="Ports" name="ports" defaultValue={initial?.ports?.join(", ")} placeholder="Image defaults, or e.g. 8888, 8080" />
     <BindingFields group={group} initial={initial?.clone_config?.bindings ?? initialBinding(binding)} datasetNames={initial?.clone_config?.datasets} />
+    <StorageFields />
     <PolicyFields policy={policy} onChange={setPolicy} />
   </FormDialog>
 }

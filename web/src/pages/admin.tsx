@@ -46,19 +46,27 @@ function CreateUser({ onClose, refresh }: { onClose: () => void; refresh: () => 
   </FormDialog>
 }
 
-function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onClose: () => void; refresh: () => void }) {
+export function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onClose: () => void; refresh: () => void }) {
   const client = useQueryClient()
   const options = useAdminOptions()
   const [role, setRole] = useState<Role>(tenant.role)
   const [profile, setProfile] = useState(tenant.isolation_profile ?? "")
   const [savedExemption, setSavedExemption] = useState(tenant.public_approval_exempt)
   const [exempt, setExempt] = useState(savedExemption)
+  const [resetVolumes, setResetVolumes] = useState(false)
   return <FormDialog title="Edit Governance" description={tenant.username} submit="Save changes" onClose={onClose} onSubmit={async (form) => {
     const patch: Record<string, unknown> = {}
     const fields = { role, isolation_profile: profile }
     for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
       if (fields[key] !== (tenant[key] ?? "")) patch[key] = fields[key]
     }
+    // Storage quotas: an empty max_storage restores the platform default, and the checkbox
+    // clears the volume count. Both ride the tenants PATCH this dialog already sends.
+    const storageText = String(form.get("max_storage") ?? "").trim()
+    if (storageText !== (tenant.max_storage ?? "")) patch.max_storage = storageText
+    const volumes = String(form.get("max_volumes") ?? "").trim()
+    if (resetVolumes) patch.reset_max_volumes = true
+    else if (volumes !== "" && String(tenant.max_volumes ?? "") !== volumes) patch.max_volumes = Number(volumes)
     const exemptionChanged = exempt !== savedExemption
     if (exemptionChanged) {
       try {
@@ -89,6 +97,10 @@ function EditTenant({ tenant, onClose, refresh }: { tenant: AdminTenantInfo; onC
       options={[{ value: "", label: "Any" }, ...candidateOptions(options.data?.isolation_profiles, profile, "unknown")]} />
     {options.error && <p role="alert" className="text-sm text-destructive">{options.error}</p>}
     <label className="flex items-center gap-2 text-sm"><Switch checked={exempt} onCheckedChange={setExempt} />Exempt from public artifact approval</label>
+    <TextField label="Max storage (empty restores the default)" name="max_storage" defaultValue={tenant.max_storage ?? ""} />
+    <TextField label="Max volumes" name="max_volumes" type="number" min={0} disabled={resetVolumes}
+      defaultValue={tenant.max_volumes != null ? String(tenant.max_volumes) : ""} />
+    <label className="flex items-center gap-2 text-sm"><Switch checked={resetVolumes} onCheckedChange={setResetVolumes} />Clear the volume limit</label>
   </FormDialog>
 }
 

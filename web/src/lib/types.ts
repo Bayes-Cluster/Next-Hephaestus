@@ -223,6 +223,8 @@ export interface AdminTenantInfo extends AvatarAccount {
   status: AccountStatus
   isolation_profile?: string
   public_approval_exempt: boolean
+  max_storage?: string
+  max_volumes?: number
 }
 export interface AdminTenants {
   tenants: AdminTenantInfo[] | null

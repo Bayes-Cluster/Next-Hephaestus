@@ -175,7 +175,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
-    <WorkloadLogs endpoint={job.group && job.uid
+    <WorkloadLogs pods={job.pods} endpoint={job.group && job.uid
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} missing="No archived logs" />
   </JobTabs>}</WorkloadDetail>

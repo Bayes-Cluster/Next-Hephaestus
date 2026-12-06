@@ -1,0 +1,51 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, expect, test, vi } from "vitest"
+import { Storage } from "./storage"
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const fixtures = {
+  "/api/v1/data?recursive=true": { objects: [{ path: "runs/weights.bin", size: 1024 }], prefixes: ["runs/"] },
+  "/api/v1/storage-sources": [{ name: "lake", endpoint: "http://s3", bucket: "bucket", secret_name: "lake-creds" }],
+  "/api/v1/exports": [{ id: "exp-1", source_type: "workspace", source_name: "demo", source_path: "/workspace",
+    destination: "s3://lake/out", status: "failed", attempts: 1, created_at: "2026-12-06T00:00:00Z", updated_at: "2026-12-06T00:05:00Z" }],
+}
+
+// The Storage page lists tenant data, sources and exports, retries a failed export, and puts
+// the destructive data and source deletions behind a confirm.
+test("data, sources and exports tabs", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
+    const path = raw.split("?")[0]
+    if (init?.method === "DELETE") return new Response(null, { status: 204 })
+    if (init?.method === "POST") return Response.json({})
+    if (path === "/api/v1/secrets") return Response.json([])
+    if (path === "/api/v1/volumes") return Response.json([])
+    return Response.json(fixtures[path as keyof typeof fixtures] ?? {})
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><Storage /></QueryClientProvider>)
+
+  fireEvent.click(screen.getByRole("tab", { name: "Data" }))
+  expect(await screen.findByText("runs/weights.bin")).toBeInTheDocument()
+  expect(screen.getByText("runs/*")).toBeInTheDocument()
+  fireEvent.click(screen.getAllByRole("button", { name: "Actions for runs/*" })[0])
+  fireEvent.click(await screen.findByRole("button", { name: "Delete data" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining(`/api/v1/data?path=${encodeURIComponent("runs/")}&recursive=true`),
+    expect.objectContaining({ method: "DELETE" })))
+
+  fireEvent.click(screen.getByRole("tab", { name: "Sources" }))
+  expect(await screen.findByText("lake")).toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: "Actions for lake" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Delete source" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/storage-sources/lake", expect.objectContaining({ method: "DELETE" })))
+
+  fireEvent.click(screen.getByRole("tab", { name: "Exports" }))
+  const retry = await screen.findByRole("button", { name: "Retry export s3://lake/out" })
+  fireEvent.click(retry)
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/exports/exp-1/retry", expect.objectContaining({ method: "POST" })))
+})

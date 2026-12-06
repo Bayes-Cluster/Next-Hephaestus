@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { mutate, resource, useQuery } from "@/lib/api"
-import { formatMemory, quantity } from "@/lib/format"
+import { formatBytes, formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
 import { readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
 
@@ -25,6 +25,13 @@ type StorageDialog = { action: "create" | "set" }
   | { action: "expand"; volume: Volume }
   | { action: "delete"; volume: Volume }
   | { action: "delete-secret"; name: string }
+  | { action: "delete-data"; path: string; recursive: boolean }
+  | { action: "delete-source"; name: string }
+
+type DataObject = { path: string; size: number }
+type DataListing = { objects: DataObject[]; prefixes: string[] }
+type StorageSource = { name: string; endpoint: string; bucket: string; region?: string; prefix?: string; secret_name: string }
+type DataExport = { id: string; source_type: string; source_name: string; source_path: string; destination: string; status: string; attempts: number; error_message?: string; created_at: string; updated_at: string }
 
 type DialogControls = { onClose: () => void; onCloseAutoFocus: (event: Event) => void }
 
@@ -105,13 +112,44 @@ const secretColumns = secretColumn.columns([
   } }),
 ])
 
+const dataColumn = dataTableColumns<DataObject & { prefix?: boolean }>()
+const dataColumns = dataColumn.columns([
+  dataColumn.accessor("path", { header: "Path", meta: { className: "font-medium w-full whitespace-normal" } }),
+  dataColumn.accessor("size", { header: "Size", cell: ({ row }) => formatBytes(row.original.size) }),
+])
+
+const sourceColumn = dataTableColumns<StorageSource>()
+const sourceColumns = sourceColumn.columns([
+  sourceColumn.accessor("name", { header: "Name", meta: { className: "font-medium" } }),
+  sourceColumn.accessor("endpoint", { header: "Endpoint", meta: { className: "w-full whitespace-normal" } }),
+  sourceColumn.accessor((source) => [source.bucket, source.prefix].filter(Boolean).join("/"), {
+    id: "bucket", header: "Bucket", meta: { className: "whitespace-normal" } }),
+  sourceColumn.accessor("secret_name", { header: "Secret" }),
+])
+
+const exportColumn = dataTableColumns<DataExport>()
+const exportColumns = exportColumn.columns([
+  exportColumn.accessor((row) => `${row.source_type}:${row.source_name}${row.source_path}`, {
+    id: "source", header: "Source", meta: { className: "w-full whitespace-normal" } }),
+  exportColumn.accessor("destination", { header: "Destination", meta: { className: "whitespace-normal" } }),
+  exportColumn.accessor("status", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
+  exportColumn.display({ id: "attempts", header: "Attempts", cell: ({ row }) => {
+    const { attempts, error_message: failure } = row.original
+    return attempts > 0 ? <span title={failure} className="text-muted-foreground">{attempts}</span> : <span className="text-muted-foreground">—</span>
+  } }),
+])
+
 export function Storage() {
   const [tab, setTab] = useState("volumes")
   const showVolumes = tab === "volumes"
   const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes })
-  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: !showVolumes })
+  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" })
   const classes = useQuery<StorageClass[]>("/api/v1/storage-classes", undefined, { enabled: showVolumes })
-  const query = showVolumes ? volumes : secrets
+  // One recursive listing is the page the tenant objects live behind; prefixes flatten into it.
+  const data = useQuery<DataListing>("/api/v1/data?recursive=true", undefined, { enabled: tab === "data" })
+  const sources = useQuery<StorageSource[]>("/api/v1/storage-sources", undefined, { enabled: tab === "sources" })
+  const exports = useQuery<DataExport[]>("/api/v1/exports", undefined, { enabled: tab === "exports" })
+  const query = showVolumes ? volumes : tab === "secrets" ? secrets : tab === "data" ? data : tab === "sources" ? sources : exports
   const [dialog, setDialog] = useState<StorageDialog>()
   const primary = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -139,6 +177,9 @@ export function Storage() {
     <PageToolbar primary={<TabsList aria-label="Storage & Secrets">
       <TabsTrigger value="volumes">Volumes</TabsTrigger>
       <TabsTrigger value="secrets">Secrets</TabsTrigger>
+      <TabsTrigger value="data">Data</TabsTrigger>
+      <TabsTrigger value="sources">Sources</TabsTrigger>
+      <TabsTrigger value="exports">Exports</TabsTrigger>
     </TabsList>} actions={<Button ref={primary} size="sm" disabled={query.loading && !query.data}
       onClick={(event) => openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)}>
       <Plus />{showVolumes ? "Create volume" : "Set secret"}
@@ -165,6 +206,30 @@ export function Storage() {
             onDelete={(button) => openDialog({ action: "delete-secret", name }, button)} /> }} />
       </QueryState>
     </TabsContent>
+    <TabsContent value="data" className="min-w-0">
+      <QueryState query={data}>
+        <DataTable columns={dataColumns} rowId={(object) => `${object.prefix ? "*" : ""}${object.path}`} empty="No objects"
+          data={[...(data.data?.objects ?? []).map((object) => ({ ...object, prefix: false })),
+            ...(data.data?.prefixes ?? []).map((prefix) => ({ path: prefix, size: 0, prefix: true }))]}
+          actions={{ render: ({ path, prefix }) => <DeleteMenu name={prefix ? `${path}*` : path} disabled={data.loading}
+            onDelete={(button) => openDialog({ action: "delete-data", path, recursive: prefix }, button)} /> }} />
+      </QueryState>
+    </TabsContent>
+    <TabsContent value="sources" className="min-w-0">
+      <QueryState query={sources}>
+        <DataTable columns={sourceColumns} data={sources.data} rowId={(source) => source.name} empty="No storage sources"
+          actions={{ render: ({ name }) => <DeleteMenu name={name} disabled={sources.loading}
+            onDelete={(button) => openDialog({ action: "delete-source", name }, button)} /> }} />
+      </QueryState>
+    </TabsContent>
+    <TabsContent value="exports" className="min-w-0">
+      <QueryState query={exports}>
+        <DataTable columns={exportColumns} data={exports.data} rowId={(row) => row.id} empty="No exports yet"
+          actions={{ render: (row) => <Button size="sm" variant="outline" aria-label={`Retry export ${row.destination}`}
+            disabled={exports.loading || row.status !== "failed"}
+            onClick={() => void mutate(resource("exports", row.id) + "/retry", "POST").then(() => exports.refetch())}>Retry</Button> }} />
+      </QueryState>
+    </TabsContent>
     {dialog?.action === "create" && <CreateVolume classes={classes.data ?? []} error={classes.error} controls={dialogControls}
       onCreated={() => void volumes.refetch()} />}
     {dialog?.action === "expand" && <FormDialog title={`Expand ${dialog.volume.name}`} submit="Expand volume"
@@ -176,7 +241,20 @@ export function Storage() {
       <QuantityField name="size" label="New size" units={memoryUnits} defaultValue={dialog.volume.size} required />
     </FormDialog>}
     {dialog?.action === "set" && <SetSecretDialog {...dialogControls} onSaved={() => void secrets.refetch()} />}
-    {deleteName && <ConfirmDialog title={`Delete ${deleteName}?`} submit={deleteVolume ? "Delete volume" : "Delete secret"}
+    {dialog?.action === "delete-data" && <ConfirmDialog title={`Delete ${dialog.path}${dialog.recursive ? " and everything under it" : ""}?`} submit="Delete data"
+      description="Deleting data can permanently remove it." {...dialogControls}
+      onConfirm={async () => {
+        await mutate(`/api/v1/data?path=${encodeURIComponent(dialog.path)}${dialog.recursive ? "&recursive=true" : ""}`, "DELETE")
+        void data.refetch()
+      }} />}
+    {dialog?.action === "delete-source" && <ConfirmDialog title={`Delete ${dialog.name}?`} submit="Delete source"
+      description="Workloads that import through this source stop being able to read it." {...dialogControls}
+      onConfirm={async () => {
+        await mutate(resource("storage-sources", dialog.name), "DELETE")
+        void sources.refetch()
+      }} />}
+    {(dialog?.action === "delete" || dialog?.action === "delete-secret") &&
+      <ConfirmDialog title={`Delete ${deleteName}?`} submit={deleteVolume ? "Delete volume" : "Delete secret"}
       description={deleteVolume ? "Deleting the volume can permanently remove its data." : undefined} {...dialogControls}
       onConfirm={async () => {
         try {

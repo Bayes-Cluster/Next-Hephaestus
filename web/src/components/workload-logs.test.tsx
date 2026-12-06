@@ -1,0 +1,62 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, expect, test, vi } from "vitest"
+import { WorkloadLogs } from "./workload-logs"
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function sse(frames: string[]) {
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(encoder.encode(frame))
+      controller.close()
+    },
+  })
+}
+
+// Follow streams over fetch and appends each frame until the server closes the stream, which
+// it does when the log ends; an error frame surfaces instead of reconnecting.
+test("follow appends frames and surfaces an error frame", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.includes("follow=true")) {
+      expect(init?.signal).toBeTruthy()
+      return new Response(sse([
+        `data: ${JSON.stringify({ pod: "worker-0", line: "epoch 1" })}\n\n`,
+        `data: ${JSON.stringify({ pod: "worker-0", line: "epoch 2" })}\n\n`,
+      ]), { headers: { "Content-Type": "text/event-stream" } })
+    }
+    return new Response("tail\n", { headers: { "Content-Type": "text/plain" } })
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>
+    <WorkloadLogs pods={[{ name: "worker-0" }, { name: "worker-1" }]} endpoint="/api/v1/jobs/demo/logs" />
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  expect(await screen.findByText("tail")).toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: "Follow logs" }))
+  await screen.findByText(/epoch 2/)
+  expect(screen.getByRole("button", { name: "Stop following logs" })).toBeTruthy()
+})
+
+test("the log stream's error frame ends following with the message", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.includes("follow=true")) {
+      return new Response(sse([
+        `event: error\ndata: ${JSON.stringify({ pod: "worker-0", line: "Log stream unavailable" })}\n\n`,
+      ]), { headers: { "Content-Type": "text/event-stream" } })
+    }
+    return new Response("")
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>
+    <WorkloadLogs endpoint="/api/v1/jobs/demo/logs" />
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  fireEvent.click(screen.getByRole("button", { name: "Follow logs" }))
+  await screen.findByText("Log stream unavailable")
+  await waitFor(() => expect(screen.getByRole("button", { name: "Follow logs" })).toBeTruthy())
+})

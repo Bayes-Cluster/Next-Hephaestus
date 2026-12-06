@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { formatCPU, formatCredits, formatMemory, number } from "@/lib/format"
+import { readSecrets } from "./secrets"
 import type { CloneConfig, DatasetInfo, FlavorInfo, ImageInfo, JobInfo } from "@/lib/types"
 
 export function FlavorField({ flavors, initial }: { flavors: FlavorInfo[]; initial?: string }) {
@@ -86,6 +87,74 @@ export function initialBinding(source?: string): Binding[] | undefined {
   return source ? [{ type: "artifact", source, mount_path: "", mode: "ro" }] : undefined
 }
 
+type MountSpec = { type: string; name: string; mount_path: string; read_only?: boolean }
+
+// StorageFields adds the environment and storage every workload accepts: env vars, secret-backed
+// env, and volume mounts. Rows follow the binding fields' shape; the secrets come from the
+// tenant's secret list.
+export function StorageFields() {
+  const volumes = useQuery<{ name: string; phase: string }[]>("/api/v1/volumes")
+  const secrets = useQuery("/api/v1/secrets", readSecrets)
+  const bound = (volumes.data ?? []).filter((volume) => volume.phase === "Bound")
+  const [envRows, setEnvRows] = useState(0)
+  const [mountRows, setMountRows] = useState(0)
+  const [secretNames, setSecretNames] = useState<string[]>([])
+  return <>
+    {Array.from({ length: envRows }, (_, index) => <div key={index} className="grid gap-2 sm:grid-cols-2">
+      <TextField label={index === 0 ? "Env name" : undefined} name="env_name" placeholder="KEY" />
+      <TextField label={index === 0 ? "Env value" : undefined} name="env_value" />
+    </div>)}
+    <Button type="button" variant="outline" onClick={() => setEnvRows(envRows + 1)}>Add env var</Button>
+    {!!secrets.data?.length && <fieldset className="grid gap-1">
+      <span className="text-sm">Environment from secrets</span>
+      {secrets.data.map(({ name, keys }) => <label key={name} className="flex items-center gap-2 text-sm">
+        <Checkbox name="env_secret" value={name} checked={secretNames.includes(name)} onCheckedChange={(checked) =>
+          setSecretNames((current) => checked === true ? [...current, name] : current.filter((item) => item !== name))} />
+        {name} <span className="text-muted-foreground">{keys.join(", ")}</span>
+      </label>)}
+    </fieldset>}
+    {Array.from({ length: mountRows }, (_, index) => <div key={index} className="grid gap-2">
+      <Combobox label={index === 0 ? "Volume" : undefined} name="mount_volume" defaultValue={index === 0 ? undefined : ""}
+        options={bound.map(({ name }) => ({ value: name }))} />
+      <TextField label={index === 0 ? "Mount path" : undefined} name="mount_path" required />
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox name="mount_read_only" />Read-only
+      </label>
+    </div>)}
+    <Button type="button" variant="outline" onClick={() => setMountRows(mountRows + 1)}>Add volume mount</Button>
+    {mountRows > 0 && <Button type="button" variant="ghost" onClick={() => setMountRows(mountRows - 1)}>Remove last mount</Button>}
+  </>
+}
+
+export function readStorageForm(form: FormData): { env?: Record<string, string>; env_secrets?: string[]; mounts?: MountSpec[] } {
+  const env: Record<string, string> = {}
+  const names = form.getAll("env_name")
+  const values = form.getAll("env_value")
+  names.forEach((name, index) => {
+    const key = String(name).trim()
+    if (!key) return
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Env name "${key}" must start with a letter or underscore and use letters, digits or underscores.`)
+    env[key] = String(values[index] ?? "")
+  })
+  const mounts: MountSpec[] = []
+  const volumeNames = form.getAll("mount_volume")
+  const paths = form.getAll("mount_path")
+  const readonlys = form.getAll("mount_read_only")
+  volumeNames.forEach((volume, index) => {
+    const name = String(volume).trim()
+    const mountPath = String(paths[index] ?? "").trim()
+    if (!name && !mountPath) return
+    if (!name || !mountPath.startsWith("/")) throw new Error("Select a volume and enter an absolute mount path.")
+    mounts.push({ type: "volume", name, mount_path: mountPath, read_only: readonlys[index] === "on" })
+  })
+  const envSecrets = form.getAll("env_secret").map(String)
+  return {
+    ...(Object.keys(env).length > 0 && { env }),
+    ...(envSecrets.length > 0 && { env_secrets: envSecrets }),
+    ...(mounts.length > 0 && { mounts }),
+  }
+}
+
 // Rendered inside the dialog so every open starts from the initial values
 // instead of reusing whatever the previous dialog left in the fields.
 function JobFormFields({ initial }: { initial?: CloneConfig & { flavor?: string } }) {
@@ -141,11 +210,12 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
         : commandText.split("\n").map((argument) => argument.trim()).filter(Boolean)
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
+      const storage = readStorageForm(form)
       const count = Math.max(1, Math.trunc(Number(form.get("replicas")) || 1))
       const result = await mutate("/api/v1/jobs", "POST", {
         group, name: formText(form, "name"), image, flavor, command,
         replicas: count === 1 ? undefined : count,
-        mount_workspace: form.has("mount_workspace") ? undefined : false, bindings,
+        mount_workspace: form.has("mount_workspace") ? undefined : false, bindings, ...storage,
       })
       const job: JobInfo = await result.json()
       created.current = true
@@ -158,6 +228,37 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
         <Textarea name="command" required defaultValue={initialCommand} />
       </label>
       <BindingFields group={group} initial={initial?.bindings ?? initialBinding(binding)} datasetNames={initial?.datasets} />
+      <StorageFields />
+    </FormDialog>}
+  </>
+}
+
+// SubmitWorkflow posts a manifest the server renders into an Argo Workflow. The YAML paste is
+// the manifest route; the CLI and the MCP tool carry the steps and DAG builders.
+export function SubmitWorkflow({ group, onCreated, renderTrigger }: {
+  group?: string; onCreated: (workflow: WorkflowInfo) => void
+  renderTrigger?: (trigger: React.ReactNode) => React.ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const trigger = <Button size="sm" onClick={() => setOpen(true)}><Plus />Submit Workflow</Button>
+  return <>
+    {renderTrigger ? renderTrigger(trigger) : trigger}
+    {open && <FormDialog title="Submit workflow" submit="Submit workflow" onClose={() => setOpen(false)} onSubmit={async (form) => {
+      const manifest = String(form.get("manifest") ?? "").trim()
+      if (!manifest) throw new Error("Paste a workflow manifest.")
+      const name = formText(form, "name")
+      const flavor = formText(form, "flavor")
+      const image = formText(form, "image")
+      const result = await mutate("/api/v1/workflows", "POST", {
+        ...(group && { group }), ...(name && { name }), ...(flavor && { flavor }), ...(image && { image }),
+        manifest_yaml: manifest,
+      })
+      onCreated(await result.json())
+    }}>
+      <TextField label="Name" name="name" placeholder="Auto-generated" maxLength={63} pattern="[a-z]([-a-z0-9]*[a-z0-9])?" />
+      <label className="grid gap-2 text-sm">Manifest YAML
+        <Textarea name="manifest" required rows={12} className="font-mono text-xs" spellCheck={false} />
+      </label>
     </FormDialog>}
   </>
 }
