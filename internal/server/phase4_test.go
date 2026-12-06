@@ -199,7 +199,7 @@ func TestArtifactBrowseForAdministratorInTheGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Datasets = []config.Dataset{{DatasetInfo: config.DatasetInfo{Name: "data", MountPath: "/data/data"}, PVCName: "data-pvc", AllowedGroups: []string{"lab"}}}
+	cfg.Datasets = []config.Dataset{{DatasetInfo: api.DatasetInfo{Name: "data", MountPath: "/data/data"}, PVCName: "data-pvc", AllowedGroups: []string{"lab"}}}
 	cfg.Tenant.AutoApprove = false
 	cfg.StoragePool.SharedStorageClass = "shared"
 	cfg.Auth.AdminUsernames = []string{"admin"}

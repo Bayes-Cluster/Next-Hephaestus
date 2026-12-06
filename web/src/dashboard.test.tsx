@@ -5045,7 +5045,7 @@ test("a group administrator manages the members of their group", async () => {
     "/api/v1/groups/lab": () => Response.json(roster),
     "/api/v1/groups/lab/member-lookup?q=ash": [{ id: "t-ash", username: "ash" }],
     "/api/v1/groups/lab/members/t-ash": (init: RequestInit) => {
-      changes.push([`${init?.method} members/t-ash`, String(init.body)])
+      changes.push([`${init?.method} members/t-ash`, String(init.body ?? "")])
       if (init.method === "PUT") roster.members.push({ tenant_id: "t-ash", username: "ash", role: "member" })
       if (init.method === "DELETE") roster.members = roster.members.filter((m) => m.tenant_id !== "t-ash")
       return new Response(null, { status: 204 })
@@ -5208,5 +5208,5 @@ test("a group administrator's /admin/groups survives the memberships loading", a
   expect(await screen.findByRole("heading", { name: "Groups" })).toBeVisible()
   fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
   expect(await screen.findByRole("dialog", { name: "Members of Lab" })).toBeVisible()
-  expect(history.location.pathname).toBe("/admin/groups")
+  expect(location.pathname).toBe("/admin/groups")
 })
