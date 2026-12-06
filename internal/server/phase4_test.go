@@ -424,8 +424,15 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 			Username json.RawMessage `json:"username"`
 		} `json:"entries"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 2 || len(ledger.Entries) != 2 {
-		t.Fatalf("ledger = %s, want two entries, decode error: %v", w.Body, err)
+	// A plain member sees only their own rows: the group top-up, which names no tenant, stays
+	// with the administrators.
+	if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 1 || len(ledger.Entries) != 1 ||
+		ledger.Entries[0].EntryType != "charge" || string(ledger.Entries[0].Username) != `"alice"` {
+		t.Fatalf("ledger = %s, want one own charge, decode error: %v", w.Body, err)
+	}
+	// The full ledger, top-up included, stays reachable through the store for administrators.
+	if _, total, err := db.Ledger(ctx, group, "", 10, 0); err != nil || total != 2 {
+		t.Fatalf("unfiltered ledger = %d entries, %v", total, err)
 	}
 	buckets, err := db.Usage(ctx, group, "", start, start.Add(time.Minute))
 	if err != nil || len(buckets) != 2 {

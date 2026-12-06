@@ -37,8 +37,9 @@ func TestAPITokenAuthorization(t *testing.T) {
 	s.call(t, reader.Token, "GET", "/api/v1/devpods/demo/exec", "", 403, "FORBIDDEN")
 	s.call(t, reader.Token, "POST", "/mcp", "", 403, "FORBIDDEN")
 	s.call(t, mcp.Token, "GET", "/api/v1/me", "", 403, "FORBIDDEN")
-	// The group default and the storage catalog sit within the scopes, in read or write
-	// form; member management and the secrets vault stay out of both.
+	// The group default, the storage catalog and member management sit within the scopes, in
+	// read or write form; the secrets vault stays out of both. Member management answers to the
+	// group's administrator role in the store, so a scope pass alone authorizes nothing.
 	joinGroup(t, s.db, "admin", "lab")
 	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/default", "", 204, "")
 	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/default", "", 403, "FORBIDDEN")
@@ -50,7 +51,8 @@ func TestAPITokenAuthorization(t *testing.T) {
 		// regression that denies everything instead of one branch.
 		s.call(t, token, "GET", "/api/v1/datasets", "", 200, "")
 	}
-	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/bob", "", 403, "FORBIDDEN")
+	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/bob", `{"role":"member"}`, 403, "FORBIDDEN")
+	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/members/bob", `{"role":"member"}`, 403, "FORBIDDEN")
 	s.call(t, writer.Token, "GET", "/api/v1/secrets", "", 403, "FORBIDDEN")
 	var user api.UserInfo
 	if err := json.Unmarshal(s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "").Body.Bytes(), &user); err != nil {
