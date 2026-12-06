@@ -7,8 +7,8 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // inputsPendingAnnotation marks a Workflow whose two-phase submission armed the suspend before

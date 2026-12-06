@@ -13,7 +13,9 @@ const unauthorizedListeners = new Set<() => void>()
 
 export function onUnauthorized(fn: () => void) {
   unauthorizedListeners.add(fn)
-  return () => unauthorizedListeners.delete(fn)
+  return () => {
+    unauthorizedListeners.delete(fn)
+  }
 }
 
 function sessionless(path: string) {

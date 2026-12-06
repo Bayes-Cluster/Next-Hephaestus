@@ -21,8 +21,9 @@ const truncatedAnsi = new RegExp(`${ansi.source}|(?:${partialCsi}|${partialOsc}|
 type LogOutput = { text: string; truncated: boolean; snapshotTruncated: boolean }
 // `missing` is shown instead of the tail when the endpoint answers 404.
 type LogProps = { endpoint: string; missing?: string }
-// The live pods a follow can narrow to; a job's pods are the usual case.
-type FollowProps = { pods?: { name: string; phase?: string }[] }
+// The live pods a follow can narrow to; a job's pods are the usual case, and the API may
+// report none.
+type FollowProps = { pods?: { name: string; phase?: string }[] | null }
 
 export function WorkloadLogs({ endpoint, defaultOpen = false, missing, pods }: LogProps & { defaultOpen?: boolean } & FollowProps) {
   const [showLogs, setShowLogs] = useState(defaultOpen)
@@ -43,7 +44,7 @@ function LogTail({ endpoint, missing, pods }: LogProps & FollowProps) {
   const [follow, setFollow] = useState(false)
   const [followed, setFollowed] = useState<string[]>([])
   const [followError, setFollowError] = useState("")
-  const abort = useRef<AbortController>()
+  const abort = useRef<AbortController | undefined>(undefined)
   // A failure stays tied to the output it concerns, so a new tail clears it.
   const [failed, setFailed] = useState<LogOutput>()
   const url = new URL(endpoint, window.location.origin)
@@ -53,8 +54,10 @@ function LogTail({ endpoint, missing, pods }: LogProps & FollowProps) {
   // A 404 means there is nothing to read, such as a job with neither a live Pod nor an archived log.
   const absent = missing !== undefined && query.status === 404
   const output = query.data
+  // Following appends to the tail: the frames arrive after the initial read and stay visible
+  // under it.
   const followedText = followed.join("\n")
-  const text = output?.text ? output.text : followedText
+  const text = [output?.text, followedText].filter(Boolean).join("\n")
   const visible = filter && text
     ? text.split("\n").filter((line) => line.toLowerCase().includes(filter.toLowerCase())).join("\n")
     : text

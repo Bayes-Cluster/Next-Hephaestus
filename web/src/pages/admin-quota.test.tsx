@@ -1,3 +1,4 @@
+import "@testing-library/jest-dom/vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
@@ -17,7 +18,7 @@ const resizeObserver = () => vi.stubGlobal("ResizeObserver", class {
 })
 
 const tenant: AdminTenantInfo = {
-  id: "tenant-1", namespace: "u-alice", auth_source: "local", role: "member", status: "active",
+  id: "tenant-1", username: "alice", namespace: "u-alice", auth_source: "local", role: "member", status: "active",
   isolation_profile: "", public_approval_exempt: false, max_storage: "20Gi", max_volumes: 4,
 }
 

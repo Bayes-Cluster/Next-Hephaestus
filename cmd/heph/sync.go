@@ -172,7 +172,8 @@ func syncTransient(err error) bool {
 
 // syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The
 // summary goes to stderr because stdout carries the output of the command that follows.
-func syncDevPodWorkspace(cmd *cobra.Command, c *heph.Client, name, dest string) error {	count, err := c.SyncWorkspace(cmd.Context(), name, dest, ".")
+func syncDevPodWorkspace(cmd *cobra.Command, c *heph.Client, name, dest string) error {
+	count, err := c.SyncWorkspace(cmd.Context(), name, dest, ".")
 	if err != nil {
 		return err
 	}

@@ -187,12 +187,12 @@ export function Pagination({ offset, pageSize = 50, total, onChange }: {
   </div>
 }
 
-export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+export function Field({ label, children }: { label?: string; children: (id: string) => ReactNode }) {
   const id = useId()
-  return <div className="grid gap-2"><Label htmlFor={id} id={`${id}-label`}>{label}</Label>{children(id)}</div>
+  return <div className="grid gap-2">{label && <Label htmlFor={id} id={`${id}-label`}>{label}</Label>}{children(id)}</div>
 }
 
-export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label: string; error?: string }) {
+export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label?: string; error?: string }) {
   return <Field label={label}>{(id) => <>
     <Input {...props} id={id} aria-invalid={error ? true : props["aria-invalid"]} aria-describedby={error ? `${id}-error` : props["aria-describedby"]} />
     {error && <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{error}</p>}

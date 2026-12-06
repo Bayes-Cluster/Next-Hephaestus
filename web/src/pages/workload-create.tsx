@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { get, mutate, useGroupQuery, useQuery, withGroup } from "@/lib/api"
 import { formatCPU, formatCredits, formatMemory, number } from "@/lib/format"
 import { readSecrets } from "./secrets"
-import type { CloneConfig, DatasetInfo, FlavorInfo, ImageInfo, JobInfo } from "@/lib/types"
+import type { CloneConfig, DatasetInfo, FlavorInfo, ImageInfo, JobInfo, WorkflowInfo } from "@/lib/types"
 
 export function FlavorField({ flavors, initial }: { flavors: FlavorInfo[]; initial?: string }) {
   return <Combobox name="flavor" label="Flavor" defaultValue={initial} options={flavors.map((flavor) => {
@@ -114,7 +114,7 @@ export function StorageFields() {
       </label>)}
     </fieldset>}
     {Array.from({ length: mountRows }, (_, index) => <div key={index} className="grid gap-2">
-      <Combobox label={index === 0 ? "Volume" : undefined} name="mount_volume" defaultValue={index === 0 ? undefined : ""}
+      <Combobox label="Volume" name="mount_volume"
         options={bound.map(({ name }) => ({ value: name }))} />
       <TextField label={index === 0 ? "Mount path" : undefined} name="mount_path" required />
       <label className="flex items-center gap-2 text-sm">

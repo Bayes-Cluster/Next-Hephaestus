@@ -8,8 +8,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The stub keys by the bare path: the page appends its own query strings.
+// The stub keys by the bare path: the page appends its own query strings. The volumes list is
+// the page's first query and needs an array, or the volumes table crashes the whole page.
 const fixtures = {
+  "/api/v1/volumes": [],
   "/api/v1/data": { objects: [{ path: "runs/weights.bin", size: 1024 }], prefixes: ["runs/"] },
   "/api/v1/storage-sources": [{ name: "lake", endpoint: "http://s3", bucket: "bucket", secret_name: "lake-creds" }],
   "/api/v1/exports": [{ id: "exp-1", source_type: "workspace", source_name: "demo", source_path: "/workspace",

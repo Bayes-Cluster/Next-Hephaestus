@@ -112,7 +112,7 @@ const secretColumns = secretColumn.columns([
   } }),
 ])
 
-const dataColumn = dataTableColumns<DataObject & { prefix?: boolean }>()
+const dataColumn = dataTableColumns<DataObject & { prefix: boolean }>()
 const dataColumns = dataColumn.columns([
   dataColumn.accessor("path", { header: "Path", meta: { className: "font-medium w-full whitespace-normal" } }),
   dataColumn.accessor("size", { header: "Size", cell: ({ row }) => formatBytes(row.original.size) }),
@@ -253,7 +253,7 @@ export function Storage() {
         await mutate(resource("storage-sources", dialog.name), "DELETE")
         void sources.refetch()
       }} />}
-    {(dialog?.action === "delete" || dialog?.action === "delete-secret") &&
+    {(dialog?.action === "delete" || dialog?.action === "delete-secret") && deleteName != null &&
       <ConfirmDialog title={`Delete ${deleteName}?`} submit={deleteVolume ? "Delete volume" : "Delete secret"}
       description={deleteVolume ? "Deleting the volume can permanently remove its data." : undefined} {...dialogControls}
       onConfirm={async () => {

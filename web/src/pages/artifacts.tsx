@@ -119,7 +119,7 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   const [progress, setProgress] = useState<number>()
   const [file, setFile] = useState<File>()
   const [session, setSession] = useState<{ transfer: UploadTransfer; uploaded: boolean }>()
-  const controller = useRef<AbortController>()
+  const controller = useRef<AbortController | undefined>(undefined)
   const path = resource("artifacts", target.artifact.id) + "/uploads"
   useEffect(() => () => controller.current?.abort(), [])
 

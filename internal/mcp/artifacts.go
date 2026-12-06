@@ -55,13 +55,13 @@ func addArtifactTools(s *sdk.Server, c Service) {
 		return c.PublishArtifact(ctx, in.ID, in.PublishArtifactRequest)
 	})
 	AddTool(s, "save_job_artifact", "Save the run directory of a finished job as the next version of an artifact, creating the artifact when needed. The version reports an import until the copy Job ends; a retry with the same idempotency_key returns the version the first save stored", func(ctx context.Context, in struct {
-		UID           string `json:"uid" jsonschema:"UID of the finished job whose run directory is saved"`
-		Name          string `json:"name"`
-		Type          string `json:"type" jsonschema:"dataset or model"`
-		Group         string `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
-		Description   string `json:"description,omitempty"`
-		Tags          []string `json:"tags,omitempty"`
-		IdempotencyKey string `json:"idempotency_key" jsonschema:"Unique per save. A retry with the same key returns the version the first save stored"`
+		UID            string   `json:"uid" jsonschema:"UID of the finished job whose run directory is saved"`
+		Name           string   `json:"name"`
+		Type           string   `json:"type" jsonschema:"dataset or model"`
+		Group          string   `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
+		Description    string   `json:"description,omitempty"`
+		Tags           []string `json:"tags,omitempty"`
+		IdempotencyKey string   `json:"idempotency_key" jsonschema:"Unique per save. A retry with the same key returns the version the first save stored"`
 	}) (api.ArtifactImport, error) {
 		req := api.SaveJobArtifactRequest{
 			CreateArtifactRequest: api.CreateArtifactRequest{
