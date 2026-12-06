@@ -27,7 +27,7 @@ Next-Hephaestus lets engineers and AI agents run interactive GPU environments, s
 
 ### Compute Workloads
 - **Development / Compute Separation**: Keep code on your local machine; submit runs using a Git commit SHA plus an optional local `git diff` patch on top of reusable base images with persistent dependency caches (`uv`, `pip`, HuggingFace).
-- **Batch & Distributed Training**: Run single-node scripts (`job`) or multi-node distributed training (`jobset`) with coordinated networking, shared memory (`/dev/shm`), and node-local scratch storage (`/scratch`).
+- **Batch & Distributed Training**: Run single-node scripts and multi-node distributed training through one `Job` kind (`--replicas`) with coordinated networking, shared memory (`/dev/shm`), and node-local scratch storage (`/scratch`).
 - **Interactive DevPods**: Launch persistent development environments with web/port proxying, interactive TTY shells, non-TTY command execution for agents, live flavor resizing, `.gitignore`-aware incremental workspace sync (`heph sync`), and configurable idle policies (`--on-idle stop|delete|off`) and maximum runtime limits (`--max-runtime`).
 - **DAG Pipeline Orchestration**: Submit sequential step pipelines or multi-stage DAG workflows with per-node status tracking, live log streaming, and cancellation.
 - **Unified Compute Profiles**: Abstract CPU, fractional vGPU, exclusive GPU, and MIG resources behind operator-managed flavors and launch profiles (`heph.yaml`).
@@ -147,7 +147,7 @@ heph run --dirty \
 heph artifact publish my-model --type model --version 1
 
 # Submit a distributed training job
-heph run --kind jobset --replicas 2 --flavor gpu-1x -- torchrun train.py
+heph run --replicas 2 --flavor gpu-1x -- torchrun train.py
 
 # Launch an interactive DevPod and sync local files
 heph dev create studio --port 8888 --on-idle stop --idle-timeout-minutes 15
@@ -161,13 +161,20 @@ heph dev shell studio
 heph dev exec --sync studio -- python train.py
 ```
 
-For an ordinary Job, use `heph run --timeout 3600 --retries 2 -- python train.py`.
-The optional deadline is in seconds. It starts when Kueue admits and unsuspends the Job
-and covers all attempts during that activation. Queue time is excluded. Kubernetes
+For an ordinary job, use `heph run --timeout 3600 --retries 2 -- python train.py`.
+The optional deadline is in seconds. It starts when Kueue admits and unsuspends the job.
+For a single replica it covers every attempt of that activation; for `--replicas > 1`
+a restarted attempt gets a fresh deadline, so the total wall time can reach
+`--retries + 1` times the deadline. Queue time is excluded. Kubernetes
 resets the deadline timer when a suspended Job resumes.
-Retries range from 0 to 5 and default to 0.
+Retries range from 0 to 5 and default to 0. With one replica they are per-Pod
+retries; with multiple replicas a failed rank recreates the whole group in place
+while Kueue keeps its admission, up to the retry budget.
 With retries enabled, every Pod gets a fresh checkout. On shared storage,
 write checkpoints and artifacts to `$HEPH_RUN_DIR` to retain them across attempts.
+The Git credential that `heph run` submits for the checkout expires after one
+hour, so a retry or restart created later than that hangs in `ContainerCreating`
+on private or managed repositories — rerun instead.
 The maximum deadline is 9,223,372,036 seconds.
 The `--wait-timeout` flag from #78 governs client-side waiting after submission.
 
@@ -186,7 +193,8 @@ profiles:
 
 Use `active_deadline_seconds` and `backoff_limit` in a named `heph.yaml` launch
 profile, the submission API, or MCP `submit_job`. Explicit CLI flags override
-profile values. JobSets reject both fields.
+profile values. Job names are DNS-1035 labels (lowercase letter first) of at
+most `47 - digits(replicas - 1)` characters — 46 for up to 10 replicas.
 
 ### 5. Connect AI Agents (MCP & Skills)
 

@@ -209,7 +209,7 @@ heph whoami
 
 Create the first Gitea administrator first (the release notes print the
 command; set `gitea.admin.existingSecret` to have the pod create it); for
-a multi-replica JobSet, use a `ReadWriteMany` workspace or submit with
+a multi-replica job, use a `ReadWriteMany` workspace or submit with
 `--no-workspace`.
 
 ## Adopting a cluster installed from `deploy/`

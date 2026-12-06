@@ -323,7 +323,7 @@ fractional=$(jq -ce --arg name "$gpu_flavor" '.[] | select(.name == $name and
 gpu_count=$(jq -er '.gpu' <<<"$fractional")
 gpu_mem=$(jq -er '.gpu_mem_mib' <<<"$fractional")
 jq -e --arg name "$ddp_flavor" 'any(.[]; .name == $name and .gpu >= 1 and
-    .isolation_profile == "exclusive-gpu" and (.supported_kinds | index("jobset")))' "$tmp/flavors" >/dev/null || die "choose an exclusive JobSet flavor with --ddp-flavor"
+    .isolation_profile == "exclusive-gpu" and (.supported_kinds | index("job")))' "$tmp/flavors" >/dev/null || die "choose an exclusive distributed-job flavor with --ddp-flavor"
 jq -e --arg name "$gpu_image" 'any(.[]; .name == $name)' "$tmp/images" >/dev/null || die "GPU image $gpu_image is unavailable"
 
 heph --json billing >"$tmp/billing-before"
@@ -340,7 +340,7 @@ awk -v expected_count="$gpu_count" -v expected_mem="$gpu_mem" '
     END { exit (bad || NR != expected_count) }
 ' "$tmp/gpu-memory" || die "nvidia-smi expected $gpu_count device(s) limited to $gpu_mem MiB, got $(cat "$tmp/gpu-memory")"
 
-step 'Two-replica NCCL JobSet with Kueue admission'
+step 'Two-replica NCCL job with Kueue admission'
 nccl_check=$(cat <<'PY'
 import datetime
 import os
@@ -365,7 +365,7 @@ dist.destroy_process_group()
 PY
 )
 job_created=true
-heph run --kind jobset --name "$job" --flavor "$ddp_flavor" --image "$gpu_image" \
+heph run --name "$job" --flavor "$ddp_flavor" --image "$gpu_image" \
     --replicas 2 --shm-size 1Gi --no-workspace --working-dir "$working_dir" -- python -c "$nccl_check"
 
 job_info() {
@@ -374,7 +374,7 @@ job_info() {
     if [[ $(jq -r '.status' <<<"$info") == Failed ]]; then
         printf '%s\n' "$info" >&2
         heph logs "$job" --tail 50 >&2 || true
-        die "JobSet $job failed"
+        die "job $job failed"
     fi
     printf '%s\n' "$info" >"$tmp/job-info"
 }
@@ -383,8 +383,8 @@ job_has() {
     job_info && jq -e "$1" "$tmp/job-info" >/dev/null
 }
 
-wait_for 'JobSet Kueue admission' job_has '.admission.admitted == true and (.admission.cluster_queue | length > 0)'
-wait_for 'JobSet success with both replicas' job_has '.status == "Succeeded" and ([.pods[]? | select(.phase == "Succeeded")] | length == 2)'
+wait_for 'job Kueue admission' job_has '.admission.admitted == true and (.admission.cluster_queue | length > 0)'
+wait_for 'job success with both replicas' job_has '.status == "Succeeded" and ([.pods[]? | select(.phase == "Succeeded")] | length == 2)'
 heph logs "$job" --tail 50 >"$tmp/nccl-logs"
 grep -q 'NCCL smoke passed on rank 0' "$tmp/nccl-logs"
 grep -q 'NCCL smoke passed on rank 1' "$tmp/nccl-logs"
@@ -400,7 +400,7 @@ gpu_charge_recorded() {
     jq -e --arg vp "$vpod" --arg vf "$gpu_flavor" --arg job "$job" --arg jf "$ddp_flavor" '
         any(.buckets[]; .workload_name == $vp and .workload_kind == "devpod" and .flavor == $vf and
             .vgpu_fraction > 0 and .vgpu_fraction < 1 and .cost_micros > 0) and
-        any(.buckets[]; .workload_name == $job and .workload_kind == "jobset" and .flavor == $jf and
+        any(.buckets[]; .workload_name == $job and .workload_kind == "job" and .flavor == $jf and
             .vgpu_fraction >= 1 and .cost_micros > 0)
     ' "$tmp/http-body" >/dev/null &&
     jq -e --slurpfile before "$tmp/billing-before" '.mode == "prepaid" and

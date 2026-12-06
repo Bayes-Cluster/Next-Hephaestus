@@ -75,7 +75,7 @@ versions only.
 ## Saving a job's run directory (#59)
 
 `POST /api/v1/job-history/{uid}/artifact?group=<group-id>` stores the run
-directory that a finished Job or JobSet retained (`/heph-run`, which is
+directory that a finished job retained (`/heph-run`, which is
 `runs/<job>/<id>` on the workspace claim) as the next version of an artifact:
 
 ```json
