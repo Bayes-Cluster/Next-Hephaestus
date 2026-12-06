@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"io"
 )
@@ -48,6 +49,7 @@ type Service interface {
 	ListSecrets(ctx context.Context) (out []api.SecretInfo, err error)
 	ListStorageSources(ctx context.Context) ([]api.StorageSource, error)
 	ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error)
+	StorageClasses(ctx context.Context) (out []config.StorageClass, err error)
 	ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error)
 	Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error
 	NewArtifactVersion(ctx context.Context, id string) (api.ArtifactVersion, error)

@@ -75,7 +75,7 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 	update.Flags().StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop, delete, or off)")
 	update.Flags().SetNormalizeFunc(normalizeDevPodFlags)
 	update.Flags().IntVar(&minutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout, 0 uses the server default)")
-	update.Flags().IntVar(&maxRuntime, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default)")
+	update.Flags().IntVar(&maxRuntime, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default, negative turns the limit off)")
 	dev.AddCommand(lifecycle("stop", "Stop a development pod", (*heph.Client).StopDevPod),
 		lifecycle("start", "Start a development pod", (*heph.Client).StartDevPod), resize, get, update, devPodExecCommand(client), devPodCopyCommand(client))
 }

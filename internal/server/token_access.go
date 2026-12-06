@@ -70,7 +70,7 @@ func permitsTokenMCPTool(tool string) bool {
 		"cancel_workflow", "delete_workflow",
 		"create_devpod", "list_devpods", "get_devpod", "get_devpod_logs", "get_devpod_metrics",
 		"update_devpod", "start_devpod", "stop_devpod", "delete_devpod", "get_usage",
-		"list_volumes", "create_volume", "resize_volume", "delete_volume",
+		"list_volumes", "list_storage_classes", "create_volume", "resize_volume", "delete_volume",
 		"list_artifacts", "create_artifact", "update_artifact", "new_artifact_version",
 		"import_artifact", "publish_artifact", "delete_artifact",
 		"list_data", "data_usage", "delete_data", "export_data", "retry_export", "list_exports":

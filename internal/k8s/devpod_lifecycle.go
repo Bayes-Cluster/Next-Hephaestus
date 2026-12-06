@@ -199,6 +199,24 @@ func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 	if len(spec.Containers) == 0 || len(spec.Containers) > 1 && spec.Containers[0].Name != containerName {
 		return api.Error{Code: "NOT_READY", Message: "DevPod has no workload container"}
 	}
+	// A flavor change re-checks the limits the DevPod already carries: a smaller flavor cannot
+	// host the shm or scratch size the DevPod was created with.
+	limits := m.dataStore.EffectiveSettings(ctx, m.cfg).Server
+	for _, volume := range spec.Volumes {
+		if volume.EmptyDir == nil || volume.EmptyDir.SizeLimit == nil {
+			continue
+		}
+		switch volume.Name {
+		case "shm":
+			if err := exceedsCaps("shm", *volume.EmptyDir.SizeLimit, []string{f.Memory, f.MaxSHMSize, limits.MaxSHMSize}); err != nil {
+				return err
+			}
+		case "scratch":
+			if err := exceedsCaps("scratch", *volume.EmptyDir.SizeLimit, []string{f.MaxScratchSize, limits.MaxScratchSize}); err != nil {
+				return err
+			}
+		}
+	}
 	resized := m.jobs.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec
 	spec.Containers[0].Resources = resized.Containers[0].Resources
 	spec.NodeSelector = resized.NodeSelector

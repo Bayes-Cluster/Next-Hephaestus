@@ -17,8 +17,18 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
-	main := &pod.Containers[0]
+// exceedsCaps refuses a disk size above any of the flavor and platform caps. Creation and
+// flavor resize share the check, so a resize cannot keep a limit the new flavor forbids.
+func exceedsCaps(name string, size resource.Quantity, caps []string) error {
+	for _, cap := range caps {
+		if cap != "" && size.Cmp(resource.MustParse(cap)) > 0 {
+			return invalid("%s_size exceeds the maximum of %s", name, cap)
+		}
+	}
+	return nil
+}
+
+func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {	main := &pod.Containers[0]
 	for _, name := range opts.EnvSecrets {
 		secret, err := m.vaultSecret(ctx, ns, name)
 		if err != nil {
@@ -67,10 +77,8 @@ func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns str
 		if err != nil {
 			return invalid("%s_size must be a positive storage quantity", disk.name)
 		}
-		for _, cap := range disk.caps {
-			if cap != "" && size.Cmp(resource.MustParse(cap)) > 0 {
-				return invalid("%s_size exceeds the maximum of %s", disk.name, cap)
-			}
+		if err := exceedsCaps(disk.name, size, disk.caps); err != nil {
+			return err
 		}
 		pod.Volumes = append(pod.Volumes, core.Volume{Name: disk.name, VolumeSource: core.VolumeSource{
 			EmptyDir: &core.EmptyDirVolumeSource{Medium: disk.medium, SizeLimit: &size},

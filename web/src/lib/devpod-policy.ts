@@ -14,7 +14,7 @@ export function policyOf(pod: DevPodInfo): DevPodPolicy {
   return {
     onIdle,
     idleTimeout: onIdle !== "off" && pod.idle_timeout_minutes > 0 ? String(pod.idle_timeout_minutes) : "",
-    maxRuntime: pod.max_runtime_minutes > 0 ? String(pod.max_runtime_minutes) : "",
+    maxRuntime: pod.max_runtime_minutes < 0 ? "off" : pod.max_runtime_minutes > 0 ? String(pod.max_runtime_minutes) : "",
   }
 }
 
@@ -23,6 +23,13 @@ export function minutes(input: string, label: string) {
   const value = Number(input)
   if (!Number.isInteger(value) || value < 1) throw new Error(`${label} must be a whole number of minutes.`)
   return value
+}
+
+// runtimeLimitValue turns the three-state runtime policy into the API value: undefined follows
+// the platform default, -1 turns the limit off.
+export function runtimeLimitValue(value: string, label: string) {
+  if (value === "off") return -1
+  return minutes(value, label)
 }
 
 export function describePolicy(pod: DevPodInfo) {

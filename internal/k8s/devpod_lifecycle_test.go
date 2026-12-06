@@ -17,6 +17,83 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+func TestRuntimeMinutesOff(t *testing.T) {
+	settings := config.Server{DevPodMaxRuntimeMinutes: 240, DevPodMaxRuntimeLimitMinutes: 1440}
+	if got, err := runtimeMinutes(settings, -1); err != nil || got != -1 {
+		t.Fatalf("off = %d, %v", got, err)
+	}
+	if got, err := runtimeMinutes(settings, 0); err != nil || got != 240 {
+		t.Fatalf("platform default = %d, %v", got, err)
+	}
+	if got, err := runtimeMinutes(settings, 60); err != nil || got != 60 {
+		t.Fatalf("explicit limit = %d, %v", got, err)
+	}
+}
+
+func TestDevPodResizeChecksDiskLimits(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The new flavor hosts at most 8Gi of shared memory; the DevPod carries more, which its
+	// current flavor's memory allows.
+	for i := range cfg.Flavors {
+		switch cfg.Flavors[i].Name {
+		case "cpu-small":
+			cfg.Flavors[i].Memory = "128Gi"
+		case "cpu-medium":
+			cfg.Flavors[i].MaxSHMSize = "8Gi"
+		}
+	}
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns = "u-alice"
+	_, err = m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, WorkloadStorage: api.WorkloadStorage{SHMSize: "64Gi"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := client.AppsV1().Deployments(ns).Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.ResizeDevPod(ctx, ns, "studio", "cpu-medium"); err == nil {
+		t.Fatal("resize accepted a flavor the shm size exceeds")
+	}
+	after, err := client.AppsV1().Deployments(ns).Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Spec.Template.Spec.Containers[0].Resources, before.Spec.Template.Spec.Containers[0].Resources) {
+		t.Fatal("a refused resize still changed the resources")
+	}
+}
+
+func TestDevPodStartIsIdempotent(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns = "u-alice"
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
+		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, MaxRuntimeMinutes: -1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := m.DevPods.StartDevPod(ctx, ns, "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.MaxRuntimeMinutes != -1 {
+		t.Fatalf("created runtime limit = %d, want off", info.MaxRuntimeMinutes)
+	}
+}
+
 func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {

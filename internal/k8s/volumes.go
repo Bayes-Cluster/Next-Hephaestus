@@ -166,7 +166,9 @@ func (m *Storage) ResizeVolume(ctx context.Context, ns, name string, req api.Res
 		if claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName == "" || !allowed || !class.AllowExpansion {
 			return invalid("StorageClass %q does not allow volume expansion", ptr.Deref(claim.Spec.StorageClassName, ""))
 		}
-		if err := m.checkVolumeQuota(ctx, ns, name, size); err != nil {
+		// Expanding an existing volume answers only to the storage cap: a lowered volume count
+		// must not hold volumes that already exist.
+		if err := m.checkVolumeCapacity(ctx, ns, name, size); err != nil {
 			return err
 		}
 		claim.Spec.Resources.Requests[core.ResourceStorage] = size
@@ -189,45 +191,75 @@ func volumeWriteError(err error) error {
 	return err
 }
 
+// checkVolumeQuota answers to both limits of a new volume: the count and the total storage.
 func (m *Storage) checkVolumeQuota(ctx context.Context, ns, replacing string, requested resource.Quantity) error {
-	limit, maxCount := m.cfg.Tenant.StorageLimits(config.Governance(ctx))
-	total := requested.DeepCopy()
+	_, maxCount := m.cfg.Tenant.StorageLimits(config.Governance(ctx))
 	claims, err := m.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, meta.ListOptions{LabelSelector: userVolumeSelector})
 	if err != nil {
 		return err
 	}
 	count := 1
 	if m.cfg.StoragePool.SharedStorageClass != "" {
-		private, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, tenant.PrivateArtifacts, meta.GetOptions{})
-		if err != nil {
+		if _, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, tenant.PrivateArtifacts, meta.GetOptions{}); err != nil {
 			return err
 		}
 		count++
-		total.Add(*private.Spec.Resources.Requests.Storage())
 	}
 	for _, claim := range claims.Items {
 		if claim.Name != replacing {
 			count++
+		}
+	}
+	if count > maxCount {
+		limit, _ := m.cfg.Tenant.StorageLimits(config.Governance(ctx))
+		return api.Error{Code: "QUOTA_EXCEEDED", Message: fmt.Sprintf("tenant volume quota exceeded (maximum %d volumes and %s total storage)", maxCount, limit.String())}
+	}
+	return m.checkVolumeCapacity(ctx, ns, replacing, requested)
+}
+
+// checkVolumeCapacity answers to the total storage of the tenant's volumes alone.
+func (m *Storage) checkVolumeCapacity(ctx context.Context, ns, replacing string, requested resource.Quantity) error {
+	limit, _ := m.cfg.Tenant.StorageLimits(config.Governance(ctx))
+	total := requested.DeepCopy()
+	claims, err := m.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, meta.ListOptions{LabelSelector: userVolumeSelector})
+	if err != nil {
+		return err
+	}
+	if m.cfg.StoragePool.SharedStorageClass != "" {
+		private, err := m.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, tenant.PrivateArtifacts, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		total.Add(*private.Spec.Resources.Requests.Storage())
+	}
+	for _, claim := range claims.Items {
+		if claim.Name != replacing {
 			total.Add(*claim.Spec.Resources.Requests.Storage())
 		}
 	}
-	if count > maxCount || total.Cmp(limit) > 0 {
-		return api.Error{Code: "QUOTA_EXCEEDED", Message: fmt.Sprintf("tenant volume quota exceeded (maximum %d volumes and %s total storage)", maxCount, limit.String())}
+	if total.Cmp(limit) > 0 {
+		return api.Error{Code: "QUOTA_EXCEEDED", Message: fmt.Sprintf("tenant volume quota exceeded (maximum %s total storage)", limit.String())}
 	}
 	return nil
 }
 
+// DeleteVolume removes an unused volume. Stopped DevPods do not block it: their specs drop the
+// volume first, so the next start does not remount a claim that is gone, and they stay listed
+// as hints. A live DevPod or job still refuses the deletion with its name.
 func (m *Storage) DeleteVolume(ctx context.Context, ns, name string) error {
 	defer m.lockTenantStorage(ns, true)()
 	claim, err := m.userClaim(ctx, ns, name)
 	if err != nil {
 		return err
 	}
+	if err := m.stripStoppedDevPods(ctx, ns, name); err != nil {
+		return err
+	}
 	uses, err := m.volumeUses(ctx, ns)
 	if err != nil {
 		return err
 	}
-	if refs := uses[name]; len(refs) > 0 {
+	if refs := liveUses(uses[name]); len(refs) > 0 {
 		return api.Error{Code: "CONFLICT", Message: fmt.Sprintf("volume %q is referenced by %s %q", name, refs[0].Kind, refs[0].Name)}
 	}
 	pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{})
@@ -247,6 +279,65 @@ func (m *Storage) DeleteVolume(ctx context.Context, ns, name string) error {
 	})
 }
 
+func liveUses(refs []api.VolumeUse) []api.VolumeUse {
+	return slices.DeleteFunc(slices.Clone(refs), func(use api.VolumeUse) bool { return use.Stopped })
+}
+
+// stripStoppedDevPods drops the claim from the pod template of every stopped DevPod that mounts
+// it. Each update re-reads the Deployment — start and the idle wake take no storage lock — so a
+// DevPod that became live meanwhile answers the conflict that names it. Terminating and
+// idle-deleted Deployments are already gone and keep their spec.
+func (m *Storage) stripStoppedDevPods(ctx context.Context, ns, claimName string) error {
+	deployments := m.client.AppsV1().Deployments(ns)
+	devpods, err := deployments.List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
+	if err != nil {
+		return err
+	}
+	for i := range devpods.Items {
+		d := &devpods.Items[i]
+		if d.DeletionTimestamp != nil || devStopReason(d) == stopDeleted || ptr.Deref(d.Spec.Replicas, 1) != 0 {
+			continue
+		}
+		stripped := d.DeepCopy()
+		if !stripClaim(&stripped.Spec.Template.Spec, claimName) {
+			continue
+		}
+		if _, err := deployments.Update(ctx, stripped, meta.UpdateOptions{}); apie.IsConflict(err) {
+			return api.Error{Code: "CONFLICT", Message: fmt.Sprintf("volume %q is referenced by devpod %q", claimName, d.Name)}
+		} else if err != nil {
+			return volumeWriteError(err)
+		}
+	}
+	return nil
+}
+
+// stripClaim removes a PVC volume and every mount of it from a pod template, reporting whether
+// the template mounted the claim at all.
+func stripClaim(spec *core.PodSpec, claimName string) bool {
+	removed := map[string]bool{}
+	kept := make([]core.Volume, 0, len(spec.Volumes))
+	for _, volume := range spec.Volumes {
+		if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == claimName {
+			removed[volume.Name] = true
+			continue
+		}
+		kept = append(kept, volume)
+	}
+	if len(removed) == 0 {
+		return false
+	}
+	spec.Volumes = kept
+	for i := range spec.InitContainers {
+		spec.InitContainers[i].VolumeMounts = slices.DeleteFunc(spec.InitContainers[i].VolumeMounts,
+			func(mount core.VolumeMount) bool { return removed[mount.Name] })
+	}
+	for i := range spec.Containers {
+		spec.Containers[i].VolumeMounts = slices.DeleteFunc(spec.Containers[i].VolumeMounts,
+			func(mount core.VolumeMount) bool { return removed[mount.Name] })
+	}
+	return true
+}
+
 func volumeInfo(claim *core.PersistentVolumeClaim) api.VolumeInfo {
 	phase := string(claim.Status.Phase)
 	if phase == "" {
@@ -259,9 +350,24 @@ func volumeInfo(claim *core.PersistentVolumeClaim) api.VolumeInfo {
 	if len(claim.Spec.AccessModes) > 0 {
 		accessMode = string(claim.Spec.AccessModes[0])
 	}
+	// The requested size applies immediately; the bound capacity and the resize conditions tell
+	// whether the filesystem has caught up yet.
+	resize := "none"
+	for _, condition := range claim.Status.Conditions {
+		switch condition.Type {
+		case core.PersistentVolumeClaimResizing:
+			resize = "resizing"
+		case core.PersistentVolumeClaimFileSystemResizePending:
+			resize = "filesystem_resize_pending"
+		}
+	}
+	actual := ""
+	if bound, ok := claim.Status.Capacity[core.ResourceStorage]; ok {
+		actual = bound.String()
+	}
 	return api.VolumeInfo{Name: claim.Name, StorageClass: ptr.Deref(claim.Spec.StorageClassName, ""),
-		AccessMode: accessMode, Size: claim.Spec.Resources.Requests.Storage().String(), Phase: phase,
-		CreatedAt: claim.CreationTimestamp.Time, MountedBy: []api.VolumeUse{}}
+		AccessMode: accessMode, Size: claim.Spec.Resources.Requests.Storage().String(), ActualSize: actual,
+		ResizeStatus: resize, Phase: phase, CreatedAt: claim.CreationTimestamp.Time, MountedBy: []api.VolumeUse{}}
 }
 
 func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.VolumeUse, error) {
@@ -287,13 +393,16 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 			}
 		}
 	}
-	// Deletion needs to see workloads submitted before acquiring the storage lock.
+	// Deletion needs to see workloads submitted before acquiring the storage lock. Every DevPod
+	// is listed; the stopped marker separates the ones that block a deletion from the hints.
 	devpods, err := m.client.AppsV1().Deployments(ns).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range devpods.Items {
-		recordPod(d.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindDevPod, Name: d.Name})
+	for i := range devpods.Items {
+		d := &devpods.Items[i]
+		stopped := d.DeletionTimestamp != nil || devStopReason(d) != "" || ptr.Deref(d.Spec.Replicas, 1) == 0
+		recordPod(d.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindDevPod, Name: d.Name, Stopped: stopped})
 	}
 	jobs, err := m.client.BatchV1().Jobs(ns).List(ctx, meta.ListOptions{})
 	if err != nil {

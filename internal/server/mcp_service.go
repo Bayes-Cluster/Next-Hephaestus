@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -600,6 +601,18 @@ func (s remoteService) ListVolumes(ctx context.Context) (out []api.VolumeInfo, e
 
 	out, err = s.doListVolumes(ctx, u)
 	return out, remoteError(err)
+}
+
+// StorageClasses lists what a volume may use, straight from the configuration.
+func (s remoteService) StorageClasses(ctx context.Context) ([]config.StorageClass, error) {
+	if _, _, err := s.prepare(ctx, false, true); err != nil {
+		return nil, err
+	}
+	classes := s.cfg.Tenant.StorageClasses
+	if classes == nil {
+		classes = []config.StorageClass{}
+	}
+	return classes, nil
 }
 
 func (s remoteService) ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error) {

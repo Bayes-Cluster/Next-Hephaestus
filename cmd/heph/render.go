@@ -250,7 +250,10 @@ func idlePolicy(d api.DevPodInfo) string {
 }
 
 func runtimeLimit(minutes int) string {
-	if minutes <= 0 {
+	if minutes < 0 {
+		return "off"
+	}
+	if minutes == 0 {
 		return ""
 	}
 	return fmt.Sprintf("%dm", minutes)

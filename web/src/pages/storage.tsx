@@ -15,10 +15,12 @@ import { readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
 type Volume = {
   name: string
   size: string
+  actual_size: string
+  resize_status: string
   storage_class: string
   access_mode: string
   phase: string
-  mounted_by: { kind: string; name: string }[]
+  mounted_by: { kind: string; name: string; stopped?: boolean }[]
 }
 
 type StorageDialog = { action: "create" | "set" }
@@ -75,17 +77,24 @@ const volumeColumns = volumeColumn.columns([
   volumeColumn.accessor((volume) => quantity(volume.size), {
     id: "capacity", header: "Requested size", cell: ({ row }) => formatMemory(row.original.size),
   }),
+  volumeColumn.accessor((volume) => quantity(volume.actual_size), {
+    id: "actual", header: "Actual size", cell: ({ row }) => formatMemory(row.original.actual_size),
+  }),
   volumeColumn.accessor("storage_class", { header: "Storage class" }),
   volumeColumn.accessor("access_mode", { header: "Access mode" }),
-  volumeColumn.accessor("phase", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
+  volumeColumn.accessor("phase", { header: "Status", cell: ({ row }) => <>
+    <Status value={row.original.phase} />
+    {row.original.resize_status !== "none" && <Badge variant="outline" className="ml-1">{row.original.resize_status === "resizing" ? "resizing" : "resize pending"}</Badge>}
+  </> }),
   volumeColumn.display({ id: "mounted_by", header: "Mounted by", cell: ({ row }) => {
     const mounts = row.original.mounted_by
     return mounts.length ? <ul aria-label="Workloads using this volume">
-      {mounts.map(({ kind, name }) => {
+      {mounts.map(({ kind, name, stopped }) => {
         const collection = workloadCollections[kind]
         return <li key={`${kind}/${name}`}>
           {collection ? <Link className="text-primary underline underline-offset-4"
             to={`/workloads/${collection}/${encodeURIComponent(name)}`}>{kind}/{name}</Link> : `${kind}/${name}`}
+          {stopped && <span className="text-muted-foreground"> (stopped)</span>}
         </li>
       })}
     </ul> : <span className="text-muted-foreground">—</span>
@@ -149,10 +158,14 @@ export function Storage() {
         <DataTable columns={volumeColumns} data={volumes.data} rowId={(volume) => volume.name} empty="No volumes"
           actions={{ render: (volume) => {
             const disabled = volumes.loading || volume.phase === "Terminating"
+            // A StorageClass without expansion cannot grow; every reference being a stopped
+            // DevPod leaves the volume deletable, since the deletion clears those mounts.
+            const expandable = classes.data?.find((item) => item.name === volume.storage_class)?.allow_expansion ?? true
+            const blocked = volume.mounted_by.some((use) => !use.stopped)
             return <div className="flex justify-end gap-1">
-              <Button size="sm" variant="outline" aria-label={`Expand ${volume.name}`} disabled={disabled}
+              <Button size="sm" variant="outline" aria-label={`Expand ${volume.name}`} disabled={disabled || !expandable}
                 onClick={(event) => openDialog({ action: "expand", volume }, event.currentTarget)}>Expand</Button>
-              <DeleteMenu name={volume.name} disabled={disabled || volume.mounted_by.length > 0}
+              <DeleteMenu name={volume.name} disabled={disabled || blocked}
                 onDelete={(button) => openDialog({ action: "delete", volume }, button)} />
             </div>
           } }} />

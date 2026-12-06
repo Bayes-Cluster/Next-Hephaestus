@@ -68,6 +68,18 @@ func volumeCommand(client func() (*heph.Client, error)) *cobra.Command {
 			}
 			return printOutput(cmd, volumes)
 		}})
+	root.AddCommand(&cobra.Command{Use: "classes", Short: "List the StorageClasses volumes may use", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			classes, err := c.StorageClasses(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return printOutput(cmd, classes)
+		}})
 	var req api.CreateVolumeRequest
 	create := namedCommand(client, "create", "Create a volume", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		in := req

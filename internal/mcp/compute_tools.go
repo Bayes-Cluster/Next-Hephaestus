@@ -29,7 +29,7 @@ func addComputeTools(s *sdk.Server, c Service) {
 		}
 		return textResult(out.String()), nil, nil
 	})
-	AddTool(s, "create_devpod", "Create an interactive development pod. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time", c.CreateDevPod)
+	AddTool(s, "create_devpod", "Create an interactive development pod. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time, 0 uses the platform default and a negative value turns the limit off", c.CreateDevPod)
 	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) ([]api.DevPodInfo, error) { return c.ListDevPods(ctx) })
 	AddTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })
 	AddTool(s, "delete_devpod", "Delete a development pod and retain its workspace", deleteTool(c.DeleteDevPod))
@@ -42,7 +42,7 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_devpod_metrics", "Read DevPod metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) {
 		return c.DevPodMetrics(ctx, in.Name)
 	})
-	AddTool(s, "update_devpod", "Update a DevPod's compute flavor, idle policy, or runtime limit and retain its workspace", func(ctx context.Context, in struct {
+	AddTool(s, "update_devpod", "Update a DevPod's compute flavor, idle policy, or runtime limit and retain its workspace. max_runtime_minutes: 0 uses the platform default, a negative value turns the limit off", func(ctx context.Context, in struct {
 		jobInput
 		api.UpdateDevPodRequest
 	}) (api.DevPodInfo, error) {

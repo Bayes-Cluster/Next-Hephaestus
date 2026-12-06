@@ -86,7 +86,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.SetNormalizeFunc(normalizeDevPodFlags)
 	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop, delete, or off)")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout)")
-	flags.IntVar(&req.MaxRuntimeMinutes, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default)")
+	flags.IntVar(&req.MaxRuntimeMinutes, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default, negative turns the limit off)")
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
