@@ -177,6 +177,9 @@ func syncTransient(err error) bool {
 
 // proxyStatus reads the status out of the client's code-less "server returned HTTP …" errors.
 func proxyStatus(err error) (int, bool) {
+	if err == nil {
+		return 0, false
+	}
 	message := err.Error()
 	prefix := "server returned HTTP "
 	at := strings.Index(message, prefix)

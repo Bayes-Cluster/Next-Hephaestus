@@ -62,3 +62,28 @@ test("the log stream's error frame ends following with the message", async () =>
   await screen.findByText("Log stream unavailable")
   await waitFor(() => expect(screen.getByRole("button", { name: "Follow logs" })).toBeTruthy())
 })
+
+// Picking one pod narrows the request to it; choosing All pods drops the parameter entirely,
+// because only an absent pod parameter means every pod.
+test("the pod selector adds and drops the pod parameter", async () => {
+  const paths: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    paths.push(String(path))
+    return new Response(`tail for ${path}`, { headers: { "Content-Type": "text/plain" } })
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>
+    <WorkloadLogs pods={[{ name: "worker-0" }, { name: "worker-1" }]} endpoint="/api/v1/jobs/demo/logs" />
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole("button", { name: "Load logs" }))
+  await screen.findByText("tail")
+
+  // Radix Select opens on pointer down.
+  fireEvent.mouseDown(screen.getByRole("button", { name: "Pod" }))
+  fireEvent.click(await screen.findByRole("option", { name: "worker-1" }))
+  await waitFor(() => expect(paths.at(-1)).toContain("pod=worker-1"))
+
+  fireEvent.mouseDown(screen.getByRole("button", { name: "Pod" }))
+  fireEvent.click(await screen.findByRole("option", { name: "All pods" }))
+  await waitFor(() => expect(paths.at(-1)).not.toContain("pod="))
+})

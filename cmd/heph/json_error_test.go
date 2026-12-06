@@ -13,15 +13,13 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func oauth2Token(access string, expiry time.Time) *oauth2.Token {
-	return &oauth2.Token{AccessToken: access, Expiry: expiry}
-}
-
 // Under --json a failing command prints its error as an object on stderr, carrying the api
-// code the server answered with; reportError returns the same exit status the plain path uses.
+// code the server answered with; reportError returns the same exit status the plain path
+// uses. The credentials file keeps the client off the HEPH_TOKEN HTTPS-only branch.
 func TestJSONErrorOutput(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HEPH_TOKEN", "")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -45,10 +43,10 @@ func TestJSONErrorOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"--json", "--server", server.URL, "get", "../etc"})
+	root.SetArgs([]string{"--json", "--server", server.URL, "get", "demo"})
 	err = root.ExecuteContext(t.Context())
 	if err == nil {
-		t.Fatal("expected the path refusal")
+		t.Fatal("expected the stub's refusal")
 	}
 	if code := reportError(root, err); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -65,4 +63,8 @@ func TestJSONErrorOutput(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
+}
+
+func oauth2Token(access string, expiry time.Time) *oauth2.Token {
+	return &oauth2.Token{AccessToken: access, Expiry: expiry}
 }

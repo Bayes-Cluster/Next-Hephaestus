@@ -1104,7 +1104,8 @@ test("the devpod drawer polls after stopping until the pod settles", async () =>
   let polls = 0
   const stopping = { ...studioPod, status: "Stopping" }
   const stopped = { ...studioPod, status: "Stopped", stop_reason: "manual" }
-  // After the stop the first read answers Stopping, the second Stopped.
+  // After the stop the first read answers Stopping, the second Stopped. Every detail read
+  // after the stop is a poll.
   const pod = () => {
     if (!stopRequested) return studioPod
     return polls >= 2 ? stopped : stopping
@@ -1113,7 +1114,10 @@ test("the devpod drawer polls after stopping until the pod settles", async () =>
     ...devPodCatalog,
     "/api/v1/groups": memberships,
     [devPods]: () => Response.json(stopRequested ? [pod()] : [studioPod]),
-    [studio]: () => Response.json(pod()),
+    [studio]: () => {
+      if (stopRequested) polls++
+      return Response.json(pod())
+    },
     [`${studio}/stop`]: () => {
       stopRequested = true
       return Response.json(stopping)
@@ -1123,15 +1127,17 @@ test("the devpod drawer polls after stopping until the pod settles", async () =>
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
   fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
-  const form = within(screen.getByRole("dialog", { name: "Stop studio?" }))
+  const form = within(screen.getByRole("dialog", { name: "Stop studio" }))
   fireEvent.click(form.getByRole("button", { name: "Stop" }))
 
   // The action's own response leaves the pod unsettled, so the drawer polls until Stopped.
   await waitFor(() => expect(drawer.getByText("Stopped")).toBeVisible(), { timeout: 10000 })
   expect(polls).toBeGreaterThan(0)
-  // Settled: the polling stops.
+  // Settled: the polling stops. waitFor resolves on its first pass, so wait real time longer
+  // than the 2 s interval before comparing.
   const readsAtSettle = polls
-  await waitFor(() => expect(polls).toBe(readsAtSettle), { timeout: 4000 })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2600)) })
+  expect(polls).toBe(readsAtSettle)
 }, 15000)
 
 test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
@@ -1860,6 +1866,32 @@ test("the workflow drawer polls after termination until the phase is terminal", 
   expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
   expect(polls).toBeGreaterThan(0)
 }, 15000)
+
+// An empty Workflows tab offers Submit Workflow from the empty state: submitting the first
+// workflow from it posts the manifest and lands on the new workflow's drawer.
+test("the empty Workflows tab submits the first workflow", async () => {
+  history.replaceState({}, "", "/workloads/workflows")
+  let posted: string | undefined
+  const fetch = mockAPI(member, {
+    "/api/v1/workflows": (init: RequestInit) => {
+      if (init.method === "POST") {
+        posted = String(init.body)
+        return Response.json({ name: "first", status: "Pending", nodes: [] }, { status: 201 })
+      }
+      return posted ? Response.json([{ name: "first", status: "Pending" }]) : Response.json([])
+    },
+    "GET /api/v1/workflows/first": () => Response.json({ name: "first", status: "Pending", nodes: [] }),
+  })
+  render(<App />)
+  expect(await screen.findByText("No workflows")).toBeVisible()
+  fireEvent.click(await screen.findByRole("button", { name: "Submit Workflow" }))
+  fireEvent.change(await screen.findByLabelText("Manifest YAML"), {
+    target: { value: "apiVersion: argoproj.io/v1alpha1\nentrypoint: main\n" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Submit workflow" }))
+  await waitFor(() => expect(posted).toContain("entrypoint: main"))
+  expect(await screen.findByRole("dialog", { name: "first" })).toBeVisible()
+})
 
 test("workflow deletion removes the row despite a failed refresh and allows a same-name replacement", async () => {
   history.replaceState({}, "", "/workloads/workflows")

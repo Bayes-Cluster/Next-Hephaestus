@@ -50,6 +50,7 @@ func TestSyncTransient(t *testing.T) {
 		{errors.New("server returned HTTP 502 Bad Gateway"), true},
 		{errors.New("server returned HTTP 503 Service Unavailable"), true},
 		{errors.New("server returned HTTP 500 Internal Server Error"), false},
+		{errors.New("server returned HTTP 404 Not Found"), false},
 	} {
 		if got := syncTransient(tc.err); got != tc.transient {
 			t.Errorf("syncTransient(%v) = %v", tc.err, got)
@@ -92,5 +93,26 @@ func TestRenderMoney(t *testing.T) {
 	usage := render(api.BillingUsage{Buckets: []api.UsageBucket{{WorkloadKind: "job", CostMicros: 1_000_000}}, Currency: "USD"})
 	if strings.Contains(usage, "micros") || !strings.Contains(usage, "$1.00") {
 		t.Fatalf("usage rows are not currency amounts: %s", usage)
+	}
+}
+
+// proxyStatus reads the status out of the client's code-less gateway errors.
+func TestProxyStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		want  int
+		found bool
+	}{
+		{errors.New("server returned HTTP 502 Bad Gateway"), 502, true},
+		{errors.New("server returned HTTP 503 Service Unavailable"), 503, true},
+		{errors.New("server returned HTTP 500 Internal Server Error"), 0, false},
+		{errors.New("server returned HTTP 404 Not Found"), 0, false},
+		{io.EOF, 0, false},
+		{nil, 0, false},
+	} {
+		got, found := proxyStatus(tc.err)
+		if got != tc.want || found != tc.found {
+			t.Errorf("proxyStatus(%v) = %d/%v, want %d/%v", tc.err, got, found, tc.want, tc.found)
+		}
 	}
 }
