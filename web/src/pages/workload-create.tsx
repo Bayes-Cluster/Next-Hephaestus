@@ -91,7 +91,8 @@ export function initialBinding(source?: string): Binding[] | undefined {
 function JobFormFields({ initial }: { initial?: CloneConfig & { flavor?: string } }) {
   const [raw, setRaw] = useState(String(Math.max(1, initial?.replicas ?? 1)))
   const [workspace, setWorkspace] = useState(true)
-  const count = Math.max(1, Math.trunc(Number(raw)) || 1)
+  const parsed = Number(raw)
+  const count = Math.max(1, Number.isFinite(parsed) ? Math.trunc(parsed) : 1)
   return <>
     <TextField label="Name" name="name" placeholder="Auto-generated"
       maxLength={47 - String(count - 1).length} pattern="[a-z]([-a-z0-9]*[a-z0-9])?" />

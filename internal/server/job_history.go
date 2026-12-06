@@ -11,6 +11,7 @@ import (
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"k8s.io/utils/ptr"
 )
 
 func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options api.JobListOptions) ([]api.JobInfo, error) {
@@ -57,8 +58,8 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 				if !record.Terminal && record.DeletedAt == nil {
 					continue
 				}
-				var replicas *int32
-				if record.CloneConfig != nil {
+				replicas := ptr.To(int32(1))
+				if record.CloneConfig != nil && record.CloneConfig.Replicas != nil {
 					replicas = record.CloneConfig.Replicas
 				}
 				i = len(live)

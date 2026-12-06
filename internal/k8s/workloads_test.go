@@ -490,19 +490,24 @@ func TestListJobsIgnoresTerminatingNamesakePods(t *testing.T) {
 	set.SetUID("uid-new")
 	child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "train-worker-0", Namespace: "tenant", UID: "child-new",
 		OwnerReferences: []meta.OwnerReference{{APIVersion: jobSetVersion, Kind: jobSetKind, Name: "train", UID: "uid-new", Controller: ptr.To(true)}}}}
-	// A cancelled run with the same name leaves terminating pods behind; they
-	// must not flip the resubmitted job to Running.
-	oldPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "old-pod", Namespace: "tenant", UID: "old", DeletionTimestamp: &now,
-		Labels:          map[string]string{jobSetLabel: "train", managedLabel: managedValue},
+	// A cancelled run with the same name leaves pods behind; a live pod pinned
+	// to the old object's UID by the jobset-uid label, and a terminating pod
+	// with no UID label, must not flip the resubmitted job to Running.
+	oldPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "old-pod", Namespace: "tenant", UID: "old",
+		Labels:          map[string]string{jobSetLabel: "train", jobSetUIDLabel: "uid-old", managedLabel: managedValue},
 		OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "old-worker", UID: "child-old", Controller: ptr.To(true)}}},
 		Status: core.PodStatus{Phase: core.PodRunning}}
-	newPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "new-pod", Namespace: "tenant", UID: "new",
+	terminatingPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "terminating-pod", Namespace: "tenant", UID: "terminating", DeletionTimestamp: &now,
 		Labels:          map[string]string{jobSetLabel: "train", managedLabel: managedValue},
+		OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "gone-worker", UID: "child-gone", Controller: ptr.To(true)}}},
+		Status: core.PodStatus{Phase: core.PodRunning}}
+	newPod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "new-pod", Namespace: "tenant", UID: "new",
+		Labels:          map[string]string{jobSetLabel: "train", jobSetUIDLabel: "uid-new", managedLabel: managedValue},
 		OwnerReferences: []meta.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "train-worker-0", UID: "child-new", Controller: ptr.To(true)}}},
 		Status: core.PodStatus{Phase: core.PodRunning}}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		JobSets: "JobSetList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"}, set)
-	jobs := New(fake.NewSimpleClientset(child, oldPod, newPod), dyn, cfg).Jobs
+	jobs := New(fake.NewSimpleClientset(child, oldPod, terminatingPod, newPod), dyn, cfg).Jobs
 	got, err := jobs.ListJobs(t.Context(), "tenant", api.JobListOptions{})
 	if err != nil || len(got) != 1 || got[0].Name != "train" || got[0].Status != "Running" {
 		t.Fatalf("jobs = %+v, err = %v", got, err)
@@ -540,7 +545,8 @@ func TestHelperJobsBlockVolumeAndGroupDeletion(t *testing.T) {
 	if err := m.Storage.DeleteVolume(t.Context(), "u-alice", "cache"); err == nil || !strings.Contains(err.Error(), "heph-export-1") {
 		t.Fatalf("DeleteVolume with a mounted export helper = %v", err)
 	}
-	if err := m.Observer.CheckGroupReferences(t.Context(), "lab"); err == nil || !strings.Contains(err.Error(), "Job") {
+	// The conflict names the batch-Job branch ("Job"), not the JobSet one.
+	if err := m.Observer.CheckGroupReferences(t.Context(), "lab"); err == nil || !strings.Contains(err.Error(), "Kubernetes Job references") {
 		t.Fatalf("CheckGroupReferences with a running import Job = %v", err)
 	}
 }

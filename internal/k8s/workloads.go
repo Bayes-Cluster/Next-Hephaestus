@@ -31,14 +31,15 @@ import (
 )
 
 const (
-	queueLabel    = "kueue.x-k8s.io/queue-name"
-	groupLabel    = "next-hephaestus.io/group"
-	flavorLabel   = "next-hephaestus.io/flavor"
-	containerName = "workload"
-	jobSetKind    = "JobSet"
-	jobSetVersion = "jobset.x-k8s.io/v1alpha2"
-	jobSetLabel   = "jobset.sigs.k8s.io/jobset-name"
-	jobIndexField = "metadata.annotations['batch.kubernetes.io/job-completion-index']"
+	queueLabel     = "kueue.x-k8s.io/queue-name"
+	groupLabel     = "next-hephaestus.io/group"
+	flavorLabel    = "next-hephaestus.io/flavor"
+	containerName  = "workload"
+	jobSetKind     = "JobSet"
+	jobSetVersion  = "jobset.x-k8s.io/v1alpha2"
+	jobSetLabel    = "jobset.sigs.k8s.io/jobset-name"
+	jobSetUIDLabel = "jobset.sigs.k8s.io/jobset-uid"
+	jobIndexField  = "metadata.annotations['batch.kubernetes.io/job-completion-index']"
 )
 
 var (

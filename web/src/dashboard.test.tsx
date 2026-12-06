@@ -2780,6 +2780,7 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "" } })
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "12" } })
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "45")
   // Closing and reopening resets the count instead of leaking the earlier one.
   fireEvent.keyDown(form.getByLabelText("Name"), { key: "Escape" })
   await waitFor(() => expect(opener).toHaveFocus())
@@ -2792,6 +2793,12 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   await chooseCombobox("Flavor", /cpu-small/)
   fireEvent.click(form.getByRole("checkbox", { name: "Mount workspace" }))
   fireEvent.change(form.getByLabelText(/Command arguments/), { target: { value: "train" } })
+  // A digit-leading name fails the pattern check and never reaches the API.
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "1train" } })
+  fireEvent.click(form.getByRole("button", { name: "Create Job" }))
+  expect(form.getByLabelText("Name")).toBeInvalid()
+  expect(fetch.mock.calls.some(([url, init]) => String(url) === "/api/v1/jobs" && init?.method === "POST")).toBe(false)
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "new-job" } })
   fireEvent.click(form.getByRole("button", { name: "Create Job" }))
   await screen.findByRole("dialog", { name: "new-job" })
   expect(location.pathname).toBe("/workloads/jobs/new-job")
