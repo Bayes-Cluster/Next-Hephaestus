@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // A DevPod wait returns the settled status at once, refuses a mismatched uid, and answers a
@@ -116,4 +119,103 @@ func TestDevPodWait(t *testing.T) {
 	if status != http.StatusOK || code != "" || info.Status != "Running" {
 		t.Fatalf("running wait: status %d, code %q, info %+v", status, code, info)
 	}
+}
+
+// A client-side read failure — the Kubernetes client's rate limiter — does not end the wait:
+// the last observation is answered at the deadline, and with nothing observed the deadline
+// answers UNAVAILABLE instead of letting the read error surface as INTERNAL.
+func TestDevPodWaitSurvivesClientSideReadErrors(t *testing.T) {
+	limiterErr := fmt.Errorf("client rate limiter Wait returned an error: rate: Wait(n=1) would exceed context deadline")
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tenant.AutoApprove = true
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment", Labels: labels}}
+	d.Spec.Template.Spec.Containers = []core.Container{{Ports: []core.ContainerPort{{ContainerPort: 8888}}}}
+
+	t.Run("observation kept", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset(d)
+		var gets atomic.Int64
+		clientset.PrependReactor("get", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+			if gets.Add(1) > 1 {
+				return true, nil, limiterErr
+			}
+			return false, nil, nil
+		})
+		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+		})
+		services := k8s.New(clientset, dyn, cfg)
+		handler := New(cfg, verifier, tenant.New(clientset, dyn, cfg), services, nil, nil, Options{Store: phase4Store(t)})
+		server := httptest.NewServer(handler)
+		defer server.Close()
+
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/devpods/studio/wait?timeout_seconds=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer alice-token")
+		res, err := server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out struct {
+			api.DevPodInfo
+			Error *api.Error `json:"error"`
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("body %s: %v", body, err)
+		}
+		if res.StatusCode != http.StatusOK || out.Error != nil || out.Name != "studio" || out.Status != "Queued" {
+			t.Fatalf("observation wait: status %d, code %+v, info %+v, body %s", res.StatusCode, out.Error, out.DevPodInfo, body)
+		}
+	})
+
+	t.Run("nothing observed answers unavailable", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset(d)
+		clientset.PrependReactor("get", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, limiterErr
+		})
+		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+		})
+		services := k8s.New(clientset, dyn, cfg)
+		handler := New(cfg, verifier, tenant.New(clientset, dyn, cfg), services, nil, nil, Options{Store: phase4Store(t)})
+		server := httptest.NewServer(handler)
+		defer server.Close()
+
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/devpods/studio/wait?timeout_seconds=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer alice-token")
+		res, err := server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Error *api.Error `json:"error"`
+		}
+		_ = json.Unmarshal(body, &out)
+		if res.StatusCode != http.StatusServiceUnavailable || out.Error == nil || out.Error.Code != "UNAVAILABLE" {
+			t.Fatalf("unobserved wait: status %d, body %s, want UNAVAILABLE", res.StatusCode, body)
+		}
+	})
 }

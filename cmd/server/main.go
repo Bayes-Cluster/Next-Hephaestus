@@ -106,6 +106,11 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	if err != nil {
 		return err
 	}
+	// The server drives every namespace's workloads; client-go's defaults (5 QPS, burst 10)
+	// saturate on a burst of job creations and start client-side throttling, which the waits
+	// then have to survive. 20 QPS with a 40 burst keeps one creation from doing that.
+	restCfg.QPS = 20
+	restCfg.Burst = 40
 	client, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return err
