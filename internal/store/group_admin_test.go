@@ -43,19 +43,16 @@ func TestGroupLastAdmin(t *testing.T) {
 		t.Fatal("second self-demotion was accepted")
 	}
 	// A change that does not touch the last administrator stays allowed.
-	if err := db.SetGroupMember(ctx, alice, "lab", "bob", "admin"); err != nil {
+	if err := db.SetGroupMember(ctx, platform, "lab", "bob", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetGroupMember(ctx, alice, "lab", "alice", "member"); err != nil {
+	if err := db.SetGroupMember(ctx, platform, "lab", "alice", "member"); err != nil {
 		t.Fatal(err)
 	}
 	// Removing the sole active administrator with another member remaining is refused,
 	// platform administrators included.
-	if _, ok := conflictOf(db.RemoveGroupMember(ctx, alice, "lab", "bob")); !ok {
-		t.Fatal("remove sole admin was accepted")
-	}
 	if _, ok := conflictOf(db.RemoveGroupMember(ctx, platform, "lab", "bob")); !ok {
-		t.Fatal("platform remove sole admin was accepted")
+		t.Fatal("remove sole admin was accepted")
 	}
 	// A sole member can always leave, because an empty group can be deleted.
 	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "solo"}, "admin"); err != nil {
@@ -90,25 +87,29 @@ func TestGroupLastAdminSuspendedRow(t *testing.T) {
 	if _, ok := conflictOf(db.RemoveGroupMember(ctx, alice, "lab", "alice")); !ok {
 		t.Fatal("remove sole active admin was accepted")
 	}
-	// Demoting the suspended administrator row is allowed: it changes no active administrator.
+	// Changing or removing an existing membership of a suspended tenant stays with the
+	// administrator: a demotion and a removal are allowed.
 	if err := db.SetGroupMember(ctx, alice, "lab", "bob", "member"); err != nil {
 		t.Fatalf("demote suspended admin row = %v", err)
 	}
-	// A suspended tenant cannot be added back.
+	if err := db.RemoveGroupMember(ctx, alice, "lab", "bob"); err != nil {
+		t.Fatalf("remove suspended member = %v", err)
+	}
+	// A suspended tenant cannot join the group again.
 	err := db.SetGroupMember(ctx, alice, "lab", "bob", "member")
 	if denied, ok := err.(api.Error); !ok || denied.Code != "FORBIDDEN" {
 		t.Fatalf("add suspended tenant = %v, want FORBIDDEN", err)
-	}
-	// Removing a suspended member stays allowed.
-	if err := db.RemoveGroupMember(ctx, alice, "lab", "bob"); err != nil {
-		t.Fatalf("remove suspended member = %v", err)
 	}
 }
 
 func TestGroupArchive(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
+	platform := api.UserInfo{Username: "admin", Role: "admin"}
 	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, platform, "lab", "alice", "member"); err != nil {
 		t.Fatal(err)
 	}
 	archived := "archived"
@@ -156,14 +157,18 @@ func TestMemberLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidates, err := db.MemberLookup(ctx, admin, "lab", "c", 10)
-	if err != nil || len(candidates) != 1 || candidates[0].ID != "carol" || candidates[0].Username != "carol" {
+	// The search is a contains match: alice and carol both contain c.
+	if err != nil || len(candidates) != 2 || candidates[0].ID != "alice" || candidates[1].ID != "carol" {
 		t.Fatalf("lookup c = %+v, %v", candidates, err)
+	}
+	if candidates, err = db.MemberLookup(ctx, admin, "lab", "ca", 10); err != nil || len(candidates) != 1 || candidates[0].Username != "carol" {
+		t.Fatalf("lookup ca = %+v, %v", candidates, err)
 	}
 	if candidates, err = db.MemberLookup(ctx, platform, "lab", "", 10); err != nil || len(candidates) != 3 {
 		t.Fatalf("lookup all = %+v, %v", candidates, err)
 	}
 	suspendTenant(t, db, "carol", "suspended")
-	if candidates, err = db.MemberLookup(ctx, admin, "lab", "c", 10); err != nil || len(candidates) != 0 {
+	if candidates, err = db.MemberLookup(ctx, admin, "lab", "ca", 10); err != nil || len(candidates) != 0 {
 		t.Fatalf("lookup suspended = %+v, %v", candidates, err)
 	}
 	// A plain member and a caller outside the group are refused.

@@ -93,7 +93,12 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 		return m.describeDevPod(ctx, d, nil)
 	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
-		if _, err := m.checkDevPodBilling(ctx, d, false); err != nil {
+		g, err := m.checkDevPodBilling(ctx, d, false)
+		if err != nil {
+			return false, err
+		}
+		// The group may have been archived between the read and the locked retry.
+		if err := archivedGroup(g); err != nil {
 			return false, err
 		}
 		startDevPodRun(d, time.Now())

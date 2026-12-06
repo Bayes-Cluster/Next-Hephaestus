@@ -25,10 +25,6 @@ export function SetSecretDialog({ onSaved, ...dialogControls }: {
   const [rows, setRows] = useState([{ id: 0, value: "" }])
   const nextRow = useRef(1)
 
-  function setValue(id: number, value: string) {
-    setRows((current) => current.map((row) => row.id === id ? { id, value } : row))
-  }
-
   return <FormDialog title="Set secret" submit="Set secret" description="Setting an existing secret replaces all its keys and values."
     {...dialogControls} onSubmit={async (form) => {
       const name = formText(form, "name")
@@ -108,9 +104,9 @@ export function PatchSecretDialog({ name, keys, onSaved, ...dialogControls }: {
   return <FormDialog title={`Patch ${name}`} submit="Patch secret"
     description="Sets the keys named here and removes the ticked ones; every other key stays."
     {...dialogControls} onSubmit={async (form) => {
-      const set = Object.fromEntries(rows
-        .map(({ id, value }) => [formText(form, `key-${id}`), value] as const)
-        .filter(([key, value]) => key && value))
+      const entries = rows.map(({ id, value }) => [formText(form, `key-${id}`), value] as const)
+      if (entries.some(([key, value]) => key && !value)) throw new Error("Every named key needs a value.")
+      const set = Object.fromEntries(entries.filter(([key, value]) => key && value))
       if (Object.keys(set).length + remove.length === 0) throw new Error("Set a key or tick one to remove.")
       try {
         await mutate(resource("secrets", name), "PATCH", { set, remove })

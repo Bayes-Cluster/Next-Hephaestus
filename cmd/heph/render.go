@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
@@ -87,6 +88,18 @@ func (r terminalRenderer) write(value any) error {
 				return []string{g.ID, g.Role, "default"}
 			}
 			return []string{g.ID, g.Role, ""}
+		}))
+	case api.Group:
+		output = r.list([]string{"Member", "Role"}, "group "+v.ID, -1, rowsFor(v.Members, func(m api.GroupMember) []string {
+			return []string{m.Username, m.Role}
+		}))
+	case []config.StorageClass:
+		output = r.list([]string{"Name", "Expansion", "Default", "Description"}, "storage classes", -1, rowsFor(v, func(c config.StorageClass) []string {
+			defaultMark := ""
+			if c.Default {
+				defaultMark = "default"
+			}
+			return []string{c.Name, yesNo(c.AllowExpansion), defaultMark, c.Description}
 		}))
 	case []api.JobInfo:
 		output = r.list([]string{"Name", "Kind", "Flavor", "Status", "Pods", "Age"}, "jobs", 3, rowsFor(v, func(j api.JobInfo) []string {
@@ -257,6 +270,13 @@ func runtimeLimit(minutes int) string {
 		return ""
 	}
 	return fmt.Sprintf("%dm", minutes)
+}
+
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }
 
 func (r terminalRenderer) devPod(v api.DevPodInfo) string {

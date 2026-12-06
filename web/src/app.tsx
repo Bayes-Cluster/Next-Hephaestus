@@ -139,7 +139,9 @@ function Dashboard(props: DashboardProps) {
       path: page.pattern ?? page.path,
       element: <DashboardPage {...props} page={page} scope={scope} />,
     })),
-    { path: "*", element: <Navigate replace to={isAdmin ? administration[0].path : groupAdmin ? administration[2].path : workspace[0].path} /> },
+    // While the memberships are still loading a group administrator's route would fall through
+    // to the catch-all and bounce the page; hold it instead.
+    { path: "*", element: !isAdmin && scope.pending ? null : <Navigate replace to={isAdmin ? administration[0].path : groupAdmin ? administration[2].path : workspace[0].path} /> },
   ])
 }
 

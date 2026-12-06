@@ -286,8 +286,8 @@ func (s *Store) authorizeGroupAdmin(ctx context.Context, tx *sql.Tx, u api.UserI
 
 // SetGroupMember adds a tenant to a group or changes its role. The caller must still be a
 // platform admin or one of the group's administrators when the change is made. A suspended
-// tenant cannot be added, and the change is refused when it would leave the group without an
-// administrator whose tenant is active while at least one other member remains. An unknown
+// tenant cannot join the group, and the change is refused when it would leave the group without
+// an administrator whose tenant is active while at least one other member remains. An unknown
 // group or tenant and a caller outside the group return sql.ErrNoRows.
 func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
 	return s.WithGroupSubmissionLock(ctx, groupID, func(ctx context.Context) error {
@@ -304,7 +304,15 @@ func (s *Store) setGroupMember(ctx context.Context, u api.UserInfo, groupID, ten
 		if err := tx.QueryRowContext(ctx, s.bind(`SELECT status FROM tenants WHERE id=?`), tenantID).Scan(&status); err != nil {
 			return err
 		}
-		if status != "active" {
+		// A suspended tenant is refused only when it would join the group: changing or removing
+		// an existing membership stays with the administrator, and a pending tenant may be
+		// pre-assigned before its approval.
+		var role0 string
+		memberErr := tx.QueryRowContext(ctx, s.bind(`SELECT role FROM group_members WHERE group_id=? AND tenant_id=?`), groupID, tenantID).Scan(&role0)
+		if !errors.Is(memberErr, sql.ErrNoRows) && memberErr != nil {
+			return memberErr
+		}
+		if status == "suspended" && errors.Is(memberErr, sql.ErrNoRows) {
 			return api.Error{Code: "FORBIDDEN", Message: "tenant is suspended"}
 		}
 		if err := s.guardLastAdmin(ctx, tx, groupID, tenantID, false, role); err != nil {
@@ -402,8 +410,9 @@ func (s *Store) guardLastAdmin(ctx context.Context, tx *sql.Tx, groupID, tenantI
 }
 
 // MemberLookup lists the active tenants whose username contains the search text, so a group
-// administrator can add a member without access to the platform tenant list. It admits only
-// the administrators of the group and caps the page.
+// administrator can add a member without access to the platform tenant list. An exact username
+// match sorts first, so a lookup used as a resolver cannot miss behind ten partial matches. It
+// admits only the administrators of the group and caps the page.
 func (s *Store) MemberLookup(ctx context.Context, u api.UserInfo, groupID, q string, limit int) ([]api.GroupMemberCandidate, error) {
 	var candidates []api.GroupMemberCandidate
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
@@ -411,7 +420,8 @@ func (s *Store) MemberLookup(ctx context.Context, u api.UserInfo, groupID, q str
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, s.bind(`SELECT id,username FROM tenants
-			WHERE status='active' AND username LIKE ? ESCAPE '!' ORDER BY username LIMIT ?`), likeContains(strings.TrimSpace(q)), limit)
+			WHERE status='active' AND username LIKE ? ESCAPE '!' ORDER BY (username=?) DESC, username LIMIT ?`),
+			likeContains(strings.TrimSpace(q)), strings.TrimSpace(q), limit)
 		if err != nil {
 			return err
 		}

@@ -243,19 +243,27 @@ func (m *Storage) checkVolumeCapacity(ctx context.Context, ns, replacing string,
 	return nil
 }
 
-// DeleteVolume removes an unused volume. Stopped DevPods do not block it: their specs drop the
-// volume first, so the next start does not remount a claim that is gone, and they stay listed
-// as hints. A live DevPod or job still refuses the deletion with its name.
+// DeleteVolume removes an unused volume. A live DevPod or job refuses first, before anything
+// changes; a stopped DevPod does not block — its spec drops the volume so the next start does
+// not remount a claim that is gone — and stays listed as a hint.
 func (m *Storage) DeleteVolume(ctx context.Context, ns, name string) error {
 	defer m.lockTenantStorage(ns, true)()
 	claim, err := m.userClaim(ctx, ns, name)
 	if err != nil {
 		return err
 	}
+	uses, err := m.volumeUses(ctx, ns)
+	if err != nil {
+		return err
+	}
+	if refs := liveUses(uses[name]); len(refs) > 0 {
+		return api.Error{Code: "CONFLICT", Message: fmt.Sprintf("volume %q is referenced by %s %q", name, refs[0].Kind, refs[0].Name)}
+	}
 	if err := m.stripStoppedDevPods(ctx, ns, name); err != nil {
 		return err
 	}
-	uses, err := m.volumeUses(ctx, ns)
+	// A stopped DevPod may have started while the strip ran: the refusal names it.
+	uses, err = m.volumeUses(ctx, ns)
 	if err != nil {
 		return err
 	}

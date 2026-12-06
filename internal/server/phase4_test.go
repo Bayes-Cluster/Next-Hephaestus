@@ -431,7 +431,8 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		t.Fatalf("ledger = %s, want one own charge, decode error: %v", w.Body, err)
 	}
 	// The full ledger, top-up included, stays reachable through the store for administrators.
-	if _, total, err := db.Ledger(ctx, group, "", 10, 0); err != nil || total != 2 {
+	all, total, err := db.Ledger(ctx, group, "", 10, 0)
+	if err != nil || total != 2 {
 		t.Fatalf("unfiltered ledger = %d entries, %v", total, err)
 	}
 	buckets, err := db.Usage(ctx, group, "", start, start.Add(time.Minute))
@@ -446,20 +447,18 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		}
 	}
 	entries := make(map[string]int)
-	for _, entry := range ledger.Entries {
+	for _, entry := range all {
 		entries[entry.EntryType]++
 		switch entry.EntryType {
 		case "charge":
-			var username string
-			if err := json.Unmarshal(entry.Username, &username); err != nil || username != "alice" ||
-				entry.GroupID != group || entry.TenantID != id || entry.AmountMicros != -100 ||
+			if entry.Username != "alice" || entry.GroupID != group || entry.TenantID != id || entry.AmountMicros != -100 ||
 				entry.BalanceAfterMicros != -100 || entry.ReferenceID != charged || entry.Note != "" || entry.CreatedBy != "system" {
-				t.Fatalf("unexpected charge: %+v, username = %s", entry.LedgerEntry, entry.Username)
+				t.Fatalf("unexpected charge: %+v", entry)
 			}
 		case "topup":
-			if entry.GroupID != group || entry.TenantID != "" || entry.Username != nil || entry.AmountMicros != 125 ||
+			if entry.GroupID != group || entry.TenantID != "" || entry.Username != "" || entry.AmountMicros != 125 ||
 				entry.BalanceAfterMicros != 25 || entry.ReferenceID == "" {
-				t.Fatalf("unexpected topup: %+v, username = %s", entry.LedgerEntry, entry.Username)
+				t.Fatalf("unexpected topup: %+v", entry)
 			}
 		}
 	}

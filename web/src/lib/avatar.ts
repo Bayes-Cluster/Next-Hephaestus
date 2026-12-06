@@ -44,8 +44,6 @@ export async function initializeAvatar(account: AvatarAccount, endpoint: string)
       } catch {
         // The server can try fetching the image if canvas export is unavailable.
       }
-    } else if (!account.avatar_source && await loadImage(url).catch(() => undefined)) {
-      source = "gravatar"
     }
   }
   if (source === "notionists") png = toPNG(await loadImage(notionistsAvatar(account)))

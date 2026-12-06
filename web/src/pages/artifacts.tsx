@@ -75,7 +75,7 @@ const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["colu
     return <span className="font-mono tabular-nums">{version ? `v${version.version}` : "—"}</span>
   } },
   { id: "size", header: "Size", cell: ({ row }) =>
-    <span className="text-muted-foreground">{formatBytes(latest(row.original)?.size_bytes)}</span> },
+    <span className="text-muted-foreground">{formatBytes(latest(row.original)?.size_bytes || undefined)}</span> },
   { id: "tags", header: "Tags", cell: ({ row }) => <Tags tags={row.original.tags} /> },
 ]
 type VersionRow = ArtifactVersion & { actions: React.ReactNode }
@@ -170,7 +170,7 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   </FormDialog>
 }
 
-export function Artifacts({ refresh, group, scope }: PageProps) {
+export function Artifacts({ refresh, me, group, scope }: PageProps) {
   const [params, setParams] = useSearchParams()
   const selected = params.get("selected")
   const detail = useGroupQuery<Artifact>(resource("artifacts", selected ?? ""), group, get, {
@@ -305,7 +305,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
             {a.owned && a.versions.some((version) => version.status === "approved") &&
               <Button size="sm" variant="outline" className="text-destructive" disabled={busy}
                 onClick={() => void update(resource("artifacts", a.id) + "/unpublish", "Artifact unpublished")}>Unpublish</Button>}
-            {a.owned && <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
+            {(a.owned || me.role === "admin") && <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
               onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>}
           </div>}
           <DataTable columns={versionColumns} rowId={(v) => v.id} enableSorting={false} empty="No versions"

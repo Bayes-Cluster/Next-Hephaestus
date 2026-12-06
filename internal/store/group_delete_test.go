@@ -9,6 +9,24 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+func TestDeleteGroupIgnoresSoftDeletedArtifacts(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "Lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// A soft-deleted artifact keeps its name reserved but no longer holds the group back.
+	if _, err := db.db.ExecContext(ctx, "INSERT INTO artifacts (id,tenant_id,owner,name,type,deleted) VALUES ('gone','alice','group/lab','weights','model',TRUE)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteGroup(ctx, "lab", "admin", func() error { return nil }); err != nil {
+		t.Fatalf("delete with a soft-deleted artifact = %v", err)
+	}
+	if _, err := db.GroupByID(ctx, "lab"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted group lookup: %v", err)
+	}
+}
+
 func TestDeleteGroup(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)

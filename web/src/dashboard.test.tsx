@@ -3449,6 +3449,19 @@ test("Artifacts import retains its original group when the selected group change
   })
 })
 
+test("an artifact the caller manages without filling shows management only", async () => {
+  history.replaceState({}, "", "/artifacts?selected=shared")
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [{ id: "shared", name: "shared", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/shared")]: { id: "shared", name: "shared", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+  })
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "shared" }))
+  // A group administrator manages the artifact but its versions are filled by their creator.
+  expect(sheet.getByRole("button", { name: "Delete" })).toBeVisible()
+  expect(sheet.queryByRole("button", { name: "New version" })).toBeNull()
+})
+
 test("Artifact files navigate folders and paginate", async () => {
   history.replaceState({}, "", "/artifacts?selected=weights")
   const files = "/api/v1/artifact-versions/v3/files"

@@ -51,8 +51,14 @@ func TestAPITokenAuthorization(t *testing.T) {
 		// regression that denies everything instead of one branch.
 		s.call(t, token, "GET", "/api/v1/datasets", "", 200, "")
 	}
-	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/bob", `{"role":"member"}`, 403, "FORBIDDEN")
-	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/members/bob", `{"role":"member"}`, 403, "FORBIDDEN")
+	// Member management is within the rest scope now: the platform-administrator caller adds a
+	// member through it, while the read scope still cannot.
+	var bob api.UserInfo
+	if err := json.Unmarshal(s.call(t, "fixture-bob", "GET", "/api/v1/me", "", 200, "bob").Body.Bytes(), &bob); err != nil {
+		t.Fatal(err)
+	}
+	s.call(t, writer.Token, "PUT", "/api/v1/groups/lab/members/"+bob.ID, `{"role":"member"}`, 204, "")
+	s.call(t, reader.Token, "PUT", "/api/v1/groups/lab/members/"+bob.ID, `{"role":"admin"}`, 403, "FORBIDDEN")
 	s.call(t, writer.Token, "GET", "/api/v1/secrets", "", 403, "FORBIDDEN")
 	var user api.UserInfo
 	if err := json.Unmarshal(s.call(t, reader.Token, "GET", "/api/v1/me", "", 200, "").Body.Bytes(), &user); err != nil {

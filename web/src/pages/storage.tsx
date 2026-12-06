@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { mutate, resource, useQuery } from "@/lib/api"
+import { messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
 import { PatchSecretDialog, readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
@@ -202,8 +202,9 @@ export function Storage() {
         try {
           await mutate(resource(deleteVolume ? "volumes" : "secrets", deleteName), "DELETE")
         } catch (error) {
+          // A refusal names its reason - a referenced secret, a live workload - so surface it.
           if (deleteVolume) throw error
-          throw new Error("Could not delete secret.")
+          throw new Error(messageOf(error))
         }
         trigger.current = null
         void (deleteVolume ? volumes : secrets).refetch()

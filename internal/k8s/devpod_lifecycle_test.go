@@ -1,7 +1,9 @@
 package k8s
 
 import (
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,6 +88,11 @@ func TestDevPodStartIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	deployments := client.AppsV1().Deployments(ns)
+	before, err := deployments.Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	info, err := m.DevPods.StartDevPod(ctx, ns, "studio")
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +100,78 @@ func TestDevPodStartIsIdempotent(t *testing.T) {
 	if info.MaxRuntimeMinutes != -1 {
 		t.Fatalf("created runtime limit = %d, want off", info.MaxRuntimeMinutes)
 	}
+	// An idempotent start resets nothing: the runtime clock keeps its original start.
+	after, err := deployments.Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Annotations[startedAt] == "" || before.Annotations[startedAt] != after.Annotations[startedAt] {
+		t.Fatalf("started_at moved from %q to %q", before.Annotations[startedAt], after.Annotations[startedAt])
+	}
+}
+
+func TestArchivedGroupDevPodLifecycle(t *testing.T) {
+	ctx := t.Context()
+	dsn := filepath.Join(t.TempDir(), "archived.db")
+	db := reopenStore(t, dsn)
+	defer db.Close()
+	raw, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	for _, stmt := range []string{
+		"INSERT INTO groups (id) VALUES ('lab')",
+		"INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at) VALUES ('alice','issuer','alice','','u-alice','local','active','member',1)",
+		"INSERT INTO group_members VALUES ('lab','alice','member')",
+	} {
+		if _, err := raw.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Billing.Mode = "prepaid"
+	if err := db.SeedCatalog(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	const ns, name = "u-alice", "studio"
+	d := &apps.Deployment{
+		ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: map[string]string{devPodLabel: name, groupLabel: "lab"}},
+		Spec: apps.DeploymentSpec{Replicas: ptr.To[int32](1), Template: core.PodTemplateSpec{
+			ObjectMeta: meta.ObjectMeta{Labels: map[string]string{devPodLabel: name, groupLabel: "lab"}}}},
+	}
+	client := fake.NewSimpleClientset(d)
+	m := New(client, nil, cfg)
+	m.DevPods.dataStore, m.Observer.dataStore = db, db
+	archived := "archived"
+	if err := db.UpdateGroup(ctx, "lab", api.GroupPatch{Status: &archived}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		var detail api.Error
+		if !errors.As(err, &detail) || detail.Code != "CONFLICT" || detail.Message != "group is archived" {
+			t.Fatalf("%s of an archived group = %v", what, err)
+		}
+	}
+	_, startErr := m.DevPods.StartDevPod(ctx, ns, name)
+	refused("start", startErr)
+	_, resizeErr := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: "cpu-small"})
+	refused("resize", resizeErr)
+	current, err := client.AppsV1().Deployments(ns).Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDevStopReason(current, stopIdle)
+	current.Spec.Replicas = ptr.To[int32](0)
+	if _, err := client.AppsV1().Deployments(ns).Update(ctx, current, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, wakeErr := m.DevPods.OpenDevPod(ctx, ns, name, 0)
+	refused("idle wake", wakeErr)
 }
 
 func TestDevPodResizePreservesLaunchSettings(t *testing.T) {

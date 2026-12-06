@@ -350,3 +350,35 @@ func TestConcurrentGroupCreditsKeepEveryUnit(t *testing.T) {
 		t.Fatalf("ledger holds %d entries with %d distinct running balances, err = %v", total, len(balances), err)
 	}
 }
+
+func TestBillingMemberScope(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{
+		"INSERT INTO ledger_entries VALUES ('charge-alice','lab','alice','charge',-100,-100,'w1','','system',1)",
+		"INSERT INTO ledger_entries VALUES ('charge-bob','lab','bob','charge',-40,-40,'w2','','system',2)",
+		"INSERT INTO ledger_entries VALUES ('topup','lab',NULL,'topup',125,125,'pay-1','','fixture',3)",
+		"INSERT INTO usage_buckets VALUES ('bucket-alice','alice','lab','u-alice','uid-a','devpod','a','cpu',1,100,100,0,0,100)",
+		"INSERT INTO usage_buckets VALUES ('bucket-bob','bob','lab','u-bob','uid-b','devpod','b','cpu',1,100,100,0,0,40)",
+	} {
+		if _, err := db.db.ExecContext(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A plain member sees their own rows: the other member's charge and the group top-up,
+	// which names no tenant, stay with the administrators.
+	entries, total, err := db.Ledger(ctx, "lab", "alice", 10, 0)
+	if err != nil || total != 1 || len(entries) != 1 || entries[0].TenantID != "alice" || entries[0].EntryType != "charge" {
+		t.Fatalf("member ledger = %+v, %d, %v", entries, total, err)
+	}
+	if entries, total, err = db.Ledger(ctx, "lab", "", 10, 0); err != nil || total != 3 || len(entries) != 3 {
+		t.Fatalf("full ledger = %+v, %d, %v", entries, total, err)
+	}
+	buckets, err := db.Usage(ctx, "lab", "alice", time.Unix(0, 0), time.Unix(2, 0))
+	if err != nil || len(buckets) != 1 || buckets[0].TenantID != "alice" {
+		t.Fatalf("member usage = %+v, %v", buckets, err)
+	}
+}

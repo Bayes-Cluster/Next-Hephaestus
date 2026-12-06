@@ -451,11 +451,14 @@ func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err err
 	return out, remoteError(err)
 }
 
-// GetGroup reads one group with its roster. The store re-checks the caller's group
-// administrator role under the group lock, so a revoked role denies the call.
+// GetGroup reads one group with its roster. The REST checks repeat here: the caller must be an
+// active group administrator, and the store re-checks the role under the group lock.
 func (s remoteService) GetGroup(ctx context.Context, group string) (api.Group, error) {
 	ctx, user, err := s.prepare(ctx, false, false)
 	if err != nil {
+		return api.Group{}, err
+	}
+	if err := requireGroupAdmin(user); err != nil {
 		return api.Group{}, err
 	}
 	if s.db == nil {
@@ -473,6 +476,9 @@ func (s remoteService) GetGroup(ctx context.Context, group string) (api.Group, e
 func (s remoteService) LookupGroupMembers(ctx context.Context, group, q string) ([]api.GroupMemberCandidate, error) {
 	ctx, user, err := s.prepare(ctx, false, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireGroupAdmin(user); err != nil {
 		return nil, err
 	}
 	if s.db == nil {
@@ -493,6 +499,9 @@ func (s remoteService) SetGroupMember(ctx context.Context, group, tenant, role s
 	if err != nil {
 		return err
 	}
+	if err := requireGroupAdmin(user); err != nil {
+		return err
+	}
 	if s.db == nil {
 		return denied("UNAVAILABLE", "persistent storage is unavailable")
 	}
@@ -509,6 +518,9 @@ func (s remoteService) SetGroupMember(ctx context.Context, group, tenant, role s
 func (s remoteService) RemoveGroupMember(ctx context.Context, group, tenant string) error {
 	ctx, user, err := s.prepare(ctx, false, false)
 	if err != nil {
+		return err
+	}
+	if err := requireGroupAdmin(user); err != nil {
 		return err
 	}
 	if s.db == nil {

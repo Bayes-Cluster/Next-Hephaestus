@@ -28,7 +28,8 @@ func exceedsCaps(name string, size resource.Quantity, caps []string) error {
 	return nil
 }
 
-func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {	main := &pod.Containers[0]
+func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
+	main := &pod.Containers[0]
 	for _, name := range opts.EnvSecrets {
 		secret, err := m.vaultSecret(ctx, ns, name)
 		if err != nil {

@@ -125,7 +125,7 @@ func resolveMember(ctx context.Context, c *heph.Client, group, user string) (str
 	for _, candidate := range candidates {
 		if candidate.Username == user {
 			if id != "" {
-				return "", fmt.Errorf("username %q matches several tenants; pass the tenant ID instead", user)
+				return "", fmt.Errorf("username %q matches several tenants; search with a longer prefix", user)
 			}
 			id = candidate.ID
 		}

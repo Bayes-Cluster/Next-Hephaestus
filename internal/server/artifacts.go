@@ -15,32 +15,7 @@ import (
 )
 
 func (s server) registerArtifacts(mux *routes) {
-	routes := map[string]handler{
-		"GET /api/v1/artifacts":                             s.listArtifacts,
-		"POST /api/v1/artifacts":                            s.createArtifact,
-		"GET /api/v1/artifacts/{id}":                        s.getArtifact,
-		"GET /api/v1/artifact-versions/{id}/files":          s.withBrowseBudget(s.browseArtifact),
-		"GET /api/v1/job-history/{uid}/files":               s.withBrowseBudget(s.browseJob),
-		"PATCH /api/v1/artifacts/{id}":                      s.updateArtifact,
-		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
-		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
-		"POST /api/v1/artifacts/{id}/unpublish":             s.unpublishArtifact,
-		"POST /api/v1/artifacts/{id}/versions/{version}/withdraw": s.withdrawArtifact,
-		"DELETE /api/v1/artifacts/{id}/versions/{version}":        s.deleteArtifactVersion,
-		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
-		"POST /api/v1/artifacts/{id}/uploads":               s.startArtifactUpload,
-		"POST /api/v1/artifacts/{id}/uploads/{upload}":      s.confirmArtifactUpload,
-		"POST /api/v1/artifacts/{id}/retry-recovery":        s.retryArchiveRecovery,
-		"POST /api/v1/job-history/{uid}/artifact":           s.saveJobArtifact,
-		"DELETE /api/v1/artifacts/{id}":                     s.deleteArtifact,
-		"GET /api/v1/admin/artifacts/pending":               s.pendingArtifacts,
-		"POST /api/v1/admin/artifacts/{id}/approve":         s.decideArtifact(api.ApprovalDecision{Approve: true}),
-		"POST /api/v1/admin/artifacts/{id}/reject":          s.decideArtifact(api.ApprovalDecision{}),
-		"GET /api/v1/admin/storage/settings":                s.storageSettings,
-		"PATCH /api/v1/admin/storage/settings":              s.updateStorageSettings,
-		"PATCH /api/v1/admin/storage/settings/tenants/{id}": s.updateTenantStorageSettings,
-	}
-	for pattern, next := range routes {
+	register := func(pattern string, next handler) {
 		mux.HandleFunc(pattern, s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
@@ -52,6 +27,29 @@ func (s server) registerArtifacts(mux *routes) {
 			return err
 		}))
 	}
+	register("GET /api/v1/artifacts", s.listArtifacts)
+	register("POST /api/v1/artifacts", s.createArtifact)
+	register("GET /api/v1/artifacts/{id}", s.getArtifact)
+	register("GET /api/v1/artifact-versions/{id}/files", s.withBrowseBudget(s.browseArtifact))
+	register("GET /api/v1/job-history/{uid}/files", s.withBrowseBudget(s.browseJob))
+	register("PATCH /api/v1/artifacts/{id}", s.updateArtifact)
+	register("POST /api/v1/artifacts/{id}/versions", s.createArtifactVersion)
+	register("POST /api/v1/artifacts/{id}/publish", s.publishArtifact)
+	register("POST /api/v1/artifacts/{id}/unpublish", s.unpublishArtifact)
+	register("POST /api/v1/artifacts/{id}/versions/{version}/withdraw", s.withdrawArtifact)
+	register("DELETE /api/v1/artifacts/{id}/versions/{version}", s.deleteArtifactVersion)
+	register("POST /api/v1/artifacts/{id}/import", s.importArtifact)
+	register("POST /api/v1/artifacts/{id}/uploads", s.startArtifactUpload)
+	register("POST /api/v1/artifacts/{id}/uploads/{upload}", s.confirmArtifactUpload)
+	register("POST /api/v1/artifacts/{id}/retry-recovery", s.retryArchiveRecovery)
+	register("POST /api/v1/job-history/{uid}/artifact", s.saveJobArtifact)
+	register("DELETE /api/v1/artifacts/{id}", s.deleteArtifact)
+	register("GET /api/v1/admin/artifacts/pending", s.pendingArtifacts)
+	register("POST /api/v1/admin/artifacts/{id}/approve", s.decideArtifact(api.ApprovalDecision{Approve: true}))
+	register("POST /api/v1/admin/artifacts/{id}/reject", s.decideArtifact(api.ApprovalDecision{}))
+	register("GET /api/v1/admin/storage/settings", s.storageSettings)
+	register("PATCH /api/v1/admin/storage/settings", s.updateStorageSettings)
+	register("PATCH /api/v1/admin/storage/settings/tenants/{id}", s.updateTenantStorageSettings)
 }
 
 func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
