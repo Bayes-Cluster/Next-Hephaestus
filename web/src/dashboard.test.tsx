@@ -1815,7 +1815,9 @@ test("the workflow drawer polls after termination until the phase is terminal", 
   // without any further user action and without a reload.
   await drawer.findByText("Terminating")
   const readsBefore = fetch.mock.calls.filter(([path]) => path === workflowPath).length
-  await waitFor(() => expect(drawer.getByText("Failed")).toBeVisible())
+  // The drawer polls every 3 s and the mock answers Failed on the second poll, so the wait
+  // needs more than its 1 s default.
+  await waitFor(() => expect(drawer.getByText("Failed")).toBeVisible(), { timeout: 10000 })
   expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
   expect(polls).toBeGreaterThan(0)
 })
