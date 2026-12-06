@@ -4,6 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, test, vi } from "vitest"
 import { WorkloadLogs } from "./workload-logs"
 
+// jsdom has no scrollIntoView, which the Radix Select calls on the selected item.
+Element.prototype.scrollIntoView ??= () => {}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
