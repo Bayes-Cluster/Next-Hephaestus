@@ -11,7 +11,7 @@ import (
 // suspendTenant flips one of the seeded tenants to a status.
 func suspendTenant(t *testing.T, db *Store, id, status string) {
 	t.Helper()
-	if _, err := db.db.Exec("UPDATE tenants SET status=? WHERE id=?", status, id); err != nil {
+	if _, err := db.db.Exec(db.bind("UPDATE tenants SET status=? WHERE id=?"), status, id); err != nil {
 		t.Fatal(err)
 	}
 }

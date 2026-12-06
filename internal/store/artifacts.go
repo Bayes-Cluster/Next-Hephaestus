@@ -382,7 +382,7 @@ func (s *Store) finishArtifactImport(ctx context.Context, versionID, source stri
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts AS a SET deleted=TRUE WHERE a.id=? AND NOT a.deleted
-			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, tenantID, admin)
+			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}

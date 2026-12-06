@@ -560,7 +560,7 @@ func TestDeleteArtifactWaitsForConcurrentSave(t *testing.T) {
 		// Only a statement after the lock takes a snapshot that includes what the save commits.
 		for deadline := time.Now().Add(5 * time.Second); ; {
 			var waiting int
-			err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'UPDATE artifacts SET deleted=TRUE%'`).Scan(&waiting)
+			err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'UPDATE artifacts%SET deleted=TRUE%'`).Scan(&waiting)
 			if err != nil {
 				t.Fatal(err)
 			}

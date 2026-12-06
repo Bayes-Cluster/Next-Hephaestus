@@ -190,8 +190,12 @@ func (s *Store) MutateFlavor(ctx context.Context, flavor api.FlavorInfo, operati
 		}
 		if operation == "delete" {
 			// An unknown flavor answers 404 before the last-flavor guard can answer 409 for it.
-			var total, matching int
-			if err := tx.QueryRowContext(ctx, s.bind("SELECT COUNT(*),COALESCE(SUM(name=?),0) FROM catalog_flavors"), flavor.Name).Scan(&total, &matching); err != nil {
+			var total int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM catalog_flavors").Scan(&total); err != nil {
+				return err
+			}
+			var matching int
+			if err := tx.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM catalog_flavors WHERE name=?"), flavor.Name).Scan(&matching); err != nil {
 				return err
 			}
 			if matching == 0 {

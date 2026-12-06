@@ -413,7 +413,7 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	}
 	// A negative limit turns the runtime limit off: the update succeeds without resuming the
 	// stopped DevPod.
-	off, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)})
+	off, err = m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)})
 	if err != nil || off.MaxRuntimeMinutes != -1 {
 		t.Fatalf("runtime off update = %+v, %v", off, err)
 	}
