@@ -8,15 +8,14 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Run serves stdio MCP and releases workflow waits when the peer disconnects.
+// Run serves stdio MCP and cancels every in-flight tool call when the peer disconnects.
 func Run(ctx context.Context, c *client.Client, transport sdk.Transport) error {
 	lifetime, disconnect := context.WithCancel(ctx)
 	defer disconnect()
 	server := NewServer(c)
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
-			call, ok := req.(*sdk.CallToolRequest)
-			if !ok || call.Params == nil || call.Params.Name != "wait_for_workflow" {
+			if _, ok := req.(*sdk.CallToolRequest); !ok {
 				return next(ctx, method, req)
 			}
 			ctx, cancel := context.WithCancel(ctx)

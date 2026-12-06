@@ -4,6 +4,7 @@ func (s server) registerComputeRoutes(mux *routes) {
 	mux.HandleFunc("POST /api/v1/devpods", s.protected(s.createDevPod))
 	mux.HandleFunc("GET /api/v1/devpods", s.protected(s.listDevPods))
 	mux.HandleFunc("GET /api/v1/devpods/{name}", s.protected(s.getDevPod))
+	mux.HandleFunc("GET /api/v1/devpods/{name}/wait", s.protected(s.devPodWait))
 	mux.HandleFunc("GET /api/v1/devpods/{name}/logs", s.protected(s.devPodLogs))
 	mux.HandleFunc("DELETE /api/v1/devpods/{name}", s.protected(s.deleteDevPod))
 	mux.HandleFunc("GET /api/v1/devpods/{name}/exec", s.protected(s.execDevPod))

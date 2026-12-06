@@ -2,33 +2,26 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"time"
+	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+// WaitJob waits until the job is terminal. A timeoutSeconds of 0 waits until terminal; a
+// positive one is a local deadline checked between windows, each of which is a REST wait of at
+// most api.MaxWorkloadWaitSeconds bounded by the window plus a grace.
 func (c *Client) WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error) {
-	if timeoutSeconds > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
-		defer cancel()
-	}
 	path, err := jobPath(name)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	for {
-		var job api.JobInfo
-		if err := c.json(ctx, http.MethodGet, path+"/wait?timeout_seconds=25", nil, &job); err != nil {
-			return api.JobInfo{}, fmt.Errorf("waiting for job %q: %w", name, err)
+	requestCtx := ctx
+	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.JobInfo) error {
+		err := c.jsonTimeout(requestCtx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(seconds), nil, out, waitWindowDeadline(seconds))
+		if err == nil && api.ExpectedJobUID(requestCtx) == "" && out.UID != "" {
+			requestCtx = api.WithExpectedJobUID(requestCtx, out.UID)
 		}
-		if job.Terminal() {
-			return job, nil
-		}
-		if api.ExpectedJobUID(ctx) == "" {
-			ctx = api.WithExpectedJobUID(ctx, job.UID)
-		}
-	}
+		return err
+	}, func(job api.JobInfo) bool { return job.Terminal() })
 }

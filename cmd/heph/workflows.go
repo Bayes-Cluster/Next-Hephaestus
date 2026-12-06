@@ -206,12 +206,15 @@ func waitForWorkflow(ctx context.Context, cmd *cobra.Command, c *heph.Client, na
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	result, err := c.WaitWorkflow(ctx, name)
-	if err != nil {
-		return err
+	result, err := c.WaitWorkflowWindow(ctx, name, 0)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("waiting for workflow %q: %w", name, err)
 	}
 	if err := printOutput(cmd, result); err != nil {
 		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &exitError{code: waitTimedOut, err: fmt.Errorf("wait timed out for workflow %q", name)}
 	}
 	if result.Status != "Succeeded" {
 		return fmt.Errorf("workflow %q ended with status %s", result.Name, result.Status)

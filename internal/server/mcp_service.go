@@ -376,23 +376,16 @@ func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo
 }
 
 func (s remoteService) WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error) {
-	// The SDK detaches the tool context from the HTTP request.
-	caller, _ := ctx.Value(remoteCallerKey{}).(remoteCaller)
-	ctx, releaseRequest := cancelOn(ctx, caller.requestContext)
-	defer releaseRequest()
-	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
-	defer releaseStream()
+	ctx, release := s.waitContext(ctx)
+	defer release()
 	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
 	if !validRemoteName(name) {
-		return api.JobInfo{}, fmt.Errorf("invalid resource name")
+		return api.JobInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
 	}
 	out, err := s.doWaitJob(ctx, u, name, time.Duration(timeoutSeconds)*time.Second)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return api.JobInfo{}, fmt.Errorf("timed out waiting for job %q", name)
-	}
 	return out, remoteError(err)
 }
 
@@ -409,23 +402,52 @@ func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.Wo
 	return out, remoteError(err)
 }
 
+// waitContext binds a wait to the caller's request and the stream shutdown, which the SDK
+// detaches from the tool call context.
+func (s remoteService) waitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	caller, _ := ctx.Value(remoteCallerKey{}).(remoteCaller)
+	ctx, releaseRequest := cancelOn(ctx, caller.requestContext)
+	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
+	return ctx, func() {
+		releaseRequest()
+		releaseStream()
+	}
+}
+
 func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error) {
-	timeout, err := api.WorkloadWaitTimeout(timeoutSeconds)
+	timeout, err := api.MCPWaitTimeout(timeoutSeconds)
 	if err != nil {
 		return api.WorkflowInfo{}, err
 	}
-	// The SDK detaches the tool context from the HTTP request.
-	caller, _ := ctx.Value(remoteCallerKey{}).(remoteCaller)
-	ctx, releaseRequest := cancelOn(ctx, caller.requestContext)
-	defer releaseRequest()
-	ctx, releaseStream := cancelOn(ctx, s.streamShutdown)
-	defer releaseStream()
+	ctx, release := s.waitContext(ctx)
+	defer release()
 	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.WorkflowInfo{}, err
 	}
+	if !validRemoteName(name) {
+		return api.WorkflowInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+	}
 	workflow, err := s.doWaitWorkflow(ctx, user, name, timeout)
 	return workflow, remoteError(err)
+}
+
+func (s remoteService) WaitDevPod(ctx context.Context, name string, timeoutSeconds int) (api.DevPodInfo, error) {
+	timeout, err := api.MCPWaitTimeout(timeoutSeconds)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	ctx, release := s.waitContext(ctx)
+	defer release()
+	ctx, user, err := s.prepare(ctx, true, true)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	if !validRemoteName(name) {
+		return api.DevPodInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+	}
+	info, err := s.doWaitDevPod(ctx, user, name, "", timeout)
+	return info, remoteError(err)
 }
 
 func (s remoteService) Groups(ctx context.Context) ([]api.GroupMembership, error) {

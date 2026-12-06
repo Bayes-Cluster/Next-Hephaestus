@@ -30,29 +30,32 @@ func (c *Client) GetWorkflow(ctx context.Context, name string) (out api.Workflow
 	return
 }
 
-// WaitWorkflowWindow returns the status from a single bounded REST wait.
+// WaitWorkflowWindow waits until the workflow is terminal. A timeoutSeconds of 0 waits until
+// terminal; a positive one, 1 to api.MaxMCPWaitSeconds, is a local deadline checked between
+// windows, each of which is a REST wait of at most api.MaxWorkloadWaitSeconds bounded by the
+// window plus a grace.
 func (c *Client) WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (out api.WorkflowInfo, err error) {
-	if _, err := api.WorkloadWaitTimeout(timeoutSeconds); err != nil {
-		return out, err
+	if timeoutSeconds != 0 {
+		if _, err := api.MCPWaitTimeout(timeoutSeconds); err != nil {
+			return out, err
+		}
 	}
 	path, err := resourcePath(workflowsPath, name)
 	if err != nil {
 		return out, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid workflow name"}
 	}
-	err = c.json(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(timeoutSeconds), nil, &out)
-	return
+	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.WorkflowInfo) error {
+		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(seconds), nil, out, waitWindowDeadline(seconds))
+	}, func(workflow api.WorkflowInfo) bool { return workflow.Terminal() })
 }
 
+// WaitWorkflow waits until the workflow is terminal, without a local deadline.
 func (c *Client) WaitWorkflow(ctx context.Context, name string) (api.WorkflowInfo, error) {
-	for {
-		workflow, err := c.WaitWorkflowWindow(ctx, name, api.MaxWorkloadWaitSeconds)
-		if err != nil {
-			return api.WorkflowInfo{}, fmt.Errorf("waiting for workflow %q: %w", name, err)
-		}
-		if workflow.Terminal() {
-			return workflow, nil
-		}
+	workflow, err := c.WaitWorkflowWindow(ctx, name, 0)
+	if err != nil {
+		return api.WorkflowInfo{}, fmt.Errorf("waiting for workflow %q: %w", name, err)
 	}
+	return workflow, nil
 }
 
 func (c *Client) CancelWorkflow(ctx context.Context, name string) error {

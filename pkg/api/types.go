@@ -234,6 +234,15 @@ type DevPodInfo struct {
 	Admission          *AdmissionInfo       `json:"admission,omitempty"`
 }
 
+// Settled reports whether a DevPod has reached a state a wait can return: Running, or stopped
+// for any reason. Pending and Queued are transitional; a failed replica is Failed.
+func (d DevPodInfo) Settled() bool {
+	if d.StopReason != "" {
+		return true
+	}
+	return d.Status == "Running" || d.Status == "Stopped" || d.Status == "Failed"
+}
+
 // TerminalMessage carries base64-encoded terminal bytes or a window size.
 type TerminalStart struct {
 	Type    string   `json:"type"`

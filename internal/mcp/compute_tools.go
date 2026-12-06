@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -39,6 +40,21 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "start_devpod", "Start a stopped DevPod", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
 		return c.StartDevPod(ctx, in.Name)
 	})
+	AddTool(s, "wait_for_devpod", "Wait for a development pod to run or stop, or return its latest status at the timeout", func(ctx context.Context, in struct {
+		Name           string `json:"name"`
+		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
+	}) (api.DevPodInfo, error) {
+		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
+			return api.DevPodInfo{}, err
+		}
+		pod, err := c.WaitDevPod(ctx, in.Name, in.TimeoutSeconds)
+		// The client's deadline is a result, not a failure, when it holds an observation and
+		// the caller itself did not go away.
+		if errors.Is(err, context.DeadlineExceeded) && pod.Name != "" && ctx.Err() == nil {
+			err = nil
+		}
+		return pod, err
+	})
 	AddTool(s, "get_devpod_metrics", "Read DevPod metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) {
 		return c.DevPodMetrics(ctx, in.Name)
 	})
@@ -59,9 +75,18 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
 	AddTool(s, "wait_for_workflow", "Wait for an Argo workflow to finish or return its latest status at the timeout", func(ctx context.Context, in struct {
 		Name           string `json:"name"`
-		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 25)"`
+		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
 	}) (api.WorkflowInfo, error) {
-		return c.WaitWorkflowWindow(ctx, in.Name, in.TimeoutSeconds)
+		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
+			return api.WorkflowInfo{}, err
+		}
+		workflow, err := c.WaitWorkflowWindow(ctx, in.Name, in.TimeoutSeconds)
+		// The client's deadline is a result, not a failure, when it holds an observation and
+		// the caller itself did not go away.
+		if errors.Is(err, context.DeadlineExceeded) && workflow.Name != "" && ctx.Err() == nil {
+			err = nil
+		}
+		return workflow, err
 	})
 	AddTool(s, "cancel_workflow", "Request termination of an Argo workflow and retain its record", func(ctx context.Context, in jobInput) (map[string]string, error) {
 		if err := c.CancelWorkflow(ctx, in.Name); err != nil {

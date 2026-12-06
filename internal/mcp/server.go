@@ -3,7 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"strings"
 
@@ -23,7 +23,7 @@ type jobInstanceInput struct {
 type jobWaitInput struct {
 	UID            string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
 	Name           string `json:"name"`
-	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300)"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
 }
 type eventsInput struct {
 	After int64 `json:"after,omitempty" jsonschema:"Return events with IDs greater than this cursor"`
@@ -74,11 +74,17 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInstanceInput) (api.JobInfo, error) {
 		return c.GetJob(api.WithExpectedJobUID(ctx, in.UID), in.Name)
 	})
-	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, up to 300 seconds", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
-		if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 300 {
-			return api.JobInfo{}, fmt.Errorf("timeout_seconds must be between 1 and 300")
+	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, or return its latest status at the timeout", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
+		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
+			return api.JobInfo{}, err
 		}
-		return c.WaitJob(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
+		job, err := c.WaitJob(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
+		// The client's deadline is a result, not a failure, when it holds an observation and
+		// the caller itself did not go away.
+		if errors.Is(err, context.DeadlineExceeded) && job.Name != "" && ctx.Err() == nil {
+			err = nil
+		}
+		return job, err
 	})
 	AddTool(server, "get_job_metrics", "Read job metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
 	AddTool(server, "whoami", "Read the current user and tenant", func(ctx context.Context, _ empty) (api.UserInfo, error) { return c.WhoAmI(ctx) })

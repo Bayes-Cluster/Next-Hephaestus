@@ -30,8 +30,25 @@ func main() {
 	defer stop()
 	if err := newRoot().ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
+}
+
+// exitError ends the CLI with a specific status after main prints its message.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+func exitCodeOf(err error) int {
+	var typed *exitError
+	if errors.As(err, &typed) {
+		return min(max(typed.code, 0), 255)
+	}
+	return 1
 }
 
 func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context {
@@ -187,6 +204,7 @@ func newRoot() *cobra.Command {
 		secretCommand(client),
 		ps, get,
 	)
+	root.AddCommand(waitCommand(client))
 	input := heph.SubmitInput{}
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
@@ -358,7 +376,7 @@ func newRoot() *cobra.Command {
 
 func groupCommands(root *cobra.Command) {
 	for _, group := range []struct{ id, title, commands string }{
-		{"core", "CORE WORKLOADS", "run ps get logs cancel flavors images datasets"},
+		{"core", "CORE WORKLOADS", "run ps get logs wait cancel flavors images datasets"},
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -27,6 +28,25 @@ func (c *Client) StartDevPod(ctx context.Context, name string) (out api.DevPodIn
 
 func (c *Client) ResizeDevPod(ctx context.Context, name, flavor string) (api.DevPodInfo, error) {
 	return c.UpdateDevPod(ctx, name, api.UpdateDevPodRequest{Flavor: flavor})
+}
+
+// WaitDevPod waits until the DevPod is settled: Running, or stopped for any reason. A
+// timeoutSeconds of 0 waits until settled; a positive one, 1 to api.MaxMCPWaitSeconds, is a
+// local deadline checked between windows, each of which is a REST wait of at most
+// api.MaxWorkloadWaitSeconds bounded by the window plus a grace.
+func (c *Client) WaitDevPod(ctx context.Context, name string, timeoutSeconds int) (api.DevPodInfo, error) {
+	if timeoutSeconds != 0 {
+		if _, err := api.MCPWaitTimeout(timeoutSeconds); err != nil {
+			return api.DevPodInfo{}, err
+		}
+	}
+	path, err := resourcePath(devPodsPath, name)
+	if err != nil {
+		return api.DevPodInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid DevPod name"}
+	}
+	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.DevPodInfo) error {
+		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(seconds), nil, out, waitWindowDeadline(seconds))
+	}, func(pod api.DevPodInfo) bool { return pod.Settled() })
 }
 
 func (c *Client) UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error) {

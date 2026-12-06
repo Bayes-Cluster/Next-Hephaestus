@@ -60,9 +60,11 @@ func TestWorkflowWaitCLI(t *testing.T) {
 	wait := []string{"wait", "pipe"}
 	const post = "POST /api/v1/workflows"
 	const get = "GET /api/v1/workflows/pipe/wait?timeout_seconds=25"
+	get1 := "GET /api/v1/workflows/pipe/wait?timeout_seconds=1"
 
 	for _, tc := range []struct {
 		name, status, diagnostic string
+		code                     int
 		args, requests           []string
 		interrupt, blockWait     bool
 		submitDelay              time.Duration
@@ -72,7 +74,10 @@ func TestWorkflowWaitCLI(t *testing.T) {
 		{name: "error", status: "Error", diagnostic: "Error", args: wait, requests: []string{get, get}},
 		{name: "submit-wait", status: "Succeeded", args: submitWait, requests: []string{post, get, get}},
 		{name: "submit-async", status: "Running", args: submit, requests: []string{post}},
-		{name: "timeout", diagnostic: "deadline exceeded", args: append(slices.Clone(submitWait), "--wait-timeout=500ms"), requests: []string{post, get}, blockWait: true, submitDelay: 600 * time.Millisecond},
+		// A local timeout prints the latest state, exits 124, and stops before another
+		// window: the deadline is checked between windows, so the first window is the
+		// smallest the server accepts.
+		{name: "timeout", diagnostic: "timed out", code: 124, status: "Running", args: append(slices.Clone(submitWait), "--wait-timeout=200ms"), requests: []string{post, get1}},
 		{name: "interrupt", diagnostic: "waiting for workflow", args: wait, requests: []string{get}, blockWait: true, interrupt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,11 +100,11 @@ func TestWorkflowWaitCLI(t *testing.T) {
 					t.Error("missing fixture authorization")
 				}
 				status := "Running"
-				switch request {
-				case post:
+				switch {
+				case request == post:
 					time.Sleep(tc.submitDelay)
 					w.WriteHeader(http.StatusCreated)
-				case get:
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/workflows/pipe/wait":
 					select {
 					case waiting <- struct{}{}:
 					default:
@@ -146,6 +151,9 @@ func TestWorkflowWaitCLI(t *testing.T) {
 			wantCode := 0
 			if tc.diagnostic != "" {
 				wantCode = 1
+			}
+			if tc.code != 0 {
+				wantCode = tc.code
 			}
 			exitCode := 0
 			if err != nil {

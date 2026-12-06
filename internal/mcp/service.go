@@ -28,6 +28,7 @@ type Service interface {
 	ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error)
 	Flavors(ctx context.Context) (out []api.FlavorInfo, err error)
 	GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
+	WaitDevPod(ctx context.Context, name string, timeoutSeconds int) (api.DevPodInfo, error)
 	GetJob(ctx context.Context, name string) (out api.JobInfo, err error)
 	WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error)
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)

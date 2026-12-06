@@ -180,9 +180,12 @@ func TestMCPWaitForWorkflow(t *testing.T) {
 				stop()
 				assertWorkflow(got, tc.name, tc.phase)
 			}
-			for _, timeout := range []int{0, 26} {
+			// A bound above the old REST window is accepted in both modes, including stdio,
+			// whose client loops REST windows; past the MCP bound is refused.
+			assertWorkflow(call(ctx, "success", 26), "success", "Succeeded")
+			for _, timeout := range []int{0, 301} {
 				t.Run("timeout_"+strconv.Itoa(timeout), func(t *testing.T) {
-					assertError(call(ctx, "success", timeout), "INVALID_ARGUMENT: timeout_seconds must be between 1 and 25")
+					assertError(call(ctx, "success", timeout), "INVALID_ARGUMENT: timeout_seconds must be between 1 and 300")
 				})
 			}
 			assertError(call(ctx, "missing", 25), "NOT_FOUND: resource not found")
