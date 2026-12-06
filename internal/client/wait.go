@@ -3,7 +3,11 @@ package client
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
+	"net"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -74,11 +78,63 @@ func waitUntil[O any](ctx context.Context, timeoutSeconds, ceiling int, window f
 			seconds = min(int(math.Ceil(time.Until(deadline).Seconds())), ceiling)
 		}
 		if err := window(ctx, seconds, &last); err != nil {
-			return last, err
+			// A refused window keeps the wait alive once an observation exists — the wait
+			// contract is the latest state, not an error: pause briefly before retrying, and
+			// answer at the deadline. Without an observation the error surfaces as before.
+			if !observed || !waitRetryable(err) {
+				return last, err
+			}
+			if err := sleep(ctx, min(seconds, 2)); err != nil {
+				return last, err
+			}
+			continue
 		}
 		observed = true
 		if terminal(last) {
 			return last, nil
 		}
+	}
+}
+
+// waitRetryable reports whether a failed window is the machinery refusing to answer — the
+// server's transient codes, a bodiless gateway rejection, or a transport failure — rather
+// than its answer about the workload.
+func waitRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var detail api.Error
+	if errors.As(err, &detail) {
+		switch detail.Code {
+		case "UNAVAILABLE", "BAD_GATEWAY", "NOT_READY":
+			return true
+		}
+		return false
+	}
+	// responseError's plain text for a gateway rejection without an error body.
+	message := err.Error()
+	if strings.Contains(message, "HTTP 502 ") || strings.Contains(message, "HTTP 503 ") {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// sleep waits a window's length, unless the caller cancels first.
+func sleep(ctx context.Context, seconds int) error {
+	timer := time.NewTimer(time.Duration(seconds) * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
