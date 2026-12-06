@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { Ellipsis, Plus } from "lucide-react"
+import { Ellipsis, Plus, RefreshCw } from "lucide-react"
 import { Link } from "react-router"
 import { Choice, ConfirmDialog, ErrorAlert, FormDialog, PageToolbar, QuantityField, QueryState, Status, TextField, formText, memoryUnits, quantityText } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
@@ -187,7 +187,7 @@ export function Storage() {
         if (!showVolumes && tab !== "secrets") { query.refetch().then(() => {}); return }
         openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)
       }}>
-      <Plus />{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : "Refresh"}
+      {showVolumes || tab === "secrets" ? <Plus /> : <RefreshCw />}{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : "Refresh"}
     </Button>} />
     <span role="status" className="sr-only">{query.data && query.refreshing && "Refreshing…"}</span>
     <TabsContent value="volumes" className="min-w-0">

@@ -238,14 +238,12 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
 
 // SubmitWorkflow posts a manifest the server renders into an Argo Workflow. The YAML paste is
 // the manifest route; the CLI and the MCP tool carry the steps and DAG builders.
-export function SubmitWorkflow({ group, onCreated, renderTrigger }: {
+export function SubmitWorkflow({ group, onCreated }: {
   group?: string; onCreated: (workflow: WorkflowInfo) => void
-  renderTrigger?: (trigger: React.ReactNode) => React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
-  const trigger = <Button size="sm" onClick={() => setOpen(true)}><Plus />Submit Workflow</Button>
   return <>
-    {renderTrigger ? renderTrigger(trigger) : trigger}
+    <Button size="sm" onClick={() => setOpen(true)}><Plus />Submit Workflow</Button>
     {open && <FormDialog title="Submit workflow" submit="Submit workflow" onClose={() => setOpen(false)} onSubmit={async (form) => {
       const manifest = String(form.get("manifest") ?? "").trim()
       if (!manifest) throw new Error("Paste a workflow manifest.")

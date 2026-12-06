@@ -163,8 +163,9 @@ export function Workloads({ group, scope }: PageProps) {
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
               onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined}
-            submitWorkflow={kind === "workflows" ? <SubmitWorkflow group={group}
-              onCreated={(workflow) => openCreated({ name: workflow.name, uid: workflow.name })} /> : undefined} />}
+            submitWorkflow={kind === "workflows"
+              ? <SubmitWorkflow group={group} onCreated={(workflow) => openCreated({ name: workflow.name, uid: workflow.name })} />
+              : undefined} />}
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>

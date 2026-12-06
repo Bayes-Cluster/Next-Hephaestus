@@ -1812,15 +1812,16 @@ test("the workflow drawer polls after termination until the phase is terminal", 
   fireEvent.click(dialog.getByRole("button", { name: "Terminate" }))
 
   // The status shows Terminating right away, then the drawer's own polling lands Failed
-  // without any further user action and without a reload.
+  // without any further user action and without a reload. Four badges read Failed once the
+  // drained state lands (the status and three node phases), so the wait matches all of them.
   await drawer.findByText("Terminating")
   const readsBefore = fetch.mock.calls.filter(([path]) => path === workflowPath).length
   // The drawer polls every 3 s and the mock answers Failed on the second poll, so the wait
   // needs more than its 1 s default.
-  await waitFor(() => expect(drawer.getByText("Failed")).toBeVisible(), { timeout: 10000 })
+  await waitFor(() => expect(drawer.getAllByText("Failed").length).toBeGreaterThan(0), { timeout: 10000 })
   expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
   expect(polls).toBeGreaterThan(0)
-})
+}, 15000)
 
 test("workflow deletion removes the row despite a failed refresh and allows a same-name replacement", async () => {
   history.replaceState({}, "", "/workloads/workflows")

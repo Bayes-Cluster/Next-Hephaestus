@@ -23,8 +23,9 @@ test("escape does not discard the one-time token", async () => {
     }
     return Response.json([])
   }))
+  const onClose = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><PersonalSettings onClose={() => {}} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><PersonalSettings onClose={onClose} /></QueryClientProvider>)
   await screen.findByText("No active tokens")
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "CI" } })
   fireEvent.click(screen.getByRole("button", { name: "Create token" }))
@@ -33,9 +34,11 @@ test("escape does not discard the one-time token", async () => {
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
   expect(screen.getByText("fixture-secret")).toBe(secret)
   expect(screen.getByText("Copy your token now. It will only be shown once.")).toBeInTheDocument()
+  expect(onClose).not.toHaveBeenCalled()
 
   // Done still dismisses it.
   fireEvent.click(screen.getByRole("button", { name: "Done" }))
   await screen.findByText("No active tokens")
   expect(screen.queryByText("fixture-secret")).toBeNull()
+  expect(onClose).toHaveBeenCalledTimes(1)
 })
