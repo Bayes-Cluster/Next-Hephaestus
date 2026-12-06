@@ -40,7 +40,8 @@ test("follow appends frames and surfaces an error frame", async () => {
   expect(await screen.findByText("tail")).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "Follow logs" }))
   await screen.findByText(/epoch 2/)
-  expect(screen.getByRole("button", { name: "Stop following logs" })).toBeTruthy()
+  // The fixture closes the stream after the frames, so following is over again.
+  expect(await screen.findByRole("button", { name: "Follow logs" })).toBeEnabled()
 })
 
 test("the log stream's error frame ends following with the message", async () => {

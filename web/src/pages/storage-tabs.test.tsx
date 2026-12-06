@@ -34,11 +34,13 @@ test("data, sources and exports tabs", async () => {
   render(<QueryClientProvider client={client}><Storage /></QueryClientProvider>)
 
   // Radix Tabs activate on pointer down, not on click. The prefix row shows its path; only
-  // the delete action is labelled with the wildcard the confirmation would use.
+  // the delete action is labelled with the wildcard the confirmation would use. The row's
+  // actions open a Radix menu, which opens on key down.
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Data" }), { button: 0 })
   expect(await screen.findByText("runs/weights.bin")).toBeInTheDocument()
   expect(screen.getByText("runs/")).toBeInTheDocument()
-  fireEvent.click(screen.getAllByRole("button", { name: "Actions for runs/*" })[0])
+  const dataActions = screen.getAllByRole("button", { name: "Actions for runs/*" })[0]
+  fireEvent.keyDown(dataActions, { key: "Enter" })
   fireEvent.click(await screen.findByRole("button", { name: "Delete data" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(
     expect.stringContaining(`/api/v1/data?path=${encodeURIComponent("runs/")}&recursive=true`),
@@ -46,7 +48,8 @@ test("data, sources and exports tabs", async () => {
 
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Sources" }), { button: 0 })
   expect(await screen.findByText("lake")).toBeInTheDocument()
-  fireEvent.click(screen.getByRole("button", { name: "Actions for lake" }))
+  const lakeActions = screen.getByRole("button", { name: "Actions for lake" })
+  fireEvent.keyDown(lakeActions, { key: "Enter" })
   fireEvent.click(await screen.findByRole("button", { name: "Delete source" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/storage-sources/lake", expect.objectContaining({ method: "DELETE" })))
 

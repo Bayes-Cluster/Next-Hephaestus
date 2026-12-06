@@ -8,6 +8,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The app shell reads localStorage for the theme and the group scope at start; jsdom lacks it.
+const stubBrowser = () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  }))
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+}
+
 const member = { username: "riley", namespace: "riley", groups: [], role: "member" }
 const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true }]
 const pipeline = {
@@ -44,6 +68,7 @@ test("the workflow drawer polls after termination until the phase is terminal", 
     return Response.json({})
   })
   vi.stubGlobal("fetch", fetch)
+  stubBrowser()
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
   const trigger = await drawer.findByRole("button", { name: "Workflow actions" })

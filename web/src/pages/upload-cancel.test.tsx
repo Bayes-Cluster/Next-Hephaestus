@@ -62,7 +62,8 @@ test("cancel upload resets the dialog in place", async () => {
   expect(FakeXHR.instances).toHaveLength(1)
 
   fireEvent.click(screen.getByRole("button", { name: "Cancel upload" }))
-  expect(screen.getByLabelText("Archive")).toBeEnabled()
+  // The reset runs in the abort callback, one tick after the click.
+  await waitFor(() => expect(screen.getByLabelText("Archive")).toBeEnabled())
   expect(screen.queryByRole("button", { name: "Cancel upload" })).toBeNull()
   expect(screen.queryByRole("alert")).toBeNull()
 
