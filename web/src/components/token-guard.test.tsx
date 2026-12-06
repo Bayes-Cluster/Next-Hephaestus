@@ -37,8 +37,11 @@ test("escape does not discard the one-time token", async () => {
   expect(onClose).not.toHaveBeenCalled()
 
   // Done still dismisses it.
+  // Done clears the secret and closes the token dialog; the settings dialog around it stays
+  // open, so its onClose is rightly never called.
   fireEvent.click(screen.getByRole("button", { name: "Done" }))
   await screen.findByText("No active tokens")
   expect(screen.queryByText("fixture-secret")).toBeNull()
-  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(screen.queryByLabelText("New token")).toBeNull()
+  expect(onClose).not.toHaveBeenCalled()
 })

@@ -79,7 +79,7 @@ func TestArtifactImportStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Push the paused import's upload past its expiry the same way a long pause would.
-	if _, err := db.db.Exec(`UPDATE artifact_uploads SET expires=? WHERE id=?`, time.Now().Add(-2*time.Minute).Unix(), u.ID); err != nil {
+	if _, err := db.db.Exec(db.bind(`UPDATE artifact_uploads SET expires=? WHERE id=?`), time.Now().Add(-2*time.Minute).Unix(), u.ID); err != nil {
 		t.Fatal(err)
 	}
 	uploads, err := db.ExpiredArtifactUploads(ctx)

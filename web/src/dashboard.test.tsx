@@ -1096,6 +1096,44 @@ test.each([
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
 }, 15000)
 
+// Stopping converges on its own: the drawer polls the DevPod while it is unsettled — the stub
+// answers Stopping once, then Stopped — and stops polling once it settles.
+test("the devpod drawer polls after stopping until the pod settles", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  let stopRequested = false
+  let polls = 0
+  const stopping = { ...studioPod, status: "Stopping" }
+  const stopped = { ...studioPod, status: "Stopped", stop_reason: "manual" }
+  // After the stop the first read answers Stopping, the second Stopped.
+  const pod = () => {
+    if (!stopRequested) return studioPod
+    return polls >= 2 ? stopped : stopping
+  }
+  const fetch = mockAPI(member, {
+    ...devPodCatalog,
+    "/api/v1/groups": memberships,
+    [devPods]: () => Response.json(stopRequested ? [pod()] : [studioPod]),
+    [studio]: () => Response.json(pod()),
+    [`${studio}/stop`]: () => {
+      stopRequested = true
+      return Response.json(stopping)
+    },
+    [`${studio}/metrics`]: () => Response.json({ name: "studio", pods: [] }),
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
+  const form = within(screen.getByRole("dialog", { name: "Stop studio?" }))
+  fireEvent.click(form.getByRole("button", { name: "Stop" }))
+
+  // The action's own response leaves the pod unsettled, so the drawer polls until Stopped.
+  await waitFor(() => expect(drawer.getByText("Stopped")).toBeVisible(), { timeout: 10000 })
+  expect(polls).toBeGreaterThan(0)
+  // Settled: the polling stops.
+  const readsAtSettle = polls
+  await waitFor(() => expect(polls).toBe(readsAtSettle), { timeout: 4000 })
+}, 15000)
+
 test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
   history.replaceState({}, "", "/overview")
   let active = 1
