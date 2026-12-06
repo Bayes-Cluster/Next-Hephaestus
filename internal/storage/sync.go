@@ -219,14 +219,17 @@ func external(input string) (ExternalTransfer, *minio.Client, error) {
 	return spec, client, err
 }
 
-func PrefetchExternal(ctx context.Context, input, target string) error {
+// PrefetchExternal copies an external S3 prefix into the target directory and answers the
+// bytes it downloaded, which an artifact import reports as the version's size.
+func PrefetchExternal(ctx context.Context, input, target string) (int64, error) {
+	var written int64
 	spec, client, err := external(input)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	root, err := os.OpenRoot(target)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer root.Close()
 	prefix := path.Join(spec.Source.Prefix, spec.Prefix)
@@ -256,6 +259,7 @@ func PrefetchExternal(ctx context.Context, input, target string) error {
 			break
 		}
 		destinations[clean] = true
+		size := obj.Size
 		group.Go(func() error {
 			file, err := client.GetObject(downloadCtx, spec.Source.Bucket, obj.Key, minio.GetObjectOptions{})
 			if err != nil {
@@ -264,11 +268,13 @@ func PrefetchExternal(ctx context.Context, input, target string) error {
 			defer file.Close()
 			return writeDownload(root, name, file)
 		})
+		// The listing answers the object size before the downloads finish.
+		written += size
 	}
 	if err := group.Wait(); err != nil {
-		return err
+		return written, err
 	}
-	return listErr
+	return written, listErr
 }
 
 func ExportExternal(ctx context.Context, input, source string) (api.DataUsage, error) {

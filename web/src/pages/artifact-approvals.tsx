@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Check, Ellipsis } from "lucide-react"
 import { ConfirmDialog, ErrorAlert, QueryState, pageSize } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
+import { FileBrowser } from "@/components/file-browser"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
@@ -54,6 +55,7 @@ export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
       <DataTable columns={approvalColumns} data={pending.data} rowId={(v) => v.id}
         pageSize={pageSize} empty="No pending requests" actions={{ render: (v) =>
           <div className="flex justify-end gap-1">
+            <FileBrowser endpoint={`${resource("artifact-versions", v.id)}/files`} label="Browse" title={`${v.name} v${v.version} files`} />
             <Button size="icon-sm" variant="outline" title="Approve" aria-label={`Approve ${v.name} v${v.version}`} disabled={busy || pending.loading}
               onClick={() => void update(resource("admin/artifacts", v.id) + "/approve", "POST")}><Check /></Button>
             <DropdownMenu>

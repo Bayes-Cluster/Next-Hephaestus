@@ -12,9 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// Each version is read with the import recorded for it, when it has one.
-const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid,COALESCE((i.status='failed' AND i." + archiveUploadOrigin + "),FALSE)"
-const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id LEFT JOIN artifact_imports i ON i.version_id=v.id"
+// Each version is read with the import recorded for it, when it has one. A deleted version
+// leaves every read through this join, which covers listings, saved saves, imports and copies.
+const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid,COALESCE((i.status='failed' AND i." + archiveUploadOrigin + "),FALSE),v.size_bytes"
+const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id AND NOT v.deleted LEFT JOIN artifact_imports i ON i.version_id=v.id"
 const artifactFields = "a.id,a.owner,a.name,a.type,a.description,a.tags_json"
 
 // Group ownership is encoded in the owner namespace as group/<id>.
@@ -69,7 +70,7 @@ const listedArtifact = "NOT a.deleted AND ((a.tenant_id=? AND " + artifactGroupA
 func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
 	var i importColumns
-	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job, &i.canRetryArchive)
+	err := row.Scan(&v.ID, &v.ArtifactID, &v.Owner, &v.Name, &v.Type, &v.Version, &v.Status, &i.status, &i.message, &i.job, &i.canRetryArchive, &v.SizeBytes)
 	v.Import = i.state()
 	return v, err
 }
@@ -174,20 +175,25 @@ func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (ap
 	return v, err
 }
 
-// nextArtifactVersion allocates the version after the latest one. The update serializes version
-// allocation and deletion on the artifact row and admits only the tenant that created the
-// artifact of an active group: an archived group adds no versions.
+// nextArtifactVersion allocates the version after the latest one, counting deleted versions so
+// a number is never reused. The update serializes version allocation and deletion on the
+// artifact row and admits only the tenant that created the artifact of an active group: an
+// archived group adds no versions.
 func (s *Store) nextArtifactVersion(ctx context.Context, tx *sql.Tx, tenantID, id, newID string) (api.ArtifactVersion, error) {
 	result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess+
 		" AND NOT EXISTS (SELECT 1 FROM groups WHERE id=SUBSTR(artifacts.owner,7) AND status='archived')"), id, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.ArtifactVersion{}, err
 	}
-	v, err := scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id=? ORDER BY v.version DESC LIMIT 1"), id))
-	if err != nil {
+	var max int
+	if err := tx.QueryRowContext(ctx, s.bind("SELECT COALESCE(MAX(version),0) FROM artifact_versions WHERE artifact_id=?"), id).Scan(&max); err != nil {
 		return api.ArtifactVersion{}, err
 	}
-	v.ID, v.Version, v.Status, v.Import = newID, v.Version+1, "private", nil
+	var owner, name, kind string
+	if err := tx.QueryRowContext(ctx, s.bind("SELECT owner,name,type FROM artifacts WHERE id=?"), id).Scan(&owner, &name, &kind); err != nil {
+		return api.ArtifactVersion{}, err
+	}
+	v := api.ArtifactVersion{ID: newID, ArtifactID: id, Owner: owner, Name: name, Type: kind, Version: max + 1, Status: "private"}
 	return v, s.insertArtifactVersion(ctx, tx, v.ID, id, v.Version)
 }
 
@@ -334,20 +340,32 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 }
 
 // FinishArtifactImport records how the import Job of a version that is still importing ended.
-func (s *Store) FinishArtifactImport(ctx context.Context, versionID string, success bool, failure string) error {
-	return s.finishArtifactImport(ctx, versionID, "", success, failure)
+// size is the bytes the transfer walked when the store has no better source: an archive import
+// takes the uploaded object's size from its upload row instead.
+func (s *Store) FinishArtifactImport(ctx context.Context, versionID string, success bool, failure string, size int64) error {
+	return s.finishArtifactImport(ctx, versionID, "", success, failure, size)
 }
 
-func (s *Store) FinishArtifactImportSource(ctx context.Context, versionID, source string, success bool, failure string) error {
-	return s.finishArtifactImport(ctx, versionID, source, success, failure)
+func (s *Store) FinishArtifactImportSource(ctx context.Context, versionID, source string, success bool, failure string, size int64) error {
+	return s.finishArtifactImport(ctx, versionID, source, success, failure, size)
 }
 
-func (s *Store) finishArtifactImport(ctx context.Context, versionID, source string, success bool, failure string) error {
+func (s *Store) finishArtifactImport(ctx context.Context, versionID, source string, success bool, failure string, size int64) error {
 	status := "imported"
 	if !success {
 		status = "failed"
 	}
-	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing' AND (?='' OR source=?)"), status, failure, versionID, source, source)
+	if _, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing' AND (?='' OR source=?)"), status, failure, versionID, source, source); err != nil {
+		return err
+	}
+	if !success {
+		return nil
+	}
+	// Both archive success paths reach here, so the upload row's compressed size covers every
+	// archive import; a direct import carries the size its Job reported.
+	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_versions SET size_bytes=COALESCE((
+		SELECT u.size_bytes FROM artifact_imports i JOIN artifact_uploads u ON 'upload:' || u.id=i.idempotency_key
+		WHERE i.version_id=artifact_versions.id),?) WHERE id=?`), size, versionID)
 	return err
 }
 
@@ -357,7 +375,7 @@ func (s *Store) finishArtifactImport(ctx context.Context, versionID, source stri
 // waited for a save would otherwise miss the import the save committed meanwhile.
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=TRUE WHERE id=? AND NOT deleted
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts AS a SET deleted=TRUE WHERE a.id=? AND NOT a.deleted
 			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
@@ -439,10 +457,22 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 	return out, total, nil
 }
 
-func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string) (api.ArtifactVersion, error) {
+// ReadableArtifactVersion returns one version the caller may read, with its import recorded. A
+// platform administrator reads any version that is not deleted: the approval page previews the
+// files of a version that is still pending.
+func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string, admin bool) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" WHERE v.id=? AND "+readArtifact+" AND "+readVersion+" AND (i.status IS NULL OR i.status='imported')"),
-		id, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID))
+		" WHERE v.id=? AND ("+readArtifact+" OR ?) AND ("+readVersion+" OR ?) AND (i.status IS NULL OR i.status='imported')"),
+		id, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID, admin, admin))
+}
+
+// ArtifactCreatorNamespace returns the namespace of the tenant that created a version's
+// artifact, whose private claim holds the version's data.
+func (s *Store) ArtifactCreatorNamespace(ctx context.Context, versionID string) (string, error) {
+	var namespace string
+	err := s.db.QueryRowContext(ctx, s.bind("SELECT t.namespace FROM artifact_versions v"+
+		" JOIN artifacts a ON a.id=v.artifact_id AND NOT v.deleted JOIN tenants t ON t.id=a.tenant_id WHERE v.id=?"), versionID).Scan(&namespace)
+	return namespace, err
 }
 
 // Artifact returns by ID one artifact the caller may read, inside or outside the listing of
@@ -506,8 +536,8 @@ func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.A
 		value := string(encoded)
 		tags = &value
 	}
-	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifacts SET description=COALESCE(?,description),tags_json=COALESCE(?,tags_json)"+
-		" WHERE id=? AND NOT deleted AND "+manageArtifact), p.Description, tags, id, tenantID, tenantID)
+	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifacts AS a SET description=COALESCE(?,description),tags_json=COALESCE(?,tags_json)"+
+		" WHERE a.id=? AND NOT a.deleted AND "+manageArtifact), p.Description, tags, id, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.Artifact{}, err
 	}
@@ -559,8 +589,8 @@ func (s *Store) setApprovalSetting(ctx context.Context, key string, enabled bool
 func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, version int, fallback, admin bool) (api.ArtifactVersion, error) {
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts SET deleted=FALSE WHERE id=? AND NOT deleted
-			AND (`+manageArtifact+` OR (? AND owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, tenantID, admin)
+		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts AS a SET deleted=FALSE WHERE a.id=? AND NOT a.deleted
+			AND (`+manageArtifact+` OR (? AND a.owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
@@ -660,11 +690,54 @@ func (s *Store) ArtifactCopies(ctx context.Context, status string) ([]ArtifactCo
 	return out, rows.Err()
 }
 
-func (s *Store) FinishArtifactCopy(ctx context.Context, id string, attempt int, success bool) error {
+// FinishArtifactCopy records how a publication copy ended and stores the bytes the copy walked.
+func (s *Store) FinishArtifactCopy(ctx context.Context, id string, attempt int, success bool, size int64) error {
 	status := "failed"
 	if success {
 		status = "approved"
 	}
-	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status=? WHERE id=? AND copy_attempt=? AND status='copying'"), status, id, attempt)
+	_, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status=?,size_bytes=? WHERE id=? AND copy_attempt=? AND status='copying'"), status, size, id, attempt)
 	return err
+}
+
+// WithdrawArtifactVersion returns a pending or rejected publication request to private. The
+// lifecycle changes are status changes: published files stay where they are until the artifact
+// is deleted, and nothing is pulled from under a running workload.
+func (s *Store) WithdrawArtifactVersion(ctx context.Context, tenantID, id string, version int) (api.ArtifactVersion, error) {
+	var v api.ArtifactVersion
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status='private' WHERE version=? AND status IN ('pending_approval','rejected')"+
+			" AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND "+manageArtifact+")"),
+			version, tenantID, tenantID)
+		if err := artifactChanged(result, err, "artifact version is unavailable"); err != nil {
+			return err
+		}
+		v, err = scanArtifactVersion(tx.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
+			" WHERE a.id=? AND v.version=?"), id, version))
+		return err
+	})
+	return v, err
+}
+
+// UnpublishArtifact returns every approved version of the artifact to private. Its published
+// files stay on the shared claim, where mounts of running workloads keep serving them.
+func (s *Store) UnpublishArtifact(ctx context.Context, tenantID, id string) error {
+	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status='private' WHERE status='approved' AND deleted=FALSE"+
+		" AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND "+manageArtifact+")"),
+		tenantID, tenantID)
+	return artifactChanged(result, err, "artifact is unavailable")
+}
+
+// DeleteArtifactVersion soft-deletes a private, failed or rejected version, never an approved
+// or copying one. An import that is still running or an upload whose staging objects the sweep
+// has not cleaned yet refuse the deletion, and a soft-deleted version's number is never reused.
+// No file is removed.
+func (s *Store) DeleteArtifactVersion(ctx context.Context, tenantID, id string, version int) error {
+	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_versions SET deleted=TRUE WHERE deleted=FALSE
+		AND version=? AND status IN ('private','failed','rejected')
+		AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND `+manageArtifact+`)
+		AND NOT EXISTS (SELECT 1 FROM artifact_imports i WHERE i.version_id=artifact_versions.id AND i.status='importing')
+		AND NOT EXISTS (SELECT 1 FROM artifact_uploads u WHERE u.version_id=artifact_versions.id AND NOT u.cleaned)`),
+		version, tenantID, tenantID)
+	return artifactChanged(result, err, "artifact version is unavailable")
 }

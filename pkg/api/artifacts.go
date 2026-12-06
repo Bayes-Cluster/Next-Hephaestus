@@ -33,6 +33,7 @@ type ArtifactVersion struct {
 	Type       string `json:"type"`
 	Version    int    `json:"version"`
 	Status     string `json:"status"`
+	SizeBytes  int64  `json:"size_bytes"`
 
 	Import *ArtifactImportState `json:"import,omitempty"`
 }

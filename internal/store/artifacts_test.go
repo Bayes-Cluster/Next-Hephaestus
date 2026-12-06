@@ -39,7 +39,7 @@ func publish(t *testing.T, db *Store, tenantID, id string, version int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactCopy(t.Context(), v.ID, 1, true); err != nil {
+	if err := db.FinishArtifactCopy(t.Context(), v.ID, 1, true, 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -375,13 +375,13 @@ func TestArtifactPublicationPolicy(t *testing.T) {
 		t.Fatalf("copy queue: %v, %v", copies, err)
 	}
 	copy := copies[0]
-	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, false); err != nil {
+	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.RequestPublication(ctx, owner.ID, a.ID, copy.Version, true, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, true); err != nil {
+	if err := db.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	copies, err = db.ArtifactCopies(ctx, "copying")
@@ -452,14 +452,14 @@ func TestSaveJobArtifactVersions(t *testing.T) {
 		t.Fatalf("imports = %+v, %v", imports, err)
 	}
 	const failure = "BackoffLimitExceeded: Job has reached the specified backoff limit"
-	if err := db.FinishArtifactImport(ctx, first.ID, false, failure); err != nil {
+	if err := db.FinishArtifactImport(ctx, first.ID, false, failure, 0); err != nil {
 		t.Fatal(err)
 	}
 	// An import ends once: a late success does not overwrite its recorded failure.
-	if err := db.FinishArtifactImport(ctx, first.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, first.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactImport(ctx, second.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, second.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	// The listing reports the import state of each version.
@@ -486,7 +486,7 @@ func TestSaveJobArtifactVersions(t *testing.T) {
 	if err := db.DeleteArtifact(ctx, "alice", first.ArtifactID, false); errorCode(err) != "CONFLICT" {
 		t.Errorf("deleted an artifact with an import in progress: %v", err)
 	}
-	if err := db.FinishArtifactImport(ctx, third.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, third.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := db.RequestPublication(ctx, "alice", first.ArtifactID, 2, false, false); err != nil || v.Status != "copying" {
@@ -512,10 +512,10 @@ func TestSaveJobArtifactVersions(t *testing.T) {
 	if _, err := db.SaveJobArtifact(ctx, dataset); errorCode(err) != "CONFLICT" {
 		t.Fatalf("save of a dataset under a model's name = %v, want CONFLICT", err)
 	}
-	if err := db.FinishArtifactImport(ctx, fourth.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, fourth.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactCopy(ctx, second.ID, 1, true); err != nil {
+	if err := db.FinishArtifactCopy(ctx, second.ID, 1, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteArtifact(ctx, "alice", first.ArtifactID, false); err != nil {
@@ -540,7 +540,7 @@ func TestDeleteArtifactWaitsForConcurrentSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishArtifactImport(ctx, first.ID, true, ""); err != nil {
+	if err := db.FinishArtifactImport(ctx, first.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	// Hold the artifact row as a save does, with its version and import allocated but not committed.
@@ -663,5 +663,58 @@ func TestSaveJobArtifactConcurrentSaves(t *testing.T) {
 				t.Errorf("%s ended with versions %v, want %v", race.artifact, versions, want)
 			}
 		})
+	}
+}
+
+func TestArtifactLifecycleChanges(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	a := createArtifact(t, db, "alice", "alice", "dataset", "shared", "", "lab")
+	// A pending request withdraws back to private.
+	if _, err := db.RequestPublication(ctx, "alice", a.ID, 1, true, false); err != nil {
+		t.Fatal(err)
+	}
+	v, err := db.WithdrawArtifactVersion(ctx, "alice", a.ID, 1)
+	if err != nil || v.Status != "private" {
+		t.Fatalf("withdraw = %+v, %v", v, err)
+	}
+	// Withdrawing a private version is a conflict.
+	if _, err := db.WithdrawArtifactVersion(ctx, "alice", a.ID, 1); err == nil {
+		t.Fatal("withdrew a private version")
+	}
+	// An approved version unpublishes the whole artifact; its copy stays on disk by design.
+	publish(t, db, "alice", a.ID, 1)
+	if err := db.UnpublishArtifact(ctx, "bob", a.ID); err == nil {
+		t.Fatal("a stranger unpublished the artifact")
+	}
+	if err := db.UnpublishArtifact(ctx, "alice", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := artifactPage(t, db, "alice", "lab", api.ArtifactListOptions{Visibility: api.ArtifactPublic})
+	if len(page) != 0 {
+		t.Fatalf("unpublished artifact still public: %q", artifactNames(page))
+	}
+	// A second version fills, then deletes: the number is never reused, so the next version is 3.
+	if _, err := db.AddArtifactVersion(ctx, "alice", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteArtifactVersion(ctx, "alice", a.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	v3, err := db.AddArtifactVersion(ctx, "alice", a.ID)
+	if err != nil || v3.Version != 3 {
+		t.Fatalf("version after a delete = %+v, %v", v3, err)
+	}
+	if err := db.DeleteArtifactVersion(ctx, "alice", a.ID, 2); err == nil {
+		t.Fatal("deleted a version twice")
+	}
+	// Approving takes the version out of deletion's reach.
+	publish(t, db, "alice", a.ID, 3)
+	if err := db.DeleteArtifactVersion(ctx, "alice", a.ID, 3); err == nil {
+		t.Fatal("deleted an approved version")
+	}
+	// The whole artifact deletion still works.
+	if err := db.DeleteArtifact(ctx, "alice", a.ID, false); err != nil {
+		t.Fatal(err)
 	}
 }

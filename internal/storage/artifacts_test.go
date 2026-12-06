@@ -21,7 +21,7 @@ func TestCopyArtifactKeepsExistingTarget(t *testing.T) {
 		}
 	}
 	// A missing source fails instead of leaving an empty version behind.
-	if err := CopyArtifact(root, "source/v1", target, ""); err == nil {
+	if _, err := CopyArtifact(root, "source/v1", target, ""); err == nil {
 		t.Fatal("copied a source that does not exist")
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -29,8 +29,9 @@ func TestCopyArtifactKeepsExistingTarget(t *testing.T) {
 	}
 
 	write("first")
-	if err := CopyArtifact(root, "source/v1", target, ""); err != nil {
-		t.Fatal(err)
+	written, err := CopyArtifact(root, "source/v1", target, "")
+	if err != nil || written != int64(len("first")) {
+		t.Fatalf("copy = %d bytes, %v", written, err)
 	}
 	if copied, err := os.ReadFile(filepath.Join(target, "nested", "weights.bin")); err != nil || string(copied) != "first" {
 		t.Fatalf("copied %q, %v", copied, err)
@@ -38,7 +39,7 @@ func TestCopyArtifactKeepsExistingTarget(t *testing.T) {
 
 	// A transfer repeated after its first run committed finds the copy and leaves it as it is.
 	write("second")
-	if err := CopyArtifact(root, "source/v1", target, ""); err != nil {
+	if _, err := CopyArtifact(root, "source/v1", target, ""); err != nil {
 		t.Fatalf("transfer onto an existing target: %v", err)
 	}
 	if copied, err := os.ReadFile(filepath.Join(target, "nested", "weights.bin")); err != nil || string(copied) != "first" {

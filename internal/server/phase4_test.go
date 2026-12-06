@@ -131,7 +131,7 @@ func TestGroupArtifactAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRequest(t, h, post(publish, "alice", `{"version":1}`), 409, "artifact is unavailable")
-	if err := db.FinishArtifactCopy(ctx, a.Versions[0].ID, 1, true); err != nil {
+	if err := db.FinishArtifactCopy(ctx, a.Versions[0].ID, 1, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	checkListing(carol.ID, 1)

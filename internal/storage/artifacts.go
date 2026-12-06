@@ -13,28 +13,30 @@ import (
 // CopyArtifact stages an immutable version and commits it with a directory
 // rename. An existing destination means an earlier attempt already committed:
 // a publication retried after its Job vanished, or an import of a version that
-// already holds its copy.
-func CopyArtifact(sourceRoot, sourcePath, target, previous string) error {
+// already holds its copy. It answers the bytes the walk laid down, which the
+// caller reports as the version's size.
+func CopyArtifact(sourceRoot, sourcePath, target, previous string) (int64, error) {
+	var written int64
 	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
-		return err
+		return 0, err
 	}
 	root, err := os.OpenRoot(sourceRoot)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer root.Close()
 	source, err := root.OpenRoot(sourcePath)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer source.Close()
 	parent := filepath.Dir(target)
 	if err := os.MkdirAll(parent, 0755); err != nil {
-		return err
+		return 0, err
 	}
 	staging, err := os.MkdirTemp(parent, ".copy-")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer os.RemoveAll(staging)
 	err = fs.WalkDir(source.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
@@ -55,6 +57,9 @@ func CopyArtifact(sourceRoot, sourcePath, target, previous string) error {
 		defer f.Close()
 		if previous != "" {
 			if old := filepath.Join(previous, name); sameFileContent(f, old) && os.Link(old, dst) == nil {
+				if info, err := f.Stat(); err == nil {
+					written += info.Size()
+				}
 				return nil
 			}
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -65,22 +70,23 @@ func CopyArtifact(sourceRoot, sourcePath, target, previous string) error {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(out, f)
+		copied, err := io.Copy(out, f)
+		written += copied
 		return errors.Join(err, out.Close())
 	})
 	if err != nil {
-		return err
+		return written, err
 	}
 	if err := os.Chmod(staging, 0755); err != nil {
-		return err
+		return written, err
 	}
 	if err := os.Rename(staging, target); err != nil {
 		if info, lookup := os.Stat(target); lookup == nil && info.IsDir() {
-			return nil
+			return written, nil
 		}
-		return err
+		return written, err
 	}
-	return nil
+	return written, nil
 }
 
 func sameFileContent(file *os.File, previous string) bool {

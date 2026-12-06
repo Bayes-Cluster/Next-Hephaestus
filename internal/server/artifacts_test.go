@@ -95,7 +95,7 @@ func TestArtifactListingActsUnderOneGroupAndSearchesOnlyWhatTheCallerMaySee(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.FinishArtifactCopy(ctx, v.ID, 1, true); err != nil {
+		if err := db.FinishArtifactCopy(ctx, v.ID, 1, true, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

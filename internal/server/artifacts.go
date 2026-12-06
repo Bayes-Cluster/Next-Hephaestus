@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
@@ -23,6 +24,9 @@ func (s server) registerArtifacts(mux *routes) {
 		"PATCH /api/v1/artifacts/{id}":                      s.updateArtifact,
 		"POST /api/v1/artifacts/{id}/versions":              s.createArtifactVersion,
 		"POST /api/v1/artifacts/{id}/publish":               s.publishArtifact,
+		"POST /api/v1/artifacts/{id}/unpublish":             s.unpublishArtifact,
+		"POST /api/v1/artifacts/{id}/versions/{version}/withdraw": s.withdrawArtifact,
+		"DELETE /api/v1/artifacts/{id}/versions/{version}":        s.deleteArtifactVersion,
 		"POST /api/v1/artifacts/{id}/import":                s.importArtifact,
 		"POST /api/v1/artifacts/{id}/uploads":               s.startArtifactUpload,
 		"POST /api/v1/artifacts/{id}/uploads/{upload}":      s.confirmArtifactUpload,
@@ -230,6 +234,42 @@ func (s server) publishArtifact(w http.ResponseWriter, r *http.Request, u api.Us
 	id := r.PathValue("id")
 	out, err := s.doPublishArtifact(r.Context(), u, id, req)
 	return storageResult(w, http.StatusAccepted, out, err)
+}
+
+// withdrawArtifact returns a pending or rejected publication request to private.
+func (s server) withdrawArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	version, err := artifactVersion(r)
+	if err != nil {
+		return err
+	}
+	out, err := s.db.WithdrawArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"), version)
+	return storageResult(w, http.StatusOK, out, err)
+}
+
+// unpublishArtifact returns every approved version of the artifact to private. The published
+// files stay on the shared claim until the artifact is deleted.
+func (s server) unpublishArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	err := s.db.UnpublishArtifact(r.Context(), u.TenantID, r.PathValue("id"))
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+// deleteArtifactVersion soft-deletes a private, failed or rejected version; its number is never
+// reused and no file is removed.
+func (s server) deleteArtifactVersion(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	version, err := artifactVersion(r)
+	if err != nil {
+		return err
+	}
+	err = s.db.DeleteArtifactVersion(r.Context(), u.TenantID, r.PathValue("id"), version)
+	return storageResult(w, http.StatusNoContent, nil, err)
+}
+
+func artifactVersion(r *http.Request) (int, error) {
+	version, err := strconv.Atoi(r.PathValue("version"))
+	if err != nil || version < 1 {
+		return 0, invalid("version must be a positive integer")
+	}
+	return version, nil
 }
 
 func (s server) doPublishArtifact(ctx context.Context, u api.UserInfo, id string, req api.PublishArtifactRequest) (api.ArtifactVersion, error) {

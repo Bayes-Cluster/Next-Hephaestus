@@ -68,6 +68,12 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateColumns(ctx, tx, "group-status", "groups", "status TEXT NOT NULL DEFAULT 'active'"); err != nil {
 			return err
 		}
+		if err := migrateColumns(ctx, tx, "artifact-version-size", "artifact_versions", "size_bytes BIGINT NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		if err := migrateColumns(ctx, tx, "artifact-version-deleted", "artifact_versions", "deleted BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
+			return err
+		}
 		// A group from before display names is shown by the ID it keeps.
 		if _, err := tx.ExecContext(ctx, "UPDATE groups SET display_name=id WHERE display_name=''"); err != nil {
 			return err
