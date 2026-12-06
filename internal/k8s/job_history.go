@@ -364,13 +364,12 @@ func jobRecord(object meta.Object, deleted bool) (api.JobRecord, bool) {
 		if labels[managedLabel] != managedValue || labels[kindLabel] != api.KindDevPod {
 			return job, false
 		}
+		// devDeploymentStatus is the Deployment-only truth, so live reads and history records
+		// cannot drift; it stays non-terminal because a DevPod never completes.
 		info := devInfo(obj)
 		job.Kind, job.Status, job.Reason = api.KindDevPod, info.Status, info.StopReason
 		job.PodOwnerKey = obj.Annotations[historyOwnerKey]
 		job.StoppedPodUID = obj.Annotations[historyStoppedPod]
-		if info.StopReason == "" && obj.Status.ReadyReplicas > 0 && obj.Status.ObservedGeneration >= obj.Generation {
-			job.Status = "Running"
-		}
 		if !info.StartedAt.IsZero() {
 			job.StartedAt = &info.StartedAt
 		}

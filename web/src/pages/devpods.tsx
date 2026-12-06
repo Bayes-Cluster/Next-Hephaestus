@@ -6,14 +6,15 @@ import { DetailField, Combobox, copyWithToast, ErrorAlert, Field, FormDialog, Qu
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { invalidateWorkloadCounts, mutate, useQuery } from "@/lib/api"
+import { invalidateWorkloadCounts, mutate, get, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, runtimeLimitValue, type DevPodPolicy } from "@/lib/devpod-policy"
+import { isDevPodSettled, isDevPodStopped } from "@/lib/status"
 import { formatCPU, formatDate, formatMemory, number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { WorkloadDetail } from "./workload-details"
-import { BindingFields, FlavorField, initialBinding, readBindings, validateCatalogBinding } from "./workload-create"
+import { BindingFields, FlavorField, StorageFields, initialBinding, readBindings, readStorageForm, validateCatalogBinding } from "./workload-create"
 
 
 export function CreateDevPod({ group, onCreated, initial, binding, onBindingClose }: {
@@ -61,10 +62,11 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
       const maxRuntime = runtimeLimitValue(policy.maxRuntime, "Max runtime")
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
+      const storage = readStorageForm(form)
       const response = await mutate(devPodsPath, "POST", {
         ...(group && { group }), ...(name && { name }), image, flavor, ...(bindings.length > 0 && { bindings }), ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
-        ...(maxRuntime !== undefined && { max_runtime_minutes: maxRuntime }),
+        ...(maxRuntime !== undefined && { max_runtime_minutes: maxRuntime }), ...storage,
       })
       const pod: DevPodInfo = await response.json()
       await updateDevPodInventory(client, pod, false)
@@ -79,6 +81,7 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
     </QueryState>
     <TextField label="Ports" name="ports" defaultValue={initial?.ports?.join(", ")} placeholder="Image defaults, or e.g. 8888, 8080" />
     <BindingFields group={group} initial={initial?.clone_config?.bindings ?? initialBinding(binding)} datasetNames={initial?.clone_config?.datasets} />
+    <StorageFields />
     <PolicyFields policy={policy} onChange={setPolicy} />
   </FormDialog>
 }
@@ -123,7 +126,11 @@ const flavorOption = (flavor: FlavorInfo) => ({
 
 export function DevPodDetail({ path, group, onCreated }: { path: string; group?: string; onCreated: (pod: DevPodInfo) => void }) {
   const [deleted, setDeleted] = useState(false)
-  const query = useQuery<DevPodInfo>(path)
+  // Start, stop and resize converge on their own; the drawer polls until the pod settles, and
+  // otherwise leaves the refreshes to the event stream.
+  const query = useQuery<DevPodInfo>(path, get, {
+    refetchInterval: ({ state }) => state.data && !isDevPodSettled(state.data) ? 2000 : false,
+  })
   const now = useMinuteClock()
   if (deleted) return <Navigate replace to="/workloads/devpods" />
 
@@ -181,12 +188,14 @@ function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string
   const [action, setAction] = useState<Action>()
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLButtonElement>(null)
-  const stopped = pod.status === "Stopped"
+  const stopped = isDevPodStopped(pod)
+  // The server refuses to start a billing-held DevPod, so it gets no Start button at all.
+  const startable = pod.stop_reason !== "billing_hold"
   return <div className="flex flex-wrap gap-2" role="group" aria-label="DevPod actions">
-    <Button size="sm" onClick={(event) => {
+    {(!stopped || startable) && <Button size="sm" onClick={(event) => {
       trigger.current = event.currentTarget
       setAction(stopped ? "Start" : "Stop")
-    }}>{stopped ? <><Play />Start</> : <><Square />Stop</>}</Button>
+    }}>{stopped ? <><Play />Start</> : <><Square />Stop</>}</Button>}
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild><Button ref={menu} size="icon-sm" variant="outline" aria-label="More DevPod actions"><Ellipsis /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start">

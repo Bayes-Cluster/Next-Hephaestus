@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Ellipsis, Plus } from "lucide-react"
 import { toast } from "sonner"
@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, get, messageOf, mutate, resource, useGroupQuery, useQuery, withGroup } from "@/lib/api"
+import { isImportTransferring } from "@/lib/status"
 import type { PageProps } from "./overview"
 import { formatBytes } from "@/lib/format"
 
@@ -82,7 +83,7 @@ type VersionRow = ArtifactVersion & { actions: React.ReactNode }
 const versionColumns: React.ComponentProps<typeof DataTable<VersionRow>>["columns"] = [
   { accessorKey: "version", header: "Version", cell: ({ row }) => <span className="font-mono tabular-nums">v{row.original.version}</span> },
   { id: "status", header: "Status", cell: ({ row: { original: v } }) => <>
-    <Status value={v.import?.status === "recovery_paused" ? "Recovery paused" : v.status === "private" && v.import ? v.import.status : v.status} />
+    <Status value={v.import?.status === "recovery_paused" ? "Recovery paused" : v.import?.status === "awaiting_upload" ? "Awaiting upload" : v.status === "private" && v.import ? v.import.status : v.status} />
     {v.import?.error && <p className="mt-1 max-w-xs whitespace-normal wrap-anywhere text-xs text-destructive">{v.import.error}</p>}
   </> },
   { id: "actions", header: "Actions", cell: ({ row }) => row.original.actions },
@@ -90,7 +91,7 @@ const versionColumns: React.ComponentProps<typeof DataTable<VersionRow>>["column
 
 type UploadTransfer = { id: string; url: string; headers: Record<string, string[]>; expires_at: string }
 
-function putArchive(transfer: UploadTransfer, file: File, progress: (value: number) => void) {
+function putArchive(transfer: UploadTransfer, file: File, progress: (value: number) => void, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open("PUT", transfer.url)
@@ -100,16 +101,21 @@ function putArchive(transfer: UploadTransfer, file: File, progress: (value: numb
     }
     xhr.upload.onprogress = (event) => progress(Math.min(1, event.loaded / file.size))
     xhr.onerror = () => reject(new Error("Archive upload failed."))
-    xhr.onabort = xhr.onerror
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"))
     xhr.onload = () => {
       if ((xhr.status >= 200 && xhr.status < 300) || xhr.status === 412) resolve()
       else reject(new Error(`Archive upload failed (${xhr.status}).`))
     }
+    signal.addEventListener("abort", () => xhr.abort())
     xhr.send(file)
   })
 }
 
-function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
+// The upload session is state, not a ref: the submit label and the file input depend on it, so
+// every change re-renders. A running transfer can be cancelled in flight — the controller
+// aborts, the dialog stays open and resets, and the server supersedes the awaiting upload row,
+// so the next upload starts fresh. Closing the dialog aborts the transfer the same way.
+export function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   target: Extract<ArtifactDialog, { action: "upload" }>
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
@@ -117,41 +123,61 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
 }) {
   const [progress, setProgress] = useState<number>()
   const [file, setFile] = useState<File>()
-  const submitting = useRef(false)
-  const session = useRef<{ transfer: UploadTransfer; uploaded: boolean }>(undefined)
+  const [session, setSession] = useState<{ transfer: UploadTransfer; uploaded: boolean }>()
+  const controller = useRef<AbortController | undefined>(undefined)
+  const cancelled = useRef(false)
   const path = resource("artifacts", target.artifact.id) + "/uploads"
+  useEffect(() => () => controller.current?.abort(), [])
+
+  function cancel() {
+    cancelled.current = true
+    controller.current?.abort()
+    controller.current = undefined
+    setSession(undefined)
+    setProgress(undefined)
+  }
 
   async function upload() {
-    if (submitting.current) return false as const
-    submitting.current = true
+    cancelled.current = false
+    const done = new AbortController()
+    controller.current = done
     try {
-      await uploadAndConfirm()
+      await uploadAndConfirm(done.signal)
       await refresh()
+    } catch (err) {
+      if (cancelled.current) {
+        // The user cancelled: the dialog stays open for a fresh upload, so the form reports
+        // no error and keeps running.
+        return false as const
+      }
+      throw err
     } finally {
-      submitting.current = false
+      controller.current = undefined
     }
   }
 
-  async function uploadAndConfirm() {
+  async function uploadAndConfirm(signal: AbortSignal) {
     if (!file || file.size === 0 || !/\.(tar\.gz|zip)$/i.test(file.name)) {
       throw new Error("Select a non-empty .tar.gz or .zip file.")
     }
-    if (!session.current || (!session.current.uploaded && Date.parse(session.current.transfer.expires_at) <= Date.now())) {
+    let current = session
+    if (!current || (!current.uploaded && Date.parse(current.transfer.expires_at) <= Date.now())) {
       const response = await mutate(path, "POST", { version: target.version, group: target.group, size: file.size })
-      session.current = { transfer: await response.json(), uploaded: false }
+      current = { transfer: await response.json(), uploaded: false }
+      setSession(current)
     }
-    const current = session.current
     if (!current.uploaded) {
       setProgress(0)
-      await putArchive(current.transfer, file, setProgress)
+      await putArchive(current.transfer, file, setProgress, signal)
       current.uploaded = true
+      setSession({ ...current })
       setProgress(1)
     }
     try {
       await mutate(path + "/" + encodeURIComponent(current.transfer.id), "POST")
     } catch (error) {
       if (error instanceof ApiError && error.status === 410) {
-        session.current = undefined
+        setSession(undefined)
         setProgress(undefined)
       }
       throw error
@@ -159,12 +185,13 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   }
 
   return <FormDialog title="Upload archive" description={`${target.artifact.name} v${target.version}`}
-    submit={session.current?.uploaded ? "Confirm import" : session.current ? "Retry upload" : "Upload and import"}
+    submit={session?.uploaded ? "Confirm import" : session ? "Retry upload" : "Upload and import"}
     submitDisabled={!file} onSubmit={upload}
+    cancelBusy={session && !session.uploaded ? { label: "Cancel upload", onCancel: cancel } : undefined}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
     <label className="grid gap-1 text-sm">
       Archive
-      <Input type="file" accept=".tar.gz,.zip" disabled={!!session.current} onChange={(event) => setFile(event.currentTarget.files?.[0])} />
+      <Input type="file" accept=".tar.gz,.zip" disabled={!!session} onChange={(event) => setFile(event.currentTarget.files?.[0])} />
     </label>
     {progress !== undefined && <Progress value={progress * 100} aria-label="Archive upload progress" />}
   </FormDialog>
@@ -175,7 +202,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
   const selected = params.get("selected")
   const detail = useGroupQuery<Artifact>(resource("artifacts", selected ?? ""), group, get, {
     enabled: Boolean(selected),
-    refetchInterval: (query) => query.state.data?.versions.some((v) => v.import?.status === "importing") ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.versions.some((v) => isImportTransferring(v.import?.status ?? "")) ? 3000 : false,
   })
   function select(id?: string) {
     const next = new URLSearchParams(params)
@@ -203,7 +230,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
   if (search.trim()) query.set("q", search.trim())
   if (tag.trim()) query.set("tag", tag.trim())
   const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group, undefined, {
-    refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => v.import?.status === "importing")) ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => isImportTransferring(v.import?.status ?? ""))) ? 3000 : false,
   })
 
   async function save(path: string, method: "POST" | "DELETE" | "PATCH", message: string, data?: object) {
@@ -313,7 +340,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
             data={a.versions.map((v) => {
               const ready = !v.import || v.import.status === "imported"
               const workload = v.status === "approved" || (a.creator && !groupOwned && v.status === "private" && ready)
-              const upload = a.creator && v.status === "private" && (!v.import || v.import.can_retry_archive)
+              const upload = a.creator && v.status === "private" && (!v.import || v.import.can_retry_archive || v.import.status === "awaiting_upload")
               const recover = a.creator && v.import?.status === "recovery_paused"
               const importable = a.creator && v.status === "private" && !v.import
               const publish = a.owned && (v.status === "private" || v.status === "rejected")

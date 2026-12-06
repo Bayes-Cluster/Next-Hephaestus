@@ -5,7 +5,8 @@ import (
 )
 
 type BillingUsage struct {
-	Buckets []UsageBucket `json:"buckets"`
+	Buckets  []UsageBucket `json:"buckets"`
+	Currency string        `json:"currency,omitempty"`
 }
 
 type DailyBillingUsage struct {

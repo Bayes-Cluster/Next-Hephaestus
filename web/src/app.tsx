@@ -12,7 +12,7 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
-import { messageOf, mutate, useGroupQuery, useQuery } from "@/lib/api"
+import { messageOf, mutate, onUnauthorized, useGroupQuery, useQuery } from "@/lib/api"
 import { useAvatarInit } from "@/lib/avatar"
 import { useDashboardEvents } from "@/lib/dashboard-events"
 import { clearGroupSelection, useGroupScope, useLinkedGroup, type GroupScope } from "@/lib/groups"
@@ -97,6 +97,9 @@ function Session() {
     const saved = window.localStorage.getItem("heph-theme")
     return saved === "dark" || (saved !== "light" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches))
   })
+  // Any 401 from outside the session machinery means the cookie expired mid-work: re-check me
+  // once, and the query's own 401 transitions to the sign-in page.
+  useEffect(() => onUnauthorized(() => void client.invalidateQueries({ queryKey: ["api", "/api/v1/me"] })), [client])
   function toggleTheme() {
     const next = !dark
     window.localStorage.setItem("heph-theme", next ? "dark" : "light")
@@ -115,7 +118,7 @@ function Session() {
     {signedOut || session.status === 401 ? <SignIn dark={dark} onTheme={toggleTheme} />
       : !me ? <main className="mx-auto max-w-sm space-y-3 p-6"><QueryState query={session}>{null}</QueryState></main>
       : <Dashboard me={me} dark={dark} onTheme={toggleTheme}
-        onLogout={async () => { await mutate("/auth/logout", "POST"); setSignedOut(true); client.clear(); clearGroupSelection(); clearDiscoveryBudgets() }}
+        onLogout={async () => { try { await mutate("/auth/logout", "POST") } finally { setSignedOut(true); client.clear(); clearGroupSelection(); clearDiscoveryBudgets() } }}
         onRefresh={() => void session.refetch()} />}
   </>
 }

@@ -11,6 +11,7 @@ import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { groupLabel } from "@/lib/groups"
+import { isImportTransferring, isLiveStatus, isWorkflowTerminal } from "@/lib/status"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
@@ -29,7 +30,7 @@ type JobDetailProps = DetailProps & {
   onCreated: (job: JobInfo) => void
 }
 
-const activeJob = (status: string) => !["Succeeded", "Failed", "Error", "Deleted"].includes(status)
+const activeJob = (status: string) => isLiveStatus(status)
 // The live history discovery for one UID and group gets one budget of ten reads per session. The
 // counts live in this module-level map, keyed by the UID and the group the request uses, so cache
 // garbage collection cannot restore a spent budget. A live read that finds a terminal record ends
@@ -174,7 +175,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
     {job.uid && !pending && <FileBrowser key={JSON.stringify([job.uid, job.group || group])}
       endpoint={`${resource("job-history", job.uid)}/files`} group={job.group || group}
       label="Browse output" title="Job output" />}
-    <WorkloadLogs endpoint={job.group && job.uid
+    <WorkloadLogs pods={job.pods} endpoint={job.group && job.uid
       ? `${path}/logs?${new URLSearchParams({ uid: job.uid, group: job.group })}`
       : `${path}/logs${suffix}`} missing="No archived logs" />
   </JobTabs>}</WorkloadDetail>
@@ -218,7 +219,7 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
     enabled: Boolean(saved),
     refetchInterval: (query) => {
       const status = query.state.data?.versions.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
-      return status === "importing" ? 2000 : false
+      return isImportTransferring(status ?? "") ? 2000 : false
     },
   })
   const version = detail.data?.versions.find((version) => version.id === saved?.id) ?? saved
@@ -279,11 +280,20 @@ function CopyLogPath({ path, pod }: { path: string; pod: string }) {
 type WorkflowAction = "Terminate" | "Delete"
 
 export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: () => void }) {
-  const query = useQuery<WorkflowInfo | null>(path)
+  // Terminate converges to a terminal phase on its own; the drawer polls until it does, and
+  // otherwise leaves the refreshes to the event stream.
+  const [converging, setConverging] = useState(false)
+  const query = useQuery<WorkflowInfo | null>(path, get, {
+    refetchInterval: ({ state }) => converging && state.data && !isWorkflowTerminal(state.data.status) ? 3000 : false,
+  })
   const client = useQueryClient()
   const [action, setAction] = useState<WorkflowAction>()
   const [nodeId, setNodeId] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
+  const status = query.data?.status
+  useEffect(() => {
+    if (converging && status != null && isWorkflowTerminal(status)) setConverging(false)
+  }, [converging, status])
   const operation = useMutation({
     mutationFn: ({ action }: { action: WorkflowAction; name: string }) =>
       action === "Terminate" ? mutate(`${path}/terminate`, "POST") : mutate(path, "DELETE"),
@@ -292,6 +302,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
       const list = { queryKey: ["api", "/api/v1/workflows"], exact: true }
       invalidateWorkloadCounts(client)
       if (action === "Terminate") {
+        setConverging(true)
         await Promise.all([client.invalidateQueries(list), client.invalidateQueries(detail)])
       } else {
         await Promise.all([client.cancelQueries(list), client.cancelQueries(detail)])
@@ -317,7 +328,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild><Button ref={trigger} size="icon-sm" variant="outline" aria-label="Workflow actions"><Ellipsis /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuItem variant="destructive" disabled={["Succeeded", "Failed", "Error"].includes(status)}
+          <DropdownMenuItem variant="destructive" disabled={isWorkflowTerminal(status)}
             onSelect={() => setAction("Terminate")}><Square />Terminate</DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onSelect={() => setAction("Delete")}><Trash2 />Delete</DropdownMenuItem>
         </DropdownMenuContent>

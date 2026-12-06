@@ -22,7 +22,7 @@ type BillingSummary struct {
 	BalanceMicros    int64              `json:"balance_micros"`
 	MonthSpendMicros int64              `json:"month_spend_micros"`
 	TotalSpendMicros int64              `json:"total_spend_micros"`
-	WarningSince     *time.Time         `json:"warning_since"`
+	WarningSince     *time.Time         `json:"warning_since,omitempty"`
 	Breakdown        []BillingBreakdown `json:"breakdown"`
 }
 

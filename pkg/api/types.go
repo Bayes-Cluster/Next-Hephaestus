@@ -215,7 +215,7 @@ type CreateDevPodRequest struct {
 
 type DevPodInfo struct {
 	CloneConfig        *WorkloadCloneConfig `json:"clone_config,omitempty"`
-	Group              string               `json:"-"`
+	Group              string               `json:"group,omitempty"`
 	Name               string               `json:"name"`
 	UID                string               `json:"uid"`
 	Flavor             string               `json:"flavor"`
@@ -234,6 +234,15 @@ type DevPodInfo struct {
 	Admission          *AdmissionInfo       `json:"admission,omitempty"`
 }
 
+// Settled reports whether a DevPod has reached a state a wait can return: Running, or stopped
+// for any reason. Pending and Queued are transitional; a failed replica is Failed.
+func (d DevPodInfo) Settled() bool {
+	if d.StopReason != "" {
+		return true
+	}
+	return d.Status == "Running" || d.Status == "Stopped" || d.Status == "Failed"
+}
+
 // TerminalMessage carries base64-encoded terminal bytes or a window size.
 type TerminalStart struct {
 	Type    string   `json:"type"`
@@ -244,11 +253,12 @@ type TerminalStart struct {
 }
 
 type TerminalMessage struct {
-	Type    string `json:"type"`
-	Data    []byte `json:"data,omitempty"`
-	Width   uint16 `json:"width,omitempty"`
-	Height  uint16 `json:"height,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type     string `json:"type"`
+	Data     []byte `json:"data,omitempty"`
+	Width    uint16 `json:"width,omitempty"`
+	Height   uint16 `json:"height,omitempty"`
+	Message  string `json:"message,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
 }
 
 type SubmitWorkflowRequest struct {
@@ -277,7 +287,7 @@ type WorkflowStep struct {
 }
 
 type WorkflowInfo struct {
-	Group      string         `json:"-"`
+	Group      string         `json:"group,omitempty"`
 	Name       string         `json:"name"`
 	Status     string         `json:"status"`
 	CreatedAt  time.Time      `json:"created_at"`

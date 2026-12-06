@@ -161,7 +161,7 @@ func TestRemoteMCP(t *testing.T) {
 	if err := json.Unmarshal([]byte(call(aliceSession, "create_volume", map[string]any{"name": "studio", "size": "1Gi"})), &volume); err != nil || volume.Name != "studio" {
 		t.Fatalf("create_volume result = %+v, %v", volume, err)
 	}
-	if volumes := call(session("bob-token"), "list_volumes", nil); volumes != "[]" {
+	if volumes := call(session("bob-token"), "list_volumes", nil); volumes != `{"items":[]}` {
 		t.Fatalf("Bob's volumes = %q", volumes)
 	}
 	for _, tool := range []string{"submit_job", "submit_workflow"} {
@@ -275,8 +275,19 @@ func TestRemoteMCP(t *testing.T) {
 		if got := call(pat, "set_default_group", map[string]any{"group": "lab"}); !strings.Contains(got, `"status":"default"`) {
 			t.Fatalf("set_default_group = %s", got)
 		}
-		if got := call(pat, "list_storage_sources", nil); got != "[]" && got != "null" {
+		if got := call(pat, "list_storage_sources", nil); got != `{"items":[]}` {
 			t.Fatalf("list_storage_sources = %s", got)
+		}
+		// The seven tools this issue adds are discoverable under the same read scope, and the
+		// user-only tools stay out.
+		for _, name := range []string{"get_artifact", "save_job_artifact", "retry_archive_recovery",
+			"get_export", "wait_for_devpod", "get_billing_ledger", "get_billing_usage"} {
+			if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
+				t.Fatalf("PAT tool discovery lacks %s", name)
+			}
+		}
+		if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "exec_in_devpod" }) {
+			t.Fatal("PAT tool discovery includes exec_in_devpod")
 		}
 		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_secrets"}); err == nil && !result.IsError {
 			t.Fatal("PAT called a disallowed tool")
@@ -292,7 +303,7 @@ func TestRemoteMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		groups("[]")
-		if got := call(pat, "list_groups", nil); got != "[]" {
+		if got := call(pat, "list_groups", nil); got != `{"items":[]}` {
 			t.Fatalf("removed group still visible: %s", got)
 		}
 		args["name"], args["group"] = "removed-group", "lab"
@@ -385,10 +396,10 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	}
 	for tool, want := range map[string]map[string]string{
 		"get_billing_summary": {"": `"group_id":"lab"`, `{"group":"research"}`: `"group_id":"research"`},
-		"list_datasets":       {"": `[{"name":"open","mount_path":"/data/open"}]`, `{"group":"research"}`: `[]`},
-		"list_artifacts":      {"": `"id":"static-open"`, `{"group":"research"}`: `[]`},
-		"get_usage":           {"": `"local_queue":{"name":"lq-lab"`, `{"group":"research"}`: `"local_queue":{"name":"lq-research"`},
-		"get_quota":           {"": `"local_queue":{"name":"lq-lab"`, `{"group":"research"}`: `"local_queue":{"name":"lq-research"`},
+		"list_datasets":       {"": `"name":"open"`, `{"group":"research"}`: `{"items":[]}`},
+		"list_artifacts":      {"": `"id":"static-open"`, `{"group":"research"}`: `"name":"data"`},
+		"get_usage":           {"": `"name":"lq-lab"`, `{"group":"research"}`: `"name":"lq-research"`},
+		"get_quota":           {"": `"name":"lq-lab"`, `{"group":"research"}`: `"name":"lq-research"`},
 	} {
 		for raw, expected := range want {
 			args := map[string]any{}
@@ -410,7 +421,7 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 	// The artifact listing is one page of rows with the number of matches, filtered and
 	// validated like it is over HTTP. Only the creator changes an artifact's metadata.
 	if got, failed := call("list_artifacts", map[string]any{"visibility": "public", "limit": 1}); failed ||
-		!strings.Contains(got, `"artifacts":[{"id":"static-open"`) || !strings.Contains(got, `"total":1`) {
+		!strings.Contains(got, `"id":"static-open"`) || !strings.Contains(got, `"total":1`) {
 		t.Errorf("list_artifacts = %q (error %v)", got, failed)
 	}
 	if got, failed := call("list_artifacts", map[string]any{"q": "data"}); failed || !strings.Contains(got, artifact.ID) {
@@ -426,17 +437,34 @@ func TestRemoteMCPReadsUnderTheNamedGroup(t *testing.T) {
 
 	// The default group is the caller's on the server, so every client of the caller shares it.
 	// Each membership names the group as its members see it, next to the ID that addresses it.
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":true`) ||
-		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":false`) {
-		t.Errorf("list_groups = %q (error %v)", groups, failed)
+	assertMemberships := func(t *testing.T, groups string, labDefault, researchDefault bool) {
+		t.Helper()
+		var payload struct {
+			Items []api.GroupMembership `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(groups), &payload); err != nil {
+			t.Fatalf("list_groups %q: %v", groups, err)
+		}
+		if len(payload.Items) != 2 || payload.Items[0].ID != "lab" || payload.Items[1].ID != "research" {
+			t.Fatalf("list_groups = %+v", payload.Items)
+		}
+		if payload.Items[0].Default != labDefault || payload.Items[1].Default != researchDefault {
+			t.Fatalf("list_groups defaults = %+v, want lab %v, research %v", payload.Items, labDefault, researchDefault)
+		}
 	}
+	groups, failed := call("list_groups", nil)
+	if failed {
+		t.Fatalf("list_groups failed: %q", groups)
+	}
+	assertMemberships(t, groups, true, false)
 	if got, failed := call("set_default_group", map[string]any{"group": "research"}); failed || got != `{"group":"research","status":"default"}` {
 		t.Errorf("set_default_group = %q (error %v)", got, failed)
 	}
-	if groups, failed := call("list_groups", nil); failed || !strings.Contains(groups, `"id":"lab","display_name":"lab","role":"member","default":false`) ||
-		!strings.Contains(groups, `"id":"research","display_name":"research","role":"member","default":true`) {
-		t.Errorf("list_groups after selecting the default = %q (error %v)", groups, failed)
+	groups, failed = call("list_groups", nil)
+	if failed {
+		t.Fatalf("list_groups failed: %q", groups)
 	}
+	assertMemberships(t, groups, false, true)
 	if got, failed := call("set_default_group", map[string]any{"group": "ghost"}); !failed || !strings.Contains(got, "group not found") {
 		t.Errorf("set_default_group for a group outside the caller's memberships = %q (error %v)", got, failed)
 	}

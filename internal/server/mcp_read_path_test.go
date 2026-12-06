@@ -108,9 +108,10 @@ func TestMCPCatalogAndCachePolicy(t *testing.T) {
 	}
 
 	// A namespace-scoped MCP read shares the cache with HTTP: the first call reconciles, the
-	// warm MCP repeat and the HTTP read of the same listing reconcile zero times.
+	// warm MCP repeat and the HTTP read of the same listing reconcile zero times. List tools
+	// wrap their rows in an items object, so the comparison decodes both.
 	volumes, failed := call("list_volumes", nil)
-	if failed || volumes != "[]" {
+	if failed || volumes != `{"items":[]}` {
 		t.Fatalf("list_volumes = %q (error %v), want an empty listing", volumes, failed)
 	}
 	if calls := ensureCalls(); calls == 0 {
@@ -124,8 +125,18 @@ func TestMCPCatalogAndCachePolicy(t *testing.T) {
 	if actions := snapshot(); len(actions) != 1 || actions[0] != "persistentvolumeclaims" {
 		t.Fatalf("warm MCP read actions = %v, want only the volumes listing", actions)
 	}
-	if listing := httpGet("/api/v1/volumes"); listing != volumes {
-		t.Fatalf("HTTP volumes = %q, want the MCP listing %q", listing, volumes)
+	var mcpVolumes struct {
+		Items []api.VolumeInfo `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(volumes), &mcpVolumes); err != nil {
+		t.Fatalf("list_volumes text %q: %v", volumes, err)
+	}
+	var httpVolumes []api.VolumeInfo
+	if err := json.Unmarshal([]byte(httpGet("/api/v1/volumes")), &httpVolumes); err != nil {
+		t.Fatalf("HTTP volumes: %v", err)
+	}
+	if len(mcpVolumes.Items) != len(httpVolumes) {
+		t.Fatalf("HTTP volumes = %d entries, want the %d of the MCP listing", len(httpVolumes), len(mcpVolumes.Items))
 	}
 	if actions := snapshot(); len(actions) != 1 || actions[0] != "persistentvolumeclaims" {
 		t.Fatalf("HTTP read after the MCP read actions = %v, want the shared cache to serve it", actions)

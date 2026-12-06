@@ -114,11 +114,8 @@ func (m *Transfers) releaseArchiveWriter(ctx context.Context, namespace, name st
 // reconcileArtifactImport queues the import Job of a version that is still importing whenever the
 // Job is missing, so a save needs no memory of the request, and records the Job's outcome.
 func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.ArtifactImport) error {
-	if imp.RecoveryUntil < 0 {
-		return nil
-	}
 	if imp.RecoveryUntil > 0 && time.Now().Unix() >= imp.RecoveryUntil {
-		return m.dataStore.SetArchiveRecoveryDeadline(ctx, imp, -1)
+		return m.dataStore.PauseArchiveRecovery(ctx, imp)
 	}
 	name := ArtifactImportJob(imp.ID)
 	var deadline time.Time
@@ -214,7 +211,7 @@ func (m *Transfers) beginArchiveRecovery(ctx context.Context, imp *store.Artifac
 		return nil
 	}
 	until := time.Now().Add(archiveRecoveryLifetime).Unix()
-	if err := m.dataStore.SetArchiveRecoveryDeadline(ctx, *imp, until); err != nil {
+	if err := m.dataStore.BeginArchiveRecovery(ctx, *imp, until); err != nil {
 		return err
 	}
 	imp.RecoveryUntil = until

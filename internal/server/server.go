@@ -246,6 +246,9 @@ func (s server) doFlavors(ctx context.Context, u api.UserInfo) ([]api.FlavorInfo
 	for i := range flavors {
 		f := &flavors[i]
 		f.RateCurrency = currency
+		if f.SupportedKinds == nil {
+			f.SupportedKinds = []string{}
+		}
 		if f.HourlyRateMicros != nil {
 			f.EstimatedHourlyRateMicros = f.HourlyRateMicros
 			continue

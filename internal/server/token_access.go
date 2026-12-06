@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -36,7 +37,7 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"GET /api/v1/job-history/{uid}/files", "GET /api/v1/artifact-versions/{id}/files",
 		"GET /api/v1/workflows", "GET /api/v1/workflows/{name}", "GET /api/v1/workflows/{name}/wait",
 		"GET /api/v1/workflows/{name}/logs", "GET /api/v1/devpods", "GET /api/v1/devpods/{name}",
-		"GET /api/v1/devpods/{name}/logs", "GET /api/v1/devpods/{name}/metrics", "GET /api/v1/usage",
+		"GET /api/v1/devpods/{name}/wait", "GET /api/v1/devpods/{name}/logs", "GET /api/v1/devpods/{name}/metrics", "GET /api/v1/usage",
 		"GET /api/v1/volumes", "GET /api/v1/artifacts", "GET /api/v1/artifacts/{id}",
 		"GET /api/v1/data", "GET /api/v1/exports", "GET /api/v1/exports/{id}",
 		"GET /api/v1/events", "GET /api/v1/billing/summary", "GET /api/v1/billing/ledger", "GET /api/v1/billing/usage":
@@ -64,22 +65,9 @@ func permitsTokenREST(scope []string, pattern string) bool {
 	}
 }
 
+// permitsTokenMCPTool is the tool table's admission column: every registered tool carries a
+// row, and only user-only tools (secrets, exec) stay out of API tokens. Admission is per tool
+// and scope-independent, matching the REST route policies.
 func permitsTokenMCPTool(tool string) bool {
-	switch tool {
-	case "whoami", "list_groups", "set_default_group", "get_quota", "get_billing_summary", "list_events",
-		"get_group", "lookup_group_members", "set_group_member", "remove_group_member",
-		"list_flavors", "list_images", "list_datasets", "list_storage_sources",
-		"submit_job", "list_jobs", "get_job", "wait_for_job", "get_job_metrics", "get_job_logs", "cancel_job",
-		"submit_workflow", "list_workflows", "get_workflow", "wait_for_workflow", "get_workflow_logs",
-		"cancel_workflow", "delete_workflow",
-		"create_devpod", "list_devpods", "get_devpod", "get_devpod_logs", "get_devpod_metrics",
-		"update_devpod", "start_devpod", "stop_devpod", "delete_devpod", "get_usage",
-		"list_volumes", "list_storage_classes", "create_volume", "resize_volume", "delete_volume",
-		"list_artifacts", "create_artifact", "update_artifact", "new_artifact_version",
-		"import_artifact", "publish_artifact", "delete_artifact",
-		"list_data", "data_usage", "delete_data", "export_data", "retry_export", "list_exports":
-		return true
-	default:
-		return false
-	}
+	return mcp.TokenAdmitted(tool)
 }

@@ -12,6 +12,12 @@ const WorkflowDescription = "Submit an Argo container workflow with sequential s
 // Service supplies the operations exposed by MCP tools.
 type Service interface {
 	BillingSummary(ctx context.Context, group string) (out api.BillingSummary, err error)
+	BillingLedger(ctx context.Context, group string, limit, offset int) (out api.BillingLedger, err error)
+	MonthBillingUsage(ctx context.Context, group string) (out api.BillingUsage, err error)
+	GetArtifact(ctx context.Context, id string) (out api.Artifact, err error)
+	SaveJobArtifact(ctx context.Context, uid string, req api.SaveJobArtifactRequest, group string) (api.ArtifactImport, error)
+	RetryArchiveRecovery(ctx context.Context, id string, version int, group string) (map[string]string, error)
+	GetExport(ctx context.Context, id string) (out api.DataExport, err error)
 	Cancel(ctx context.Context, name string) error
 	CancelWorkflow(ctx context.Context, name string) error
 	CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error)
@@ -29,6 +35,7 @@ type Service interface {
 	ExportData(ctx context.Context, req api.ExportRequest) (out api.DataExport, err error)
 	Flavors(ctx context.Context) (out []api.FlavorInfo, err error)
 	GetDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error)
+	WaitDevPod(ctx context.Context, name, uid string, timeoutSeconds int) (api.DevPodInfo, error)
 	GetJob(ctx context.Context, name string) (out api.JobInfo, err error)
 	WaitJob(ctx context.Context, name string, timeoutSeconds int) (api.JobInfo, error)
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)

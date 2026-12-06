@@ -15,7 +15,15 @@ import (
 func tokenCommand(client func() (*heph.Client, error)) *cobra.Command {
 	root := &cobra.Command{
 		Use: "token", Short: "Manage personal API tokens",
-		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+		// Cobra runs only the nearest PersistentPreRunE, so chain the root hook by hand or the
+		// token commands lose the progress context the root sets.
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			for parent := cmd; parent != nil; parent = parent.Parent() {
+				if parent.PersistentPreRun != nil {
+					parent.PersistentPreRun(cmd, args)
+					break
+				}
+			}
 			if os.Getenv("HEPH_TOKEN") != "" {
 				return errors.New("token management requires heph login with HEPH_TOKEN unset")
 			}

@@ -5,8 +5,9 @@ import (
 )
 
 type BillingLedger struct {
-	Entries []LedgerEntry `json:"entries"`
-	Total   int           `json:"total"`
+	Entries  []LedgerEntry `json:"entries"`
+	Total    int           `json:"total"`
+	Currency string        `json:"currency,omitempty"`
 }
 
 // LedgerEntry is one movement of a group's balance. TenantID names the member whose usage or

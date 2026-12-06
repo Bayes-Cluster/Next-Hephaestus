@@ -242,7 +242,7 @@ func jobPath(name string) (string, error) {
 
 func resourcePath(collection, name string) (string, error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-		return "", fmt.Errorf("invalid resource name")
+		return "", api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
 	}
 	return collection + "/" + url.PathEscape(name), nil
 }

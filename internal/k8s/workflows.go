@@ -368,6 +368,16 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 	obj.SetNamespace(ns)
 	obj.SetLabels(map[string]string{queueLabel: queue, groupLabel: group.ID, flavorLabel: f.Name, managedLabel: managedValue})
 	obj.SetAnnotations(rates)
+	if withInputs {
+		// The marker arms the submission sweep: Kueue also suspends Workflows, but only this
+		// annotation says the suspend is the submission's, waiting for its inputs.
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[inputsPendingAnnotation] = name
+		obj.SetAnnotations(annotations)
+	}
 	if m.historyStore != nil {
 		obj.SetFinalizers([]string{historyFinalizer})
 	}
@@ -391,6 +401,8 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 				if current.GetUID() != uid {
 					return apie.NewNotFound(Workflows.GroupResource(), name)
 				}
+				// The inputs are in place: the sweep marker goes with the suspend.
+				unstructured.RemoveNestedField(current.Object, "metadata", "annotations", inputsPendingAnnotation)
 				if err := unstructured.SetNestedField(current.Object, false, "spec", "suspend"); err != nil {
 					return err
 				}
@@ -564,6 +576,12 @@ func workflowInfo(obj *unstructured.Unstructured, pods []core.Pod) api.WorkflowI
 	out.Status, _, _ = unstructured.NestedString(obj.Object, "status", "phase")
 	if out.Status == "" {
 		out.Status = "Pending"
+	}
+	// Termination is requested, not done: the phase keeps Running until the executor drains
+	// the pods, so say Terminating while it is on the way down.
+	if shutdown, _, _ := unstructured.NestedString(obj.Object, "spec", "shutdown"); shutdown == "Terminate" &&
+		out.Status != "Succeeded" && out.Status != "Failed" && out.Status != "Error" {
+		out.Status = "Terminating"
 	}
 	if s, _, _ := unstructured.NestedString(obj.Object, "status", "finishedAt"); s != "" {
 		if t, err := time.Parse(time.RFC3339Nano, s); err == nil && !t.IsZero() {

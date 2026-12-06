@@ -2,8 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"strings"
 
@@ -23,7 +22,7 @@ type jobInstanceInput struct {
 type jobWaitInput struct {
 	UID            string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
 	Name           string `json:"name"`
-	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300)"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
 }
 type eventsInput struct {
 	After int64 `json:"after,omitempty" jsonschema:"Return events with IDs greater than this cursor"`
@@ -36,6 +35,27 @@ type logsInput struct {
 	Pod       string `json:"pod,omitempty"`
 	TailLines *int   `json:"tail_lines,omitempty"`
 }
+type billingLedgerInput struct {
+	Group  string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Entries to return, 1 to 500. Defaults to 50"`
+	Offset int    `json:"offset,omitempty" jsonschema:"Entries to skip, 0 or more"`
+}
+
+// ledgerWindow validates the ledger page: an omitted limit is 50, anything outside 1 to 500
+// and a negative offset are refused.
+func ledgerWindow(limit, offset int) (int, int, error) {
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 500 {
+		return 0, 0, api.Error{Code: "INVALID_ARGUMENT", Message: "limit must be between 1 and 500"}
+	}
+	if offset < 0 {
+		return 0, 0, api.Error{Code: "INVALID_ARGUMENT", Message: "offset must not be negative"}
+	}
+	return limit, offset, nil
+}
+
 type groupInput struct {
 	Group string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
 }
@@ -45,8 +65,9 @@ type defaultGroupInput struct {
 
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, nil)
-	AddTool(server, "list_groups", "List the groups you belong to, each with your role and whether it is your default group", func(ctx context.Context, _ empty) ([]api.GroupMembership, error) {
-		return c.Groups(ctx)
+	AddTool(server, "list_groups", "List the groups you belong to, each with your role and whether it is your default group", func(ctx context.Context, _ empty) (items[api.GroupMembership], error) {
+		groups, err := c.Groups(ctx)
+		return listOf(groups), err
 	})
 	AddTool(server, "set_default_group", "Select one of your groups as the default group for workloads submitted without a group", func(ctx context.Context, in defaultGroupInput) (map[string]string, error) {
 		if err := c.SetDefaultGroup(ctx, in.Group); err != nil {
@@ -60,8 +81,9 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	AddTool(server, "lookup_group_members", "Find active tenants by username in order to add one to a group you administer", func(ctx context.Context, in struct {
 		Group string `json:"group" jsonschema:"Group the member will join"`
 		Query string `json:"q" jsonschema:"Username text to search for"`
-	}) ([]api.GroupMemberCandidate, error) {
-		return c.LookupGroupMembers(ctx, in.Group, in.Query)
+	}) (items[api.GroupMemberCandidate], error) {
+		found, err := c.LookupGroupMembers(ctx, in.Group, in.Query)
+		return listOf(found), err
 	})
 	AddTool(server, "set_group_member", "Add a member to a group you administer or change their role", func(ctx context.Context, in struct {
 		Group  string `json:"group" jsonschema:"Group to change"`
@@ -86,41 +108,72 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	AddTool(server, "get_billing_summary", "Read a group's billing balance and usage costs", func(ctx context.Context, in groupInput) (api.BillingSummary, error) {
 		return c.BillingSummary(ctx, in.Group)
 	})
-	AddTool(server, "list_events", "List tenant platform events in cursor order", func(ctx context.Context, in eventsInput) ([]api.PlatformEvent, error) {
-		return c.Events(ctx, in.After, in.Limit)
+	AddTool(server, "get_billing_ledger", "Read a group's balance movements, newest first", func(ctx context.Context, in billingLedgerInput) (api.BillingLedger, error) {
+		// Both servers share the closure so an omitted limit cannot reach the services as 0.
+		limit, offset, err := ledgerWindow(in.Limit, in.Offset)
+		if err != nil {
+			return api.BillingLedger{}, err
+		}
+		return c.BillingLedger(ctx, in.Group, limit, offset)
 	})
-	AddTool(server, "list_flavors", "List compute flavors and supported workload kinds", func(ctx context.Context, _ empty) ([]api.FlavorInfo, error) { return c.Flavors(ctx) })
-	AddTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) ([]api.ImageInfo, error) { return c.Images(ctx) })
-	AddTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, in groupInput) ([]api.DatasetInfo, error) { return c.Datasets(ctx, in.Group) })
+	AddTool(server, "get_billing_usage", "Read a group's usage buckets with their costs for the month to date", func(ctx context.Context, in groupInput) (api.BillingUsage, error) {
+		return c.MonthBillingUsage(ctx, in.Group)
+	})
+	AddTool(server, "list_events", "List tenant platform events in cursor order", func(ctx context.Context, in eventsInput) (items[api.PlatformEvent], error) {
+		events, err := c.Events(ctx, in.After, in.Limit)
+		return listOf(events), err
+	})
+	AddTool(server, "list_flavors", "List compute flavors and supported workload kinds", func(ctx context.Context, _ empty) (items[api.FlavorInfo], error) {
+		flavors, err := c.Flavors(ctx)
+		return listOf(flavors), err
+	})
+	AddTool(server, "list_images", "List allowed container images", func(ctx context.Context, _ empty) (items[api.ImageInfo], error) {
+		images, err := c.Images(ctx)
+		return listOf(images), err
+	})
+	AddTool(server, "list_datasets", "List datasets available to the current user", func(ctx context.Context, in groupInput) (items[api.DatasetInfo], error) {
+		datasets, err := c.Datasets(ctx, in.Group)
+		return listOf(datasets), err
+	})
 	if registerSubmissions == nil {
 		AddTool(server, "submit_job", "Submit a Job with explicit Git repository, commit, and optional patch", c.Submit)
 		AddTool(server, "submit_workflow", WorkflowDescription, c.SubmitWorkflow)
 	} else {
 		registerSubmissions(server)
 	}
-	AddTool(server, "list_jobs", "List jobs with optional history", func(ctx context.Context, in api.JobListOptions) ([]api.JobInfo, error) { return c.Jobs(ctx, in) })
+	AddTool(server, "list_jobs", "List jobs with optional history", func(ctx context.Context, in api.JobListOptions) (items[api.JobInfo], error) {
+		jobs, err := c.Jobs(ctx, in)
+		return listOf(jobs), err
+	})
 	AddTool(server, "get_job", "Read job, pod, and Kueue admission status", func(ctx context.Context, in jobInstanceInput) (api.JobInfo, error) {
 		return c.GetJob(api.WithExpectedJobUID(ctx, in.UID), in.Name)
 	})
-	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, up to 300 seconds", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
-		if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 300 {
-			return api.JobInfo{}, fmt.Errorf("timeout_seconds must be between 1 and 300")
+	AddTool(server, "wait_for_job", "Wait for a job to succeed or fail, or return its latest status at the timeout", func(ctx context.Context, in jobWaitInput) (api.JobInfo, error) {
+		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
+			return api.JobInfo{}, err
 		}
-		return c.WaitJob(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
+		job, err := c.WaitJob(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
+		// The client's deadline is a result, not a failure, when it holds an observation and
+		// the caller itself did not go away.
+		if errors.Is(err, context.DeadlineExceeded) && job.Name != "" && ctx.Err() == nil {
+			err = nil
+		}
+		return job, err
 	})
 	AddTool(server, "get_job_metrics", "Read job metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
 	AddTool(server, "whoami", "Read the current user and tenant", func(ctx context.Context, _ empty) (api.UserInfo, error) { return c.WhoAmI(ctx) })
-	sdk.AddTool(server, &sdk.Tool{Name: "get_job_logs", Description: "Read recent logs for a job or a specific pod"}, func(ctx context.Context, _ *sdk.CallToolRequest, in logsInput) (*sdk.CallToolResult, any, error) {
+	AddTool(server, "get_job_logs", "Read recent logs for a job or a specific pod", func(ctx context.Context, in logsInput) (logsOutput, error) {
 		tail := api.DefaultTailLines
 		if in.TailLines != nil {
 			tail = *in.TailLines
 		}
 		var out strings.Builder
 		ctx = api.WithJobLogGroup(api.WithExpectedJobUID(ctx, in.UID), in.Group)
-		if err := c.Logs(ctx, in.Name, in.Pod, tail, false, &logExcerpt{w: &out, remaining: 1 << 20}); err != nil {
-			return nil, nil, err
+		excerpt := &logExcerpt{w: &out, remaining: 1 << 20}
+		if err := c.Logs(ctx, in.Name, in.Pod, tail, false, excerpt); err != nil {
+			return logsOutput{}, err
 		}
-		return textResult(out.String()), nil, nil
+		return logsOutput{Logs: out.String(), Truncated: excerpt.remaining == 0}, nil
 	})
 	AddTool(server, "cancel_job", "Cancel and delete a job", func(ctx context.Context, in jobInstanceInput) (map[string]string, error) {
 		if err := c.Cancel(api.WithExpectedJobUID(ctx, in.UID), in.Name); err != nil {
@@ -135,22 +188,32 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 	return server
 }
 
-func AddTool[In, Out any](s *sdk.Server, name, description string, run func(context.Context, In) (Out, error)) {
-	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, _ *sdk.CallToolRequest, input In) (*sdk.CallToolResult, any, error) {
-		result, err := run(ctx, input)
-		if err != nil {
-			return nil, nil, err
-		}
-		data, err := json.Marshal(result)
-		if err != nil {
-			return nil, nil, err
-		}
-		return textResult(string(data)), nil, nil
-	})
+// items wraps a list tool's output: the SDK requires an object output schema, and a nil slice
+// would fail it, so lists go through this wrapper with a non-nil slice.
+type items[T any] struct {
+	Items []T `json:"items"`
 }
 
-func textResult(s string) *sdk.CallToolResult {
-	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: s}}}
+func listOf[T any](values []T) items[T] {
+	if values == nil {
+		values = []T{}
+	}
+	return items[T]{Items: values}
+}
+
+// logsOutput is the typed output of the three log tools.
+type logsOutput struct {
+	Logs      string `json:"logs"`
+	Truncated bool   `json:"truncated"`
+}
+
+// AddTool registers a tool from the table's row and lets the SDK derive the input and output
+// schemas from the types, returning the output as StructuredContent with a text copy.
+func AddTool[In, Out any](s *sdk.Server, name, description string, run func(context.Context, In) (Out, error)) {
+	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description, Annotations: toolAnnotations(name)}, func(ctx context.Context, _ *sdk.CallToolRequest, input In) (*sdk.CallToolResult, Out, error) {
+		out, err := run(ctx, input)
+		return nil, out, err
+	})
 }
 
 type logExcerpt struct {

@@ -14,7 +14,7 @@ import (
 
 // Each version is read with the import recorded for it, when it has one. A deleted version
 // leaves every read through this join, which covers listings, saved saves, imports and copies.
-const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,CASE WHEN i.status='importing' AND i.recovery_until=-1 THEN 'recovery_paused' ELSE i.status END,i.error,i.job_uid,COALESCE((i.status='failed' AND i." + archiveUploadOrigin + "),FALSE),v.size_bytes"
+const artifactVersionFields = "v.id,a.id,a.owner,a.name,a.type,v.version,v.status,i.phase,i.error,i.job_uid,COALESCE((i.phase='failed' AND i.origin='upload'),FALSE),v.size_bytes"
 const artifactVersionJoin = " FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id AND NOT v.deleted LEFT JOIN artifact_imports i ON i.version_id=v.id"
 const artifactFields = "a.id,a.owner,a.name,a.type,a.description,a.tags_json"
 
@@ -292,8 +292,8 @@ func (s *Store) saveJobArtifact(ctx context.Context, tx *sql.Tx, v *api.Artifact
 	}
 	// The claim comes last so that it rolls back with a failed allocation and the key stays usable.
 	result, err := tx.ExecContext(ctx, s.bind(`INSERT INTO artifact_imports
-		(version_id,tenant_id,group_id,source,job_uid,idempotency_key,status,created_at)
-		VALUES (?,?,?,?,?,?,'importing',?) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`),
+		(version_id,tenant_id,group_id,source,job_uid,idempotency_key,phase,origin,created_at)
+		VALUES (?,?,?,?,?,?, 'importing','manual',?) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`),
 		v.ID, save.TenantID, save.Group, save.Source, save.JobUID, save.Key, time.Now().Unix())
 	if err != nil {
 		return err
@@ -323,7 +323,7 @@ type ArtifactImport struct {
 
 func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+",i.tenant_id,t.namespace,i.group_id,i.source,i.created_at,i.recovery_until"+artifactVersionJoin+
-		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.status='importing' AND i.recovery_until>=0 AND i.source<>'archive-pending' ORDER BY a.owner,a.name,v.version"))
+		" JOIN tenants t ON t.id=i.tenant_id WHERE NOT a.deleted AND i.phase='importing' ORDER BY a.owner,a.name,v.version"))
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +359,7 @@ func (s *Store) finishArtifactImport(ctx context.Context, versionID, source stri
 	if !success {
 		status = "failed"
 	}
-	if _, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET status=?,error=? WHERE version_id=? AND status='importing' AND (?='' OR source=?)"), status, failure, versionID, source, source); err != nil {
+	if _, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_imports SET phase=?,error=? WHERE version_id=? AND phase='importing' AND (?='' OR source=?)"), status, failure, versionID, source, source); err != nil {
 		return err
 	}
 	if !success {
@@ -388,7 +388,8 @@ func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin b
 		}
 		var transferring bool
 		if err := tx.QueryRowContext(ctx, s.bind(`SELECT EXISTS (SELECT 1 FROM artifact_versions WHERE artifact_id=? AND status='copying')
-			OR EXISTS (SELECT 1 FROM artifact_imports i JOIN artifact_versions v ON v.id=i.version_id WHERE v.artifact_id=? AND i.status='importing')`),
+			OR EXISTS (SELECT 1 FROM artifact_imports i JOIN artifact_versions v ON v.id=i.version_id WHERE v.artifact_id=?
+			AND i.phase IN ('awaiting_upload','importing','recovery_paused'))`),
 			id, id).Scan(&transferring); err != nil {
 			return err
 		}
@@ -472,7 +473,7 @@ func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string
 	// readArtifact and readVersion each name the caller twice: as the creator and as a member
 	// of the owning group; the two booleans admit a platform administrator.
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" WHERE v.id=? AND ("+readArtifact+" OR ?) AND ("+readVersion+" OR ?) AND (i.status IS NULL OR i.status='imported')"),
+		" WHERE v.id=? AND ("+readArtifact+" OR ?) AND ("+readVersion+" OR ?) AND (i.phase IS NULL OR i.phase='imported')"),
 		id, tenantID, tenantID, admin, tenantID, tenantID, admin))
 }
 
@@ -553,7 +554,7 @@ func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.A
 }
 func (s *Store) ArtifactBinding(ctx context.Context, namespace, owner, name string, version int, private bool) (api.ArtifactVersion, error) {
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
-		" JOIN tenants t ON t.id=a.tenant_id WHERE NOT a.deleted AND a.name=? AND v.version=? AND (i.status IS NULL OR i.status='imported')"+
+		" JOIN tenants t ON t.id=a.tenant_id WHERE NOT a.deleted AND a.name=? AND v.version=? AND (i.phase IS NULL OR i.phase='imported')"+
 		" AND ((? AND t.namespace=? AND a.owner NOT LIKE 'group/%') OR (NOT ? AND a.owner=? AND v.status='approved'"+
 		" AND "+strings.Replace(artifactGroupAccess, "m.tenant_id=?", "m.tenant_id=(SELECT id FROM tenants WHERE namespace=?)", 1)+"))"),
 		name, version, private, namespace, private, owner, namespace))
@@ -746,7 +747,7 @@ func (s *Store) DeleteArtifactVersion(ctx context.Context, tenantID, id string, 
 	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_versions SET deleted=TRUE WHERE deleted=FALSE
 		AND version=? AND status IN ('private','failed','rejected')
 		AND artifact_id IN (SELECT a.id FROM artifacts a WHERE a.id=? AND NOT a.deleted AND `+manageArtifact+`)
-		AND NOT EXISTS (SELECT 1 FROM artifact_imports i WHERE i.version_id=artifact_versions.id AND i.status='importing')
+		AND NOT EXISTS (SELECT 1 FROM artifact_imports i WHERE i.version_id=artifact_versions.id AND i.phase IN ('awaiting_upload','importing','recovery_paused'))
 		AND NOT EXISTS (SELECT 1 FROM artifact_uploads u WHERE u.version_id=artifact_versions.id AND NOT u.cleaned)`),
 		version, id, tenantID, tenantID, tenantID)
 	return artifactChanged(result, err, "artifact version is unavailable")

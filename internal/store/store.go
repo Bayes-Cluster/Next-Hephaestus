@@ -103,7 +103,10 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateColumns(ctx, tx, "runtime-settings", "platform_settings", "value_json TEXT"); err != nil {
 			return err
 		}
-		if err := migrateColumns(ctx, tx, "archive-recovery", "artifact_imports", "recovery_until BIGINT NOT NULL DEFAULT 0"); err != nil {
+		if err := s.upgradeArtifactImportStates(ctx, tx); err != nil {
+			return fmt.Errorf("upgrade artifact import states: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS artifact_imports_phase ON artifact_imports (phase)"); err != nil {
 			return err
 		}
 		if err := migrateColumns(ctx, tx, "artifact-metadata", "artifacts",

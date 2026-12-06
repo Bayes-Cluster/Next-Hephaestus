@@ -293,8 +293,12 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
     stream.dispatchEvent(new Event("error"))
     stream.dispatchEvent(new Event("open"))
   })
-  expect(fetch).not.toHaveBeenCalled()
+  // A stream error re-checks the session once, in case the cookie died with the stream; the
+  // follow-up open invalidates nothing beyond it, and no workload read joins the re-check.
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/me", expect.objectContaining({ credentials: "include" })))
+  expect(fetch.mock.calls.filter(([path]) => path !== "/api/v1/me")).toEqual([])
 
+  fetch.mockClear()
   setStatus("Completed")
   act(() => stream.dispatchEvent(new MessageEvent("job.succeeded", {
     data: JSON.stringify({ kind: "job.succeeded", resource_kind: "job", resource_name: "training" }),
@@ -1104,6 +1108,50 @@ test.each([
   expect(writes.map(([, init]) => init?.body)).toEqual(Array(2).fill(action === "Resize" ? '{"flavor":"gpu-large"}' : undefined))
 }, 15000)
 
+// Stopping converges on its own: the drawer polls the DevPod while it is unsettled — the stub
+// answers Stopping once, then Stopped — and stops polling once it settles.
+test("the devpod drawer polls after stopping until the pod settles", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  let stopRequested = false
+  let polls = 0
+  const stopping = { ...studioPod, status: "Stopping" }
+  const stopped = { ...studioPod, status: "Stopped", stop_reason: "manual" }
+  // After the stop the first read answers Stopping, the second Stopped. Every detail read
+  // after the stop is a poll.
+  const pod = () => {
+    if (!stopRequested) return studioPod
+    return polls >= 2 ? stopped : stopping
+  }
+  const fetch = mockAPI(member, {
+    ...devPodCatalog,
+    "/api/v1/groups": memberships,
+    [devPods]: () => Response.json(stopRequested ? [pod()] : [studioPod]),
+    [studio]: () => {
+      if (stopRequested) polls++
+      return Response.json(pod())
+    },
+    [`${studio}/stop`]: () => {
+      stopRequested = true
+      return Response.json(stopping)
+    },
+    [`${studio}/metrics`]: () => Response.json({ name: "studio", pods: [] }),
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  fireEvent.click(await drawer.findByRole("button", { name: "Stop" }))
+  const form = within(screen.getByRole("dialog", { name: "Stop studio" }))
+  fireEvent.click(form.getByRole("button", { name: "Stop" }))
+
+  // The action's own response leaves the pod unsettled, so the drawer polls until Stopped.
+  await waitFor(() => expect(drawer.getByText("Stopped")).toBeVisible(), { timeout: 10000 })
+  expect(polls).toBeGreaterThan(0)
+  // Settled: the polling stops. waitFor resolves on its first pass, so wait real time longer
+  // than the 2 s interval before comparing.
+  const readsAtSettle = polls
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2600)) })
+  expect(polls).toBe(readsAtSettle)
+}, 15000)
+
 test("stopping a DevPod refreshes the overview counts within the freshness window", async () => {
   history.replaceState({}, "", "/overview")
   let active = 1
@@ -1807,6 +1855,75 @@ test.each(["Terminate", "Delete"] as const)("workflow %s confirms, shows API err
     })
   }
   expect(fetch.mock.calls.filter(([path, init]) => path === operation && init?.method === method)).toHaveLength(2)
+})
+
+// Terminate converges on its own: the drawer polls the workflow until a terminal phase lands,
+// instead of waiting for the event stream.
+test("the workflow drawer polls after termination until the phase is terminal", async () => {
+  history.replaceState({}, "", "/workloads/workflows/pipeline")
+  let terminated = false
+  let polls = 0
+  const draining = { ...pipeline, status: "Terminating" }
+  const drained = { ...pipeline, status: "Failed", nodes: pipeline.nodes.map((node) => ({ ...node, phase: "Failed" })) }
+  const fetch = mockAPI(member, {
+    [workflowPath]: () => {
+      if (!terminated) return Response.json(pipeline)
+      polls++
+      return Response.json(polls >= 2 ? drained : draining)
+    },
+    "/api/v1/workflows": () => Response.json(terminated ? [polls >= 2 ? drained : draining] : [pipeline]),
+    [`${workflowPath}/terminate`]: () => {
+      terminated = true
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  const trigger = await drawer.findByRole("button", { name: "Workflow actions" })
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Terminate" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Terminate pipeline?" }))
+  fireEvent.click(dialog.getByRole("button", { name: "Terminate" }))
+
+  // The status shows Terminating right away, then the drawer's own polling lands Failed
+  // without any further user action and without a reload. Four badges read Failed once the
+  // drained state lands (the status and three node phases), so the wait matches all of them.
+  await drawer.findByText("Terminating")
+  const readsBefore = fetch.mock.calls.filter(([path]) => path === workflowPath).length
+  // The drawer polls every 3 s and the mock answers Failed on the second poll, so the wait
+  // needs more than its 1 s default.
+  await waitFor(() => expect(drawer.getAllByText("Failed").length).toBeGreaterThan(0), { timeout: 10000 })
+  expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
+  expect(polls).toBeGreaterThan(0)
+}, 15000)
+
+// An empty Workflows tab offers Submit Workflow from the empty state: submitting the first
+// workflow from it posts the manifest and lands on the new workflow's drawer.
+test("the empty Workflows tab submits the first workflow", async () => {
+  history.replaceState({}, "", "/workloads/workflows")
+  let posted: string | undefined
+  const fetch = mockAPI(member, {
+    "/api/v1/workflows": (init: RequestInit) => {
+      if (init.method === "POST") {
+        posted = String(init.body)
+        return Response.json({ name: "first", status: "Pending", nodes: [] }, { status: 201 })
+      }
+      return posted ? Response.json([{ name: "first", status: "Pending" }]) : Response.json([])
+    },
+    "GET /api/v1/workflows/first": () => Response.json({ name: "first", status: "Pending", nodes: [] }),
+  })
+  render(<App />)
+  expect(await screen.findByText("No workflows")).toBeVisible()
+  // Scope to the empty state's cell: the toolbar's hidden copy of the trigger would satisfy an
+  // unscoped lookup even without the empty-state button, which is the defect this test guards.
+  const emptyCell = screen.getByText("No workflows").closest("td")!
+  fireEvent.click(within(emptyCell).getByRole("button", { name: "Submit Workflow" }))
+  fireEvent.change(await screen.findByLabelText("Manifest YAML"), {
+    target: { value: "apiVersion: argoproj.io/v1alpha1\nentrypoint: main\n" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Submit workflow" }))
+  await waitFor(() => expect(posted).toContain("entrypoint: main"))
+  expect(await screen.findByRole("dialog", { name: "first" })).toBeVisible()
 })
 
 test("workflow deletion removes the row despite a failed refresh and allows a same-name replacement", async () => {

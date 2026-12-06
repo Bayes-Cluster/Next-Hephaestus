@@ -37,13 +37,44 @@ func (s *Store) NewSession(ctx context.Context, tenantID string, groups []string
 		return "", err
 	}
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM sessions WHERE expires_at <= ?"), time.Now().Unix()); err != nil {
+		now := time.Now().Unix()
+		if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM sessions WHERE expires_at <= ?"), now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.bind("DELETE FROM app_login_grants WHERE expires_at <= ?"), now); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, s.bind("INSERT INTO sessions (token_hash,tenant_id,groups_json,expires_at) VALUES (?,?,?,?)"), hash, tenantID, string(data), expires.Unix())
 		return err
 	})
 	return token, err
+}
+
+// SessionHash names the browser session a cookie carries: it is the stored row's key, so
+// logout invalidates every proxy grant minted from the session.
+func SessionHash(token string) (string, error) {
+	return sessionHash(token)
+}
+
+// SessionAlive reports whether the session a proxy grant was minted from still exists and has
+// not expired. Existence alone is not enough: the expired-session sweep runs at the next
+// login, so the deadline rules here.
+func (s *Store) SessionAlive(ctx context.Context, tokenHash string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM sessions WHERE token_hash=? AND expires_at>?"), tokenHash, time.Now().Unix()).Scan(&n)
+	return n == 1, err
+}
+
+// RedeemAppLoginGrant records the first redemption of an app-login grant and reports whether
+// this call was it. A second redemption of the same grant is a replay.
+func (s *Store) RedeemAppLoginGrant(ctx context.Context, grantHash, tenantID string, expires int64) (bool, error) {
+	result, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO app_login_grants (grant_hash,tenant_id,expires_at) VALUES (?,?,?)
+		ON CONFLICT (grant_hash) DO NOTHING`), grantHash, tenantID, expires)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }
 
 func (s *Store) Session(ctx context.Context, token string) (api.AdminTenantInfo, []string, error) {

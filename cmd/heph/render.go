@@ -69,7 +69,7 @@ func (r terminalRenderer) write(value any) error {
 	var output string
 	switch v := value.(type) {
 	case []api.FlavorInfo:
-		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "~$/month", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
+		output = r.list([]string{"Name", "CPU", "Memory", "GPU", "Rate/hr", "~rate/month", "Kinds"}, "flavors", -1, rowsFor(v, flavorRow))
 	case []api.ImageInfo:
 		output = r.list([]string{"Name", "Image", "Ports", "Description"}, "images", -1, rowsFor(v, func(i api.ImageInfo) []string {
 			return []string{i.Name, i.Image, ports(i.DefaultPorts), i.Description}
@@ -166,12 +166,12 @@ func (r terminalRenderer) write(value any) error {
 		output = r.billing(v)
 	case api.BillingLedger:
 		rows := rowsFor(v.Entries, func(e api.LedgerEntry) []string {
-			return []string{e.CreatedAt.Format(time.RFC3339), e.EntryType, e.TenantID, strconv.FormatInt(e.AmountMicros, 10), strconv.FormatInt(e.BalanceAfterMicros, 10), e.Note}
+			return []string{e.CreatedAt.Format(time.RFC3339), e.EntryType, e.TenantID, currency(e.AmountMicros, v.Currency), currency(e.BalanceAfterMicros, v.Currency), e.Note}
 		})
-		output = fmt.Sprintf("Ledger entries (%d total)\n", v.Total) + r.list([]string{"Time", "Type", "Member", "Amount (micros)", "Balance (micros)", "Note"}, "ledger entries", -1, rows)
+		output = fmt.Sprintf("Ledger entries (%d total)\n", v.Total) + r.list([]string{"Time", "Type", "Member", "Amount", "Balance", "Note"}, "ledger entries", -1, rows)
 	case api.BillingUsage:
-		output = r.list([]string{"Time", "Kind", "Workload", "Flavor", "Cost (micros)"}, "usage buckets", -1, rowsFor(v.Buckets, func(b api.UsageBucket) []string {
-			return []string{b.BucketStart.Format(time.RFC3339), b.WorkloadKind, b.WorkloadName, b.Flavor, strconv.FormatInt(b.CostMicros, 10)}
+		output = r.list([]string{"Time", "Kind", "Workload", "Flavor", "Cost"}, "usage buckets", -1, rowsFor(v.Buckets, func(b api.UsageBucket) []string {
+			return []string{b.BucketStart.Format(time.RFC3339), b.WorkloadKind, b.WorkloadName, b.Flavor, currency(b.CostMicros, v.Currency)}
 		}))
 	case api.QuotaResponse:
 		output = r.quota(v, strconv.FormatInt(v.LocalQueue.AdmittedWorkloads, 10))
@@ -375,9 +375,9 @@ func (r terminalRenderer) badge(text string) string {
 	switch strings.ToLower(text) {
 	case "running", "succeeded", "bound", "normal", "active", "completed":
 		fg = lipgloss.Color("2")
-	case "queued", "pending", "resizing", "warning":
+	case "queued", "pending", "resizing", "warning", "recovery_paused", "terminating", "importing":
 		fg = lipgloss.Color("3")
-	case "stopped":
+	case "stopped", "awaiting_upload":
 		fg = lipgloss.Color("8")
 	case "failed", "error", "suspended", "billing_hold":
 		fg = lipgloss.Color("1")
@@ -494,9 +494,12 @@ func versionState(v api.ArtifactVersion) string {
 
 func flavorRow(f api.FlavorInfo) []string {
 	rate, monthly := "", ""
-	if f.HourlyRateMicros != nil {
-		rate = currency(*f.HourlyRateMicros, "") + "/hr"
-		monthly = fmt.Sprintf("$%.0f/mo", float64(*f.HourlyRateMicros)*730/1e6)
+	// The estimate is what the server prices with: a direct rate when the flavor carries one,
+	// and the card-rate estimate otherwise. Both columns follow the flavor's currency.
+	if f.EstimatedHourlyRateMicros != nil {
+		code := f.RateCurrency
+		rate = currency(*f.EstimatedHourlyRateMicros, code) + "/hr"
+		monthly = currency(*f.EstimatedHourlyRateMicros*730, code) + "/mo"
 	}
 	return []string{f.Name, f.CPU, sizeQuantity(f.Memory), strconv.Itoa(f.GPU), rate, monthly, strings.Join(f.SupportedKinds, ", ")}
 }

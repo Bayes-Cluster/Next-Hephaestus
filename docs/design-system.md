@@ -37,10 +37,10 @@ Never hardcode raw Tailwind palette classes (`emerald-500/10`, `amber-500/10`, e
 | Semantic Role | Light (bg / fg / border) | Dark (bg / fg / border) | States |
 | --- | --- | --- | --- |
 | `--status-positive` | emerald tint / `oklch(0.45 0.14 155)` | emerald tint / `oklch(0.75 0.15 155)` | `running`, `ready`, `active`, `succeeded`, `completed`, `approved`, `bound`, `normal` |
-| `--status-warning` | amber tint / `oklch(0.52 0.15 70)` | amber tint / `oklch(0.80 0.14 75)` | `pending`, `queued`, `waiting`, `pending_approval`, `copying`, `importing`, `warning`, `stopping` |
+| `--status-warning` | amber tint / `oklch(0.52 0.15 70)` | amber tint / `oklch(0.80 0.14 75)` | `pending`, `queued`, `waiting`, `pending_approval`, `copying`, `importing`, `warning`, `stopping`, `recovery_paused`, `terminating` |
 | `--status-danger` | red tint / `oklch(0.52 0.20 25)` | red tint / `oklch(0.72 0.18 25)` | `failed`, `error`, `suspended`, `not_ready`, `rejected`, `lost`, `oom_killed`, `billing_hold` |
 | `--status-info` | blue tint / `oklch(0.50 0.16 250)` | blue tint / `oklch(0.74 0.15 250)` | `public`, `group`, `admitted` |
-| `--status-neutral` | zinc tint / `oklch(0.48 0.01 260)` | zinc tint / `oklch(0.70 0.01 260)` | `stopped`, `private`, `deleted`, `terminated`, `off` |
+| `--status-neutral` | zinc tint / `oklch(0.48 0.01 260)` | zinc tint / `oklch(0.70 0.01 260)` | `stopped`, `private`, `deleted`, `terminated`, `off`, `awaiting_upload` |
 
 ### 2.3 Chart Palette (≥ 3:1 Contrast on Card)
 

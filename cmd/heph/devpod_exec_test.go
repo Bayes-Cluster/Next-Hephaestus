@@ -90,3 +90,61 @@ func TestDevPodExecCompletion(t *testing.T) {
 		})
 	}
 }
+
+// The streaming exec path forwards the remote exit status: the typed error carries the code,
+// a negative one (a signal) ends as exit 1, and a missing one is an error without a status.
+func TestDevPodExecExitCodeFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		exitCode  *int
+		wantCode  int
+		wantError bool
+	}{
+		{name: "exit 7", exitCode: intPtr(7), wantCode: 7, wantError: true},
+		{name: "signal", exitCode: intPtr(-1), wantCode: 1, wantError: true},
+		{name: "missing code", exitCode: nil, wantCode: 1, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upgrader := websocket.Upgrader{}
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				var start api.TerminalStart
+				if err := conn.ReadJSON(&start); err != nil {
+					return
+				}
+				frame := api.TerminalMessage{Type: "error", Message: "DevPod command exited with status 7"}
+				if tc.exitCode != nil {
+					frame.ExitCode = tc.exitCode
+				}
+				_ = conn.WriteJSON(frame)
+			}))
+			defer server.Close()
+			client, err := heph.NewClient(server.URL, func(context.Context) (string, string, error) {
+				return "fixture", "", nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := devPodExecCommand(func() (*heph.Client, error) { return client, nil })
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs([]string{"-t", "studio", "--", "false"})
+			err = cmd.ExecuteContext(ctx)
+			var typed *exitError
+			if !tc.wantError || !errors.As(err, &typed) || typed.code != tc.wantCode {
+				t.Fatalf("err = %v (%T), want typed exit code %d", err, err, tc.wantCode)
+			}
+		})
+	}
+}
+
+func intPtr(value int) *int {
+	return &value
+}

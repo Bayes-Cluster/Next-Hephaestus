@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -19,6 +20,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -355,12 +357,14 @@ func (s server) logout(w http.ResponseWriter, r *http.Request) error {
 }
 
 type appGrant struct {
-	TenantID string
-	Host     string
-	Name     string
-	Port     string
-	Next     string
-	Expires  int64
+	TenantID  string
+	SessionID string
+	Host      string
+	Name      string
+	Port      string
+	Next      string
+	Expires   int64
+	GrantID   string `json:",omitempty"`
 }
 
 func (s server) appDomain() string { return strings.TrimPrefix(s.cfg.Web.ProxyWildcardDomain, "*.") }
@@ -428,7 +432,16 @@ func (s server) appRedirect(w http.ResponseWriter, r *http.Request) error {
 	}
 	host := label + "." + s.appDomain()
 	scheme := s.appScheme(r)
-	grant := appGrant{TenantID: t.ID, Host: host, Name: name, Port: portString, Next: next, Expires: time.Now().Add(30 * time.Second).Unix()}
+	sessionID, err := store.SessionHash(c.Value)
+	if err != nil {
+		return denied("UNAUTHENTICATED", "valid browser session required")
+	}
+	var grantID [16]byte
+	if _, err := rand.Read(grantID[:]); err != nil {
+		return err
+	}
+	grant := appGrant{TenantID: t.ID, SessionID: sessionID, Host: host, Name: name, Port: portString, Next: next,
+		Expires: time.Now().Add(30 * time.Second).Unix(), GrantID: hex.EncodeToString(grantID[:])}
 	http.Redirect(w, r, scheme+"://"+host+"/.heph/app-login?token="+url.QueryEscape(s.signer.Seal("app-login", grant)), http.StatusFound)
 	return nil
 }
@@ -439,14 +452,23 @@ func (s server) serveApp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// appLoginGrantHash keys the redeemed-grant row. The seal is deterministic, so the same URL
+// always hashes the same way and a replay hits the recorded row.
+func appLoginGrantHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	var grant appGrant
 	if s.db == nil {
 		return denied("NOT_FOUND", "app proxy unavailable")
 	}
 	login := r.URL.Path == "/.heph/app-login"
+	var loginToken string
 	if login {
-		if r.Method != http.MethodGet || !s.signer.Open("app-login", r.URL.Query().Get("token"), &grant) {
+		loginToken = r.URL.Query().Get("token")
+		if r.Method != http.MethodGet || loginToken == "" || !s.signer.Open("app-login", loginToken, &grant) {
 			return denied("UNAUTHENTICATED", "valid app grant required")
 		}
 	} else {
@@ -458,6 +480,16 @@ func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	if grant.Expires <= time.Now().Unix() || grant.Host != hostName(r.Host) {
 		return denied("UNAUTHENTICATED", "invalid app session")
 	}
+	// The proxy is only alive while the browser session that minted it is. A grant from
+	// before this deploy carries no session and fails closed; logout deletes the session row,
+	// which is what kills the hour-long app session.
+	alive, err := s.db.SessionAlive(r.Context(), grant.SessionID)
+	if err != nil {
+		return err
+	}
+	if !alive {
+		return denied("UNAUTHENTICATED", "the browser session that started this app is gone")
+	}
 	t, err := s.db.Tenant(r.Context(), grant.TenantID)
 	if err != nil {
 		return err
@@ -467,6 +499,16 @@ func (s server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	}
 	scheme := s.appScheme(r)
 	if login {
+		// One-time consumption, after the expiry, host and tenant checks: the deterministic
+		// seal makes a replay identical, so the recorded grant hash refuses it. Grants minted
+		// by replicas running the old build are absent here and refused.
+		redeemed, err := s.db.RedeemAppLoginGrant(r.Context(), appLoginGrantHash(loginToken), grant.TenantID, grant.Expires)
+		if err != nil {
+			return err
+		}
+		if !redeemed {
+			return denied("CONFLICT", "app grant was already used")
+		}
 		next, ok := auth.RelativePath(grant.Next)
 		if !ok {
 			return invalid("invalid app path")

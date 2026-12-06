@@ -67,8 +67,9 @@ const statusStyles = {
 const statusColors: Record<string, keyof typeof statusStyles> = {
   active: "positive", running: "positive", ready: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive", bound: "positive",
   warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning", copying: "warning", importing: "warning", stopping: "warning",
+  recovery_paused: "warning", terminating: "warning",
   admitted: "info",
-  stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral",
+  stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral", awaiting_upload: "neutral",
   suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger", lost: "danger", oom_killed: "danger",
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
@@ -78,7 +79,7 @@ export function Status({ value, title }: { value?: string; title?: string }) {
   const key = value?.trim().toLowerCase().replace(/[ -]/g, "_") ?? ""
   return key && value ? <Badge title={title} variant="outline" className={cn("rounded-full", statusStyles[statusColors[key] ?? "neutral"])}>
     <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full bg-current",
-      ["running", "copying", "importing"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
+      ["running", "copying", "importing", "terminating"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
   </Badge> : <span className="text-muted-foreground">—</span>
 }
 
@@ -176,12 +177,12 @@ export function Pagination({ offset, pageSize = 50, total, onChange }: {
   </div>
 }
 
-export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+export function Field({ label, children }: { label?: string; children: (id: string) => ReactNode }) {
   const id = useId()
-  return <div className="grid gap-2"><Label htmlFor={id} id={`${id}-label`}>{label}</Label>{children(id)}</div>
+  return <div className="grid gap-2">{label && <Label htmlFor={id} id={`${id}-label`}>{label}</Label>}{children(id)}</div>
 }
 
-export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label: string; error?: string }) {
+export function TextField({ label, error, ...props }: React.ComponentProps<typeof Input> & { label?: string; error?: string }) {
   return <Field label={label}>{(id) => <>
     <Input {...props} id={id} aria-invalid={error ? true : props["aria-invalid"]} aria-describedby={error ? `${id}-error` : props["aria-describedby"]} />
     {error && <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{error}</p>}
@@ -322,10 +323,13 @@ export function Combobox({ name, label, options, defaultValue = "", value: contr
   </>}</Field>
 }
 
-export function FormDialog({ title, description, submit, destructive, submitDisabled, wide, onClose, onCloseAutoFocus, onSubmit, children }: {
+export function FormDialog({ title, description, submit, destructive, submitDisabled, wide, cancelBusy, onClose, onCloseAutoFocus, onSubmit, children }: {
   title: string; description?: string; submit: string; destructive?: boolean; submitDisabled?: boolean
   // wide gives a form with side-by-side fields the room to show a number next to its unit.
   wide?: boolean
+  // cancelBusy offers a control that stays clickable while the submit runs, for forms whose
+  // work can be abandoned mid-flight, such as an archive upload.
+  cancelBusy?: { label: string; onCancel: () => void }
   onCloseAutoFocus?: (event: Event) => void
   onClose: () => void; onSubmit: (form: FormData) => Promise<void | false>; children?: ReactNode
 }) {
@@ -355,6 +359,7 @@ export function FormDialog({ title, description, submit, destructive, submitDisa
         {error && <ErrorAlert>{error}</ErrorAlert>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          {cancelBusy && <Button type="button" variant="outline" disabled={!busy} onClick={cancelBusy.onCancel}>{cancelBusy.label}</Button>}
           <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy || submitDisabled}>{busy && <LoaderCircle className="animate-spin" />}{submit}</Button>
         </DialogFooter>
       </form>

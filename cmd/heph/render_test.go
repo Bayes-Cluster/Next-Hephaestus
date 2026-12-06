@@ -22,7 +22,7 @@ func TestTerminalRendering(t *testing.T) {
 		value any
 		want  []string
 	}{
-		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job"}},
+		{"flavors", []api.FlavorInfo{{Name: "cpu-small", CPU: "500m", Memory: "2Gi", EstimatedHourlyRateMicros: &rate, RateCurrency: "USD", SupportedKinds: []string{"job"}}}, []string{"Name", "Rate/hr", "cpu-small", "2 GiB", "$0.07/hr", "job"}},
 		{"jobs", []api.JobInfo{{Name: "example", Status: "Running", CreatedAt: &created, Pods: []api.PodStatusInfo{{Phase: "Running"}}}}, []string{"Pods", "example", "Running", "12s ago"}},
 		{"devpods empty", []api.DevPodInfo{}, []string{"No DevPods yet.", "heph dev create <name>"}},
 		{"job metrics", api.WorkloadMetrics{Pods: []api.PodMetrics{
@@ -34,7 +34,7 @@ func TestTerminalRendering(t *testing.T) {
 		{"job summary", api.JobInfo{Name: "example", Kind: "job", Status: "Queued"}, []string{"Job", "example", "job", "Status", "Queued"}},
 		{"groups", []api.GroupMembership{{ID: "lab", Role: "member", Default: true}, {ID: "research", Role: "admin"}}, []string{"Name", "Role", "Default", "lab", "member", "default", "research", "admin", "--"}},
 		{"groups empty", []api.GroupMembership{}, []string{"No groups yet.", "Ask a platform administrator to add you to one."}},
-		{"ledger", api.BillingLedger{Total: 1, Entries: []api.LedgerEntry{{EntryType: "charge", TenantID: "alice", AmountMicros: -120}}}, []string{"Member", "alice", "-120", "1 total"}},
+		{"ledger", api.BillingLedger{Total: 1, Currency: "USD", Entries: []api.LedgerEntry{{EntryType: "charge", TenantID: "alice", AmountMicros: -120}}}, []string{"Member", "alice", "$0.00", "1 total"}},
 		{"billing", api.BillingSummary{GroupID: "lab", Mode: "prepaid", BalanceMicros: 2_000_000}, []string{"Billing", "Group", "lab", "$2.00"}},
 		{"job diagnostics", api.JobInfo{Admission: &api.AdmissionInfo{Reason: "Pending", Message: "waiting for quota"}, Pods: []api.PodStatusInfo{{Name: "worker", Phase: "Failed", Reason: "OOMKilled"}}}, []string{"Admission", "Pending", "waiting for quota", "Pods", "worker", "Failed", "OOMKilled"}},
 		{"identity", api.UserInfo{Username: "alice", Namespace: "u-alice", BillingMode: "showback"}, []string{"Identity", "alice", "u-alice", "Billing Mode", "showback", "└"}},
@@ -76,14 +76,14 @@ func Example_terminalRenderer() {
 	rate := int64(70_000)
 	var out bytes.Buffer
 	renderer := newTerminalRenderer(&out, time.Time{})
-	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", HourlyRateMicros: &rate, SupportedKinds: []string{"job"}}})
+	_ = renderer.write([]api.FlavorInfo{{Name: "cpu-small", CPU: "2", Memory: "4Gi", EstimatedHourlyRateMicros: &rate, RateCurrency: "USD", SupportedKinds: []string{"job"}}})
 	fmt.Print(out.String())
 	// Output:
-	// ┌───────────┬─────┬────────┬─────┬──────────┬──────────┬───────┐
-	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~$/month │ Kinds │
-	// ├───────────┼─────┼────────┼─────┼──────────┼──────────┼───────┤
-	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51/mo   │ job   │
-	// └───────────┴─────┴────────┴─────┴──────────┴──────────┴───────┘
+	// ┌───────────┬─────┬────────┬─────┬──────────┬─────────────┬───────┐
+	// │ Name      │ CPU │ Memory │ GPU │ Rate/hr  │ ~rate/month │ Kinds │
+	// ├───────────┼─────┼────────┼─────┼──────────┼─────────────┼───────┤
+	// │ cpu-small │ 2   │ 4 GiB  │ 0   │ $0.07/hr │ $51.10/mo   │ job   │
+	// └───────────┴─────┴────────┴─────┴──────────┴─────────────┴───────┘
 }
 
 func TestSourceHelpShowsSecretKeys(t *testing.T) {

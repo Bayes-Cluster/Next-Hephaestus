@@ -365,7 +365,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 			}
 			imp.RecoveryUntil = active[0].RecoveryUntil
 			expired := time.Now().Add(-time.Minute).Unix()
-			if err := db.SetArchiveRecoveryDeadline(ctx, imp, expired); err != nil {
+			if err := db.BeginArchiveRecovery(ctx, imp, expired); err != nil {
 				t.Fatal(err)
 			}
 			imp.RecoveryUntil = expired
@@ -424,7 +424,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 					}
 				}
 				expired := time.Now().Add(-time.Minute).Unix()
-				if err := db.SetArchiveRecoveryDeadline(ctx, imp, expired); err != nil {
+				if err := db.BeginArchiveRecovery(ctx, imp, expired); err != nil {
 					t.Fatal(err)
 				}
 				imp.RecoveryUntil = expired

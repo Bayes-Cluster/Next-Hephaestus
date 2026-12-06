@@ -28,10 +28,51 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := newRoot().ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	root := newRoot()
+	if err := root.ExecuteContext(ctx); err != nil {
+		os.Exit(reportError(root, err))
 	}
+}
+
+// reportError prints a failed command's error the way --json asks and returns the exit status.
+func reportError(root *cobra.Command, err error) int {
+	code := exitCodeOf(err)
+	if on, flagErr := root.PersistentFlags().GetBool("json"); flagErr == nil && on {
+		_ = printJSON(root.ErrOrStderr(), map[string]any{"error": errorMessage(err)})
+	} else {
+		fmt.Fprintln(root.ErrOrStderr(), err)
+	}
+	return code
+}
+
+// errorMessage carries an api.Error's code next to its message when the failure has one.
+func errorMessage(err error) map[string]string {
+	var detail api.Error
+	if errors.As(err, &detail) {
+		return map[string]string{"code": detail.Code, "message": detail.Message}
+	}
+	return map[string]string{"message": err.Error()}
+}
+
+// exitError ends the CLI with a specific status after main prints its message.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+func exitCodeOf(err error) int {
+	var typed *exitError
+	if errors.As(err, &typed) {
+		// A negative code is a signal, which has no meaningful status to exit with.
+		if typed.code < 1 {
+			return 1
+		}
+		return min(typed.code, 255)
+	}
+	return 1
 }
 
 func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context {
@@ -51,6 +92,9 @@ func newRoot() *cobra.Command {
 		Short: "Print the heph version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if jsonEnabled(cmd) {
+				return printJSON(cmd.OutOrStdout(), map[string]string{"version": cmd.Root().Version})
+			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), cmd.Root().Version)
 			return err
 		},
@@ -187,6 +231,7 @@ func newRoot() *cobra.Command {
 		secretCommand(client),
 		ps, get,
 	)
+	root.AddCommand(waitCommand(client))
 	input := heph.SubmitInput{}
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
@@ -358,7 +403,7 @@ func newRoot() *cobra.Command {
 
 func groupCommands(root *cobra.Command) {
 	for _, group := range []struct{ id, title, commands string }{
-		{"core", "CORE WORKLOADS", "run ps get logs cancel flavors images datasets"},
+		{"core", "CORE WORKLOADS", "run ps get logs wait cancel flavors images datasets"},
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},

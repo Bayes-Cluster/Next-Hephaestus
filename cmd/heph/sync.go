@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 )
@@ -132,10 +135,16 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 					return err
 				case <-pending:
 					pending = nil
-					if err := upload(); err != nil && ctx.Err() == nil {
-						fmt.Fprintln(cmd.ErrOrStderr(), "Workspace sync:", err)
-						schedule(time.Second)
+					err := upload()
+					if err == nil {
+						continue
 					}
+					if !syncTransient(err) || ctx.Err() != nil {
+						// Permanent errors end the watch: the error prints once, from main.
+						return err
+					}
+					fmt.Fprintln(cmd.ErrOrStderr(), "Workspace sync:", err)
+					schedule(time.Second)
 				}
 			}
 		}}
@@ -143,6 +152,48 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 	cmd.Flags().BoolVar(&watch, "watch", false, "upload new and modified files as they change")
 	cmd.Flags().BoolVar(&deleteFiles, "delete", false, "with --watch, remove previously uploaded paths from the DevPod when deleted locally")
 	return cmd
+}
+
+// syncTransient reports whether an upload error is worth retrying in --watch: the server's
+// transient codes, a proxy's 502 or 503 without an API error body, or a connection-level
+// transport failure such as a server restart. A credential failure surfaces as a plain error
+// and ends the watch; main prints it once.
+func syncTransient(err error) bool {
+	var apiErr api.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "BAD_GATEWAY", "UNAVAILABLE", "NOT_READY":
+			return true
+		}
+		return false
+	}
+	// A proxy's rejection without an API error body is the gateway, not the watch.
+	if status, ok := proxyStatus(err); ok && (status == 502 || status == 503) {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// proxyStatus reads the status out of the client's code-less "server returned HTTP …" errors.
+func proxyStatus(err error) (int, bool) {
+	if err == nil {
+		return 0, false
+	}
+	message := err.Error()
+	prefix := "server returned HTTP "
+	at := strings.Index(message, prefix)
+	if at < 0 {
+		return 0, false
+	}
+	rest := message[at+len(prefix):]
+	if strings.HasPrefix(rest, "502 ") {
+		return 502, true
+	}
+	if strings.HasPrefix(rest, "503 ") {
+		return 503, true
+	}
+	return 0, false
 }
 
 // syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The

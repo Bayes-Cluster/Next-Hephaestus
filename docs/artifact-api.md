@@ -101,11 +101,15 @@ reconciler tick:
 ```
 
 Every artifact listing reports the same `import` object. Its status is
-`importing` until the Job ends, then `imported`, or `failed` with `error` set
-to the error the transfer helper reported, or to the Job's reason when the
-helper did not, such as a deadline. A version whose import has not succeeded
-cannot be published, and an artifact with an import in progress cannot be
-deleted.
+`awaiting_upload` while a browser upload has started but not been confirmed
+(a fresh upload supersedes it, which is what cancel means on the server),
+`importing` once the confirmed archive's import Job runs, then `imported`,
+or `failed` with `error` set to the error the transfer helper reported, or to
+the Job's reason when the helper did not, such as a deadline. Repeated
+archive failures pause the import as `recovery_paused` until the owner calls
+`POST /api/v1/artifacts/{id}/retry-recovery`. A version whose import has not
+succeeded cannot be published, and an artifact with an awaiting, importing or
+paused import cannot be deleted.
 
 A saved version takes no other import. `POST /api/v1/artifacts/{id}/import`
 answers `409 CONFLICT` for it, and an import whose transfer Job another import
