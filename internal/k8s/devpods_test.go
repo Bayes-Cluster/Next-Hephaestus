@@ -137,7 +137,7 @@ func TestLegacyDevPodBillingLifecycle(t *testing.T) {
 	}
 	for _, podName := range []string{name, "new-studio"} {
 		_, startErr := m.DevPods.StartDevPod(ctx, ns, podName)
-		_, resizeErr := m.DevPods.ResizeDevPod(ctx, ns, podName, "cpu-small")
+		_, resizeErr := m.DevPods.UpdateDevPod(ctx, ns, podName, api.UpdateDevPodRequest{Flavor: "cpu-small"})
 		_, updateErr := m.DevPods.UpdateDevPod(ctx, ns, podName, api.UpdateDevPodRequest{OnIdle: "off"})
 		_, _, openErr := m.DevPods.OpenDevPod(ctx, ns, podName, 0)
 		for operation, err := range map[string]error{"start": startErr, "resize": resizeErr, "policy update": updateErr, "open": openErr} {

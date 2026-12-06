@@ -17,10 +17,6 @@ type UpdateDevPodRequest struct {
 	MaxRuntimeMinutes  *int   `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default, negative turns the limit off"`
 }
 
-type ResizeDevPodRequest struct {
-	Flavor string `json:"flavor"`
-}
-
 type DevPodExecRequest struct {
 	Command        []string `json:"command"`
 	Workdir        string   `json:"workdir,omitempty"`

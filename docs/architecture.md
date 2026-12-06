@@ -571,7 +571,7 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
   - The limit is measured from `started_at`, which is set at creation and at every start (explicit `start` or idle auto-wake), so stopped time does not count. The reaper enforces it before the idle check regardless of activity, metrics, or idle policy, then stops the Deployment with `stop_reason: max_runtime` and emits `devpod.max_runtime_stopped`.
   - `on_idle` and `max_runtime_minutes` are available on `heph dev create`/`heph dev update` (`--max-runtime` aliases `--max-runtime-minutes`), `heph.yaml` profiles, MCP `create_devpod`/`update_devpod`, and the dashboard create/edit dialogs. The dashboard lists idle and runtime countdowns and stop-reason badges.
 - **DevPod Detail & Update Commands**:
-  - Adds `heph dev get <name>` (with optional `--show-metrics` surfacing live CPU/memory/GPU telemetry from `/api/v1/devpods/{name}/metrics`) and `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`), while keeping `heph dev resize` as a convenience command backed by the same `PATCH` endpoint.
+  - Adds `heph dev get <name>` (with optional `--show-metrics` surfacing live CPU/memory/GPU telemetry from `/api/v1/devpods/{name}/metrics`) and `heph dev update <name>` (`--flavor`, `--on-idle`, `--idle-timeout-minutes`, `--max-runtime-minutes`), which carries every DevPod update through the same `PATCH` endpoint.
   - Exposes `update_devpod` (and `on_idle` on `create_devpod`) over MCP.
 
 ### 12.3 Zero-Friction Agent Onboarding (`heph skills` & RFC 9728 Remote `/mcp`)

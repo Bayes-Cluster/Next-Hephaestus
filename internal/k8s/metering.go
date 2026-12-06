@@ -80,15 +80,8 @@ func (m *Observer) BillingSamples(ctx context.Context) ([]billing.Sample, error)
 			continue
 		}
 		group := p.Labels[groupLabel]
-		if group == "" && m.dataStore != nil {
-			_, assigned, lookupErr := m.dataStore.LegacyWorkloadGroup(ctx, p.Namespace)
-			if lookupErr != nil {
-				err = errors.Join(err, fmt.Errorf("resolve legacy Pod %s/%s billing group: %w", p.Namespace, p.Name, lookupErr))
-				continue
-			}
-			group = assigned
-		}
 		if group == "" {
+			// A workload without a billing group is metered under no group.
 			continue
 		}
 		card := cards[flavor]
@@ -163,12 +156,8 @@ func (m *Observer) ReconcileDevPodBilling(ctx context.Context, db *store.Store, 
 		}
 		group := d.Labels[groupLabel]
 		if group == "" {
-			_, assigned, lookupErr := db.LegacyWorkloadGroup(ctx, d.Namespace)
-			if lookupErr != nil {
-				err = errors.Join(err, fmt.Errorf("resolve legacy DevPod %s/%s billing group: %w", d.Namespace, d.Name, lookupErr))
-				continue
-			}
-			group = assigned
+			// A DevPod without a billing group is held under no group.
+			continue
 		}
 		held := slices.Contains(suspended, group)
 		if !held && devStopReason(d) != stopBilling {

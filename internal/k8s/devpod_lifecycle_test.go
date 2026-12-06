@@ -59,7 +59,7 @@ func TestDevPodResizeChecksDiskLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.DevPods.ResizeDevPod(ctx, ns, "studio", "cpu-medium"); err == nil {
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, "studio", api.UpdateDevPodRequest{Flavor: "cpu-medium"}); err == nil {
 		t.Fatal("resize accepted a flavor the shm size exceeds")
 	}
 	after, err := client.AppsV1().Deployments(ns).Get(ctx, "studio", meta.GetOptions{})
@@ -130,10 +130,10 @@ func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	if err != nil || info.Status != "Stopped" || info.StopReason != "manual" {
 		t.Fatalf("stop = %+v, %v", info, err)
 	}
-	if _, err := m.DevPods.ResizeDevPod(ctx, ns, "studio", "missing"); err == nil {
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, "studio", api.UpdateDevPodRequest{Flavor: "missing"}); err == nil {
 		t.Fatal("resize accepted unknown flavor")
 	}
-	info, err = m.DevPods.ResizeDevPod(ctx, ns, "studio", "cpu-medium")
+	info, err = m.DevPods.UpdateDevPod(ctx, ns, "studio", api.UpdateDevPodRequest{Flavor: "cpu-medium"})
 	if err != nil || info.Flavor != "cpu-medium" || info.StopReason != "manual" {
 		t.Fatalf("resize = %+v, %v", info, err)
 	}

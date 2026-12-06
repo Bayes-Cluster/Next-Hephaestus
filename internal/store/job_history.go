@@ -19,10 +19,10 @@ func (s *Store) RecordJob(ctx context.Context, job api.JobRecord) error {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.bind(`INSERT INTO job_history
-		(uid, tenant_id, group_id, created_at, terminal, revision, body)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		(uid, tenant_id, group_id, created_at, terminal, body)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (uid) DO UPDATE SET uid=job_history.uid`),
-			job.UID, job.TenantID, job.Group, job.CreatedAt.UnixNano(), job.Terminal, "", string(body))
+			job.UID, job.TenantID, job.Group, job.CreatedAt.UnixNano(), job.Terminal, string(body))
 		if err != nil {
 			return err
 		}

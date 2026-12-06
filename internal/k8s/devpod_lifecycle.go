@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"maps"
 	"strconv"
 	"time"
@@ -19,30 +18,17 @@ func (m *DevPods) authorizeDevPodGroup(ctx context.Context, d *apps.Deployment) 
 		return api.Group{}, nil
 	}
 	groupID := d.Labels[groupLabel]
-	var tenantID string
 	if groupID == "" {
-		var err error
-		tenantID, groupID, err = m.dataStore.LegacyWorkloadGroup(ctx, d.Namespace)
-		if err != nil {
-			return api.Group{}, fmt.Errorf("resolve legacy DevPod %s/%s billing group: %w", d.Namespace, d.Name, err)
-		}
-	} else {
-		tenant, err := m.dataStore.TenantByNamespace(ctx, d.Namespace)
-		if err != nil {
-			return api.Group{}, err
-		}
-		tenantID = tenant.ID
+		// A DevPod without a billing group has none to bill: refuse the operation.
+		return api.Group{}, api.Error{Code: "FORBIDDEN", Message: "DevPod has no billing group"}
 	}
-	group, err := m.dataStore.SelectGroup(ctx, tenantID, groupID)
+	tenant, err := m.dataStore.TenantByNamespace(ctx, d.Namespace)
+	if err != nil {
+		return api.Group{}, err
+	}
+	group, err := m.dataStore.SelectGroup(ctx, tenant.ID, groupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Group{}, api.Error{Code: "FORBIDDEN", Message: "Tenant has no membership in this DevPod's billing group."}
-	}
-	if err == nil && d.Labels[groupLabel] == "" {
-		d.Labels[groupLabel] = groupID
-		if d.Spec.Template.Labels == nil {
-			d.Spec.Template.Labels = map[string]string{}
-		}
-		d.Spec.Template.Labels[groupLabel] = groupID
 	}
 	return group, err
 }
@@ -113,13 +99,6 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 		startDevPodRun(d, time.Now())
 		return true, nil
 	})
-}
-
-func (m *DevPods) ResizeDevPod(ctx context.Context, ns, name, flavor string) (api.DevPodInfo, error) {
-	if flavor == "" {
-		return api.DevPodInfo{}, invalid("flavor is required")
-	}
-	return m.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: flavor})
 }
 
 func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {

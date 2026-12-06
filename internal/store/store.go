@@ -74,6 +74,10 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateColumns(ctx, tx, "artifact-version-deleted", "artifact_versions", "deleted BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
 			return err
 		}
+		// job_history.revision was written empty and read nowhere.
+		if err := s.dropColumn(ctx, tx, "job_history", "revision"); err != nil {
+			return err
+		}
 		// A group from before display names is shown by the ID it keeps.
 		if _, err := tx.ExecContext(ctx, "UPDATE groups SET display_name=id WHERE display_name=''"); err != nil {
 			return err

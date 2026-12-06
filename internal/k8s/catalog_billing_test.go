@@ -77,7 +77,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	}
 	create("new")
 	run("new", 2, "alpine:edge")
-	if _, err := m.DevPods.ResizeDevPod(ctx, u.Namespace, "resized", f.Name); err != nil {
+	if _, err := m.DevPods.UpdateDevPod(ctx, u.Namespace, "resized", api.UpdateDevPodRequest{Flavor: f.Name}); err != nil {
 		t.Fatal(err)
 	}
 	run("resized", 2, "alpine:3")
