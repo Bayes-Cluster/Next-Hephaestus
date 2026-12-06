@@ -184,8 +184,23 @@ func runtimeMinutes(settings config.Server, minutes int) (int, error) {
 	return min(minutes, settings.DevPodMaxRuntimeLimitMinutes), nil
 }
 
+// devDeploymentStatus derives what a DevPod's Deployment says on its own, without its pods:
+// Queued before the first ready replica, Stopped for a stop reason, and Running while replicas
+// are ready and observed. History records see only the Deployment, so the result stays
+// non-terminal. describeDevPod refines it with the pod phase; the reconcilers of
+// modifyDevPod and CreateDevPod report it as is.
+func devDeploymentStatus(d *apps.Deployment) string {
+	if devStopReason(d) != "" {
+		return "Stopped"
+	}
+	if d.Status.ReadyReplicas > 0 && d.Status.ObservedGeneration >= d.Generation {
+		return "Running"
+	}
+	return "Queued"
+}
+
 func devInfo(d *apps.Deployment) api.DevPodInfo {
-	out := api.DevPodInfo{CloneConfig: decodeCloneConfig(d.Annotations), Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel], Status: "Queued",
+	out := api.DevPodInfo{CloneConfig: decodeCloneConfig(d.Annotations), Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel],
 		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StartedAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[startedAt])
@@ -203,9 +218,7 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 			out.Ports = append(out.Ports, int(p.ContainerPort))
 		}
 	}
-	if out.StopReason != "" {
-		out.Status = "Stopped"
-	}
+	out.Status = devDeploymentStatus(d)
 	return out
 }
 

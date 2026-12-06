@@ -131,11 +131,11 @@ var migrations = []string{
 	)`,
 	`CREATE TABLE IF NOT EXISTS artifact_imports (
 		version_id TEXT PRIMARY KEY REFERENCES artifact_versions(id), tenant_id TEXT NOT NULL REFERENCES tenants(id),
-		group_id TEXT NOT NULL, source TEXT NOT NULL, job_uid TEXT NOT NULL, idempotency_key TEXT NOT NULL,
-		status TEXT NOT NULL CHECK (status IN ('importing','imported','failed')), error TEXT NOT NULL DEFAULT '',
-		created_at BIGINT NOT NULL, UNIQUE (tenant_id,idempotency_key)
+		group_id TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', job_uid TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL,
+		phase TEXT NOT NULL CHECK (phase IN ('awaiting_upload','importing','recovery_paused','imported','failed')),
+		origin TEXT NOT NULL CHECK (origin IN ('upload','manual')), error TEXT NOT NULL DEFAULT '',
+		created_at BIGINT NOT NULL, recovery_until BIGINT NOT NULL DEFAULT 0, UNIQUE (tenant_id,idempotency_key)
 	)`,
-	`CREATE INDEX IF NOT EXISTS artifact_imports_status ON artifact_imports (status)`,
 	`CREATE TABLE IF NOT EXISTS artifact_uploads (
 		id TEXT PRIMARY KEY, version_id TEXT NOT NULL REFERENCES artifact_versions(id),
 		tenant_id TEXT NOT NULL REFERENCES tenants(id), group_id TEXT NOT NULL,
@@ -146,6 +146,9 @@ var migrations = []string{
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope_json TEXT NOT NULL,
 		expires_at BIGINT NOT NULL, revoked_at BIGINT, created_at BIGINT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS app_login_grants (
+		grant_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), expires_at BIGINT NOT NULL
 	)`,
 }
 

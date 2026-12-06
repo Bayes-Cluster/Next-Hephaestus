@@ -352,9 +352,9 @@ func (r terminalRenderer) badge(text string) string {
 	switch strings.ToLower(text) {
 	case "running", "succeeded", "bound", "normal", "active", "completed":
 		fg = lipgloss.Color("2")
-	case "queued", "pending", "resizing", "warning":
+	case "queued", "pending", "resizing", "warning", "recovery_paused", "terminating", "importing":
 		fg = lipgloss.Color("3")
-	case "stopped":
+	case "stopped", "awaiting_upload":
 		fg = lipgloss.Color("8")
 	case "failed", "error", "suspended", "billing_hold":
 		fg = lipgloss.Color("1")

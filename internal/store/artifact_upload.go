@@ -8,7 +8,10 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-const archiveUploadOrigin = "idempotency_key LIKE 'upload:%'"
+// uploadKeyPrefix namespaces an upload's idempotency key inside the import rows so the two
+// tables correlate. It carries no state: an import's origin column says whether it came from
+// an upload.
+const uploadKeyPrefix = "upload:"
 
 type ArtifactUpload struct {
 	ID, VersionID, TenantID, Group string
@@ -27,20 +30,22 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 			return err
 		}
 		now := time.Now().Unix()
-		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET status='failed',error='Upload expired'
-			WHERE version_id=? AND source='archive-pending' AND status='importing' AND EXISTS
-			(SELECT 1 FROM artifact_uploads u WHERE 'upload:' || u.id=artifact_imports.idempotency_key AND NOT u.confirmed AND u.expires<=?)`), u.VersionID, now)
+		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET phase='failed',error='Upload expired'
+			WHERE version_id=? AND phase='awaiting_upload' AND EXISTS
+			(SELECT 1 FROM artifact_uploads u WHERE '`+uploadKeyPrefix+`' || u.id=artifact_imports.idempotency_key AND NOT u.confirmed AND u.expires<=?)`), u.VersionID, now)
 		if err != nil {
 			return err
 		}
+		// A superseded awaiting_upload row is what cancel means on the server: a fresh upload
+		// takes the version over instead of refusing until a sweep runs.
 		result, err = tx.ExecContext(ctx, s.bind(`INSERT INTO artifact_imports
-			(version_id,tenant_id,group_id,source,job_uid,idempotency_key,status,created_at)
-			SELECT id,?,?, 'archive-pending', '', ?, 'importing', ? FROM artifact_versions
+			(version_id,tenant_id,group_id,source,job_uid,idempotency_key,phase,origin,created_at)
+			SELECT id,?,?, '', '', ?, 'awaiting_upload', 'upload', ? FROM artifact_versions
 			WHERE id=? AND artifact_id=? AND status='private'
-			ON CONFLICT (version_id) DO UPDATE SET source=excluded.source, group_id=excluded.group_id,
-				idempotency_key=excluded.idempotency_key, status='importing', error='', recovery_until=0
-			WHERE artifact_imports.status='failed' AND artifact_imports.`+archiveUploadOrigin),
-			u.TenantID, u.Group, "upload:"+u.ID, time.Now().Unix(), u.VersionID, artifact)
+			ON CONFLICT (version_id) DO UPDATE SET source='', job_uid='', idempotency_key=excluded.idempotency_key,
+				phase='awaiting_upload', origin='upload', error='', recovery_until=0
+			WHERE artifact_imports.origin='upload' AND artifact_imports.phase IN ('failed','awaiting_upload')`),
+			u.TenantID, u.Group, uploadKeyPrefix+u.ID, now, u.VersionID, artifact)
 		if err := uploadChanged(result, err); err != nil {
 			return err
 		}
@@ -51,17 +56,26 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 	})
 }
 
-func (s *Store) SetArchiveRecoveryDeadline(ctx context.Context, imp ArtifactImport, deadline int64) error {
+// BeginArchiveRecovery arms the recovery deadline of an importing archive import, unless
+// another call armed it first.
+func (s *Store) BeginArchiveRecovery(ctx context.Context, imp ArtifactImport, deadline int64) error {
 	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET recovery_until=?
-		WHERE version_id=? AND source=? AND status='importing' AND recovery_until=?`),
-		deadline, imp.ID, imp.Source, imp.RecoveryUntil)
+		WHERE version_id=? AND phase='importing' AND recovery_until=?`), deadline, imp.ID, imp.RecoveryUntil)
 	return err
 }
 
+// PauseArchiveRecovery stops driving an import whose recovery deadline passed: it leaves the
+// importing set until the owner retries.
+func (s *Store) PauseArchiveRecovery(ctx context.Context, imp ArtifactImport) error {
+	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET phase='recovery_paused',recovery_until=0
+		WHERE version_id=? AND phase='importing' AND recovery_until=?`), imp.ID, imp.RecoveryUntil)
+	return err
+}
+
+// ResumeArchiveRecovery puts a paused import back into the importing set.
 func (s *Store) ResumeArchiveRecovery(ctx context.Context, tenant, group, versionID string) error {
-	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET recovery_until=0
-		WHERE version_id=? AND tenant_id=? AND group_id=? AND status='importing' AND recovery_until=-1`),
-		versionID, tenant, group)
+	result, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET phase='importing',recovery_until=0
+		WHERE version_id=? AND tenant_id=? AND group_id=? AND phase='recovery_paused'`), versionID, tenant, group)
 	return uploadChanged(result, err)
 }
 
@@ -85,6 +99,16 @@ func (s *Store) ArtifactUpload(ctx context.Context, id, tenant, artifact string)
 	return u, err
 }
 
+// ImportPhase reads the phase of a version's import row, empty when the version has none.
+func (s *Store) ImportPhase(ctx context.Context, versionID string) (string, error) {
+	var phase string
+	err := s.db.QueryRowContext(ctx, s.bind(`SELECT phase FROM artifact_imports WHERE version_id=?`), versionID).Scan(&phase)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return phase, err
+}
+
 func (s *Store) ConfirmArtifactUpload(ctx context.Context, artifact string, u ArtifactUpload, source string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifact_uploads SET confirmed=TRUE
@@ -93,30 +117,53 @@ func (s *Store) ConfirmArtifactUpload(ctx context.Context, artifact string, u Ar
 		if err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return api.Error{Code: "UPLOAD_EXPIRED", Message: "Upload expired. Upload the archive again."}
+		}
+		result, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET source=?,created_at=?,phase='importing'
+			WHERE version_id=? AND idempotency_key=? AND phase='awaiting_upload'`), source, time.Now().Unix(), u.VersionID, uploadKeyPrefix+u.ID)
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return api.Error{Code: "UPLOAD_EXPIRED", Message: "Upload expired. Upload the archive again."}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			// The confirm raced another confirm of the same upload or the row moved on: re-read
+			// it in this transaction. Only an import that still carries this upload's key in a
+			// live phase is the same confirm; a different key is a superseding upload, and a
+			// failed import is not a success.
+			var phase, key string
+			if err := tx.QueryRowContext(ctx, s.bind(`SELECT phase,idempotency_key FROM artifact_imports WHERE version_id=?`), u.VersionID).
+				Scan(&phase, &key); err != nil {
+				return err
+			}
+			switch {
+			case key != uploadKeyPrefix+u.ID:
+				return api.Error{Code: "CONFLICT", Message: "this upload was superseded by another"}
+			case phase == "importing" || phase == "recovery_paused" || phase == "imported":
+				return nil
+			default:
+				return api.Error{Code: "UPLOAD_EXPIRED", Message: "Upload expired. Upload the archive again."}
+			}
 		}
-		_, err = tx.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET source=?,created_at=?
-			WHERE version_id=? AND idempotency_key=? AND source='archive-pending' AND status='importing'`), source, time.Now().Unix(), u.VersionID, "upload:"+u.ID)
-		return err
+		return nil
 	})
 }
 
 func (s *Store) ExpiredArtifactUploads(ctx context.Context) ([]ArtifactUpload, error) {
 	now := time.Now().Unix()
-	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET status='failed',error='Upload expired'
-		WHERE source='archive-pending' AND status='importing' AND EXISTS
-		(SELECT 1 FROM artifact_uploads u WHERE 'upload:' || u.id=artifact_imports.idempotency_key AND NOT u.confirmed AND u.expires<=?)`), now)
+	_, err := s.db.ExecContext(ctx, s.bind(`UPDATE artifact_imports SET phase='failed',error='Upload expired'
+		WHERE phase='awaiting_upload' AND EXISTS
+		(SELECT 1 FROM artifact_uploads u WHERE '`+uploadKeyPrefix+`' || u.id=artifact_imports.idempotency_key AND NOT u.confirmed AND u.expires<=?)`), now)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT u.id,u.tenant_id,t.namespace FROM artifact_uploads u JOIN tenants t ON t.id=u.tenant_id
 		WHERE NOT u.cleaned AND u.expires<=? AND NOT EXISTS
-		(SELECT 1 FROM artifact_imports i WHERE i.version_id=u.version_id AND i.idempotency_key='upload:' || u.id AND i.status='importing')`),
+		(SELECT 1 FROM artifact_imports i WHERE i.version_id=u.version_id AND i.idempotency_key='`+uploadKeyPrefix+`' || u.id
+			AND i.phase IN ('awaiting_upload','importing','recovery_paused'))`),
 		now-60)
 	if err != nil {
 		return nil, err

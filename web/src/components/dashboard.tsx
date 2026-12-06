@@ -67,8 +67,9 @@ const statusStyles = {
 const statusColors: Record<string, keyof typeof statusStyles> = {
   active: "positive", running: "positive", ready: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive", bound: "positive",
   warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning", copying: "warning", importing: "warning", stopping: "warning",
+  recovery_paused: "warning", terminating: "warning",
   admitted: "info",
-  stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral",
+  stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral", awaiting_upload: "neutral",
   suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger", lost: "danger", oom_killed: "danger",
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
@@ -78,7 +79,7 @@ export function Status({ value, title }: { value?: string; title?: string }) {
   const key = value?.trim().toLowerCase().replace(/[ -]/g, "_") ?? ""
   return key && value ? <Badge title={title} variant="outline" className={cn("rounded-full", statusStyles[statusColors[key] ?? "neutral"])}>
     <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full bg-current",
-      ["running", "copying", "importing"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
+      ["running", "copying", "importing", "terminating"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
   </Badge> : <span className="text-muted-foreground">—</span>
 }
 

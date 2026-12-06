@@ -301,7 +301,9 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
             data={a.versions.map((v) => {
               const ready = !v.import || v.import.status === "imported"
               const workload = v.status === "approved" || (a.owned && !groupOwned && v.status === "private" && ready)
-              const upload = a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive)
+              // An awaiting upload can be superseded by a fresh upload, which is what cancel
+              // means on the server.
+              const upload = a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive || v.import.status === "awaiting_upload")
               const recover = a.owned && v.import?.status === "recovery_paused"
               const importable = a.owned && v.status === "private" && !v.import
               const publish = a.owned && (v.status === "private" || v.status === "rejected")

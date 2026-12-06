@@ -80,7 +80,8 @@ func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, 
 			continue
 		}
 		switch wf.Status {
-		case "Pending", "Running":
+		case "Pending", "Running", "Terminating":
+			// Terminating workflows still run pods until the executor drains them.
 			out.ActiveWorkflows++
 		}
 	}

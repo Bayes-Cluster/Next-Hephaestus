@@ -188,6 +188,7 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 			billing.Engine{Store: db, Source: manager.Observer, Config: cfg}.Run,
 			manager.DevPods.RunDevPodReaper,
 			manager.Observer.RunPlatformEvents,
+			func(ctx context.Context) { manager.WorkflowService.RunWorkflowSubmissionSweep(ctx) },
 		)
 	}()
 	defer func() { stopStreams(); stopServing(); <-workersDone }()

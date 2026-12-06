@@ -111,6 +111,18 @@ func (s server) confirmArtifactUpload(w http.ResponseWriter, r *http.Request, u 
 				if err := s.db.ConfirmArtifactUpload(ctx, id, upload, "archive:"+string(spec)); err != nil {
 					return err
 				}
+			} else {
+				// A replay of a confirmed upload answers from the import's state: the same
+				// confirm is a 202, but a failed or superseded import is not.
+				phase, err := s.db.ImportPhase(ctx, upload.VersionID)
+				if err != nil {
+					return err
+				}
+				switch phase {
+				case "importing", "recovery_paused", "imported":
+				default:
+					return denied("UPLOAD_EXPIRED", "Upload expired. Upload the archive again.")
+				}
 			}
 			write(w, http.StatusAccepted, map[string]string{"job": k8s.ArchiveImportJob(upload.ID)})
 			return nil

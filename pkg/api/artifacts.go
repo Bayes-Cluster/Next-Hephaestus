@@ -36,9 +36,11 @@ type ArtifactVersion struct {
 	Import *ArtifactImportState `json:"import,omitempty"`
 }
 
-// ArtifactImportState reports the transfer into a private version.
+// ArtifactImportState reports the transfer into a private version. awaiting_upload waits for
+// the client's archive, importing runs the import Job, recovery_paused stopped after repeated
+// archive failures until the owner retries.
 type ArtifactImportState struct {
-	Status          string `json:"status" jsonschema:"importing, imported, failed or recovery_paused"`
+	Status          string `json:"status" jsonschema:"awaiting_upload, importing, imported, failed or recovery_paused"`
 	Error           string `json:"error,omitempty"`
 	JobUID          string `json:"job_uid,omitempty"`
 	CanRetryArchive bool   `json:"can_retry_archive,omitempty"`

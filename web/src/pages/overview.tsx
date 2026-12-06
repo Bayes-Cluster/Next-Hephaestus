@@ -159,7 +159,8 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
     ...workflows.map(({ name, status }) => ({ kind: "workflow", name, status, to: workloadLink("workflows", name) })),
   ]
   return {
-    running: rows.filter((row) => row.status === "Running"),
+    // A terminating workflow still runs pods until the executor drains them.
+    running: rows.filter((row) => row.status === "Running" || row.status === "Terminating"),
     blocked: rows.filter((row) => blockedStatuses[row.kind]?.includes(row.status) || row.stopReason === "billing_hold"),
   }
 }
