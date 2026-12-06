@@ -292,8 +292,12 @@ test("dashboard reconciles a workload that transitioned before the checkpoint an
     stream.dispatchEvent(new Event("error"))
     stream.dispatchEvent(new Event("open"))
   })
-  expect(fetch).not.toHaveBeenCalled()
+  // A stream error re-checks the session once, in case the cookie died with the stream; the
+  // follow-up open invalidates nothing beyond it, and no workload read joins the re-check.
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/me", expect.objectContaining({ credentials: "include" })))
+  expect(fetch.mock.calls.filter(([path]) => path !== "/api/v1/me")).toEqual([])
 
+  fetch.mockClear()
   setStatus("Completed")
   act(() => stream.dispatchEvent(new MessageEvent("job.succeeded", {
     data: JSON.stringify({ kind: "job.succeeded", resource_kind: "job", resource_name: "training" }),

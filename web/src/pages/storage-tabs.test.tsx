@@ -8,8 +8,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The stub keys by the bare path: the page appends its own query strings.
 const fixtures = {
-  "/api/v1/data?recursive=true": { objects: [{ path: "runs/weights.bin", size: 1024 }], prefixes: ["runs/"] },
+  "/api/v1/data": { objects: [{ path: "runs/weights.bin", size: 1024 }], prefixes: ["runs/"] },
   "/api/v1/storage-sources": [{ name: "lake", endpoint: "http://s3", bucket: "bucket", secret_name: "lake-creds" }],
   "/api/v1/exports": [{ id: "exp-1", source_type: "workspace", source_name: "demo", source_path: "/workspace",
     destination: "s3://lake/out", status: "failed", attempts: 1, created_at: "2026-12-06T00:00:00Z", updated_at: "2026-12-06T00:05:00Z" }],

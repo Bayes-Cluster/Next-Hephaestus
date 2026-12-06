@@ -26,10 +26,12 @@ test("submit workflow posts the manifest", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Submit workflow" }))
   await waitFor(() => expect(created).toHaveBeenCalledWith(expect.objectContaining({ name: "pipe" })))
 
-  // An empty manifest is refused before any request.
+  // A whitespace-only manifest passes the field's own required check and is refused by the
+  // submit handler before any request.
   post.mockClear()
   fireEvent.click(screen.getByRole("button", { name: "Submit Workflow" }))
+  fireEvent.change(screen.getByLabelText("Manifest YAML"), { target: { value: "   " } })
   fireEvent.click(screen.getByRole("button", { name: "Submit workflow" }))
-  expect(screen.getByText("Paste a workflow manifest.")).toBeTruthy()
+  expect(await screen.findByText("Paste a workflow manifest.")).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
 })

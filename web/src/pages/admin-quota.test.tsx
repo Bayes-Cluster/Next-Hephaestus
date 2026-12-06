@@ -9,6 +9,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The Radix Select inside the dialog measures itself with a ResizeObserver, which jsdom lacks.
+const resizeObserver = () => vi.stubGlobal("ResizeObserver", class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+})
+
 const tenant: AdminTenantInfo = {
   id: "tenant-1", namespace: "u-alice", auth_source: "local", role: "member", status: "active",
   isolation_profile: "", public_approval_exempt: false, max_storage: "20Gi", max_volumes: 4,
@@ -17,6 +24,7 @@ const tenant: AdminTenantInfo = {
 // The storage quotas ride the tenants PATCH the dialog already sends: an empty max_storage
 // resets to the default, and the checkbox clears the volume limit.
 test("sends the storage quotas on the tenant patch", async () => {
+  resizeObserver()
   const patches: { path: string; body: unknown }[] = []
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/admin/options") return Response.json({ isolation_profiles: [] })

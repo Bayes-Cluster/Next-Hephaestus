@@ -1,0 +1,165 @@
+# Coordinator test run on head 03c415a (2026-12-06T14:17Z). Do not commit this file; the coordinator removes it.
+
+## PostgreSQL 17: HEPH_TEST_POSTGRES_DSN=... go test -count=1 ./internal/store/   (failure)
+--- FAIL: TestUpgradeArtifactImportStates (10.44s)
+    --- FAIL: TestUpgradeArtifactImportStates/postgres (5.20s)
+        artifact_import_upgrade_test.go:109: row 1: ERROR: syntax error at or near "," (SQLSTATE 42601)
+        groups_test.go:69: ERROR: database "heph_test_5248e4fced98b752" is being accessed by other users (SQLSTATE 55006)
+    --- FAIL: TestUpgradeArtifactImportStates/postgres/before-archive-recovery (5.18s)
+        artifact_import_upgrade_test.go:109: row 1: ERROR: syntax error at or near "," (SQLSTATE 42601)
+        groups_test.go:69: ERROR: database "heph_test_48d616225eda4286" is being accessed by other users (SQLSTATE 55006)
+FAIL
+FAIL	github.com/Bayes-Cluster/Next-Hephaestus/internal/store	20.361s
+FAIL
+
+## Web: npx vitest run  (failures)
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/dashboard.test.tsx > dashboard reconciles a workload that transitioned before the checkpoint and handles later events
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+Received: 
+  1st spy call:
+    Array [
+      "/api/v1/me",
+      Object {
+        "credentials": "include",
+        "signal": AbortSignal {},
+      },
+    ]
+Number of calls: 1
+ ❯ src/dashboard.test.tsx:295:21
+    293|     stream.dispatchEvent(new Event("open"))
+    294|   })
+    295|   expect(fetch).not.toHaveBeenCalled()
+       |                     ^
+    296| 
+    297|   setStatus("Completed")
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+ FAIL  src/components/workload-logs.test.tsx > follow appends frames and surfaces an error frame
+Error: Invalid Chai property: toBeInTheDocument
+ ❯ src/components/workload-logs.test.tsx:39:41
+     37|   </QueryClientProvider>)
+     38|   fireEvent.click(await screen.findByRole("button", { name: "Load logs…
+     39|   expect(await screen.findByText("tail")).toBeInTheDocument()
+       |                                         ^
+     40|   fireEvent.click(screen.getByRole("button", { name: "Follow logs" }))
+     41|   await screen.findByText(/epoch 2/)
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+ FAIL  src/pages/admin-quota.test.tsx > sends the storage quotas on the tenant patch
+{
+  stack: 'AggregateError: \n' +
+    '    at aggregateErrors (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react/cjs/react.development.js:625:11)\n' +
+    '    at process.env.NODE_ENV.exports.act (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react/cjs/react.development.js:973:24)\n' +
+    '    at /Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/act-compat.js:46:25\n' +
+    '    at renderRoot (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/pure.js:198:26)\n' +
+    '    at render (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/pure.js:300:10)\n' +
+    '    at /Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/src/pages/admin-quota.test.tsx:31:3\n' +
+    '    at file:///Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@vitest/runner/dist/chunk-hooks.js:155:11\n' +
+    '    at file:///Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@vitest/runner/dist/chunk-hooks.js:752:26\n' +
+    '    at file:///Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@vitest/runner/dist/chunk-hooks.js:1897:20\n' +
+    '    at new Promise (<anonymous>)',
+  errors: [
+    {
+      stack: 'ReferenceError: ResizeObserver is not defined\n' +
+        '    at file:///Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@radix-ui/react-use-size/src/use-size.tsx:14:30\n' +
+        '    at Object.react_stack_bottom_frame (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:28656:20)\n' +
+        '    at runWithFiberInDEV (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)\n' +
+        '    at commitHookEffectListMount (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:13748:29)\n' +
+        '    at commitHookLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:13712:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15041:13)\n' +
+        '    at recursivelyTraverseLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:16482:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15263:11)\n' +
+        '    at recursivelyTraverseLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:16482:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15039:11)',
+      message: 'ResizeObserver is not defined',
+      constructor: 'Function<ReferenceError>',
+      name: 'ReferenceError',
+      toString: 'Function<toString>'
+    },
+    {
+      stack: 'ReferenceError: ResizeObserver is not defined\n' +
+        '    at file:///Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@radix-ui/react-use-size/src/use-size.tsx:14:30\n' +
+        '    at Object.react_stack_bottom_frame (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:28656:20)\n' +
+        '    at runWithFiberInDEV (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)\n' +
+        '    at commitHookEffectListMount (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:13748:29)\n' +
+        '    at commitHookLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:13712:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15041:13)\n' +
+        '    at recursivelyTraverseLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:16482:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15263:11)\n' +
+        '    at recursivelyTraverseLayoutEffects (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:16482:11)\n' +
+        '    at commitLayoutEffectOnFiber (/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react-dom/cjs/react-dom-client.development.js:15039:11)',
+      message: 'ResizeObserver is not defined',
+      constructor: 'Function<ReferenceError>',
+      name: 'ReferenceError',
+      toString: 'Function<toString>'
+    }
+  ],
+  message: '',
+  constructor: 'Function<AggregateError>',
+  name: 'AggregateError',
+  toString: 'Function<toString>',
+  stacks: [
+    {
+      method: 'aggregateErrors',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react/cjs/react.development.js',
+      line: 625,
+      column: 11
+    },
+    {
+      method: 'process.env.NODE_ENV.exports.act',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/react/cjs/react.development.js',
+      line: 973,
+      column: 24
+    },
+    {
+      method: '',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/act-compat.js',
+      line: 46,
+      column: 25
+    },
+    {
+      method: 'renderRoot',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/pure.js',
+      line: 198,
+      column: 26
+    },
+    {
+      method: 'render',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/node_modules/@testing-library/react/dist/pure.js',
+      line: 300,
+      column: 10
+    },
+    {
+      method: '',
+      file: '/Users/terenceliu/Downloads/development/next-hephaestus-task-273/web/src/pages/admin-quota.test.tsx',
+      line: 31,
+      column: 3
+    }
+  ]
+}
+ ❯ aggregateErrors node_modules/react/cjs/react.development.js:625:11
+ ❯ process.env.NODE_ENV.exports.act node_modules/react/cjs/react.development.js:973:24
+ ❯ node_modules/@testing-library/react/dist/act-compat.js:46:25
+ ❯ renderRoot node_modules/@testing-library/react/dist/pure.js:198:26
+ ❯ render node_modules/@testing-library/react/dist/pure.js:300:10
+ ❯ src/pages/admin-quota.test.tsx:31:3
+     29|   }))
+     30|   const client = new QueryClient({ defaultOptions: { queries: { retry:…
+     31|   render(<QueryClientProvider client={client}>
+       |   ^
+     32|     <EditTenant tenant={tenant} onClose={() => {}} refresh={() => {}} …
+     33|   </QueryClientProvider>)
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+ FAIL  src/pages/storage-tabs.test.tsx > data, sources and exports tabs
+TestingLibraryElementError: Unable to find an element with the text: runs/weights.bin. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <div
+      class="group/tabs flex gap-2 data-[orientation=horizontal]:flex-col"
+      data-orientation="horizontal"
+      data-slot="tabs"
+      dir="ltr"
+    >
+      <div
+        class="grid min-w-0 gap-2"
+      >
