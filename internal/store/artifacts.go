@@ -329,7 +329,7 @@ func (s *Store) ArtifactImports(ctx context.Context) ([]ArtifactImport, error) {
 		var c ArtifactImport
 		var i importColumns
 		var created int64
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive,
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive, &c.SizeBytes,
 			&c.TenantID, &c.Namespace, &c.Group, &c.Source, &created, &c.RecoveryUntil); err != nil {
 			return nil, err
 		}
@@ -376,7 +376,7 @@ func (s *Store) finishArtifactImport(ctx context.Context, versionID, source stri
 func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts AS a SET deleted=TRUE WHERE a.id=? AND NOT a.deleted
-			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, admin)
+			AND (`+manageArtifact+` OR ?)`), id, tenantID, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
 		}
@@ -399,7 +399,9 @@ func (s *Store) DeleteArtifact(ctx context.Context, tenantID, id string, admin b
 // paged, so anything outside the listing is never returned, matched or counted.
 func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api.ArtifactListOptions) ([]api.Artifact, int, error) {
 	where := " WHERE " + listedArtifact
-	args := []any{tenantID, "group/" + groupID, tenantID}
+	// listedArtifact names four tenants: the creator, its group membership, the acting group and
+	// the caller's membership of it.
+	args := []any{tenantID, tenantID, "group/" + groupID, tenantID}
 	switch opt.Visibility {
 	case api.ArtifactPrivate:
 		where += " AND a.owner NOT LIKE 'group/%' AND NOT " + approvedArtifact
@@ -521,8 +523,6 @@ func (s *Store) artifactVersions(ctx context.Context, tenantID string, ids []str
 	return out, rows.Err()
 }
 
-// UpdateArtifact changes the description or tags of an artifact its creator can still reach, and
-// returns the artifact. An omitted field keeps its value and empty tags remove every tag.
 // UpdateArtifact changes the description or tags of an artifact its creator or its group's
 // administrator can still reach, and returns the artifact. An omitted field keeps its value and
 // empty tags remove every tag.
@@ -537,7 +537,7 @@ func (s *Store) UpdateArtifact(ctx context.Context, tenantID, id string, p api.A
 		tags = &value
 	}
 	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifacts AS a SET description=COALESCE(?,description),tags_json=COALESCE(?,tags_json)"+
-		" WHERE a.id=? AND NOT a.deleted AND "+manageArtifact), p.Description, tags, id, tenantID, tenantID)
+		" WHERE a.id=? AND NOT a.deleted AND "+manageArtifact), p.Description, tags, id, tenantID, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.Artifact{}, err
 	}
@@ -680,7 +680,7 @@ func (s *Store) ArtifactCopies(ctx context.Context, status string) ([]ArtifactCo
 	for rows.Next() {
 		var c ArtifactCopy
 		var i importColumns
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive,
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.Owner, &c.Name, &c.Type, &c.Version, &c.Status, &i.status, &i.message, &i.job, &i.canRetryArchive, &c.SizeBytes,
 			&c.Namespace, &c.Predecessor, &c.Attempt); err != nil {
 			return nil, err
 		}
@@ -708,7 +708,7 @@ func (s *Store) WithdrawArtifactVersion(ctx context.Context, tenantID, id string
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status='private' WHERE version=? AND status IN ('pending_approval','rejected')"+
 			" AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND "+manageArtifact+")"),
-			version, tenantID, tenantID)
+			version, tenantID, tenantID, tenantID)
 		if err := artifactChanged(result, err, "artifact version is unavailable"); err != nil {
 			return err
 		}
@@ -724,7 +724,7 @@ func (s *Store) WithdrawArtifactVersion(ctx context.Context, tenantID, id string
 func (s *Store) UnpublishArtifact(ctx context.Context, tenantID, id string) error {
 	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status='private' WHERE status='approved' AND deleted=FALSE"+
 		" AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND "+manageArtifact+")"),
-		tenantID, tenantID)
+		tenantID, tenantID, tenantID)
 	return artifactChanged(result, err, "artifact is unavailable")
 }
 
@@ -738,6 +738,6 @@ func (s *Store) DeleteArtifactVersion(ctx context.Context, tenantID, id string, 
 		AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id=artifact_versions.artifact_id AND NOT a.deleted AND `+manageArtifact+`)
 		AND NOT EXISTS (SELECT 1 FROM artifact_imports i WHERE i.version_id=artifact_versions.id AND i.status='importing')
 		AND NOT EXISTS (SELECT 1 FROM artifact_uploads u WHERE u.version_id=artifact_versions.id AND NOT u.cleaned)`),
-		version, tenantID, tenantID)
+		version, tenantID, tenantID, tenantID)
 	return artifactChanged(result, err, "artifact version is unavailable")
 }
