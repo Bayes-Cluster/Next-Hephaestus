@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"net/http"
 	"slices"
 
@@ -41,22 +39,8 @@ func (s server) doUsage(ctx context.Context, u api.UserInfo) (api.UsageSummary, 
 	}
 	out := api.UsageSummary{Username: u.Username, Namespace: u.Namespace,
 		ClusterQueue: quota.ClusterQueue.Name, Cohort: quota.ClusterQueue.Cohort, Quota: quota, IsolationProfiles: []string{}}
-	// Legacy ownership was fixed at migration time and survives default group changes.
-	var legacyGroup string
-	if slices.ContainsFunc(jobs, func(j api.JobInfo) bool { return j.Group == "" }) ||
-		slices.ContainsFunc(devs, func(d api.DevPodInfo) bool { return d.Group == "" }) ||
-		slices.ContainsFunc(workflows, func(w api.WorkflowInfo) bool { return w.Group == "" }) {
-		_, legacyGroup, err = s.db.LegacyWorkloadGroup(ctx, u.Namespace)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return api.UsageSummary{}, err
-		}
-	}
-	inGroup := func(owner string) bool {
-		if owner == "" {
-			owner = legacyGroup
-		}
-		return owner == group
-	}
+	// A workload without a billing group counts under no group.
+	inGroup := func(owner string) bool { return owner == group }
 	for _, job := range jobs {
 		if !inGroup(job.Group) {
 			continue

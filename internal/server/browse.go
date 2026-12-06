@@ -55,12 +55,25 @@ func browseQuery(r *http.Request) (string, bool, int, error) {
 }
 
 func (s server) browseArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	ctx, err := s.groupRequest(r, u)
-	if err != nil {
-		return err
+	// The group scope decides which configured datasets the listing names. A platform
+	// administrator outside every group has none, and reads pending versions through the
+	// administrator read; an administrator who belongs to a group keeps that group's scope.
+	ctx := r.Context()
+	if u.Role != "admin" {
+		var err error
+		if ctx, err = s.groupRequest(r, u); err != nil {
+			return err
+		}
+	} else if grouped, err := s.groupRequest(r, u); err == nil {
+		ctx = grouped
+	} else {
+		var detail api.Error
+		if !errors.As(err, &detail) || detail.Code != "NOT_FOUND" {
+			return err
+		}
 	}
 	id := r.PathValue("id")
-	v, err := s.db.ReadableArtifactVersion(ctx, u.TenantID, id)
+	v, err := s.db.ReadableArtifactVersion(ctx, u.TenantID, id, u.Role == "admin")
 	if errors.Is(err, sql.ErrNoRows) && strings.HasPrefix(id, "static-") {
 		for _, a := range s.jobs.Transfers.StaticArtifacts(ctx) {
 			if a.Versions[0].ID == id {
@@ -72,11 +85,20 @@ func (s server) browseArtifact(w http.ResponseWriter, r *http.Request, u api.Use
 	if err != nil {
 		return err
 	}
+	// An approved version reads the shared public claim, which every namespace mounts; the data
+	// of a version that is not approved sits in its creator's private claim, so a member or an
+	// administrator browsing another tenant's version reads there.
+	namespace := u.Namespace
+	if v.Status != "approved" {
+		if namespace, err = s.db.ArtifactCreatorNamespace(ctx, id); err != nil {
+			return err
+		}
+	}
 	p, preview, offset, err := browseQuery(r)
 	if err != nil {
 		return err
 	}
-	out, err := s.jobs.Transfers.BrowseArtifact(ctx, u.Namespace, v, p, preview, offset)
+	out, err := s.jobs.Transfers.BrowseArtifact(ctx, namespace, v, p, preview, offset)
 	return storageResult(w, http.StatusOK, out, err)
 }
 

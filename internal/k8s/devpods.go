@@ -173,13 +173,18 @@ func idleMinutes(settings config.Server, action string, minutes int) (int, error
 	}
 }
 
-// runtimeMinutes resolves the running-time limit in minutes; zero means unlimited.
+// runtimeMinutes resolves the running-time limit in minutes. Zero follows the platform
+// default, a negative value turns the limit off explicitly, and a positive value is capped by
+// the platform limit.
 func runtimeMinutes(settings config.Server, minutes int) (int, error) {
 	if minutes < 0 {
-		return 0, invalid("max_runtime_minutes must be non-negative")
+		return -1, nil
 	}
 	if minutes == 0 {
 		minutes = settings.DevPodMaxRuntimeMinutes
+	}
+	if minutes == 0 {
+		return 0, nil
 	}
 	return min(minutes, settings.DevPodMaxRuntimeLimitMinutes), nil
 }
@@ -433,7 +438,8 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 		waking := false
 		current, err := m.changeDevPod(ctx, d, func(current *apps.Deployment) (bool, error) {
 			waking = false
-			if err := m.checkDevPodBilling(ctx, current, false); err != nil {
+			g, err := m.checkDevPodBilling(ctx, current, false)
+			if err != nil {
 				return false, err
 			}
 			if port != 0 && !slices.Contains(devInfo(current).Ports, port) {
@@ -447,6 +453,11 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 			case stopIdle:
 				if !resume {
 					return false, api.Error{Code: "NOT_READY", Message: "DevPod is idle-stopped"}
+				}
+				// Waking a stopped DevPod is lifecycle activity an archived group refuses;
+				// waking is the only path here that starts consumption again.
+				if err := archivedGroup(g); err != nil {
+					return false, err
 				}
 				startDevPodRun(current, time.Now())
 				waking = true

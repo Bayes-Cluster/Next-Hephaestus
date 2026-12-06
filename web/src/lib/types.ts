@@ -33,16 +33,22 @@ export interface GroupMembership {
   display_name: string
   role: Role
   default: boolean
+  status: string
 }
 export interface GroupMember {
   tenant_id: string
   username: string
   role: Role
 }
+export interface GroupMemberCandidate {
+  id: string
+  username: string
+}
 export interface Group {
   id: string
   display_name: string
   description: string
+  status: string
   cluster_queue: string
   cohort: string
   allowed_datasets: string[] | null

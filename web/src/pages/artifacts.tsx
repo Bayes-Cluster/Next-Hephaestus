@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Ellipsis, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
+import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { FileBrowser } from "@/components/file-browser"
@@ -24,6 +24,7 @@ export type ArtifactVersion = {
   type: "dataset" | "model"
   version: number
   status: string
+  size_bytes?: number
   import?: { status: string; error?: string; can_retry_archive?: boolean }
 }
 
@@ -32,15 +33,18 @@ type Artifact = {
   owner: string
   name: string
   owned?: boolean
+  creator?: boolean
   description?: string
   tags?: string[]
   versions: ArtifactVersion[]
 }
 
 type ArtifactDialog = { action: "create"; group?: string }
+  | { action: "edit"; artifact: Artifact }
   | { action: "import"; artifact: Artifact; version: number; group?: string }
   | { action: "upload"; artifact: Artifact; version: number; group?: string }
   | { action: "delete"; artifact: Artifact }
+  | { action: "delete-version"; artifact: Artifact; version: ArtifactVersion }
 
 const kinds = ["dataset", "model"] as const
 const filters = ["All", "Private", "Group", "Public"] as const
@@ -71,7 +75,7 @@ const artifactColumns: React.ComponentProps<typeof DataTable<ArtifactRow>>["colu
     return <span className="font-mono tabular-nums">{version ? `v${version.version}` : "—"}</span>
   } },
   { id: "size", header: "Size", cell: ({ row }) =>
-    <span className="text-muted-foreground">{formatBytes()}</span> },
+    <span className="text-muted-foreground">{formatBytes(latest(row.original)?.size_bytes || undefined)}</span> },
   { id: "tags", header: "Tags", cell: ({ row }) => <Tags tags={row.original.tags} /> },
 ]
 type VersionRow = ArtifactVersion & { actions: React.ReactNode }
@@ -166,7 +170,7 @@ function ArchiveUploadDialog({ target, onClose, onCloseAutoFocus, refresh }: {
   </FormDialog>
 }
 
-export function Artifacts({ refresh, group, scope }: PageProps) {
+export function Artifacts({ refresh, me, group, scope }: PageProps) {
   const [params, setParams] = useSearchParams()
   const selected = params.get("selected")
   const detail = useGroupQuery<Artifact>(resource("artifacts", selected ?? ""), group, get, {
@@ -202,7 +206,7 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
     refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => v.import?.status === "importing")) ? 3000 : false,
   })
 
-  async function save(path: string, method: "POST" | "DELETE", message: string, data?: object) {
+  async function save(path: string, method: "POST" | "DELETE" | "PATCH", message: string, data?: object) {
     setError("")
     await mutate(path, method, data)
     toast.success(message)
@@ -291,25 +295,35 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
           </div>
           {a.description && <p className="whitespace-pre-wrap wrap-anywhere text-sm">{a.description}</p>}
           {error && <ErrorAlert>{error}</ErrorAlert>}
-          {a.owned && <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>
-            <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
-              onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>
+          {(a.owned || a.creator || me.role === "admin") && <div className="flex flex-wrap gap-2">
+            {/* Creating and filling versions stays with the creator, whose claim holds the
+                data; managing the artifact is the creator's and the group administrator's, and
+                the platform administrator's. */}
+            {a.creator && <Button size="sm" variant="outline" disabled={busy}
+              onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>}
+            {a.owned && <Button size="sm" variant="outline" disabled={busy}
+              onClick={(event) => openDialog({ action: "edit", artifact: a }, event.currentTarget)}>Edit</Button>}
+            {a.owned && a.versions.some((version) => version.status === "approved") &&
+              <Button size="sm" variant="outline" className="text-destructive" disabled={busy}
+                onClick={() => void update(resource("artifacts", a.id) + "/unpublish", "Artifact unpublished")}>Unpublish</Button>}
+            {(a.owned || me.role === "admin") && <Button size="sm" variant="outline" className="text-destructive" disabled={busy || a.versions.some((version) => version.status === "copying")}
+              onClick={(event) => openDialog({ action: "delete", artifact: a }, event.currentTarget)}>Delete</Button>}
           </div>}
           <DataTable columns={versionColumns} rowId={(v) => v.id} enableSorting={false} empty="No versions"
             data={a.versions.map((v) => {
               const ready = !v.import || v.import.status === "imported"
-              const workload = v.status === "approved" || (a.owned && !groupOwned && v.status === "private" && ready)
-              const upload = a.owned && v.status === "private" && (!v.import || v.import.can_retry_archive)
-              const recover = a.owned && v.import?.status === "recovery_paused"
-              const importable = a.owned && v.status === "private" && !v.import
+              const workload = v.status === "approved" || (a.creator && !groupOwned && v.status === "private" && ready)
+              const upload = a.creator && v.status === "private" && (!v.import || v.import.can_retry_archive)
+              const recover = a.creator && v.import?.status === "recovery_paused"
+              const importable = a.creator && v.status === "private" && !v.import
               const publish = a.owned && (v.status === "private" || v.status === "rejected")
+              const withdraw = a.owned && (v.status === "pending_approval" || v.status === "rejected")
+              const deletable = a.owned && ["private", "failed", "rejected"].includes(v.status)
               const actions = <div className="flex justify-end gap-1">
                 {ready && <FileBrowser key={JSON.stringify([v.id, group])}
                   endpoint={`${resource("artifact-versions", v.id)}/files`} group={group}
                   label="Browse" title={`${a.name} v${v.version} files`} />}
-                {(workload || upload || recover || importable || publish) && <DropdownMenu>
+                {(workload || upload || recover || importable || publish || withdraw || deletable) && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="icon-sm" variant="ghost" aria-label={`Version v${v.version} actions`} title="Version actions"
                       onFocus={(event) => { menuTrigger.current = event.currentTarget }}
@@ -332,6 +346,10 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
                   onSelect={() => openDialog({ action: "import", artifact: a, version: v.version, group }, menuTrigger.current)}>Import</DropdownMenuItem>}
                 {publish && <DropdownMenuItem disabled={busy || !ready}
                   onSelect={() => void update(resource("artifacts", a.id) + "/publish", "Publication requested", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</DropdownMenuItem>}
+                {withdraw && <DropdownMenuItem disabled={busy}
+                  onSelect={() => void update(resource("artifacts", a.id) + `/versions/${v.version}/withdraw`, "Publication withdrawn")}>Withdraw</DropdownMenuItem>}
+                {deletable && <DropdownMenuItem variant="destructive" disabled={busy}
+                  onSelect={() => openDialog({ action: "delete-version", artifact: a, version: v }, menuTrigger.current)}>Delete version</DropdownMenuItem>}
                   </DropdownMenuContent>
                 </DropdownMenu>}
               </div>
@@ -371,6 +389,23 @@ export function Artifacts({ refresh, group, scope }: PageProps) {
         await save(resource("artifacts", dialog.artifact.id), "DELETE", "Artifact deleted")
         select()
         dialogTrigger.current = null
+      }} />}
+    {dialog?.action === "edit" && <FormDialog title={`Edit ${dialog.artifact.name}`} submit="Save" {...dialogControls}
+      onSubmit={async (form) => {
+        await save(resource("artifacts", dialog.artifact.id), "PATCH", "Artifact updated", {
+          description: formText(form, "description"),
+          tags: formText(form, "tags").split(",").map((tag) => tag.trim()).filter(Boolean),
+        })
+        void detail.refetch()
+      }}>
+      <TextField label="Description" name="description" maxLength={500} defaultValue={dialog.artifact.description} />
+      <TextField label="Tags (comma-separated)" name="tags" defaultValue={dialog.artifact.tags?.join(", ")} />
+    </FormDialog>}
+    {dialog?.action === "delete-version" && <ConfirmDialog title={`Delete v${dialog.version.version} of ${dialog.artifact.name}?`}
+      description="The version's number is never reused. Its files stay where they are."
+      submit="Delete version" {...dialogControls} onConfirm={async () => {
+        await save(resource("artifacts", dialog.artifact.id) + `/versions/${dialog.version.version}`, "DELETE", "Version deleted")
+        void detail.refetch()
       }} />}
   </section>
 }

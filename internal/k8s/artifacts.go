@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -144,7 +145,7 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 	const timeoutMessage = "Archive import timed out waiting for its Job to finish"
 	if apie.IsNotFound(err) {
 		if expired() {
-			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, timeoutMessage)
+			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, timeoutMessage, 0)
 		}
 		if !deadline.IsZero() {
 			var cancel context.CancelFunc
@@ -159,7 +160,7 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 	}
 	if job.Labels[groupLabel] != imp.Group || job.Annotations[importSourceAnnotation] != sourceDigest(imp.Source) {
 		// Another import holds the Job name of this version, so the Job's outcome is not this import's.
-		return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, "another import supplies this version's transfer Job")
+		return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, "another import supplies this version's transfer Job", 0)
 	}
 	if !deadline.IsZero() && job.DeletionTimestamp != nil {
 		if err := m.beginArchiveRecovery(ctx, &imp); err != nil {
@@ -186,7 +187,10 @@ func (m *Transfers) reconcileArtifactImport(ctx context.Context, imp store.Artif
 					return m.reconcileArchivePublication(ctx, imp, job, failure)
 				}
 			}
-			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, c.Type == batch.JobComplete, failure)
+			// A successful walk reports the bytes it laid down; the archive path instead copies
+			// the uploaded size inside the store.
+			size, _ := strconv.ParseInt(strings.TrimSpace(m.jobMessage(ctx, imp.Namespace, job.Name)), 10, 64)
+			return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, c.Type == batch.JobComplete, failure, size)
 		}
 	}
 	if expired() && job.DeletionTimestamp == nil {
@@ -256,9 +260,9 @@ func (m *Transfers) reconcileArchivePublication(ctx context.Context, imp store.A
 					if container.Name == "transfer" && state != nil && state.ExitCode == 0 {
 						switch state.Message {
 						case "true":
-							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, true, "")
+							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, true, "", 0)
 						case "false":
-							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, failure)
+							return m.dataStore.FinishArtifactImportSource(ctx, imp.ID, imp.Source, false, failure, 0)
 						}
 					}
 				}
@@ -322,10 +326,28 @@ func (m *Transfers) reconcileArtifactCopy(ctx context.Context, reconciler *tenan
 	}
 	for _, c := range job.Status.Conditions {
 		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
-			return m.dataStore.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, c.Type == batch.JobComplete)
+			size, _ := strconv.ParseInt(strings.TrimSpace(m.jobMessage(ctx, tenant.ArtifactNamespace, job.Name)), 10, 64)
+			return m.dataStore.FinishArtifactCopy(ctx, copy.ID, copy.Attempt, c.Type == batch.JobComplete, size)
 		}
 	}
 	return nil
+}
+
+// jobMessage reads the transfer container's termination message of a finished Job: a successful
+// import or copy reports the bytes it walked there. An empty message reads as no size.
+func (m *Transfers) jobMessage(ctx context.Context, ns, job string) string {
+	pods, err := m.client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job})
+	if err != nil {
+		return ""
+	}
+	for _, pod := range pods.Items {
+		for _, container := range pod.Status.ContainerStatuses {
+			if state := container.State.Terminated; container.Name == "transfer" && state != nil {
+				return state.Message
+			}
+		}
+	}
+	return ""
 }
 
 type artifactClaim struct {
@@ -418,7 +440,7 @@ func (m *Transfers) importArtifact(ctx context.Context, tenantID, ns, source str
 		if err != nil {
 			return "", err
 		}
-		job = m.artifactJob(ns, name, []string{"prefetch-external", spec, "/private"}, output)
+		job = m.artifactJob(ns, name, []string{"prefetch-external", spec, "/private", "report-size"}, output)
 		job.Spec.Template.Spec.Containers[0].Env = env
 	case strings.HasPrefix(source, "workspace:"):
 		dir := strings.TrimPrefix(source, "workspace:")

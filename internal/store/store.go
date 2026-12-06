@@ -62,14 +62,32 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := migrateTenantColumns(ctx, tx, "tenant-default-group", "default_group_id TEXT REFERENCES groups(id)"); err != nil {
 			return err
 		}
-		if err := s.upgradeGroupBilling(ctx, tx); err != nil {
-			return fmt.Errorf("upgrade group billing: %w", err)
-		}
 		if err := migrateColumns(ctx, tx, "group-names", "groups", "display_name TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		if err := migrateColumns(ctx, tx, "group-status", "groups", "status TEXT NOT NULL DEFAULT 'active'"); err != nil {
+			return err
+		}
+		if err := migrateColumns(ctx, tx, "artifact-version-size", "artifact_versions", "size_bytes BIGINT NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		if err := migrateColumns(ctx, tx, "artifact-version-deleted", "artifact_versions", "deleted BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
+			return err
+		}
+		// job_history.revision was written empty and read nowhere.
+		if err := s.dropColumn(ctx, tx, "job_history", "revision"); err != nil {
 			return err
 		}
 		// A group from before display names is shown by the ID it keeps.
 		if _, err := tx.ExecContext(ctx, "UPDATE groups SET display_name=id WHERE display_name=''"); err != nil {
+			return err
+		}
+		// Group IDs whose audit trail records a deletion are retired: a new group never takes
+		// the ID again. The rows carry the deletion date from the audit entry, and live IDs of
+		// groups deleted before the table existed are excluded so their reuse stays possible.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO retired_group_ids (group_id,retired_at)
+			SELECT target,MAX(created_at) FROM audit_logs WHERE action='group.delete'
+			AND target NOT IN (SELECT id FROM groups) GROUP BY target ON CONFLICT DO NOTHING`); err != nil {
 			return err
 		}
 		if err := migrateTenantColumns(ctx, tx, "tenant-storage", "max_storage TEXT NOT NULL DEFAULT ''", "max_volumes BIGINT"); err != nil {

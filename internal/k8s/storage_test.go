@@ -8,6 +8,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -33,8 +34,61 @@ func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
 	if _, err := m.Storage.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "extra", Size: "1Gi"}); err == nil || !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
 		t.Fatalf("quota error = %v", err)
 	}
-	if err := m.Storage.DeleteVolume(t.Context(), ns, "cache"); err == nil || !strings.Contains(err.Error(), "CONFLICT") {
+	// A stopped DevPod no longer blocks the deletion: the volume leaves its spec first, so the
+	// next start does not remount a claim that is gone.
+	if err := m.Storage.DeleteVolume(t.Context(), ns, "cache"); err != nil {
 		t.Fatalf("deletion error = %v", err)
+	}
+	d, err := client.AppsV1().Deployments(ns).Get(t.Context(), "sleeping", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Spec.Template.Spec.Volumes) != 0 {
+		t.Fatalf("the stopped DevPod still mounts the deleted volume: %v", d.Spec.Template.Spec.Volumes)
+	}
+	if _, err := client.CoreV1().PersistentVolumeClaims(ns).Get(t.Context(), "cache", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("the volume survived its deletion: %v", err)
+	}
+}
+
+func TestVolumeUsesMarksStoppedDevPods(t *testing.T) {
+	const ns = "u-alice"
+	mount := core.Volume{Name: "disk", VolumeSource: core.VolumeSource{
+		PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: "cache"}}}
+	deployment := func(name string) *apps.Deployment {
+		return &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, Labels: devSelector},
+			Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(0)), Template: core.PodTemplateSpec{
+				Spec: core.PodSpec{Volumes: []core.Volume{mount}}}}}
+	}
+	manual, deleted, live := deployment("manual"), deployment("gone"), deployment("live")
+	setDevStopReason(manual, stopManual)
+	setDevStopReason(deleted, stopDeleted)
+	live.Spec.Replicas = ptr.To(int32(1))
+	terminating := deployment("terminating")
+	terminating.DeletionTimestamp = ptr.To(meta.Now())
+	client := fake.NewSimpleClientset(manual, deleted, live, terminating)
+	m := New(client, nil, &config.Config{})
+	uses, err := m.Storage.volumeUses(t.Context(), ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := func(name string) api.VolumeUse {
+		for _, use := range uses["cache"] {
+			if use.Name == name {
+				return use
+			}
+		}
+		return api.VolumeUse{}
+	}
+	// Every stopped Deployment is a hint that no longer blocks a deletion: a manual stop, the
+	// reaper's committed idle deletion, and one still terminating.
+	for _, name := range []string{"manual", "gone", "terminating"} {
+		if !ref(name).Stopped {
+			t.Fatalf("%s is not marked stopped: %+v", name, ref(name))
+		}
+	}
+	if ref("live").Stopped {
+		t.Fatal("the running DevPod is marked stopped")
 	}
 }
 

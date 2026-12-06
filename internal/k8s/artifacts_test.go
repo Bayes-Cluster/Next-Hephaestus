@@ -63,7 +63,7 @@ func TestGroupArtifactBinding(t *testing.T) {
 	if err != nil || v.Status != "copying" {
 		t.Fatalf("publish = %+v, %v", v, err)
 	}
-	if err := db.FinishArtifactCopy(ctx, v.ID, 1, true); err != nil {
+	if err := db.FinishArtifactCopy(ctx, v.ID, 1, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load("../../configs/server.example.yaml")
@@ -200,7 +200,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 	if err := engine.Tick(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	research, err := db.Usage(ctx, "research", now, now.Add(time.Minute))
+	research, err := db.Usage(ctx, "research", "", now, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestArtifactImportMetersSelectedGroup(t *testing.T) {
 		research[0].CPUMillis != 250 || research[0].MemoryMiB != 256 || research[0].CostMicros != 2000 {
 		t.Fatalf("research usage = %+v", research)
 	}
-	lab, err := db.Usage(ctx, "lab", now, now.Add(time.Minute))
+	lab, err := db.Usage(ctx, "lab", "", now, now.Add(time.Minute))
 	if err != nil || len(lab) != 0 {
 		t.Fatalf("lab usage = %+v, %v", lab, err)
 	}
@@ -478,7 +478,7 @@ func TestArtifactImportReconcile(t *testing.T) {
 			if err := db.StartArtifactUpload(ctx, v.ArtifactID, u); err != nil {
 				t.Fatalf("retry: %v", err)
 			}
-			if err := db.FinishArtifactImport(ctx, v.ID, false, "test cleanup"); err != nil {
+			if err := db.FinishArtifactImport(ctx, v.ID, false, "test cleanup", 0); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -55,7 +55,7 @@ func TestPostgresConcurrentGroupSettlement(t *testing.T) {
 	if err != nil || group.BalanceMicros != 250 {
 		t.Fatalf("group = %+v, %v", group, err)
 	}
-	entries, total, err := db.Ledger(ctx, "lab", 10, 0)
+	entries, total, err := db.Ledger(ctx, "lab", "", 10, 0)
 	if err != nil || total != 2 || len(entries) != 2 || entries[0].ReferenceID == entries[1].ReferenceID {
 		t.Fatalf("ledger = %+v, total = %d, err = %v", entries, total, err)
 	}
@@ -170,7 +170,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 	type entry struct{ Kind, Tenant, CreatedBy string }
 	ledger := func(group string) (map[entry]bool, int, map[int64]bool) {
 		t.Helper()
-		entries, total, err := db.Ledger(ctx, group, 100, 0)
+		entries, total, err := db.Ledger(ctx, group, "", 100, 0)
 		if err != nil || len(entries) != total {
 			t.Fatalf("%s ledger = %+v, %v", group, entries, err)
 		}
@@ -193,7 +193,7 @@ func TestGroupBillingIsolatesGroupsAndKeepsActors(t *testing.T) {
 	}
 	usage := func(group string) map[string]string {
 		t.Helper()
-		buckets, err := db.Usage(ctx, group, start, start.Add(time.Minute))
+		buckets, err := db.Usage(ctx, group, "", start, start.Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -340,7 +340,7 @@ func TestConcurrentGroupCreditsKeepEveryUnit(t *testing.T) {
 	if err != nil || group.BalanceMicros != credits {
 		t.Fatalf("balance = %+v, %v; want %d", group, err, credits)
 	}
-	entries, total, err := db.Ledger(ctx, "lab", credits, 0)
+	entries, total, err := db.Ledger(ctx, "lab", "", credits, 0)
 	// A serialized ledger never repeats or skips a running balance.
 	balances := map[int64]bool{}
 	for _, e := range entries {
@@ -348,5 +348,37 @@ func TestConcurrentGroupCreditsKeepEveryUnit(t *testing.T) {
 	}
 	if err != nil || total != credits || len(balances) != credits {
 		t.Fatalf("ledger holds %d entries with %d distinct running balances, err = %v", total, len(balances), err)
+	}
+}
+
+func TestBillingMemberScope(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{
+		"INSERT INTO ledger_entries VALUES ('charge-alice','lab','alice','charge',-100,-100,'w1','','system',1)",
+		"INSERT INTO ledger_entries VALUES ('charge-bob','lab','bob','charge',-40,-40,'w2','','system',2)",
+		"INSERT INTO ledger_entries VALUES ('topup','lab',NULL,'topup',125,125,'pay-1','','fixture',3)",
+		"INSERT INTO usage_buckets VALUES ('bucket-alice','alice','lab','u-alice','uid-a','devpod','a','cpu',1,100,100,0,0,100)",
+		"INSERT INTO usage_buckets VALUES ('bucket-bob','bob','lab','u-bob','uid-b','devpod','b','cpu',1,100,100,0,0,40)",
+	} {
+		if _, err := db.db.ExecContext(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A plain member sees their own rows: the other member's charge and the group top-up,
+	// which names no tenant, stay with the administrators.
+	entries, total, err := db.Ledger(ctx, "lab", "alice", 10, 0)
+	if err != nil || total != 1 || len(entries) != 1 || entries[0].TenantID != "alice" || entries[0].EntryType != "charge" {
+		t.Fatalf("member ledger = %+v, %d, %v", entries, total, err)
+	}
+	if entries, total, err = db.Ledger(ctx, "lab", "", 10, 0); err != nil || total != 3 || len(entries) != 3 {
+		t.Fatalf("full ledger = %+v, %d, %v", entries, total, err)
+	}
+	buckets, err := db.Usage(ctx, "lab", "alice", time.Unix(0, 0), time.Unix(2, 0))
+	if err != nil || len(buckets) != 1 || buckets[0].TenantID != "alice" {
+		t.Fatalf("member usage = %+v, %v", buckets, err)
 	}
 }

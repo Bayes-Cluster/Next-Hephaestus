@@ -102,6 +102,56 @@ func (m *Storage) SetSecret(ctx context.Context, ns, name string, values map[str
 	return
 }
 
+// PatchSecret merges single keys into a user secret and removes others, leaving the keys the
+// request does not name alone. A patch that would leave no key is refused: a secret with no
+// keys could never be recreated under the same name.
+func (m *Storage) PatchSecret(ctx context.Context, ns, name string, set map[string]string, remove []string) (out api.SecretInfo, err error) {
+	if !config.IsLabel(name) {
+		return out, invalid("invalid secret name")
+	}
+	data := make(map[string][]byte, len(set))
+	for key, value := range set {
+		if len(validation.IsEnvVarName(key)) != 0 || strings.ContainsRune(value, 0) {
+			return out, invalid("invalid secret key or value")
+		}
+		data[key] = []byte(value)
+	}
+	client := m.client.CoreV1().Secrets(ns)
+	err = retry.OnError(retry.DefaultRetry, apie.IsConflict, func() error {
+		item, err := client.Get(ctx, secretPrefix+name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if item.Labels[secretManager] != userSecret || item.DeletionTimestamp != nil {
+			return invalid("secret name is reserved")
+		}
+		merged := make(map[string][]byte, len(item.Data)+len(set))
+		for key, value := range item.Data {
+			merged[key] = value
+		}
+		for key, value := range data {
+			merged[key] = value
+		}
+		for _, key := range remove {
+			delete(merged, key)
+		}
+		if len(merged) == 0 {
+			return invalid("a secret keeps at least one key")
+		}
+		if item.Annotations == nil {
+			item.Annotations = map[string]string{}
+		}
+		item.Annotations[secretUpdated] = time.Now().UTC().Format(time.RFC3339Nano)
+		item.Data = merged
+		item, err = client.Update(ctx, item, meta.UpdateOptions{})
+		if err == nil {
+			out = secretInfo(item)
+		}
+		return err
+	})
+	return
+}
+
 func (m *Storage) DeleteSecret(ctx context.Context, ns, name string) error {
 	item, err := m.vaultSecret(ctx, ns, name)
 	if err != nil {

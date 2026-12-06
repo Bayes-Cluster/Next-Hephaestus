@@ -54,6 +54,34 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 		}
 		return map[string]string{"group": in.Group, "status": "default"}, nil
 	})
+	AddTool(server, "get_group", "Read a group you administer with its member roster", func(ctx context.Context, in defaultGroupInput) (api.Group, error) {
+		return c.GetGroup(ctx, in.Group)
+	})
+	AddTool(server, "lookup_group_members", "Find active tenants by username in order to add one to a group you administer", func(ctx context.Context, in struct {
+		Group string `json:"group" jsonschema:"Group the member will join"`
+		Query string `json:"q" jsonschema:"Username text to search for"`
+	}) ([]api.GroupMemberCandidate, error) {
+		return c.LookupGroupMembers(ctx, in.Group, in.Query)
+	})
+	AddTool(server, "set_group_member", "Add a member to a group you administer or change their role", func(ctx context.Context, in struct {
+		Group  string `json:"group" jsonschema:"Group to change"`
+		Tenant string `json:"tenant" jsonschema:"Tenant ID from lookup_group_members"`
+		Role   string `json:"role" jsonschema:"admin or member"`
+	}) (map[string]string, error) {
+		if err := c.SetGroupMember(ctx, in.Group, in.Tenant, in.Role); err != nil {
+			return nil, err
+		}
+		return map[string]string{"group": in.Group, "tenant": in.Tenant, "role": in.Role}, nil
+	})
+	AddTool(server, "remove_group_member", "Remove a member from a group you administer", func(ctx context.Context, in struct {
+		Group  string `json:"group" jsonschema:"Group to change"`
+		Tenant string `json:"tenant" jsonschema:"Tenant ID of the member to remove"`
+	}) (map[string]string, error) {
+		if err := c.RemoveGroupMember(ctx, in.Group, in.Tenant); err != nil {
+			return nil, err
+		}
+		return map[string]string{"group": in.Group, "tenant": in.Tenant, "status": "removed"}, nil
+	})
 	AddTool(server, "get_quota", "Read a group's Kueue quota and usage", func(ctx context.Context, in groupInput) (api.QuotaResponse, error) { return c.Quota(ctx, in.Group) })
 	AddTool(server, "get_billing_summary", "Read a group's billing balance and usage costs", func(ctx context.Context, in groupInput) (api.BillingSummary, error) {
 		return c.BillingSummary(ctx, in.Group)

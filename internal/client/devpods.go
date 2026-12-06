@@ -25,10 +25,6 @@ func (c *Client) StartDevPod(ctx context.Context, name string) (out api.DevPodIn
 	return
 }
 
-func (c *Client) ResizeDevPod(ctx context.Context, name, flavor string) (api.DevPodInfo, error) {
-	return c.UpdateDevPod(ctx, name, api.UpdateDevPodRequest{Flavor: flavor})
-}
-
 func (c *Client) UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error) {
 	path, err := resourcePath(devPodsPath, name)
 	if err == nil {

@@ -31,6 +31,7 @@ function GroupSwitcher({ scope }: { scope: GroupScope }) {
         {scope.memberships.map((membership) => <DropdownMenuItem key={membership.id} className="gap-3" onSelect={() => scope.select(membership.id)}>
           <GroupName name={membership.display_name} id={membership.id} className="flex-1" />
           <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            {membership.status === "archived" && "archived"}
             {membership.default && "default"}
             {membership.id === active?.id && <Check className="text-foreground" />}
           </span>

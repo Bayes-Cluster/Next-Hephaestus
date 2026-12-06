@@ -97,7 +97,7 @@ func TestGroupMembershipSelection(t *testing.T) {
 		t.Fatal("invalid role accepted")
 	}
 	memberships, err := db.GroupsForTenant(ctx, "alice")
-	want := []api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "admin"}, {ID: "research", DisplayName: "research", Role: "member"}}
+	want := []api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "admin", Status: "active"}, {ID: "research", DisplayName: "research", Role: "member", Status: "active"}}
 	if err != nil || !reflect.DeepEqual(memberships, want) {
 		t.Fatalf("memberships = %+v, %v", memberships, err)
 	}
@@ -192,8 +192,8 @@ func TestGroupMembershipAdministration(t *testing.T) {
 	bobMember := api.GroupMember{TenantID: "bob", Username: "bob", Role: "member"}
 	// A new group starts unbound, without a dataset override and with an empty balance.
 	want := []api.Group{
-		{ID: "empty", DisplayName: "empty", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}},
-		{ID: "lab", DisplayName: "lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{aliceMember, bobMember}},
+		{ID: "empty", DisplayName: "empty", Status: "active", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}},
+		{ID: "lab", DisplayName: "lab", Status: "active", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{aliceMember, bobMember}},
 	}
 	if groups, err := db.Groups(ctx); err != nil || !reflect.DeepEqual(groups, want) {
 		t.Fatalf("groups = %+v, %v", groups, err)
@@ -353,7 +353,7 @@ func TestGroupIdentity(t *testing.T) {
 		return group
 	}
 	vision := create(api.CreateGroupRequest{DisplayName: " Vision Lab "})
-	want := api.Group{ID: "vision-lab", DisplayName: "Vision Lab", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
+	want := api.Group{ID: "vision-lab", DisplayName: "Vision Lab", Status: "active", AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
 	if !reflect.DeepEqual(vision, want) {
 		t.Fatalf("created = %+v, want %+v", vision, want)
 	}
@@ -395,7 +395,7 @@ func TestGroupIdentity(t *testing.T) {
 	if group, err := db.SelectGroup(ctx, "alice", ""); err != nil || group.DisplayName != "Robotics Lab" {
 		t.Fatalf("selection by ID = %+v, %v", group, err)
 	}
-	membership := []api.GroupMembership{{ID: "vision-lab", DisplayName: "Robotics Lab", Role: "member", Default: true}}
+	membership := []api.GroupMembership{{ID: "vision-lab", DisplayName: "Robotics Lab", Role: "member", Default: true, Status: "active"}}
 	if memberships, err := db.GroupsForTenant(ctx, "alice"); err != nil || !reflect.DeepEqual(memberships, membership) {
 		t.Fatalf("memberships = %+v, %v", memberships, err)
 	}
@@ -515,7 +515,7 @@ func TestUpgradeGroupNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		// An existing group keeps its ID and is shown by it until it is renamed.
-		want := api.GroupMembership{ID: "lab", DisplayName: names[iteration], Role: "member", Default: true}
+		want := api.GroupMembership{ID: "lab", DisplayName: names[iteration], Role: "member", Default: true, Status: "active"}
 		if memberships, err := db.GroupsForTenant(ctx, "alice"); err != nil || !reflect.DeepEqual(memberships, []api.GroupMembership{want}) {
 			t.Fatalf("memberships = %+v, %v", memberships, err)
 		}
@@ -616,7 +616,7 @@ func TestConcurrentGroupAdminRevocation(t *testing.T) {
 	}
 	revocations := []revocation{
 		{"demotion", false, func(ctx context.Context) error { return db.SetGroupMember(ctx, bob, "lab", "alice", "member") },
-			[]api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "member"}}},
+			[]api.GroupMembership{{ID: "lab", DisplayName: "lab", Role: "member", Status: "active"}}},
 		{"removal", true, func(ctx context.Context) error { return db.RemoveGroupMember(ctx, bob, "lab", "alice") }, []api.GroupMembership{}},
 	}
 	untilRevoked := func(t *testing.T, r revocation, operation func(ctx context.Context) error) {

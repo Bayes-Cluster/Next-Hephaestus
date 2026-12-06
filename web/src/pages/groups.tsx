@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
+import { toast } from "sonner"
 import { useSearchParams } from "react-router"
 import { Choice, Combobox, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
@@ -8,11 +9,11 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Sheet } from "@/components/ui/sheet"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { messageOf, mutate, resource, useQuery } from "@/lib/api"
-import { isLegacyGroupId } from "@/lib/groups"
+import { get, messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { isLegacyGroupId, type GroupScope } from "@/lib/groups"
 import { formatCredits, humanize, number } from "@/lib/format"
 import { useAdminOptions } from "@/lib/options"
-import type { AdminBilling, AdminTenants, DatasetInfo, Group } from "@/lib/types"
+import type { AdminBilling, AdminTenants, DatasetInfo, Group, GroupMemberCandidate, GroupMembership } from "@/lib/types"
 import { roles } from "./admin"
 import type { PageProps } from "./overview"
 
@@ -109,8 +110,8 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
   </FormDialog>
 }
 
-function Members({ group, onClose, refresh, opener }: { group: Group; onClose: () => void; refresh: () => void; opener: HTMLButtonElement | null }) {
-  const users = useQuery<AdminTenants>("/api/v1/admin/tenants")
+function Members({ group, onClose, refresh, opener, platform }: { group: Group; onClose: () => void; refresh: () => void; opener: HTMLButtonElement | null; platform: boolean }) {
+  const users = useQuery<AdminTenants>("/api/v1/admin/tenants", undefined, { enabled: platform })
   const members = group.members ?? []
   const [user, setUser] = useState("")
   const [role, setRole] = useState("member")
@@ -134,6 +135,16 @@ function Members({ group, onClose, refresh, opener }: { group: Group; onClose: (
     }
   }
 
+  // A group administrator has no tenant list: the username is resolved through the group's
+  // member lookup, which answers active tenants only.
+  async function addByName() {
+    const found = await get<GroupMemberCandidate[]>(resource("groups", group.id) + `/member-lookup?q=${encodeURIComponent(user)}`)
+    const match = found.filter((candidate) => candidate.username === user)
+    if (match.length !== 1) throw new Error(match.length ? "That username matches several tenants." : `No active user named “${user}”.`)
+    await mutate(memberPath(match[0].id), "PUT", { role })
+    setUser("")
+  }
+
   return <Sheet open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
     <DetailSheet title={`Members of ${group.display_name}`} description={groupDescription(group.id)} onCloseAutoFocus={(event) => {
       if (!opener?.isConnected) return
@@ -152,7 +163,7 @@ function Members({ group, onClose, refresh, opener }: { group: Group; onClose: (
               <DropdownMenuContent align="end"><DropdownMenuItem variant="destructive" onSelect={() => setRemove(member)}>Remove</DropdownMenuItem></DropdownMenuContent>
             </DropdownMenu>
           </div> }} />
-      <form className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end" onSubmit={(event) => {
+      {platform ? <form className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end" onSubmit={(event) => {
         event.preventDefault()
         if (!busy && candidates.some((tenant) => tenant.id === user)) void change(async () => {
           await mutate(memberPath(user), "PUT", { role })
@@ -162,7 +173,14 @@ function Members({ group, onClose, refresh, opener }: { group: Group; onClose: (
         <Choice label="Add member" value={user} options={candidates.map((tenant) => ({ value: tenant.id, label: tenant.username }))} onChange={setUser} />
         <Choice label="Role" value={role} options={roles} onChange={setRole} />
         <Button type="submit" size="sm" disabled={!candidates.some((tenant) => tenant.id === user) || busy}>Add</Button>
-      </form>
+      </form> : <form className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end" onSubmit={(event) => {
+        event.preventDefault()
+        if (!busy && user.trim()) void change(addByName)
+      }}>
+        <TextField label="Add member by username" name="username" autoComplete="off" required value={user} onChange={(event) => setUser(event.currentTarget.value)} />
+        <Choice label="Role" value={role} options={roles} onChange={setRole} />
+        <Button type="submit" size="sm" disabled={!user.trim() || busy}>Add</Button>
+      </form>}
       </div>
       {remove && <ConfirmDialog title="Remove member" description={`${remove.username} · ${group.display_name}`} submit="Remove member"
         onClose={() => setRemove(undefined)} onConfirm={async () => {
@@ -173,9 +191,35 @@ function Members({ group, onClose, refresh, opener }: { group: Group; onClose: (
   </Sheet>
 }
 
-export function Groups({ refresh }: PageProps) {
-  const query = useQuery<Group[]>(groupsPath)
-  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary")
+// The groups a non-platform administrator manages: one row per membership they administer,
+// with the shared Members sheet. Only the members and roles are theirs to change.
+function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: () => void }) {
+  const administered = scope.memberships.filter((membership) => membership.role === "admin")
+  const opener = useRef<HTMLButtonElement>(null)
+  const [id, setId] = useState("")
+  const roster = useQuery<Group>(id ? resource("groups", id) : "/api/v1/groups", undefined, { enabled: Boolean(id) })
+  const membershipColumn = dataTableColumns<GroupMembership>()
+  const columns = membershipColumn.columns([
+    membershipColumn.accessor("display_name", { header: "Group", meta: { className: "font-medium" } }),
+  ])
+  if (!administered.length) return <p className="text-sm text-muted-foreground">You do not administer any group.</p>
+  return <>
+    <DataTable columns={columns} data={administered} rowId={(membership) => membership.id} empty="No groups" enableSorting={false}
+      actions={{ render: (membership) => <div className="flex justify-end gap-1">
+        <Button size="sm" variant="outline" aria-label={`Members of ${membership.display_name}`} onClick={(event) => {
+          opener.current = event.currentTarget
+          setId(membership.id)
+        }}>Members</Button>
+      </div> }} />
+    {id && roster.data &&
+      <Members key={id} group={roster.data} platform={false} onClose={() => setId("")} refresh={refresh} opener={opener.current} />}
+  </>
+}
+
+export function Groups({ refresh, me, scope }: PageProps) {
+  const platform = me.role === "admin"
+  const query = useQuery<Group[]>(groupsPath, undefined, { enabled: platform })
+  const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary", undefined, { enabled: platform })
   const [dialog, setDialog] = useState<GroupsDialog>()
   const membersOpener = useRef<HTMLButtonElement>(null)
   const [params, setParams] = useSearchParams()
@@ -205,6 +249,7 @@ export function Groups({ refresh }: PageProps) {
       cell: ({ getValue }) => formatCredits(getValue(), billing.data?.currency) }),
     groupColumn.accessor("billing_state", { header: "Billing", cell: ({ getValue }) => <Status value={getValue()} /> }),
   ])
+  if (!platform) return <AdministeredGroups scope={scope} refresh={refresh} />
   return <>
     <QueryState query={query}>
       <DataTable columns={columns} data={query.data} rowId={(group) => group.id} empty="No groups" emptyAction={create}
@@ -220,6 +265,9 @@ export function Groups({ refresh }: PageProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setDialog({ type: "edit", group })}>Edit</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void mutate(resource("admin/groups", group.id), "PATCH",
+                { status: group.status === "archived" ? "active" : "archived" }).then(refresh).catch((err) => toast.error(messageOf(err)))}>
+                {group.status === "archived" ? "Unarchive" : "Archive"}</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", group })}>Delete group</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -233,6 +281,6 @@ export function Groups({ refresh }: PageProps) {
         if (members?.id === dialog.group.id) select()
         refresh()
       }} />}
-    {members && <Members key={members.id} group={members} onClose={() => select()} refresh={refresh} opener={membersOpener.current} />}
+    {members && <Members key={members.id} group={members} platform onClose={() => select()} refresh={refresh} opener={membersOpener.current} />}
   </>
 }

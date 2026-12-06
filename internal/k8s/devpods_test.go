@@ -72,7 +72,7 @@ func TestBindStoppingPodSelectsUniqueActiveOwner(t *testing.T) {
 	}
 }
 
-func TestLegacyDevPodBillingLifecycle(t *testing.T) {
+func TestUnlabelledDevPodBillingLifecycle(t *testing.T) {
 	ctx := t.Context()
 	dsn := filepath.Join(t.TempDir(), "devpod.db")
 	db := reopenStore(t, dsn)
@@ -86,7 +86,6 @@ func TestLegacyDevPodBillingLifecycle(t *testing.T) {
 		"INSERT INTO groups (id) VALUES ('lab'),('other')",
 		"INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at,default_group_id) VALUES ('alice','issuer','alice','','u-alice','local','active','member',1,'other')",
 		"INSERT INTO group_members VALUES ('lab','alice','member'),('other','alice','member')",
-		"INSERT INTO legacy_workload_groups VALUES ('alice','lab')",
 	} {
 		if _, err := raw.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
@@ -116,16 +115,16 @@ func TestLegacyDevPodBillingLifecycle(t *testing.T) {
 	client := fake.NewSimpleClientset(d, pod)
 	m := New(client, nil, cfg)
 	m.DevPods.dataStore, m.Observer.dataStore = db, db
+	// A DevPod without a billing group is metered under no group and refuses every lifecycle
+	// operation: the legacy attribution no longer exists.
 	samples, err := m.Observer.BillingSamples(ctx)
-	if err != nil || len(samples) != 1 || samples[0].GroupID != "lab" {
-		t.Fatalf("legacy running pod samples = %+v, %v", samples, err)
+	if err != nil || len(samples) != 0 {
+		t.Fatalf("unlabelled running pod samples = %+v, %v", samples, err)
 	}
-	if _, err := m.DevPods.StartDevPod(ctx, ns, name); err != nil {
-		t.Fatal(err)
-	}
-	current := studioDeployment(t, client, ns)
-	if current.Labels[groupLabel] != "lab" || current.Spec.Template.Labels[groupLabel] != "lab" || *current.Spec.Replicas != 1 {
-		t.Fatalf("legacy DevPod was not attributed and started: %+v", current)
+	_, startErr := m.DevPods.StartDevPod(ctx, ns, name)
+	var denied api.Error
+	if !errors.As(startErr, &denied) || denied.Code != "FORBIDDEN" {
+		t.Fatalf("start of an unlabelled DevPod = %v, want FORBIDDEN", startErr)
 	}
 	if _, err := m.DevPods.CreateDevPod(config.WithGroup(ctx, api.Group{ID: "lab"}), ns, api.CreateDevPodRequest{
 		Name: "new-studio", Flavor: "cpu-small", Image: "pytorch-cpu",
@@ -135,27 +134,24 @@ func TestLegacyDevPodBillingLifecycle(t *testing.T) {
 	if _, err := raw.ExecContext(ctx, "DELETE FROM group_members WHERE tenant_id='alice' AND group_id='lab'"); err != nil {
 		t.Fatal(err)
 	}
-	for _, podName := range []string{name, "new-studio"} {
-		_, startErr := m.DevPods.StartDevPod(ctx, ns, podName)
-		_, resizeErr := m.DevPods.ResizeDevPod(ctx, ns, podName, "cpu-small")
-		_, updateErr := m.DevPods.UpdateDevPod(ctx, ns, podName, api.UpdateDevPodRequest{OnIdle: "off"})
-		_, _, openErr := m.DevPods.OpenDevPod(ctx, ns, podName, 0)
-		for operation, err := range map[string]error{"start": startErr, "resize": resizeErr, "policy update": updateErr, "open": openErr} {
-			var denied api.Error
-			if !errors.As(err, &denied) || denied.Code != "FORBIDDEN" {
-				t.Errorf("%s %s after revocation: %v", operation, podName, err)
-			}
+	_, startErr = m.DevPods.StartDevPod(ctx, ns, "new-studio")
+	_, resizeErr := m.DevPods.UpdateDevPod(ctx, ns, "new-studio", api.UpdateDevPodRequest{Flavor: "cpu-small"})
+	_, updateErr := m.DevPods.UpdateDevPod(ctx, ns, "new-studio", api.UpdateDevPodRequest{OnIdle: "off"})
+	_, _, openErr := m.DevPods.OpenDevPod(ctx, ns, "new-studio", 0)
+	for operation, err := range map[string]error{"start": startErr, "resize": resizeErr, "policy update": updateErr, "open": openErr} {
+		if !errors.As(err, &denied) || denied.Code != "FORBIDDEN" {
+			t.Errorf("%s after revocation: %v", operation, err)
 		}
-		if _, err := m.DevPods.StopDevPod(ctx, ns, podName); err != nil {
-			t.Fatal(err)
-		}
-		current, err := client.AppsV1().Deployments(ns).Get(ctx, podName, meta.GetOptions{})
-		if err != nil || current.Labels[groupLabel] != "lab" || current.Spec.Template.Labels[groupLabel] != "lab" {
-			t.Fatalf("%s billing assignment changed: %+v, %v", podName, current, err)
-		}
-		if err := m.DevPods.DeleteDevPod(ctx, ns, podName, ""); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if _, err := m.DevPods.StopDevPod(ctx, ns, "new-studio"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := client.AppsV1().Deployments(ns).Get(ctx, "new-studio", meta.GetOptions{})
+	if err != nil || current.Labels[groupLabel] != "lab" || current.Spec.Template.Labels[groupLabel] != "lab" {
+		t.Fatalf("billing assignment changed: %+v, %v", current, err)
+	}
+	if err := m.DevPods.DeleteDevPod(ctx, ns, "new-studio", ""); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -363,8 +359,13 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	m := New(client, nil, cfg)
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
-	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1}); err == nil {
-		t.Fatal("accepted a negative runtime limit")
+	// A negative limit turns the runtime limit off explicitly instead of refusing.
+	off, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1})
+	if err != nil || off.MaxRuntimeMinutes != -1 {
+		t.Fatalf("create with the limit off = %+v, %v", off, err)
+	}
+	if err := client.AppsV1().Deployments(ns).Delete(ctx, name, meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
 	}
 	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", MaxRuntimeMinutes: 1,
@@ -410,15 +411,21 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	if _, _, err := m.DevPods.OpenDevPod(ctx, ns, name, 0); !errors.As(err, &detail) || detail.Code != "DEV_POD_STOPPED" {
 		t.Fatalf("runtime stop auto-woke: %v", err)
 	}
-	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)}); err == nil || reason() != stopRuntime {
-		t.Fatalf("accepted a negative runtime limit: %v", err)
+	// A negative limit turns the runtime limit off: the update succeeds without resuming the
+	// stopped DevPod.
+	off, err = m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{MaxRuntimeMinutes: ptr.To(-1)})
+	if err != nil || off.MaxRuntimeMinutes != -1 {
+		t.Fatalf("runtime off update = %+v, %v", off, err)
 	}
-	// Only an explicit start resumes it, and that restarts the runtime clock:
-	// half a minute later is past the old limit but inside the new one.
+	if got := reason(); got != stopRuntime {
+		t.Fatalf("runtime off update resumed the DevPod: %q", got)
+	}
+	// Only an explicit start resumes it, and from then on no reap applies, however far past
+	// the old one-minute limit the clock reads.
 	if _, err := m.DevPods.StartDevPod(ctx, ns, name); err != nil {
 		t.Fatal(err)
 	}
-	reap(time.Now().Add(30 * time.Second))
+	reap(start.Add(6 * time.Hour))
 	if got := reason(); got != "" {
 		t.Fatalf("resumed DevPod stopped again with %q", got)
 	}

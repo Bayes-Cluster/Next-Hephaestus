@@ -50,7 +50,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	var createGroup string
 	create := namedCommand(client, "create", "Register an artifact or allocate its next version", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		if nextVersion {
-			a, err := resolveArtifact(ctx, c, kind, name, createGroup)
+			a, err := resolveCreatorArtifact(ctx, c, kind, name, createGroup)
 			if err != nil {
 				return err
 			}
@@ -116,7 +116,7 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 	publish.Flags().StringVar(&publishGroup, "group", "", "group ID of the artifact")
 	var in api.ImportArtifactRequest
 	load := namedCommand(client, "import", "Copy data into a private artifact version", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		a, err := resolveArtifact(ctx, c, kind, name, in.Group)
+		a, err := resolveCreatorArtifact(ctx, c, kind, name, in.Group)
 		if err != nil {
 			return err
 		}
@@ -226,17 +226,35 @@ func splitTags(value string) []string {
 }
 
 func resolveArtifact(ctx context.Context, c *heph.Client, kind, name, group string) (api.Artifact, error) {
+	return resolveAdmittedArtifact(ctx, c, kind, name, group, func(a api.Artifact) bool { return a.Owned }, "")
+}
+
+// resolveCreatorArtifact finds the artifact whose next version the caller may fill. Filling
+// stays with the creator, so a group administrator resolves nothing here instead of allocating
+// a version the server would refuse.
+func resolveCreatorArtifact(ctx context.Context, c *heph.Client, kind, name, group string) (api.Artifact, error) {
+	return resolveAdmittedArtifact(ctx, c, kind, name, group, func(a api.Artifact) bool { return a.Creator },
+		" (only its creator adds versions)")
+}
+
+// resolveAdmittedArtifact names one artifact of the listing the caller may act on: within a
+// group only what the caller manages or fills, whichever the predicate admits. An ID also
+// names a personal artifact the listing leaves out, such as one owned by another group of the
+// caller.
+func resolveAdmittedArtifact(ctx context.Context, c *heph.Client, kind, name, group string,
+	admitted func(api.Artifact) bool, refusalSuffix string,
+) (api.Artifact, error) {
 	list, err := c.AllArtifacts(ctx, api.ArtifactListOptions{Type: kind}, group)
 	if err != nil {
 		return api.Artifact{}, err
 	}
 	if group != "" {
 		for _, a := range list {
-			if a.Owned && a.Owner == "group/"+group && (a.ID == name || a.Name == name) {
+			if admitted(a) && a.Owner == "group/"+group && (a.ID == name || a.Name == name) {
 				return a, nil
 			}
 		}
-		return api.Artifact{}, fmt.Errorf("artifact %q is unavailable in group %q", name, group)
+		return api.Artifact{}, fmt.Errorf("artifact %q is unavailable in group %q%s", name, group, refusalSuffix)
 	}
 	for _, a := range list {
 		if a.ID == name {

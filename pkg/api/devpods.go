@@ -14,11 +14,7 @@ type UpdateDevPodRequest struct {
 	Flavor             string `json:"flavor,omitempty"`
 	OnIdle             string `json:"on_idle,omitempty" jsonschema:"Idle policy: stop, delete, or off"`
 	IdleTimeoutMinutes *int   `json:"idle_timeout_minutes,omitempty"`
-	MaxRuntimeMinutes  *int   `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default"`
-}
-
-type ResizeDevPodRequest struct {
-	Flavor string `json:"flavor"`
+	MaxRuntimeMinutes  *int   `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default, negative turns the limit off"`
 }
 
 type DevPodExecRequest struct {

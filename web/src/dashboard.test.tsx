@@ -28,7 +28,7 @@ const tenants = [
   { id: "", username: "avery", auth_source: "external_sso", status: "pending_approval", role: "member", public_approval_exempt: false },
 ]
 // The default fixture account belongs to one group, which the dashboard acts under.
-const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true }]
+const memberships = [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }]
 const scoped = (path: string) => `${path}${path.includes("?") ? "&" : "?"}group=lab`
 // The artifact listing is one server-paginated page of a Dataset or Model tab.
 const artifactPage = (type: string, filter = "") => scoped(`/api/v1/artifacts?type=${type}&limit=50&offset=0${filter ? `&visibility=${filter}` : ""}`)
@@ -39,8 +39,9 @@ const adminOptions = {
   isolation_profiles: ["shared-vgpu", "exclusive-gpu", "mig"],
 }
 const storageClasses = [
-  { name: "local-path", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: true, description: "Node-local" },
+  { name: "local-path", access_modes: ["ReadWriteOnce"], allow_expansion: true, default: true, description: "Node-local" },
   { name: "shared", access_modes: ["ReadWriteMany", "ReadOnlyMany"], allow_expansion: true, default: false, description: "Shared file storage" },
+  { name: "fixed", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: false, description: "Cannot grow" },
 ]
 // Routes every mock answers unless a test overrides them.
 const candidates: Record<string, unknown> = {
@@ -152,7 +153,7 @@ test.each(["ctrlKey", "metaKey"])("command palette navigates with %s and Enter",
 test("command palette switches the linked workload group and drops the old detail", async () => {
   history.replaceState({}, "", "/workloads/jobs/training?group=lab&uid=old&after=cursor")
   mockAPI(member, {
-    "/api/v1/groups": [...memberships, { id: "vision", display_name: "Vision team", role: "member" }],
+    "/api/v1/groups": [...memberships, { id: "vision", display_name: "Vision team", role: "member", status: "active" }],
   })
   render(<App />)
   await screen.findByRole("button", { name: "Group Lab" })
@@ -632,6 +633,17 @@ test("volumes show list errors and a delete conflict after a workload mounts the
   expect(await dialog.findByRole("alert")).toHaveTextContent('volume "cache" is still referenced by pod "training"')
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
   expect(screen.getByRole("row", { name: /cache.*1 GiB/ })).toBeVisible()
+})
+
+test("a volume on a class without expansion cannot be expanded", async () => {
+  history.replaceState({}, "", "/storage")
+  mockAPI(member, {
+    "/api/v1/storage-classes": [{ name: "fixed", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: true, description: "Cannot grow" }],
+    [volumePath]: Response.json([{ ...cacheVolume, storage_class: "fixed" }]),
+  })
+  render(<App />)
+  const row = within(await screen.findByRole("row", { name: /cache/ }))
+  expect(row.getByRole("button", { name: "Expand cache" })).toBeDisabled()
 })
 
 test("volumes close the create form while the list refreshes", async () => {
@@ -1304,6 +1316,24 @@ test("DevPod edit saves only the limits that changed", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
   expect(fetch.mock.calls.filter(([path, init]) => path === studio && init?.method === "PATCH").map(([, init]) => init?.body))
     .toEqual([JSON.stringify({ max_runtime_minutes: 120 }), JSON.stringify({ on_idle: "off" })])
+})
+
+test("the DevPod edit dialog turns the runtime limit off", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  const pod = { ...studioPod, max_runtime_minutes: 480 }
+  const fetch = mockAPI(member, {
+    [devPods]: [pod], [studio]: pod, [`${studio}/metrics`]: { name: "studio", pods: [] },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  await chooseDevPodAction(drawer, "Edit")
+  const form = within(screen.getByRole("dialog", { name: "Edit studio" }))
+  await choose(form.getByLabelText("Max runtime"), "Off")
+  expect(form.queryByLabelText("Max runtime (minutes)")).toBeNull()
+  fireEvent.click(form.getByRole("button", { name: "Edit" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
+  expect(fetch.mock.calls.filter(([path, init]) => path === studio && init?.method === "PATCH").map(([, init]) => init?.body))
+    .toEqual([JSON.stringify({ max_runtime_minutes: -1 })])
 })
 
 test("DevPod list and drawer show lifecycle countdowns and stop reasons", async () => {
@@ -2052,7 +2082,7 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   const job = { name: "train", uid: "old", status: "Running", pods: [] }
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
     [scoped(path)]: [job],
     [`${path}&group=research`]: [],
     "/api/v1/jobs/train": job,
@@ -2080,7 +2110,7 @@ test("Workloads resets the cursor when switching groups", async () => {
   history.replaceState({}, "", "/workloads/jobs")
   const path = "/api/v1/jobs?history=true&limit=51"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
     [scoped(path)]: Array.from({ length: 51 }, (_, i) => ({ name: `job-${i}`, uid: `uid-${i}`, cursor: `cursor-${i}`, status: "Succeeded", historical: true })),
     [`${scoped(path)}&after=cursor-49`]: [{ name: "second-page", uid: "second", status: "Succeeded", historical: true }],
     [`${path}&group=research`]: [{ name: "research-job", uid: "research", status: "Succeeded", historical: true }],
@@ -2202,8 +2232,8 @@ test("saving a job's output as an artifact refreshes the catalog within the fres
 
 test("saving a version refreshes the artifact detail warmed under another group", async () => {
   const memberships2 = [
-    { id: "lab", display_name: "Lab", role: "member", default: true },
-    { id: "research", display_name: "Research", role: "member" },
+    { id: "lab", display_name: "Lab", role: "member", default: true, status: "active" },
+    { id: "research", display_name: "Research", role: "member", status: "active" },
   ]
   const versions = [{ id: "v1", version: 1, status: "approved" }, { id: "v2", version: 2, status: "private" }]
   let saved = false
@@ -3191,7 +3221,7 @@ test("Artifacts preserve workspace import failure without offering archive retry
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [], total: 0 },
     [scoped("/api/v1/artifacts/training")]: {
-      id: "training", name: "training", owner: "riley", owned: true,
+      id: "training", name: "training", owner: "riley", owned: true, creator: true,
       versions: [{
         id: "v1", version: 1, status: "private",
         import: { status: "failed", error: "Workspace import failed" },
@@ -3235,9 +3265,9 @@ test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation
     }
   })
   mockAPI(member, {
-    [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
     [scoped("/api/v1/artifacts/training")]: () => Response.json({
-      id: "training", name: "training", owner: "riley", owned: true,
+      id: "training", name: "training", owner: "riley", owned: true, creator: true,
       versions: [{ id: "v1", version: 1, status: "private", import: importStatus && {
         status: importStatus, error: importStatus === "failed" ? "Invalid archive contents" : undefined,
         can_retry_archive: importStatus === "failed",
@@ -3338,7 +3368,7 @@ test("Artifacts starts on the first page when switching groups", async () => {
 test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts"
-  const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
+  const training = { id: "training-id", name: "training", owner: "riley", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }
   const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
   const items = [training, copying]
   const fetch = mockAPI(member, {
@@ -3434,10 +3464,10 @@ test("Artifacts import retains its original group when the selected group change
   history.replaceState({}, "", "/artifacts")
   const path = "/api/v1/artifacts?type=dataset&limit=50&offset=0"
   const fetch = mockAPI(member, {
-    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true }, { id: "research", display_name: "Research", role: "member" }],
-    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
-    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
-    [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+    "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
+    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, creator: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] },
     "/api/v1/artifacts/a?group=research": () => Response.json({ message: "Artifact unavailable" }, { status: 404 }),
     "/api/v1/artifacts/a/import": {},
   })
@@ -3459,6 +3489,19 @@ test("Artifacts import retains its original group when the selected group change
     const request = fetch.mock.calls.find(([url, init]) => url === "/api/v1/artifacts/a/import" && init?.method === "POST")
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ version: 1, source: "workspace:data", group: "lab" })
   })
+})
+
+test("an artifact the caller manages without filling shows management only", async () => {
+  history.replaceState({}, "", "/artifacts?selected=shared")
+  mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [{ id: "shared", name: "shared", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/shared")]: { id: "shared", name: "shared", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+  })
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "shared" }))
+  // A group administrator manages the artifact but its versions are filled by their creator.
+  expect(sheet.getByRole("button", { name: "Delete" })).toBeVisible()
+  expect(sheet.queryByRole("button", { name: "New version" })).toBeNull()
 })
 
 test("Artifact files navigate folders and paginate", async () => {
@@ -5006,4 +5049,188 @@ test("internal legacy group IDs stay out of the edit dialog and the member sheet
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   const members = await openGroupAction("Legacy Lab", "Members")
   expect(members.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+})
+
+const labAdmin = { username: "riley", namespace: "riley", groups: ["lab"], role: "member" }
+const labAdminMemberships = [{ id: "lab", display_name: "Lab", role: "admin", default: true, status: "active" }]
+const labRoster = () => ({ id: "lab", display_name: "Lab", description: "", status: "active", cluster_queue: "", cohort: "",
+  allowed_datasets: [], datasets_overridden: false, billing_state: "normal", balance_micros: 0,
+  members: [
+    { tenant_id: "t-riley", username: "riley", role: "admin" },
+    { tenant_id: "t-sage", username: "sage", role: "member" },
+  ] })
+
+test("a group administrator manages the members of their group", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  const roster = labRoster()
+  const changes: [string, string][] = []
+  const fetch = mockAPI(labAdmin, {
+    "/api/v1/groups": labAdminMemberships,
+    "/api/v1/groups/lab": () => Response.json(roster),
+    "/api/v1/groups/lab/member-lookup?q=ash": [{ id: "t-ash", username: "ash" }],
+    "/api/v1/groups/lab/members/t-ash": (init: RequestInit) => {
+      changes.push([`${init?.method} members/t-ash`, String(init.body ?? "")])
+      if (init.method === "PUT") roster.members.push({ tenant_id: "t-ash", username: "ash", role: "member" })
+      if (init.method === "DELETE") roster.members = roster.members.filter((m) => m.tenant_id !== "t-ash")
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  // The administered group lists its members.
+  fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
+  const sheet = within(await screen.findByRole("dialog", { name: "Members of Lab" }))
+  expect(sheet.getByText("sage")).toBeVisible()
+  // Adding resolves the username through the lookup and sends the tenant ID.
+  fireEvent.change(sheet.getByLabelText("Add member by username"), { target: { value: "ash" } })
+  fireEvent.click(sheet.getByRole("button", { name: "Add" }))
+  await waitFor(() => expect(changes).toContainEqual(["PUT members/t-ash", JSON.stringify({ role: "member" })]))
+  // The reloaded roster carries the new member, whose role changes. Target the row: sage is a
+  // member too once the roster reloads.
+  const row = within(await sheet.findByRole("row", { name: /ash/ }))
+  fireEvent.click(row.getByRole("button", { name: "Make admin" }))
+  await waitFor(() => expect(changes).toContainEqual(["PUT members/t-ash", JSON.stringify({ role: "admin" })]))
+  // Removing goes through the confirm dialog, opened from the keyboard: the Radix trigger
+  // listens on pointerdown and keydown, not click.
+  fireEvent.keyDown(row.getByRole("button", { name: "Actions for ash" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
+  const confirm = within(screen.getByRole("dialog", { name: "Remove member" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Remove member" }))
+  // The deletion only counts once the reloaded roster has dropped the member.
+  await waitFor(() => expect(sheet.queryByText("ash")).toBeNull())
+  expect(changes).toContainEqual(["DELETE members/t-ash", ""])
+  expect(fetch).toHaveBeenCalled()
+})
+
+test("an owned artifact edits its metadata, shows its size and manages its versions", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const artifact = { id: "owned", name: "owned", owner: "riley", owned: true, creator: true, description: "First", tags: ["legacy"],
+    versions: [
+      { id: "v1", version: 1, status: "approved", size_bytes: 1536 },
+      { id: "v2", version: 2, status: "pending_approval", size_bytes: 2048 },
+      { id: "v3", version: 3, status: "private", size_bytes: 4096 },
+    ] }
+  const changes: [string, string][] = []
+  const fetch = mockAPI(member, {
+    [artifactPage("dataset")]: { artifacts: [artifact], total: 1 },
+    [scoped("/api/v1/artifacts/owned")]: () => Response.json(artifact),
+    "/api/v1/artifacts/owned": (init: RequestInit) => {
+      changes.push([init?.method ?? "", String(init.body)])
+      return Response.json(artifact)
+    },
+    "/api/v1/artifacts/owned/unpublish": (init: RequestInit) => {
+      changes.push(["POST /unpublish", ""])
+      return new Response(null, { status: 204 })
+    },
+    "/api/v1/artifacts/owned/versions/2/withdraw": (init: RequestInit) => {
+      changes.push(["POST /versions/2/withdraw", ""])
+      return Response.json(artifact.versions[1])
+    },
+    "/api/v1/artifacts/owned/versions/3": (init: RequestInit) => {
+      changes.push(["DELETE /versions/3", ""])
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  // The listing renders the recorded size of the latest version.
+  expect(await screen.findByText("4 KiB")).toBeVisible()
+  // Opening the sheet shows the management buttons of the owner.
+  fireEvent.click(await screen.findByRole("button", { name: "owned" }))
+  const sheet = within(await screen.findByRole("dialog", { name: "owned" }))
+  fireEvent.click(sheet.getByRole("button", { name: "Edit" }))
+  const edit = within(screen.getByRole("dialog", { name: "Edit owned" }))
+  fireEvent.change(edit.getByLabelText("Description"), { target: { value: "Rewritten" } })
+  fireEvent.click(edit.getByRole("button", { name: "Save" }))
+  await waitFor(() => expect(changes).toContainEqual(["PATCH", JSON.stringify({ description: "Rewritten", tags: ["legacy"] })]))
+  fireEvent.click(sheet.getByRole("button", { name: "Unpublish" }))
+  await waitFor(() => expect(changes).toContainEqual(["POST /unpublish", ""]))
+  // Withdrawing a pending request goes through the version menu, opened from the keyboard.
+  const pending = sheet.getByRole("button", { name: "Version v2 actions" })
+  pending.focus()
+  fireEvent.keyDown(pending, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Withdraw" }))
+  await waitFor(() => expect(changes).toContainEqual(["POST /versions/2/withdraw", ""]))
+  // Deleting a private version confirms first.
+  const deletable = sheet.getByRole("button", { name: "Version v3 actions" })
+  deletable.focus()
+  fireEvent.keyDown(deletable, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete version" }))
+  const confirm = within(screen.getByRole("dialog", { name: "Delete v3 of owned?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete version" }))
+  await waitFor(() => expect(changes).toContainEqual(["DELETE /versions/3", ""]))
+})
+
+test("patching a secret changes single keys without touching the others", async () => {
+  history.replaceState({}, "", "/storage")
+  let patch: object | undefined
+  const fetch = mockAPI(member, {
+    [secretsPath]: () => Response.json([{ name: "demo", keys: ["OLD_KEY", "TOKEN"] }]),
+    [`${secretsPath}/demo`]: (init: RequestInit) => {
+      if (init.method === "PATCH") {
+        patch = JSON.parse(String(init.body))
+        return Response.json({ name: "demo", keys: ["TOKEN", "NEW"] })
+      }
+      return Response.json([{ name: "demo", keys: ["TOKEN", "NEW"] }])
+    },
+  })
+  const panel = within(await openSecrets())
+  fireEvent.click(await panel.findByRole("button", { name: "Patch demo" }))
+  const form = within(screen.getByRole("dialog", { name: "Patch demo" }))
+  fireEvent.change(form.getByLabelText("Key 1"), { target: { value: "NEW" } })
+  fireEvent.change(form.getByLabelText("Value 1"), { target: { value: "fresh" } })
+  fireEvent.click(form.getAllByRole("checkbox")[0])
+  fireEvent.click(form.getByRole("button", { name: "Patch secret" }))
+  await waitFor(() => expect(patch).toEqual({ set: { NEW: "fresh" }, remove: ["OLD_KEY"] }))
+  expect(fetch.mock.calls.filter(([url, init]) => url === `${secretsPath}/demo` && init?.method === "PATCH")).toHaveLength(1)
+})
+
+test("a platform administrator can delete an artifact of another tenant", async () => {
+  history.replaceState({}, "", "/artifacts")
+  const fetch = mockAPI(admin, {
+    [artifactPage("dataset")]: { artifacts: [{ id: "theirs", name: "theirs", owner: "group/lab", owned: false, creator: false, versions: [{ id: "tv1", version: 1, status: "approved" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/theirs")]: { id: "theirs", name: "theirs", owner: "group/lab", owned: false, creator: false, versions: [{ id: "tv1", version: 1, status: "approved" }] },
+    "/api/v1/artifacts/theirs": () => new Response(null, { status: 204 }),
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole("button", { name: "theirs" }))
+  const sheet = within(await screen.findByRole("dialog", { name: "theirs" }))
+  // The platform administrator neither owns nor created the artifact; Delete is theirs alone
+  // here - no New version, no Edit.
+  expect(sheet.queryByRole("button", { name: "New version" })).toBeNull()
+  expect(sheet.queryByRole("button", { name: "Edit" })).toBeNull()
+  fireEvent.click(sheet.getByRole("button", { name: "Delete" }))
+  const confirm = within(screen.getByRole("dialog", { name: "Delete theirs?" }))
+  fireEvent.click(confirm.getByRole("button", { name: "Delete" }))
+  await waitFor(() => expect(fetch.mock.calls.some(([url, init]) =>
+    url === "/api/v1/artifacts/theirs" && init?.method === "DELETE")).toBe(true))
+})
+
+test("the approvals page previews a pending version for an administrator outside every group", async () => {
+  history.replaceState({}, "", "/admin/artifacts")
+  mockAPI(admin, {
+    "/api/v1/admin/artifacts/pending": [{ id: "pv1", artifact_id: "a1", owner: "group/lab", name: "weights", type: "dataset", version: 1, status: "pending_approval", size_bytes: 10 }],
+    "/api/v1/admin/storage/settings": { require_public_approval: true },
+    "/api/v1/artifact-versions/pv1/files": { entries: [{ name: "weights.bin", size: 10 }] },
+  })
+  render(<App />)
+  // The administrator belongs to no group; the preview must not answer the group scope.
+  fireEvent.click(await screen.findByRole("button", { name: "Browse" }))
+  expect(await screen.findByRole("dialog", { name: "weights v1 files" })).toBeVisible()
+  expect(await screen.findByText("weights.bin")).toBeVisible()
+})
+
+test("a group administrator's /admin/groups survives the memberships loading", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  let release!: (response: Response) => void
+  const hold = new Promise<Response>((resolve) => { release = resolve })
+  mockAPI(labAdmin, {
+    "/api/v1/groups": () => hold,
+    "/api/v1/groups/lab": labRoster(),
+  })
+  render(<App />)
+  // Releasing the memberships after the first render must not bounce the route to /overview.
+  release(Response.json(labAdminMemberships))
+  expect(await screen.findByRole("heading", { name: "Groups" })).toBeVisible()
+  fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
+  expect(await screen.findByRole("dialog", { name: "Members of Lab" })).toBeVisible()
+  expect(location.pathname).toBe("/admin/groups")
 })

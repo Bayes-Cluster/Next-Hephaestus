@@ -7,14 +7,17 @@ type GroupMembership struct {
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
 	Default     bool   `json:"default"`
+	Status      string `json:"status"`
 }
 
 // Group owns the balance, the ClusterQueue and the dataset allowlist that its members'
-// workloads use. Its ID is derived from the display name at creation and never changes.
+// workloads use. Its ID is derived from the display name at creation and never changes. An
+// archived group refuses new workloads but keeps its history and its running workloads.
 type Group struct {
 	ID                 string        `json:"id"`
 	DisplayName        string        `json:"display_name"`
 	Description        string        `json:"description"`
+	Status             string        `json:"status"`
 	ClusterQueue       string        `json:"cluster_queue"`
 	Cohort             string        `json:"cohort"`
 	AllowedDatasets    []string      `json:"allowed_datasets"`
@@ -31,6 +34,13 @@ type GroupMember struct {
 	Role     string `json:"role"`
 }
 
+// GroupMemberCandidate is one active tenant a group administrator may add to their group,
+// found by a username prefix search.
+type GroupMemberCandidate struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
 // CreateGroupRequest names a new group. The server derives its ID from the display name.
 type CreateGroupRequest struct {
 	DisplayName string `json:"display_name"`
@@ -38,10 +48,11 @@ type CreateGroupRequest struct {
 }
 
 // GroupPatch changes a group. A field left out keeps its value; the audit entry records only
-// the fields that were set.
+// the fields that were set. Status moves a group between active and archived.
 type GroupPatch struct {
 	DisplayName          *string   `json:"display_name,omitempty"`
 	Description          *string   `json:"description,omitempty"`
+	Status               *string   `json:"status,omitempty"`
 	ClusterQueue         *string   `json:"cluster_queue,omitempty"`
 	Cohort               *string   `json:"cohort,omitempty"`
 	AllowedDatasets      *[]string `json:"allowed_datasets,omitempty"`

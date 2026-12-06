@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"io"
 )
@@ -33,6 +34,10 @@ type Service interface {
 	GetWorkflow(ctx context.Context, name string) (out api.WorkflowInfo, err error)
 	WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (api.WorkflowInfo, error)
 	Groups(ctx context.Context) (out []api.GroupMembership, err error)
+	GetGroup(ctx context.Context, group string) (out api.Group, err error)
+	LookupGroupMembers(ctx context.Context, group, q string) (out []api.GroupMemberCandidate, err error)
+	RemoveGroupMember(ctx context.Context, group, tenant string) error
+	SetGroupMember(ctx context.Context, group, tenant, role string) error
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
@@ -44,6 +49,7 @@ type Service interface {
 	ListSecrets(ctx context.Context) (out []api.SecretInfo, err error)
 	ListStorageSources(ctx context.Context) ([]api.StorageSource, error)
 	ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error)
+	StorageClasses(ctx context.Context) (out []config.StorageClass, err error)
 	ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error)
 	Logs(ctx context.Context, name, pod string, tail int, follow bool, w io.Writer) error
 	NewArtifactVersion(ctx context.Context, id string) (api.ArtifactVersion, error)

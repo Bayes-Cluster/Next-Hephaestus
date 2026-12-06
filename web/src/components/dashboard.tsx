@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
-import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Copy, Inbox, LoaderCircle, SearchX } from "lucide-react"
+import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -115,16 +115,6 @@ export function DetailField({ label, children }: { label: ReactNode; children?: 
   return <div className="grid min-w-0 gap-1">
     <dt className="text-xs text-muted-foreground">{label}</dt>
     <dd className="wrap-anywhere text-sm">{children == null || children === "" ? <span className="text-muted-foreground">—</span> : children}</dd>
-  </div>
-}
-
-export function CopyableCode({ value, label = "Copy" }: { value: string; label?: string }) {
-  return <div className="flex min-w-0 items-center gap-2 rounded-md border bg-muted/50 px-2 py-1">
-    <code className={cn(numeric, "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-xs")}>{value}</code>
-    <Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={async (event) => {
-      const container = event.currentTarget.closest<HTMLElement>('[role="dialog"]') ?? undefined
-      if (!await copyWithToast(value, "Copied", container)) toast.error("Unable to copy")
-    }}><Copy /></Button>
   </div>
 }
 

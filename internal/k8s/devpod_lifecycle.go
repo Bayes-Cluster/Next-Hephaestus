@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"maps"
 	"strconv"
 	"time"
@@ -19,51 +18,47 @@ func (m *DevPods) authorizeDevPodGroup(ctx context.Context, d *apps.Deployment) 
 		return api.Group{}, nil
 	}
 	groupID := d.Labels[groupLabel]
-	var tenantID string
 	if groupID == "" {
-		var err error
-		tenantID, groupID, err = m.dataStore.LegacyWorkloadGroup(ctx, d.Namespace)
-		if err != nil {
-			return api.Group{}, fmt.Errorf("resolve legacy DevPod %s/%s billing group: %w", d.Namespace, d.Name, err)
-		}
-	} else {
-		tenant, err := m.dataStore.TenantByNamespace(ctx, d.Namespace)
-		if err != nil {
-			return api.Group{}, err
-		}
-		tenantID = tenant.ID
+		// A DevPod without a billing group has none to bill: refuse the operation.
+		return api.Group{}, api.Error{Code: "FORBIDDEN", Message: "DevPod has no billing group"}
 	}
-	group, err := m.dataStore.SelectGroup(ctx, tenantID, groupID)
+	tenant, err := m.dataStore.TenantByNamespace(ctx, d.Namespace)
+	if err != nil {
+		return api.Group{}, err
+	}
+	group, err := m.dataStore.SelectGroup(ctx, tenant.ID, groupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Group{}, api.Error{Code: "FORBIDDEN", Message: "Tenant has no membership in this DevPod's billing group."}
-	}
-	if err == nil && d.Labels[groupLabel] == "" {
-		d.Labels[groupLabel] = groupID
-		if d.Spec.Template.Labels == nil {
-			d.Spec.Template.Labels = map[string]string{}
-		}
-		d.Spec.Template.Labels[groupLabel] = groupID
 	}
 	return group, err
 }
 
-func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) error {
+func (m *DevPods) checkDevPodBilling(ctx context.Context, d *apps.Deployment, resize bool) (api.Group, error) {
 	g, err := m.authorizeDevPodGroup(ctx, d)
 	if err != nil {
-		return err
+		return api.Group{}, err
 	}
 	hold := api.Error{Code: "BILLING_HOLD", Message: "DevPod is on billing hold. Restore the group balance to resume."}
 	if devStopReason(d) == stopBilling {
-		return hold
+		return g, hold
 	}
 	if m.cfg.Billing.Mode != "prepaid" || m.dataStore == nil {
-		return nil
+		return g, nil
 	}
 	if g.BillingState == "suspended" {
-		return hold
+		return g, hold
 	}
 	if resize && g.BalanceMicros < 0 {
-		return api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore the group balance before resizing this DevPod."}
+		return g, api.Error{Code: "INSUFFICIENT_BALANCE", Message: "Restore the group balance before resizing this DevPod."}
+	}
+	return g, nil
+}
+
+// archivedGroup refuses a group whose status is archived. Reads and the running workloads keep
+// working; only new lifecycle activity is refused.
+func archivedGroup(g api.Group) error {
+	if g.Status == "archived" {
+		return api.Error{Code: "CONFLICT", Message: "group is archived"}
 	}
 	return nil
 }
@@ -80,20 +75,35 @@ func (m *DevPods) StopDevPod(ctx context.Context, ns, name string) (api.DevPodIn
 }
 
 func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodInfo, error) {
+	d, err := m.devDeployment(ctx, ns, name)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	// The archived refusal precedes everything, including the running no-op below: an archived
+	// group starts nothing, while its running DevPods keep running and stay reachable.
+	g, err := m.checkDevPodBilling(ctx, d, false)
+	if err != nil {
+		return api.DevPodInfo{}, err
+	}
+	if err := archivedGroup(g); err != nil {
+		return api.DevPodInfo{}, err
+	}
+	if devStopReason(d) == "" {
+		// An idempotent start resets nothing and answers the status the user sees.
+		return m.describeDevPod(ctx, d, nil)
+	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
-		if err := m.checkDevPodBilling(ctx, d, false); err != nil {
+		g, err := m.checkDevPodBilling(ctx, d, false)
+		if err != nil {
+			return false, err
+		}
+		// The group may have been archived between the read and the locked retry.
+		if err := archivedGroup(g); err != nil {
 			return false, err
 		}
 		startDevPodRun(d, time.Now())
 		return true, nil
 	})
-}
-
-func (m *DevPods) ResizeDevPod(ctx context.Context, ns, name, flavor string) (api.DevPodInfo, error) {
-	if flavor == "" {
-		return api.DevPodInfo{}, invalid("flavor is required")
-	}
-	return m.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: flavor})
 }
 
 func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
@@ -154,7 +164,11 @@ func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 }
 
 func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor string) error {
-	if err := m.checkDevPodBilling(ctx, d, true); err != nil {
+	g, err := m.checkDevPodBilling(ctx, d, true)
+	if err != nil {
+		return err
+	}
+	if err := archivedGroup(g); err != nil {
 		return err
 	}
 	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
@@ -168,6 +182,24 @@ func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 	spec := &d.Spec.Template.Spec
 	if len(spec.Containers) == 0 || len(spec.Containers) > 1 && spec.Containers[0].Name != containerName {
 		return api.Error{Code: "NOT_READY", Message: "DevPod has no workload container"}
+	}
+	// A flavor change re-checks the limits the DevPod already carries: a smaller flavor cannot
+	// host the shm or scratch size the DevPod was created with.
+	limits := m.dataStore.EffectiveSettings(ctx, m.cfg).Server
+	for _, volume := range spec.Volumes {
+		if volume.EmptyDir == nil || volume.EmptyDir.SizeLimit == nil {
+			continue
+		}
+		switch volume.Name {
+		case "shm":
+			if err := exceedsCaps("shm", *volume.EmptyDir.SizeLimit, []string{f.Memory, f.MaxSHMSize, limits.MaxSHMSize}); err != nil {
+				return err
+			}
+		case "scratch":
+			if err := exceedsCaps("scratch", *volume.EmptyDir.SizeLimit, []string{f.MaxScratchSize, limits.MaxScratchSize}); err != nil {
+				return err
+			}
+		}
 	}
 	resized := m.jobs.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec
 	spec.Containers[0].Resources = resized.Containers[0].Resources

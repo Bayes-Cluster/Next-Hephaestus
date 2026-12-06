@@ -210,7 +210,7 @@ type CreateDevPodRequest struct {
 	Ports              []int             `json:"ports,omitempty"`
 	OnIdle             string            `json:"on_idle,omitempty" jsonschema:"Idle policy: stop, delete, or off"`
 	IdleTimeoutMinutes int               `json:"idle_timeout_minutes,omitempty"`
-	MaxRuntimeMinutes  int               `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default"`
+	MaxRuntimeMinutes  int               `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default, negative turns the limit off"`
 }
 
 type DevPodInfo struct {

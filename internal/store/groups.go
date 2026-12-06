@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -14,16 +15,16 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// membershipColumns selects a membership with its group's display name, and whether it is the
-// tenant's default group.
-const membershipColumns = `m.group_id,g.display_name,m.role,COALESCE(m.group_id=t.default_group_id,FALSE)`
+// membershipColumns selects a membership with its group's display name and status, and whether
+// it is the tenant's default group.
+const membershipColumns = `m.group_id,g.display_name,m.role,COALESCE(m.group_id=t.default_group_id,FALSE),g.status`
 
-// groupColumns selects a group's display name, description, queue binding, dataset allowlist
-// and billing state.
-const groupColumns = `g.id,g.display_name,g.description,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
+// groupColumns selects a group's display name, description, status, queue binding, dataset
+// allowlist and billing state.
+const groupColumns = `g.id,g.display_name,g.description,g.status,g.cluster_queue,g.cohort,g.allowed_datasets,g.billing_state,g.balance_micros,g.warning_since`
 
 func scanMembership(row scanner) (m api.GroupMembership, err error) {
-	err = row.Scan(&m.ID, &m.DisplayName, &m.Role, &m.Default)
+	err = row.Scan(&m.ID, &m.DisplayName, &m.Role, &m.Default, &m.Status)
 	return
 }
 
@@ -43,7 +44,7 @@ func scanGroup(row scanner) (api.Group, error) {
 	var g api.Group
 	var datasets string
 	var warning sql.NullInt64
-	if err := row.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
+	if err := row.Scan(&g.ID, &g.DisplayName, &g.Description, &g.Status, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning); err != nil {
 		return g, err
 	}
 	return decodeGroup(g, datasets, warning)
@@ -191,7 +192,7 @@ func (s *Store) CreateGroup(ctx context.Context, req api.CreateGroupRequest, act
 				}
 				continue
 			}
-			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description,
+			group = api.Group{ID: id, DisplayName: req.DisplayName, Description: req.Description, Status: "active",
 				AllowedDatasets: []string{}, BillingState: "normal", Members: []api.GroupMember{}}
 			return s.audit(ctx, tx, actor, "group.create", id, string(detail))
 		}
@@ -231,8 +232,8 @@ func (s *Store) UpdateGroup(ctx context.Context, id string, p api.GroupPatch, ac
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE groups SET display_name=COALESCE(?,display_name),description=COALESCE(?,description),
-			cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
-			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), name, description, p.ClusterQueue, p.Cohort, datasets, id)
+			status=COALESCE(?,status),cluster_queue=COALESCE(?,cluster_queue),cohort=COALESCE(?,cohort),
+			allowed_datasets=COALESCE(?,allowed_datasets) WHERE id=?`), name, description, p.Status, p.ClusterQueue, p.Cohort, datasets, id)
 		if err != nil {
 			return err
 		}
@@ -284,7 +285,9 @@ func (s *Store) authorizeGroupAdmin(ctx context.Context, tx *sql.Tx, u api.UserI
 }
 
 // SetGroupMember adds a tenant to a group or changes its role. The caller must still be a
-// platform admin or one of the group's administrators when the change is made. An unknown
+// platform admin or one of the group's administrators when the change is made. A suspended
+// tenant cannot join the group, and the change is refused when it would leave the group without
+// an administrator whose tenant is active while at least one other member remains. An unknown
 // group or tenant and a caller outside the group return sql.ErrNoRows.
 func (s *Store) SetGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID, role string) error {
 	return s.WithGroupSubmissionLock(ctx, groupID, func(ctx context.Context) error {
@@ -297,8 +300,22 @@ func (s *Store) setGroupMember(ctx context.Context, u api.UserInfo, groupID, ten
 		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
 			return err
 		}
-		var tenant string
-		if err := tx.QueryRowContext(ctx, s.bind(`SELECT id FROM tenants WHERE id=?`), tenantID).Scan(&tenant); err != nil {
+		var status string
+		if err := tx.QueryRowContext(ctx, s.bind(`SELECT status FROM tenants WHERE id=?`), tenantID).Scan(&status); err != nil {
+			return err
+		}
+		// A suspended tenant is refused only when it would join the group: changing or removing
+		// an existing membership stays with the administrator, and a pending tenant may be
+		// pre-assigned before its approval.
+		var role0 string
+		memberErr := tx.QueryRowContext(ctx, s.bind(`SELECT role FROM group_members WHERE group_id=? AND tenant_id=?`), groupID, tenantID).Scan(&role0)
+		if !errors.Is(memberErr, sql.ErrNoRows) && memberErr != nil {
+			return memberErr
+		}
+		if status == "suspended" && errors.Is(memberErr, sql.ErrNoRows) {
+			return api.Error{Code: "FORBIDDEN", Message: "tenant is suspended"}
+		}
+		if err := s.guardLastAdmin(ctx, tx, groupID, tenantID, false, role); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.bind(`INSERT INTO group_members (group_id,tenant_id,role) VALUES (?,?,?)
@@ -315,7 +332,9 @@ func (s *Store) setGroupMember(ctx context.Context, u api.UserInfo, groupID, ten
 
 // RemoveGroupMember revokes a membership and the default selection that used it. The caller
 // must still be a platform admin or one of the group's administrators when the membership is
-// removed. A missing group or membership and a caller outside the group return sql.ErrNoRows.
+// removed, and the removal is refused when it would leave the group without an administrator
+// whose tenant is active while at least one other member remains. A missing group or
+// membership and a caller outside the group return sql.ErrNoRows.
 func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
 	return s.WithGroupSubmissionLock(ctx, groupID, func(ctx context.Context) error {
 		return s.removeGroupMember(ctx, u, groupID, tenantID)
@@ -325,6 +344,9 @@ func (s *Store) RemoveGroupMember(ctx context.Context, u api.UserInfo, groupID, 
 func (s *Store) removeGroupMember(ctx context.Context, u api.UserInfo, groupID, tenantID string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR UPDATE"); err != nil {
+			return err
+		}
+		if err := s.guardLastAdmin(ctx, tx, groupID, tenantID, true, ""); err != nil {
 			return err
 		}
 		// Serialize default selection with membership removal for the same tenant.
@@ -349,6 +371,72 @@ func (s *Store) removeGroupMember(ctx context.Context, u api.UserInfo, groupID, 
 		}
 		return s.audit(ctx, tx, u.Username, "group.member.remove", groupID, detail)
 	})
+}
+
+// guardLastAdmin refuses a membership change that would leave the group with no administrator
+// whose tenant is active while at least one other member remains. A sole member can always
+// leave, because an empty group can be deleted. The caller's transaction holds the group row
+// lock, so concurrent membership changes serialize on it.
+func (s *Store) guardLastAdmin(ctx context.Context, tx *sql.Tx, groupID, tenantID string, removing bool, newRole string) error {
+	var role, status string
+	err := tx.QueryRowContext(ctx, s.bind(`SELECT m.role,t.status FROM group_members m JOIN tenants t ON t.id=m.tenant_id
+		WHERE m.group_id=? AND m.tenant_id=?`), groupID, tenantID).Scan(&role, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // Adding a member never removes an administrator.
+	}
+	if err != nil {
+		return err
+	}
+	if role != "admin" || !removing && newRole == "admin" {
+		return nil
+	}
+	var members, activeAdmins int
+	if err := tx.QueryRowContext(ctx, s.bind(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN m.role='admin' AND t.status='active' THEN 1 ELSE 0 END),0)
+		FROM group_members m JOIN tenants t ON t.id=m.tenant_id WHERE m.group_id=?`), groupID).Scan(&members, &activeAdmins); err != nil {
+		return err
+	}
+	// Only a change that removes the target's active administratorship can empty the count.
+	if status == "active" {
+		activeAdmins--
+	}
+	if removing {
+		members--
+	}
+	if activeAdmins <= 0 && members >= 1 {
+		return api.Error{Code: "CONFLICT", Message: "group needs an active administrator"}
+	}
+	return nil
+}
+
+// MemberLookup lists the active tenants whose username contains the search text, so a group
+// administrator can add a member without access to the platform tenant list. An exact username
+// match sorts first, so a lookup used as a resolver cannot miss behind ten partial matches. It
+// admits only the administrators of the group and caps the page.
+func (s *Store) MemberLookup(ctx context.Context, u api.UserInfo, groupID, q string, limit int) ([]api.GroupMemberCandidate, error) {
+	var candidates []api.GroupMemberCandidate
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := s.authorizeGroupAdmin(ctx, tx, u, groupID, " FOR SHARE"); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, s.bind(`SELECT id,username FROM tenants
+			WHERE status='active' AND username LIKE ? ESCAPE '!' ORDER BY (username=?) DESC, username LIMIT ?`),
+			likeContains(strings.TrimSpace(q)), strings.TrimSpace(q), limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		candidates = []api.GroupMemberCandidate{}
+		for rows.Next() {
+			var c api.GroupMemberCandidate
+			if err := rows.Scan(&c.ID, &c.Username); err != nil {
+				return err
+			}
+			candidates = append(candidates, c)
+		}
+		return rows.Err()
+	})
+	return candidates, err
 }
 
 // nameOrder lists groups under the names they are shown by.
@@ -397,6 +485,13 @@ func (s *Store) GroupByID(ctx context.Context, id string) (api.Group, error) {
 	return scanGroup(s.db.QueryRowContext(ctx, s.bind(`SELECT `+groupColumns+` FROM groups g WHERE g.id=?`), id))
 }
 
+// GroupRole returns a tenant's role in a group: "admin" or "member". A caller outside the
+// group and a missing group return sql.ErrNoRows.
+func (s *Store) GroupRole(ctx context.Context, tenantID, groupID string) (string, error) {
+	var role string
+	return role, s.db.QueryRowContext(ctx, s.bind(`SELECT role FROM group_members WHERE tenant_id=? AND group_id=?`), tenantID, groupID).Scan(&role)
+}
+
 // SelectGroup returns the record of the group a tenant acts under. An empty groupID selects the
 // tenant's default group. A tenant without a default and a caller outside the group return
 // sql.ErrNoRows.
@@ -438,7 +533,7 @@ func roster(rows *sql.Rows) ([]api.Group, error) {
 		var datasets string
 		var warning sql.NullInt64
 		var member, username, role sql.NullString
-		if err := rows.Scan(&g.ID, &g.DisplayName, &g.Description, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
+		if err := rows.Scan(&g.ID, &g.DisplayName, &g.Description, &g.Status, &g.ClusterQueue, &g.Cohort, &datasets, &g.BillingState, &g.BalanceMicros, &warning, &member, &username, &role); err != nil {
 			return nil, err
 		}
 		group, err := decodeGroup(g, datasets, warning)

@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { invalidateWorkloadCounts, mutate, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
-import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, type DevPodPolicy } from "@/lib/devpod-policy"
+import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, runtimeLimitValue, type DevPodPolicy } from "@/lib/devpod-policy"
 import { formatCPU, formatDate, formatMemory, number } from "@/lib/format"
 import type { DevPodInfo, FlavorInfo, ImageInfo, WorkloadMetrics } from "@/lib/types"
 import { WorkloadDetail } from "./workload-details"
@@ -58,13 +58,13 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
         throw new Error("Ports must be unique integers between 1024 and 65535.")
       }
       const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
-      const maxRuntime = minutes(policy.maxRuntime, "Max runtime")
+      const maxRuntime = runtimeLimitValue(policy.maxRuntime, "Max runtime")
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
       const response = await mutate(devPodsPath, "POST", {
         ...(group && { group }), ...(name && { name }), image, flavor, ...(bindings.length > 0 && { bindings }), ...(ports.length > 0 && { ports }),
         ...(policy.onIdle !== "stop" && { on_idle: policy.onIdle }), ...(idleTimeout && { idle_timeout_minutes: idleTimeout }),
-        ...(maxRuntime && { max_runtime_minutes: maxRuntime }),
+        ...(maxRuntime !== undefined && { max_runtime_minutes: maxRuntime }),
       })
       const pod: DevPodInfo = await response.json()
       await updateDevPodInventory(client, pod, false)
@@ -86,6 +86,7 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
 function PolicyFields({ policy, onChange }: { policy: DevPodPolicy; onChange: (policy: DevPodPolicy) => void }) {
   const set = (field: keyof DevPodPolicy) => (event: ChangeEvent<HTMLInputElement>) =>
     onChange({ ...policy, [field]: event.target.value })
+  const runtimeMode = policy.maxRuntime === "off" ? "off" : policy.maxRuntime ? "limit" : "default"
   return <>
     <Field label="Idle policy">{(id) => <Select value={policy.onIdle} onValueChange={(onIdle) => onChange({ ...policy, onIdle })}>
       <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
@@ -97,8 +98,17 @@ function PolicyFields({ policy, onChange }: { policy: DevPodPolicy; onChange: (p
     </Select>}</Field>
     {policy.onIdle !== "off" && <TextField label="Idle timeout (minutes)" type="number" min={1} step={1}
       placeholder="Platform default" value={policy.idleTimeout} onChange={set("idleTimeout")} />}
-    <TextField label="Max runtime (minutes)" type="number" min={1} step={1}
-      placeholder="Platform default" value={policy.maxRuntime} onChange={set("maxRuntime")} />
+    <Field label="Max runtime">{(id) => <Select value={runtimeMode}
+      onValueChange={(mode) => onChange({ ...policy, maxRuntime: mode === "off" ? "off" : "" })}>
+      <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="default">Platform default</SelectItem>
+        <SelectItem value="limit">Limit</SelectItem>
+        <SelectItem value="off">Off</SelectItem>
+      </SelectContent>
+    </Select>}</Field>
+    {runtimeMode !== "off" && <TextField label="Max runtime (minutes)" type="number" min={1} step={1}
+      placeholder="Platform default" value={policy.maxRuntime} onChange={set("maxRuntime")} />}
   </>
 }
 
@@ -211,12 +221,12 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
         if (!flavor || flavor === pod.flavor) throw new Error("Select a different flavor.")
         await mutate(path, "PATCH", { flavor })
       } else if (action === "Edit") {
-        // A cleared limit sends zero, which restores the platform default.
+        // A cleared limit sends zero, which restores the platform default; "off" sends -1.
         await mutate(path, "PATCH", {
           ...(policy.onIdle !== current.onIdle && { on_idle: policy.onIdle }),
           ...(policy.onIdle !== "off" && policy.idleTimeout !== current.idleTimeout &&
             { idle_timeout_minutes: minutes(policy.idleTimeout, "Idle timeout") ?? 0 }),
-          ...(policy.maxRuntime !== current.maxRuntime && { max_runtime_minutes: minutes(policy.maxRuntime, "Max runtime") ?? 0 }),
+          ...(policy.maxRuntime !== current.maxRuntime && { max_runtime_minutes: runtimeLimitValue(policy.maxRuntime, "Max runtime") ?? 0 }),
         })
       } else if (action === "Delete") {
         await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")

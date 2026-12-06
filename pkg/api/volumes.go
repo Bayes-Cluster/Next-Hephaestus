@@ -54,12 +54,17 @@ type VolumeInfo struct {
 	StorageClass string      `json:"storage_class"`
 	AccessMode   string      `json:"access_mode"`
 	Size         string      `json:"size"`
+	ActualSize   string      `json:"actual_size"`
+	ResizeStatus string      `json:"resize_status"`
 	Phase        string      `json:"phase"`
 	CreatedAt    time.Time   `json:"created_at"`
 	MountedBy    []VolumeUse `json:"mounted_by"`
 }
 
+// VolumeUse names one workload that mounts a volume. A stopped DevPod still lists here as a
+// hint, but no longer blocks deleting the volume it mounted.
 type VolumeUse struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Stopped bool   `json:"stopped"`
 }

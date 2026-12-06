@@ -220,6 +220,16 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	}
 }
 
+// reportCopiedSize answers the copy's outcome and reports the bytes the walk laid down as the
+// termination message the reconciler reads. A failed copy keeps the message empty, so the log
+// fallback carries the error.
+func reportCopiedSize(written int64, err error) error {
+	if err != nil {
+		return err
+	}
+	return os.WriteFile("/dev/termination-log", []byte(strconv.FormatInt(written, 10)), 0644)
+}
+
 func runStorageHelper(ctx context.Context, args []string) error {
 	switch {
 	case len(args) >= 5 && args[0] == "scan-job-metrics":
@@ -268,13 +278,20 @@ func runStorageHelper(ctx context.Context, args []string) error {
 		usage, err := storage.ExportPlatform(ctx, args[1], args[2], os.Stdin)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))
 	case len(args) == 5 && args[0] == "artifact-copy":
-		return storage.CopyArtifact(args[1], args[2], args[3], args[4])
+		return reportCopiedSize(storage.CopyArtifact(args[1], args[2], args[3], args[4]))
 	case len(args) == 4 && args[0] == "artifact-import-workspace":
-		return storage.CopyArtifact(args[1], args[2], args[3], "")
+		return reportCopiedSize(storage.CopyArtifact(args[1], args[2], args[3], ""))
 	case len(args) == 3 && args[0] == "prefetch":
 		return storage.Prefetch(ctx, args[1], args[2])
-	case len(args) == 3 && args[0] == "prefetch-external":
-		return storage.PrefetchExternal(ctx, args[1], args[2])
+	case len(args) >= 3 && args[0] == "prefetch-external":
+		written, err := storage.PrefetchExternal(ctx, args[1], args[2])
+		// The argument gates the report because the workload init container shares this
+		// subcommand and its termination message is not a size. A failed run leaves the
+		// message to the error the log fallback carries.
+		if err == nil && len(args) > 3 && args[3] == "report-size" {
+			err = os.WriteFile("/dev/termination-log", []byte(strconv.FormatInt(written, 10)), 0644)
+		}
+		return err
 	case len(args) == 3 && args[0] == "export-external":
 		usage, err := storage.ExportExternal(ctx, args[1], args[2])
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(usage))

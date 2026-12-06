@@ -100,6 +100,15 @@ func (s *Store) RetryExport(ctx context.Context, tenant, id string) (bool, error
 	return changed(result, err)
 }
 
+// CancelExport marks a queued or running export canceled. A running attempt loses its lease at
+// the next renewal, because the renewal refuses to overwrite a row that is no longer running;
+// a canceled export never becomes pending again, so retry stays failed-only.
+func (s *Store) CancelExport(ctx context.Context, tenant, id string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, s.bind("UPDATE data_exports SET status='canceled',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','running')"),
+		time.Now().Unix(), tenant, id)
+	return changed(result, err)
+}
+
 // The attempt number fences completion and cleanup after a worker loses its lease.
 func (s *Store) ClaimExport(ctx context.Context, now time.Time, stale time.Duration) (api.DataExport, error) {
 	lock := ""

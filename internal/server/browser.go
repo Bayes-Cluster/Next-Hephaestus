@@ -214,6 +214,9 @@ func submitGroup[T any](ctx context.Context, s server, u api.UserInfo, id string
 			return err
 		}
 		group := config.Group(ctx)
+		if group.Status == "archived" {
+			return denied("CONFLICT", "group is archived")
+		}
 		if state := group.BillingState; s.billingMode() == "prepaid" && (state == "suspended" || state == "warning" && s.cfg.Billing.BlockDuringWarning) {
 			return denied("PAYMENT_REQUIRED", "group has an outstanding balance")
 		}

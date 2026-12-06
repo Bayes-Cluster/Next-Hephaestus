@@ -24,6 +24,10 @@ var migrations = []string{
 		role TEXT NOT NULL CHECK (role IN ('admin','member')),
 		PRIMARY KEY (tenant_id,group_id)
 	)`,
+	`CREATE TABLE IF NOT EXISTS retired_group_ids (
+		group_id TEXT PRIMARY KEY, retired_at BIGINT NOT NULL
+	)`,
+	`DROP TABLE IF EXISTS legacy_workload_groups`,
 	`CREATE TABLE IF NOT EXISTS artifacts (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
 		owner TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('dataset','model')),
@@ -57,6 +61,8 @@ var migrations = []string{
   entry_type TEXT NOT NULL, amount_micros BIGINT NOT NULL, balance_after_micros BIGINT NOT NULL,
   reference_id TEXT NOT NULL, note TEXT NOT NULL, created_by TEXT NOT NULL, created_at BIGINT NOT NULL
  )`,
+	`CREATE INDEX IF NOT EXISTS usage_group_time ON usage_buckets (group_id,bucket_start)`,
+	`CREATE INDEX IF NOT EXISTS ledger_group_time ON ledger_entries (group_id,created_at)`,
 	`CREATE TABLE IF NOT EXISTS billing_orders (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id), provider TEXT NOT NULL,
   external_id TEXT NOT NULL, amount_micros BIGINT NOT NULL, status TEXT NOT NULL,
@@ -112,7 +118,7 @@ var migrations = []string{
 	`CREATE INDEX IF NOT EXISTS job_history_exit_owner ON job_history_exits (namespace,owner_uid)`,
 	`CREATE TABLE IF NOT EXISTS job_history (
 		uid TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, group_id TEXT NOT NULL,
-		created_at BIGINT NOT NULL, terminal BOOLEAN NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL
+		created_at BIGINT NOT NULL, terminal BOOLEAN NOT NULL, body TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS job_history_scope ON job_history (tenant_id,group_id,created_at,uid)`,
 	`CREATE TABLE IF NOT EXISTS job_metric_cursors (
@@ -188,4 +194,23 @@ func migrateColumns(ctx context.Context, tx *sql.Tx, name, table string, columns
 		}
 	}
 	return nil
+}
+
+// dropColumn removes a column no reader or writer names, when it exists. The existence probe
+// differs per driver; the drop itself needs SQLite 3.35 or newer, which the bundled driver
+// provides.
+func (s *Store) dropColumn(ctx context.Context, tx *sql.Tx, table, column string) error {
+	probe := "SELECT COUNT(*) FROM pragma_table_info('" + table + "') WHERE name='" + column + "'"
+	if s.postgres {
+		probe = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='" + table + "' AND column_name='" + column + "'"
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, probe).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN "+column)
+	return err
 }

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +72,7 @@ func TestPhaseEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	joinGroup(t, db, "alice", "lab")
-	alice := joinGroup(t, db, "alice", "other")
+	joinGroup(t, db, "alice", "other")
 	h := New(cfg, v, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), logs, nil, Options{Store: db})
 	flavor := api.FlavorInfo{Name: "new-flavor", IsolationProfile: "new-profile"}
 	if err := db.MutateFlavor(t.Context(), flavor, "create", "admin", api.RateCard{}); err != nil {
@@ -108,7 +107,8 @@ func TestPhaseEndpoints(t *testing.T) {
 		{"GET", "workflows/pipe", "alice", "", "NOT_FOUND", 404},
 		{"DELETE", "devpods/dev", "alice", "", "", 204},
 		{"POST", "devpods", "alice", `{"name":"sandbox","flavor":"cpu-small","image":"pytorch-cpu","on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":240}`, `"on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":240`, 201},
-		{"POST", "devpods", "alice", `{"name":"invalid","flavor":"cpu-small","image":"pytorch-cpu","max_runtime_minutes":-1}`, "INVALID_ARGUMENT", 400},
+		{"POST", "devpods", "alice", `{"name":"invalid","flavor":"cpu-small","image":"pytorch-cpu","max_runtime_minutes":-1}`, `"max_runtime_minutes":-1`, 201},
+		{"DELETE", "devpods/invalid", "alice", "", "", 204},
 		{"PATCH", "devpods/sandbox", "alice", `{"on_idle":"pause"}`, "INVALID_ARGUMENT", 400},
 		{"PATCH", "devpods/sandbox", "alice", `{"max_runtime_minutes":60}`, `"on_idle":"delete","idle_timeout_minutes":15,"max_runtime_minutes":60`, 200},
 	} {
@@ -177,16 +177,6 @@ func TestPhaseEndpoints(t *testing.T) {
 			assertCounts(t, "", 1)
 			assertCounts(t, "?group=lab", 0)
 		})
-		raw, err := sql.Open("sqlite", dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer raw.Close()
-		if _, err := raw.ExecContext(ctx, "INSERT INTO legacy_workload_groups VALUES (?, 'lab')", alice.ID); err != nil {
-			t.Fatal(err)
-		}
-		assertCounts(t, "", 1)
-		assertCounts(t, "?group=lab", 1)
 		checkRequest(t, h, bear("GET", "/api/v1/usage?group=lab", "bob", ""), 404, "NOT_FOUND")
 	})
 

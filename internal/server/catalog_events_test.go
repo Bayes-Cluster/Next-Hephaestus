@@ -63,8 +63,10 @@ func TestCatalogAdminCRUD(t *testing.T) {
 		rates.History[2].FlavorRates["small"] == nil || *rates.History[2].FlavorRates["small"] != 600 {
 		t.Fatalf("version history = %+v, %v", rates, err)
 	}
+	// The cluster keeps at least one flavor: the fixture grows by one before the deletion.
+	checkRequest(t, h, req("POST", "/api/v1/admin/flavors", `{"name":"large","cpu":"4","memory":"8Gi","supported_kinds":["job"],"hourly_rate_micros":2400}`), 201, "large")
 	checkRequest(t, h, req("DELETE", "/api/v1/admin/flavors/small", ""), 204, "")
-	checkRequest(t, h, req("GET", "/api/v1/flavors", ""), 200, "[]")
+	checkRequest(t, h, req("GET", "/api/v1/flavors", ""), 200, `"name":"large"`)
 	wrongOrigin := req("PUT", "/api/v1/admin/billing/rates", `{"currency":"USD"}`)
 	wrongOrigin.Header.Set("Origin", "https://other.example")
 	checkRequest(t, h, wrongOrigin, 403, "cross-origin")

@@ -31,6 +31,24 @@ func TestVaultMetadataAndWorkloadInjection(t *testing.T) {
 	if _, err := m.Storage.SetSecret(ctx, ns, "system", map[string]string{"KEY": "overwrite"}); err == nil {
 		t.Fatal("overwrote a system secret")
 	}
+	// A patch changes the keys it names and drops the ticked one, leaving the rest as they are.
+	// Removing a key that is already gone is a no-op, not an error.
+	if _, err := m.Storage.SetSecret(ctx, ns, "train", map[string]string{"KEY": "v", "OLD": "o"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := m.Storage.PatchSecret(ctx, ns, "train", map[string]string{"EXTRA": "added"}, []string{"OLD"})
+	if err != nil || !slices.Equal(info.Keys, []string{"EXTRA", "KEY"}) {
+		t.Fatalf("patch = %+v, %v", info, err)
+	}
+	if _, err := m.Storage.PatchSecret(ctx, ns, "train", nil, []string{"EXTRA", "KEY"}); err == nil {
+		t.Fatal("a patch emptied the secret")
+	}
+	if _, err := m.Storage.PatchSecret(ctx, ns, "system", map[string]string{"KEY": "x"}, nil); err == nil {
+		t.Fatal("patched a system secret")
+	}
+	if _, err := m.Storage.SetSecret(ctx, ns, "train", map[string]string{"KEY": "replacement-value"}); err != nil {
+		t.Fatal(err)
+	}
 	items, err := m.Storage.ListSecrets(ctx, ns)
 	if err != nil || len(items) != 1 || items[0].Name != "train" || !slices.Equal(items[0].Keys, []string{"KEY"}) {
 		t.Fatalf("vault metadata: %+v, %v", items, err)

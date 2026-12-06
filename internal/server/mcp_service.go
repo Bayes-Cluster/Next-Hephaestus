@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -450,6 +451,88 @@ func (s remoteService) Images(ctx context.Context) (out []api.ImageInfo, err err
 	return out, remoteError(err)
 }
 
+// GetGroup reads one group with its roster. The REST checks repeat here: the caller must be an
+// active group administrator, and the store re-checks the role under the group lock.
+func (s remoteService) GetGroup(ctx context.Context, group string) (api.Group, error) {
+	ctx, user, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return api.Group{}, err
+	}
+	if err := requireGroupAdmin(user); err != nil {
+		return api.Group{}, err
+	}
+	if s.db == nil {
+		return api.Group{}, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	out, err := s.db.Group(ctx, user, group)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Group{}, denied("NOT_FOUND", "group or member not found")
+	}
+	return out, remoteError(err)
+}
+
+// LookupGroupMembers finds active tenants by username for a group administrator adding a
+// member. A missing or empty search is refused here, matching the REST route.
+func (s remoteService) LookupGroupMembers(ctx context.Context, group, q string) ([]api.GroupMemberCandidate, error) {
+	ctx, user, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireGroupAdmin(user); err != nil {
+		return nil, err
+	}
+	if s.db == nil {
+		return nil, denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	if strings.TrimSpace(q) == "" {
+		return nil, denied("INVALID_ARGUMENT", "q is required")
+	}
+	out, err := s.db.MemberLookup(ctx, user, group, q, 10)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, denied("NOT_FOUND", "group or member not found")
+	}
+	return out, remoteError(err)
+}
+
+func (s remoteService) SetGroupMember(ctx context.Context, group, tenant, role string) error {
+	ctx, user, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return err
+	}
+	if err := requireGroupAdmin(user); err != nil {
+		return err
+	}
+	if s.db == nil {
+		return denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	if role != "admin" && role != "member" {
+		return denied("INVALID_ARGUMENT", "role must be admin or member")
+	}
+	err = s.db.SetGroupMember(ctx, user, group, tenant, role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return denied("NOT_FOUND", "group or member not found")
+	}
+	return remoteError(err)
+}
+
+func (s remoteService) RemoveGroupMember(ctx context.Context, group, tenant string) error {
+	ctx, user, err := s.prepare(ctx, false, false)
+	if err != nil {
+		return err
+	}
+	if err := requireGroupAdmin(user); err != nil {
+		return err
+	}
+	if s.db == nil {
+		return denied("UNAVAILABLE", "persistent storage is unavailable")
+	}
+	err = s.db.RemoveGroupMember(ctx, user, group, tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return denied("NOT_FOUND", "group or member not found")
+	}
+	return remoteError(err)
+}
+
 func (s remoteService) Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error) {
 	ctx, u, err := s.prepare(ctx, true, true)
 	if err != nil {
@@ -530,6 +613,18 @@ func (s remoteService) ListVolumes(ctx context.Context) (out []api.VolumeInfo, e
 
 	out, err = s.doListVolumes(ctx, u)
 	return out, remoteError(err)
+}
+
+// StorageClasses lists what a volume may use, straight from the configuration.
+func (s remoteService) StorageClasses(ctx context.Context) ([]config.StorageClass, error) {
+	if _, _, err := s.prepare(ctx, false, true); err != nil {
+		return nil, err
+	}
+	classes := s.cfg.Tenant.StorageClasses
+	if classes == nil {
+		classes = []config.StorageClass{}
+	}
+	return classes, nil
 }
 
 func (s remoteService) ListWorkflows(ctx context.Context) (out []api.WorkflowInfo, err error) {

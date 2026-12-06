@@ -30,7 +30,7 @@ func (m *Transfers) BrowseArtifact(ctx context.Context, ns string, v api.Artifac
 	if v.Status == "approved" {
 		return m.browse(ctx, ns, tenant.PublicArtifactsRO, artifactPath(v.Type, v.Owner, v.Name, v.Version), p, preview, offset)
 	}
-	if v.Status == "private" {
+	if v.Status == "private" || v.Status == "pending_approval" || v.Status == "rejected" || v.Status == "failed" {
 		return m.browse(ctx, ns, tenant.PrivateArtifacts, privateArtifactPath(v), p, preview, offset)
 	}
 	return api.BrowseResult{}, api.Error{Code: "NOT_FOUND", Message: "artifact version is unavailable"}

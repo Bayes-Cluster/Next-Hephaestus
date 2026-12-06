@@ -189,6 +189,22 @@ func (s *Store) MutateFlavor(ctx context.Context, flavor api.FlavorInfo, operati
 			}
 		}
 		if operation == "delete" {
+			// An unknown flavor answers 404 before the last-flavor guard can answer 409 for it.
+			var total int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM catalog_flavors").Scan(&total); err != nil {
+				return err
+			}
+			var matching int
+			if err := tx.QueryRowContext(ctx, s.bind("SELECT COUNT(*) FROM catalog_flavors WHERE name=?"), flavor.Name).Scan(&matching); err != nil {
+				return err
+			}
+			if matching == 0 {
+				return api.Error{Code: "NOT_FOUND", Message: "catalog entry not found"}
+			}
+			// The cluster starts with at least one flavor; the last one stays.
+			if total <= 1 {
+				return api.Error{Code: "CONFLICT", Message: "the last flavor cannot be deleted"}
+			}
 			result, err := tx.ExecContext(ctx, s.bind("DELETE FROM catalog_flavors WHERE name=?"), flavor.Name)
 			if err := catalogMutation(result, err, operation); err != nil {
 				return err

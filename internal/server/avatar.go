@@ -52,7 +52,13 @@ func (s server) initAvatar(w http.ResponseWriter, r *http.Request, id string) er
 		return err
 	}
 	if t.AvatarSource != "" && t.AvatarSource != in.Source {
-		return denied("CONFLICT", "avatar source is already locked")
+		// The source locks only once a PNG exists: a Gravatar miss left the account unlocked,
+		// so any source can still be chosen.
+		if _, err := s.db.AvatarPNG(ctx, id); err == nil {
+			return denied("CONFLICT", "avatar source is already locked")
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 	}
 	if t.AvatarGiteaSynced {
 		write(w, http.StatusOK, t.AvatarState)
