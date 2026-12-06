@@ -237,8 +237,10 @@ func resolveCreatorArtifact(ctx context.Context, c *heph.Client, kind, name, gro
 		" (only its creator adds versions)")
 }
 
-// resolveAdmittedArtifact names one artifact of the listing the caller may act on. An ID also
-// names an artifact the listing leaves out, such as one owned by another group of the caller.
+// resolveAdmittedArtifact names one artifact of the listing the caller may act on: within a
+// group only what the caller manages or fills, whichever the predicate admits. An ID also
+// names a personal artifact the listing leaves out, such as one owned by another group of the
+// caller.
 func resolveAdmittedArtifact(ctx context.Context, c *heph.Client, kind, name, group string,
 	admitted func(api.Artifact) bool, refusalSuffix string,
 ) (api.Artifact, error) {
@@ -255,7 +257,7 @@ func resolveAdmittedArtifact(ctx context.Context, c *heph.Client, kind, name, gr
 		return api.Artifact{}, fmt.Errorf("artifact %q is unavailable in group %q%s", name, group, refusalSuffix)
 	}
 	for _, a := range list {
-		if admitted(a) && a.ID == name {
+		if a.ID == name {
 			return a, nil
 		}
 	}
@@ -265,13 +267,13 @@ func resolveAdmittedArtifact(ctx context.Context, c *heph.Client, kind, name, gr
 	}
 	for _, a := range list {
 		// Tenant namespace contains the immutable slug, even after a rename.
-		if admitted(a) && a.Name == name && a.Owner != "public" && user.Namespace == "u-"+a.Owner {
+		if a.Name == name && a.Owner != "public" && user.Namespace == "u-"+a.Owner {
 			return a, nil
 		}
 	}
 	// An ID also names an artifact the listing of this group leaves out, such as one owned by
 	// another group of the caller.
-	if a, err := c.GetArtifact(ctx, name); err == nil && admitted(a) {
+	if a, err := c.GetArtifact(ctx, name); err == nil {
 		return a, nil
 	}
 	return api.Artifact{}, fmt.Errorf("artifact %q is unavailable", name)

@@ -92,12 +92,14 @@ func scanArtifact(row scanner, tenantID string) (api.Artifact, error) {
 }
 
 // managedFields selects the artifact columns scanArtifact reads: the artifact's own fields, the
-// caller's manage permission — its creator of a personal artifact, or a still-present member
-// administrator of a group artifact — the creator flag, which is the creator's only while the
-// creator is still a member of the owning group, and the creator tenant.
+// caller's manage permission — the creator while still in the owning group, or a group
+// administrator — the creator flag, which is the creator's only while the creator is still a
+// member of the owning group, and the creator tenant.
 const managedFields = artifactFields + `,(
-	EXISTS (SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=? AND m.role='admin')
-	OR (a.owner NOT LIKE 'group/%' AND a.tenant_id=?)
+	(a.tenant_id=? AND (a.owner NOT LIKE 'group/%' OR EXISTS (
+		SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=?
+	)))
+	OR EXISTS (SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=? AND m.role='admin')
 ) AS managed, (
 	a.tenant_id=? AND (a.owner NOT LIKE 'group/%' OR EXISTS (
 		SELECT 1 FROM group_members m WHERE a.owner=('group/' || m.group_id) AND m.tenant_id=?
@@ -433,7 +435,7 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 	}
 	// A limit of zero leaves the count alone, for a page filled before the registry's rows.
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+managedFields+" FROM artifacts a"+where+
-		" ORDER BY a.owner,a.name,a.id LIMIT ? OFFSET ?"), append([]any{tenantID, tenantID, tenantID, tenantID}, append(args, opt.Limit, opt.Offset)...)...)
+		" ORDER BY a.owner,a.name,a.id LIMIT ? OFFSET ?"), append([]any{tenantID, tenantID, tenantID, tenantID, tenantID}, append(args, opt.Limit, opt.Offset)...)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -485,7 +487,7 @@ func (s *Store) ArtifactCreatorNamespace(ctx context.Context, versionID string) 
 // any one group, or sql.ErrNoRows.
 func (s *Store) Artifact(ctx context.Context, tenantID, id string) (api.Artifact, error) {
 	a, err := scanArtifact(s.db.QueryRowContext(ctx, s.bind("SELECT "+managedFields+" FROM artifacts a WHERE a.id=? AND "+readArtifact),
-		tenantID, tenantID, tenantID, tenantID, id, tenantID), tenantID)
+		tenantID, tenantID, tenantID, tenantID, tenantID, id, tenantID), tenantID)
 	if err != nil {
 		return a, err
 	}
