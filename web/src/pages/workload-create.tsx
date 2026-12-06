@@ -87,11 +87,12 @@ export function initialBinding(source?: string): Binding[] | undefined {
 
 export function CreateJob({ group, onCreated, initial, binding, onBindingClose, renderTrigger }: {
   group?: string; onCreated: (job: JobInfo) => void
-  initial?: CloneConfig & { flavor?: string; kind?: string }
+  initial?: CloneConfig & { flavor?: string }
   binding?: string; onBindingClose?: () => void
   renderTrigger?: (trigger: React.ReactNode) => React.ReactNode
 }) {
   const [manualOpen, setOpen] = useState(false)
+  const [replicas, setReplicas] = useState(Math.max(1, initial?.replicas ?? 1))
   const created = useRef(false)
   const opener = useRef<HTMLButtonElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -122,17 +123,21 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
         : commandText.split("\n").map((argument) => argument.trim()).filter(Boolean)
       const bindings = readBindings(form)
       await validateCatalogBinding(bindings, binding, group)
+      const count = Math.max(1, Math.trunc(Number(form.get("replicas") ?? 1)) || 1)
       const result = await mutate("/api/v1/jobs", "POST", {
-        group, name: formText(form, "name"), kind: initial?.kind ?? "job", image, flavor, command,
-        replicas: initial?.replicas, bindings,
+        group, name: formText(form, "name"), image, flavor, command,
+        replicas: count === 1 ? undefined : count, bindings,
       })
       const job: JobInfo = await result.json()
       created.current = true
       onCreated(job)
     }}>
-      <TextField label="Name" name="name" placeholder="Auto-generated" />
+      <TextField label="Name" name="name" placeholder="Auto-generated"
+        maxLength={47 - String(replicas - 1).length} pattern="[a-z]([-a-z0-9]*[a-z0-9])?" />
       <Combobox name="image" label="Image" defaultValue={initial?.image} options={(images.data ?? []).map(({ name, image }) => ({ value: name, description: image }))} />
-      <FlavorField flavors={(flavors.data ?? []).filter((item) => item.supported_kinds?.includes(initial?.kind ?? "job"))} initial={initial?.flavor} />
+      <FlavorField flavors={(flavors.data ?? []).filter((item) => item.supported_kinds?.includes("job"))} initial={initial?.flavor} />
+      <TextField label="Replicas" name="replicas" type="number" min={1} value={replicas}
+        onChange={(event) => setReplicas(Math.max(1, Math.trunc(Number(event.target.value)) || 1))} />
       <label className="grid gap-2 text-sm">Command arguments (one per line)
         <Textarea name="command" required defaultValue={initialCommand} />
       </label>

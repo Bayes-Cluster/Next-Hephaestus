@@ -75,7 +75,7 @@ export function JobMetrics({ job, group, live }: { job: Job; group: string; live
   const [smooth, setSmooth] = useState(false)
   const [log, setLog] = useState(false)
   const candidates = (history.data ?? []).filter(({ uid, kind }) =>
-    uid !== job.uid && (kind === "job" || kind === "jobset"),
+    uid !== job.uid && kind === "job",
   )
   const jobs = [job, ...comparison.flatMap((uid) => candidates.filter((candidate) => candidate.uid === uid))]
   const queries = useQueries({ queries: jobs.map(({ uid }) => ({

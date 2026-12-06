@@ -139,7 +139,7 @@ function Memberships({ scope }: { scope: GroupScope }) {
 // A workload is blocked while it cannot make progress on its own: it waits to start, failed to
 // start, or is held until the group balance recovers.
 const blockedStatuses: Record<string, readonly string[]> = {
-  job: ["Queued", "Pending"], jobset: ["Queued", "Pending"], devpod: ["Queued", "Pending", "Failed"], workflow: ["Pending"],
+  job: ["Queued", "Pending"], devpod: ["Queued", "Pending", "Failed"], workflow: ["Pending"],
 }
 
 // The DevPod inventory rows carry the lifecycle fields.

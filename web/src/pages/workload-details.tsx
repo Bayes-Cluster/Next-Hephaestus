@@ -115,10 +115,10 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
       showLogs={false}>{(archived) =>
       <JobTabs key={archived.uid} job={archived} group={archived.group || group}
         actions={archived.clone_config && <CreateJob group={group}
-          initial={{ ...archived.clone_config, kind: archived.kind, flavor: archived.flavor }} onCreated={onCreated} />}>
+          initial={{ ...archived.clone_config, flavor: archived.flavor }} onCreated={onCreated} />}>
       {!archived.clone_config && <p className="text-sm text-muted-foreground">Clone unavailable: no saved configuration</p>}
       <dl className="grid gap-3 sm:grid-cols-2">
-        <DetailField label="Type">{workloadTypes[archived.kind]}</DetailField>
+        <DetailField label="Type">{workloadTypes[archived.kind] ?? archived.kind}</DetailField>
         <DetailField label="Flavor">{archived.flavor}</DetailField>
         <DetailField label="Group">{groupLabel(memberships ?? [], archived.group)}</DetailField>
         <DetailField label="Exit code">{archived.exitCode == null ? undefined : String(archived.exitCode)}</DetailField>
@@ -139,7 +139,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
     ? <p role="alert">Job instance changed</p> : <JobTabs key={job.uid} job={job} group={pending ? undefined : job.group || group}
       live={activeJob(job.status)} onMetricsOpen={setMetricsOpen} actions={<>
         {job.clone_config && <CreateJob group={group}
-          initial={{ ...job.clone_config, kind: job.kind, flavor: job.flavor }} onCreated={onCreated} />}
+          initial={{ ...job.clone_config, flavor: job.flavor }} onCreated={onCreated} />}
         <JobAction path={path} job={job} disabled={live.refreshing || Boolean(live.error)} onJobRemoved={onJobRemoved} />
       </>}>
     <dl className="grid gap-3 sm:grid-cols-2">

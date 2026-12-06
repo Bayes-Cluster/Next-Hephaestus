@@ -115,7 +115,7 @@ export interface JobInfo {
   pods: { uid?: string; name: string; phase: string; replica?: string; reason?: string; exit_code?: number; log_path?: string }[] | null
   admission?: AdmissionInfo
 }
-export const workloadTypes: Record<string, string> = { job: "Job", jobset: "JobSet", devpod: "DevPod", workflow: "Workflow" }
+export const workloadTypes: Record<string, string> = { job: "Job", devpod: "DevPod", workflow: "Workflow" }
 /** The durable record of one workload UID, as `GET /api/v1/job-history/{uid}` returns it. */
 export interface JobRecord {
   clone_config?: CloneConfig
