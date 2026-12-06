@@ -39,8 +39,9 @@ const adminOptions = {
   isolation_profiles: ["shared-vgpu", "exclusive-gpu", "mig"],
 }
 const storageClasses = [
-  { name: "local-path", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: true, description: "Node-local" },
+  { name: "local-path", access_modes: ["ReadWriteOnce"], allow_expansion: true, default: true, description: "Node-local" },
   { name: "shared", access_modes: ["ReadWriteMany", "ReadOnlyMany"], allow_expansion: true, default: false, description: "Shared file storage" },
+  { name: "fixed", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: false, description: "Cannot grow" },
 ]
 // Routes every mock answers unless a test overrides them.
 const candidates: Record<string, unknown> = {
@@ -632,6 +633,17 @@ test("volumes show list errors and a delete conflict after a workload mounts the
   expect(await dialog.findByRole("alert")).toHaveTextContent('volume "cache" is still referenced by pod "training"')
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
   expect(screen.getByRole("row", { name: /cache.*1 GiB/ })).toBeVisible()
+})
+
+test("a volume on a class without expansion cannot be expanded", async () => {
+  history.replaceState({}, "", "/storage")
+  mockAPI(member, {
+    "/api/v1/storage-classes": [{ name: "fixed", access_modes: ["ReadWriteOnce"], allow_expansion: false, default: true, description: "Cannot grow" }],
+    [volumePath]: Response.json([{ ...cacheVolume, storage_class: "fixed" }]),
+  })
+  render(<App />)
+  const row = within(await screen.findByRole("row", { name: /cache/ }))
+  expect(row.getByRole("button", { name: "Expand cache" })).toBeDisabled()
 })
 
 test("volumes close the create form while the list refreshes", async () => {
@@ -3167,7 +3179,7 @@ test("Artifacts preserve workspace import failure without offering archive retry
   mockAPI(member, {
     [artifactPage("dataset")]: { artifacts: [], total: 0 },
     [scoped("/api/v1/artifacts/training")]: {
-      id: "training", name: "training", owner: "riley", owned: true,
+      id: "training", name: "training", owner: "riley", owned: true, creator: true,
       versions: [{
         id: "v1", version: 1, status: "private",
         import: { status: "failed", error: "Workspace import failed" },
@@ -3211,9 +3223,9 @@ test.each(["zip", "tar.gz"])("Artifacts upload %s with transfer and confirmation
     }
   })
   mockAPI(member, {
-    [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [artifactPage("dataset")]: { artifacts: [{ id: "training", name: "training", owner: "riley", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
     [scoped("/api/v1/artifacts/training")]: () => Response.json({
-      id: "training", name: "training", owner: "riley", owned: true,
+      id: "training", name: "training", owner: "riley", owned: true, creator: true,
       versions: [{ id: "v1", version: 1, status: "private", import: importStatus && {
         status: importStatus, error: importStatus === "failed" ? "Invalid archive contents" : undefined,
         can_retry_archive: importStatus === "failed",
@@ -3314,7 +3326,7 @@ test("Artifacts starts on the first page when switching groups", async () => {
 test("Artifacts dialogs support cancellation, retries, and list refresh", async () => {
   history.replaceState({}, "", "/artifacts")
   const base = "/api/v1/artifacts"
-  const training = { id: "training-id", name: "training", owner: "riley", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }
+  const training = { id: "training-id", name: "training", owner: "riley", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }
   const copying = { ...training, id: "copying-id", name: "copying-data", versions: [{ id: "copy-v1", version: 1, status: "copying" }] }
   const items = [training, copying]
   const fetch = mockAPI(member, {
@@ -3411,9 +3423,9 @@ test("Artifacts import retains its original group when the selected group change
   const path = "/api/v1/artifacts?type=dataset&limit=50&offset=0"
   const fetch = mockAPI(member, {
     "/api/v1/groups": [{ id: "lab", display_name: "Lab", role: "member", default: true, status: "active" }, { id: "research", display_name: "Research", role: "member", status: "active" }],
-    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
-    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
-    [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, versions: [{ id: "v1", version: 1, status: "private" }] },
+    [scoped(path)]: { artifacts: [{ id: "a", name: "Lab data", owner: "group/lab", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] }], total: 1 },
+    [path + "&group=research"]: { artifacts: [{ id: "b", name: "Research data", owner: "group/research", owned: true, creator: true, versions: [{ id: "v2", version: 1, status: "private" }] }], total: 1 },
+    [scoped("/api/v1/artifacts/a")]: { id: "a", name: "Lab data", owner: "group/lab", owned: true, creator: true, versions: [{ id: "v1", version: 1, status: "private" }] },
     "/api/v1/artifacts/a?group=research": () => Response.json({ message: "Artifact unavailable" }, { status: 404 }),
     "/api/v1/artifacts/a/import": {},
   })

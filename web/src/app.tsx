@@ -139,7 +139,7 @@ function Dashboard(props: DashboardProps) {
       path: page.pattern ?? page.path,
       element: <DashboardPage {...props} page={page} scope={scope} />,
     })),
-    { path: "*", element: <Navigate replace to={isAdmin || groupAdmin ? administration[2].path : workspace[0].path} /> },
+    { path: "*", element: <Navigate replace to={isAdmin ? administration[0].path : groupAdmin ? administration[2].path : workspace[0].path} /> },
   ])
 }
 
