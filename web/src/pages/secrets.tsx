@@ -52,7 +52,7 @@ export function SetSecretDialog({ onSaved, ...dialogControls }: {
 function SecretKeyFields({ rows, setRows, nextRow }: {
   rows: { id: number; value: string }[]
   setRows: (rows: { id: number; value: string }[]) => void
-  nextRow: React.RefObject<number>
+  nextRow: { current: number }
 }) {
   function setValue(id: number, value: string) {
     setRows(rows.map((row) => row.id === id ? { id, value } : row))

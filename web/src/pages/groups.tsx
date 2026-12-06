@@ -13,7 +13,7 @@ import { get, messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { isLegacyGroupId, type GroupScope } from "@/lib/groups"
 import { formatCredits, humanize, number } from "@/lib/format"
 import { useAdminOptions } from "@/lib/options"
-import type { AdminBilling, AdminTenants, DatasetInfo, Group, GroupMemberCandidate } from "@/lib/types"
+import type { AdminBilling, AdminTenants, DatasetInfo, Group, GroupMemberCandidate, GroupMembership } from "@/lib/types"
 import { roles } from "./admin"
 import type { PageProps } from "./overview"
 
@@ -198,13 +198,9 @@ function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: ()
   const opener = useRef<HTMLButtonElement>(null)
   const [id, setId] = useState("")
   const roster = useQuery<Group>(id ? resource("groups", id) : "/api/v1/groups", undefined, { enabled: Boolean(id) })
-  const columns = groupColumn.columns([
-    groupColumn.accessor((group) => [group.display_name, group.description].join(" "), {
-      id: "group", header: "Group", cell: ({ row: { original: group } }) => <>
-        <span className="block max-w-64 truncate font-medium" title={group.display_name}>{group.display_name}</span>
-        {group.description && <span className="line-clamp-2 max-w-64 text-xs text-muted-foreground" title={group.description}>{group.description}</span>}
-      </>,
-    }),
+  const membershipColumn = dataTableColumns<GroupMembership>()
+  const columns = membershipColumn.columns([
+    membershipColumn.accessor("display_name", { header: "Group", meta: { className: "font-medium" } }),
   ])
   if (!administered.length) return <p className="text-sm text-muted-foreground">You do not administer any group.</p>
   return <>
