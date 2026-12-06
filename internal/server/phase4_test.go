@@ -586,12 +586,12 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		t.Fatalf("ledger entry counts = %v, want one charge and one topup", entries)
 	}
 	w = checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary", "admin", ""), 200, `"flavor_rates":[]`)
-	// The summary lists every group, including the lab-2 and lab-3 this test created; find lab
-	// by its ID instead of matching the whole JSON.
+	// The summary lists the one group this test creates; find lab by its ID instead of matching
+	// the whole JSON.
 	var summary struct {
 		Groups []api.GroupBilling `json:"groups"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil || len(summary.Groups) != 3 {
+	if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil || len(summary.Groups) != 1 {
 		t.Fatalf("admin billing summary = %s, %v", w.Body, err)
 	}
 	var lab *api.GroupBilling
