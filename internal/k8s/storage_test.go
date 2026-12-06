@@ -8,6 +8,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -33,8 +34,20 @@ func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
 	if _, err := m.Storage.CreateVolume(t.Context(), ns, api.CreateVolumeRequest{Name: "extra", Size: "1Gi"}); err == nil || !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
 		t.Fatalf("quota error = %v", err)
 	}
-	if err := m.Storage.DeleteVolume(t.Context(), ns, "cache"); err == nil || !strings.Contains(err.Error(), "CONFLICT") {
+	// A stopped DevPod no longer blocks the deletion: the volume leaves its spec first, so the
+	// next start does not remount a claim that is gone.
+	if err := m.Storage.DeleteVolume(t.Context(), ns, "cache"); err != nil {
 		t.Fatalf("deletion error = %v", err)
+	}
+	d, err := client.AppsV1().Deployments(ns).Get(t.Context(), "sleeping", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Spec.Template.Spec.Volumes) != 0 {
+		t.Fatalf("the stopped DevPod still mounts the deleted volume: %v", d.Spec.Template.Spec.Volumes)
+	}
+	if _, err := client.CoreV1().PersistentVolumeClaims(ns).Get(t.Context(), "cache", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("the volume survived its deletion: %v", err)
 	}
 }
 
