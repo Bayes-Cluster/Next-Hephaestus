@@ -1884,9 +1884,10 @@ test("the empty Workflows tab submits the first workflow", async () => {
   })
   render(<App />)
   expect(await screen.findByText("No workflows")).toBeVisible()
-  // jsdom applies no stylesheet, so the toolbar's hidden copy of the trigger is still in the
-  // accessibility tree; the empty state's is the last one in the DOM.
-  fireEvent.click((await screen.findAllByRole("button", { name: "Submit Workflow" })).at(-1)!)
+  // Scope to the empty state's cell: the toolbar's hidden copy of the trigger would satisfy an
+  // unscoped lookup even without the empty-state button, which is the defect this test guards.
+  const emptyCell = screen.getByText("No workflows").closest("td")!
+  fireEvent.click(within(emptyCell).getByRole("button", { name: "Submit Workflow" }))
   fireEvent.change(await screen.findByLabelText("Manifest YAML"), {
     target: { value: "apiVersion: argoproj.io/v1alpha1\nentrypoint: main\n" },
   })
