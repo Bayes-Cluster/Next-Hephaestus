@@ -5,11 +5,19 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
 func TestArtifactUploadConfirmation(t *testing.T) {
 	db := groupStore(t)
 	ctx := t.Context()
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "research"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, api.UserInfo{Role: "admin"}, "research", "alice", "member"); err != nil {
+		t.Fatal(err)
+	}
 	_, v, err := db.CreateArtifact(ctx, "alice", "alice", "model", "upload", "", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +65,8 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 		t.Fatalf("version = %+v, err = %v", got, err)
 	}
 	// A superseding upload takes the version over from an awaiting one, which is what cancel
-	// means on the server.
+	// means on the server — and the retrying group takes the import with it, or the Job would
+	// be created and billed under the group of the upload it replaces.
 	_, v2, err := db.CreateArtifact(ctx, "alice", "alice", "model", "supersede", "", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -66,14 +75,18 @@ func TestArtifactUploadConfirmation(t *testing.T) {
 	if err := db.StartArtifactUpload(ctx, v2.ArtifactID, first); err != nil {
 		t.Fatal(err)
 	}
-	second := ArtifactUpload{ID: "take-over", VersionID: v2.ID, TenantID: "alice", Group: "lab", Size: 9, Expires: time.Now().Add(time.Hour).Unix()}
+	second := ArtifactUpload{ID: "take-over", VersionID: v2.ID, TenantID: "alice", Group: "research", Size: 9, Expires: time.Now().Add(time.Hour).Unix()}
 	if err := db.StartArtifactUpload(ctx, v2.ArtifactID, second); err != nil {
 		t.Fatal(err)
 	}
-	if phase, err := db.ImportPhase(ctx, v2.ID); err != nil || phase != "awaiting_upload" {
+	if phase, _, err := db.ImportState(ctx, v2.ID); err != nil || phase != "awaiting_upload" {
 		t.Fatalf("phase = %q, %v", phase, err)
 	}
 	if err := db.ConfirmArtifactUpload(ctx, v2.ArtifactID, second, "archive:new"); err != nil {
 		t.Fatal(err)
+	}
+	imports, listErr := db.ArtifactImports(ctx)
+	if listErr != nil || len(imports) != 1 || imports[0].Group != "research" {
+		t.Fatalf("import group = %+v, %v, want research", imports, listErr)
 	}
 }

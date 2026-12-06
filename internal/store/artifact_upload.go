@@ -37,12 +37,14 @@ func (s *Store) StartArtifactUpload(ctx context.Context, artifact string, u Arti
 			return err
 		}
 		// A superseded awaiting_upload row is what cancel means on the server: a fresh upload
-		// takes the version over instead of refusing until a sweep runs.
+		// takes the version over instead of refusing until a sweep runs. The retrying group
+		// takes the import with it, or the Job would still be created and billed under the
+		// group of the upload it replaces.
 		result, err = tx.ExecContext(ctx, s.bind(`INSERT INTO artifact_imports
 			(version_id,tenant_id,group_id,source,job_uid,idempotency_key,phase,origin,created_at)
 			SELECT id,?,?, '', '', ?, 'awaiting_upload', 'upload', ? FROM artifact_versions
 			WHERE id=? AND artifact_id=? AND status='private'
-			ON CONFLICT (version_id) DO UPDATE SET source='', job_uid='', idempotency_key=excluded.idempotency_key,
+			ON CONFLICT (version_id) DO UPDATE SET group_id=excluded.group_id, source='', job_uid='', idempotency_key=excluded.idempotency_key,
 				phase='awaiting_upload', origin='upload', error='', recovery_until=0
 			WHERE artifact_imports.origin='upload' AND artifact_imports.phase IN ('failed','awaiting_upload')`),
 			u.TenantID, u.Group, uploadKeyPrefix+u.ID, now, u.VersionID, artifact)
@@ -99,14 +101,14 @@ func (s *Store) ArtifactUpload(ctx context.Context, id, tenant, artifact string)
 	return u, err
 }
 
-// ImportPhase reads the phase of a version's import row, empty when the version has none.
-func (s *Store) ImportPhase(ctx context.Context, versionID string) (string, error) {
-	var phase string
-	err := s.db.QueryRowContext(ctx, s.bind(`SELECT phase FROM artifact_imports WHERE version_id=?`), versionID).Scan(&phase)
+// ImportState reads the phase and the stored failure of a version's import row, both empty
+// when the version has none.
+func (s *Store) ImportState(ctx context.Context, versionID string) (phase, importError string, err error) {
+	err = s.db.QueryRowContext(ctx, s.bind(`SELECT phase,error FROM artifact_imports WHERE version_id=?`), versionID).Scan(&phase, &importError)
 	if err == sql.ErrNoRows {
-		return "", nil
+		return "", "", nil
 	}
-	return phase, err
+	return phase, importError, err
 }
 
 func (s *Store) ConfirmArtifactUpload(ctx context.Context, artifact string, u ArtifactUpload, source string) error {

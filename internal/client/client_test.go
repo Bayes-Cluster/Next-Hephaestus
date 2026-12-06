@@ -181,7 +181,7 @@ func TestGroupScopedReadsSelectTheGroup(t *testing.T) {
 		"/api/v1/billing/summary", "/api/v1/billing/summary?group=research",
 		"/api/v1/usage", "/api/v1/usage?group=research",
 		"/api/v1/artifacts?type=model", "/api/v1/artifacts?group=research&type=model",
-		"/api/v1/billing/ledger?limit=10&offset=0", "/api/v1/billing/ledger?group=research&limit=10&offset=0",
+		"/api/v1/billing/ledger?limit=10", "/api/v1/billing/ledger?group=research&limit=10",
 		"/api/v1/billing/usage?from=&to=", "/api/v1/billing/usage?from=&group=research&to=",
 	}
 	if !slices.Equal(requested, want) {

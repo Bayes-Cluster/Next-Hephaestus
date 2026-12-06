@@ -155,7 +155,7 @@ func TestWaitDevPodWindows(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 	defer cancel()
-	pod, err := client.WaitDevPod(ctx, "dev1", 0)
+	pod, err := client.WaitDevPod(ctx, "dev1", "", 0)
 	if !errors.Is(err, context.DeadlineExceeded) || pod.Status != "Pending" {
 		t.Fatalf("pod=%+v err=%v", pod, err)
 	}
@@ -165,7 +165,7 @@ func TestWaitDevPodWindows(t *testing.T) {
 
 	windows = nil
 	stopped = true
-	pod, err = client.WaitDevPod(t.Context(), "dev1", 300)
+	pod, err = client.WaitDevPod(t.Context(), "dev1", "", 300)
 	if err != nil || pod.Status != "Stopped" || pod.StopReason != "idle" {
 		t.Fatalf("pod=%+v err=%v", pod, err)
 	}
@@ -185,11 +185,34 @@ func TestWaitDevPodMCPBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pod, err := client.WaitDevPod(t.Context(), "dev1", 300)
+	pod, err := client.WaitDevPod(t.Context(), "dev1", "", 300)
 	if err != nil || pod.Status != "Running" {
 		t.Fatalf("pod=%+v err=%v", pod, err)
 	}
-	if _, err := client.WaitDevPod(t.Context(), "dev1", 301); err == nil {
+	if _, err := client.WaitDevPod(t.Context(), "dev1", "", 301); err == nil {
 		t.Fatal("301 must be refused")
+	}
+}
+
+// A window request runs out its own window-plus-grace bound even when the caller's deadline
+// lands inside the window: the deadline is checked between windows. A fake server that sleeps
+// the full window while the deadline is shorter separates the two.
+func TestWaitJobWindowOutlivesDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("timeout_seconds"))
+		time.Sleep(time.Duration(seconds) * time.Second)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"name":"demo","uid":"u1","status":"Running"}`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+	defer cancel()
+	job, err := client.WaitJob(ctx, "demo", 0)
+	if !errors.Is(err, context.DeadlineExceeded) || job.Status != "Running" {
+		t.Fatalf("job=%+v err=%v, want the observation with DeadlineExceeded", job, err)
 	}
 }

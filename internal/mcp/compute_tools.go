@@ -46,12 +46,13 @@ func addComputeTools(s *sdk.Server, c Service) {
 	})
 	AddTool(s, "wait_for_devpod", "Wait for a development pod to run or stop, or return its latest status at the timeout", func(ctx context.Context, in struct {
 		Name           string `json:"name"`
+		UID            string `json:"uid,omitempty" jsonschema:"Expected live DevPod UID"`
 		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
 	}) (api.DevPodInfo, error) {
 		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
 			return api.DevPodInfo{}, err
 		}
-		pod, err := c.WaitDevPod(ctx, in.Name, in.TimeoutSeconds)
+		pod, err := c.WaitDevPod(ctx, in.Name, in.UID, in.TimeoutSeconds)
 		// The client's deadline is a result, not a failure, when it holds an observation and
 		// the caller itself did not go away.
 		if errors.Is(err, context.DeadlineExceeded) && pod.Name != "" && ctx.Err() == nil {

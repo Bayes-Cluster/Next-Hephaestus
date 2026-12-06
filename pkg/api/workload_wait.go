@@ -21,7 +21,8 @@ func WorkloadWaitTimeout(seconds int) (time.Duration, error) {
 	return time.Duration(seconds) * time.Second, nil
 }
 
-// MCPWaitTimeout validates the local timeout of the MCP wait tools. Zero means unlimited.
+// MCPWaitTimeout validates the local timeout of the MCP wait tools: at least one second,
+// at most MaxMCPWaitSeconds. The REST window bound stays separate.
 func MCPWaitTimeout(seconds int) (time.Duration, error) {
 	if seconds < 1 || seconds > MaxMCPWaitSeconds {
 		return 0, Error{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("timeout_seconds must be between 1 and %d", MaxMCPWaitSeconds)}

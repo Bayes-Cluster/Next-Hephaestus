@@ -10,7 +10,13 @@ import (
 )
 
 func (c *Client) BillingLedger(ctx context.Context, group string, limit, offset int) (out api.BillingLedger, err error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	q := url.Values{}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
+	}
 	if group != "" {
 		q.Set("group", group)
 	}

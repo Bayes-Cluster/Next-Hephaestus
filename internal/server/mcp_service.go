@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"strings"
@@ -95,9 +94,14 @@ func (s remoteService) ImportArtifact(ctx context.Context, id string, req api.Im
 }
 
 // GetArtifact reads one artifact by ID, wherever the caller may read it, including the static
-// artifacts the platform serves itself.
+// artifacts the platform serves itself. A read, so the namespace is not reconciled, and the
+// static lookup resolves the caller's default group like REST and stdio do.
 func (s remoteService) GetArtifact(ctx context.Context, id string) (api.Artifact, error) {
-	ctx, user, err := s.prepareArtifact(ctx)
+	ctx, user, err := s.prepare(ctx, false, true)
+	if err != nil {
+		return api.Artifact{}, err
+	}
+	ctx, err = s.withGroup(ctx, user, "")
 	if err != nil {
 		return api.Artifact{}, err
 	}
@@ -138,7 +142,7 @@ func (s remoteService) RetryArchiveRecovery(ctx context.Context, id string, vers
 }
 
 func (s remoteService) GetExport(ctx context.Context, id string) (api.DataExport, error) {
-	ctx, user, err := s.prepare(ctx, true, false)
+	ctx, user, err := s.prepare(ctx, false, true)
 	if err != nil {
 		return api.DataExport{}, err
 	}
@@ -161,7 +165,11 @@ func (s remoteService) BillingLedger(ctx context.Context, group string, limit, o
 	if entries == nil {
 		entries = []api.LedgerEntry{}
 	}
-	return api.BillingLedger{Entries: entries, Total: total}, remoteError(err)
+	rates, err := s.activeRates(ctx)
+	if err != nil {
+		return api.BillingLedger{}, err
+	}
+	return api.BillingLedger{Entries: entries, Total: total, Currency: rates.Currency}, remoteError(err)
 }
 
 // MonthBillingUsage reads the month-to-date usage buckets. The daily aggregate keeps its own
@@ -179,7 +187,11 @@ func (s remoteService) MonthBillingUsage(ctx context.Context, group string) (api
 	if buckets == nil {
 		buckets = []api.UsageBucket{}
 	}
-	return api.BillingUsage{Buckets: buckets}, remoteError(err)
+	rates, err := s.activeRates(ctx)
+	if err != nil {
+		return api.BillingUsage{}, err
+	}
+	return api.BillingUsage{Buckets: buckets, Currency: rates.Currency}, remoteError(err)
 }
 
 func (s remoteService) WhoAmI(ctx context.Context) (api.UserInfo, error) {
@@ -192,6 +204,9 @@ func (s remoteService) JobMetrics(ctx context.Context, name string) (api.Workloa
 	if err != nil {
 		return api.WorkloadMetrics{}, err
 	}
+	if !validRemoteName(name) {
+		return api.WorkloadMetrics{}, invalidRemoteName()
+	}
 	out, err := s.jobs.Observer.JobMetrics(ctx, user.Namespace, name)
 	return out, remoteError(err)
 }
@@ -200,6 +215,9 @@ func (s remoteService) DevPodMetrics(ctx context.Context, name string) (api.Work
 	ctx, user, err := s.prepare(ctx, true, true)
 	if err != nil {
 		return api.WorkloadMetrics{}, err
+	}
+	if !validRemoteName(name) {
+		return api.WorkloadMetrics{}, invalidRemoteName()
 	}
 	out, err := s.jobs.Observer.DevPodMetrics(ctx, user.Namespace, name)
 	return out, remoteError(err)
@@ -227,6 +245,12 @@ func validRemoteName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\")
 }
 
+// invalidRemoteName is the one refusal every named MCP read and write returns, with the code
+// the acceptance asks for instead of a bare message.
+func invalidRemoteName() api.Error {
+	return api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+}
+
 func (s remoteService) BillingSummary(ctx context.Context, group string) (api.BillingSummary, error) {
 	ctx, _, err := s.prepareGroup(ctx, false, false, group)
 	if err != nil {
@@ -246,7 +270,7 @@ func (s remoteService) Cancel(ctx context.Context, name string) error {
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doCancel(ctx, u, name, api.ExpectedJobUID(ctx))
@@ -262,7 +286,7 @@ func (s remoteService) CancelWorkflow(ctx context.Context, name string) error {
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doCancelWorkflow(ctx, u, name)
@@ -321,7 +345,7 @@ func (s remoteService) DeleteArtifact(ctx context.Context, id string) error {
 		return err
 	}
 	if !validRemoteName(id) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doDeleteArtifact(ctx, u, id)
@@ -344,7 +368,7 @@ func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doDeleteDevPod(ctx, u, name, "")
@@ -360,7 +384,7 @@ func (s remoteService) DeleteVolume(ctx context.Context, name string) error {
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doDeleteVolume(ctx, u, name)
@@ -373,7 +397,7 @@ func (s remoteService) DeleteWorkflow(ctx context.Context, name string) error {
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 
 	err = s.doDeleteWorkflow(ctx, u, name)
@@ -411,7 +435,7 @@ func (s remoteService) ExecDevPod(ctx context.Context, name string, input api.De
 		return *new(api.DevPodExecResult), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.DevPodExecResult), fmt.Errorf("invalid resource name")
+		return *new(api.DevPodExecResult), invalidRemoteName()
 	}
 
 	out, err = s.doExecDevPod(ctx, u, name, input)
@@ -444,7 +468,7 @@ func (s remoteService) GetDevPod(ctx context.Context, name string) (out api.DevP
 		return *new(api.DevPodInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+		return *new(api.DevPodInfo), invalidRemoteName()
 	}
 
 	out, err = s.doGetDevPod(ctx, u, name)
@@ -457,7 +481,7 @@ func (s remoteService) GetJob(ctx context.Context, name string) (out api.JobInfo
 		return *new(api.JobInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.JobInfo), fmt.Errorf("invalid resource name")
+		return *new(api.JobInfo), invalidRemoteName()
 	}
 
 	out, err = s.doGetJob(ctx, u, name)
@@ -484,7 +508,7 @@ func (s remoteService) GetWorkflow(ctx context.Context, name string) (out api.Wo
 		return *new(api.WorkflowInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.WorkflowInfo), fmt.Errorf("invalid resource name")
+		return *new(api.WorkflowInfo), invalidRemoteName()
 	}
 
 	out, err = s.doGetWorkflow(ctx, u, name)
@@ -521,7 +545,7 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 	return workflow, remoteError(err)
 }
 
-func (s remoteService) WaitDevPod(ctx context.Context, name string, timeoutSeconds int) (api.DevPodInfo, error) {
+func (s remoteService) WaitDevPod(ctx context.Context, name, uid string, timeoutSeconds int) (api.DevPodInfo, error) {
 	timeout, err := api.MCPWaitTimeout(timeoutSeconds)
 	if err != nil {
 		return api.DevPodInfo{}, err
@@ -533,9 +557,9 @@ func (s remoteService) WaitDevPod(ctx context.Context, name string, timeoutSecon
 		return api.DevPodInfo{}, err
 	}
 	if !validRemoteName(name) {
-		return api.DevPodInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid resource name"}
+		return api.DevPodInfo{}, invalidRemoteName()
 	}
-	info, err := s.doWaitDevPod(ctx, user, name, "", timeout)
+	info, err := s.doWaitDevPod(ctx, user, name, uid, timeout)
 	return info, remoteError(err)
 }
 
@@ -586,7 +610,7 @@ func (s remoteService) UpdateArtifact(ctx context.Context, id string, req api.Ar
 		return api.Artifact{}, err
 	}
 	if !validRemoteName(id) {
-		return api.Artifact{}, fmt.Errorf("invalid resource name")
+		return api.Artifact{}, invalidRemoteName()
 	}
 
 	out, err = s.doUpdateArtifact(ctx, u, id, req)
@@ -659,7 +683,7 @@ func (s remoteService) Logs(ctx context.Context, name, pod string, tail int, fol
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 	if tail < 0 {
 		return invalid("tail_lines must be a non-negative integer")
@@ -681,7 +705,7 @@ func (s remoteService) PublishArtifact(ctx context.Context, id string, req api.P
 		return *new(api.ArtifactVersion), err
 	}
 	if !validRemoteName(id) {
-		return *new(api.ArtifactVersion), fmt.Errorf("invalid resource name")
+		return *new(api.ArtifactVersion), invalidRemoteName()
 	}
 
 	out, err = s.doPublishArtifact(ctx, u, id, req)
@@ -704,7 +728,7 @@ func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.Re
 		return *new(api.VolumeInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.VolumeInfo), fmt.Errorf("invalid resource name")
+		return *new(api.VolumeInfo), invalidRemoteName()
 	}
 
 	out, err = s.doResizeVolume(ctx, u, name, req)
@@ -736,7 +760,7 @@ func (s remoteService) StartDevPod(ctx context.Context, name string) (out api.De
 		return *new(api.DevPodInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+		return *new(api.DevPodInfo), invalidRemoteName()
 	}
 
 	out, err = s.doStartDevPod(ctx, u, name)
@@ -752,7 +776,7 @@ func (s remoteService) StopDevPod(ctx context.Context, name string) (out api.Dev
 		return *new(api.DevPodInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+		return *new(api.DevPodInfo), invalidRemoteName()
 	}
 
 	out, err = s.doStopDevPod(ctx, u, name)
@@ -796,7 +820,7 @@ func (s remoteService) UpdateDevPod(ctx context.Context, name string, req api.Up
 		return *new(api.DevPodInfo), err
 	}
 	if !validRemoteName(name) {
-		return *new(api.DevPodInfo), fmt.Errorf("invalid resource name")
+		return *new(api.DevPodInfo), invalidRemoteName()
 	}
 
 	out, err = s.doUpdateDevPod(ctx, u, name, req)
@@ -822,7 +846,7 @@ func (s remoteService) DevPodLogExcerpt(ctx context.Context, name string, tail i
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 	if tail < 0 {
 		return invalid("tail_lines must be a non-negative integer")
@@ -842,7 +866,7 @@ func (s remoteService) WorkflowLogs(ctx context.Context, name, node string, tail
 		return err
 	}
 	if !validRemoteName(name) {
-		return fmt.Errorf("invalid resource name")
+		return invalidRemoteName()
 	}
 	if tail < 0 {
 		return invalid("tail_lines must be a non-negative integer")

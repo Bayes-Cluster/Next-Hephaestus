@@ -54,7 +54,7 @@ func addArtifactTools(s *sdk.Server, c Service) {
 	AddTool(s, "publish_artifact", "Publish by artifact ID and version. Group publication copies directly for group sharing; personal publication follows public approval policy", func(ctx context.Context, in publishInput) (api.ArtifactVersion, error) {
 		return c.PublishArtifact(ctx, in.ID, in.PublishArtifactRequest)
 	})
-	AddTool(s, "save_job_artifact", "Save the run directory of a finished job as the next version of an artifact, creating the artifact when needed. The version reports an import until the copy Job ends; a retry with the same idempotency_key returns the version the first save stored", func(ctx context.Context, in struct {
+	AddTool(s, "save_job_artifact", "Save the run directory of a finished job as the next version of an artifact, creating the artifact when needed: the group is charged for the copy and also owns the artifact this creates. The version reports an import until the copy Job ends; a retry with the same idempotency_key returns the version the first save stored", func(ctx context.Context, in struct {
 		UID            string   `json:"uid" jsonschema:"UID of the finished job whose run directory is saved"`
 		Name           string   `json:"name"`
 		Type           string   `json:"type" jsonschema:"dataset or model"`

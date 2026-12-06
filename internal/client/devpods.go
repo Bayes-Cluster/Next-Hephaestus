@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -34,7 +35,7 @@ func (c *Client) ResizeDevPod(ctx context.Context, name, flavor string) (api.Dev
 // timeoutSeconds of 0 waits until settled; a positive one, 1 to api.MaxMCPWaitSeconds, is a
 // local deadline checked between windows, each of which is a REST wait of at most
 // api.MaxWorkloadWaitSeconds bounded by the window plus a grace.
-func (c *Client) WaitDevPod(ctx context.Context, name string, timeoutSeconds int) (api.DevPodInfo, error) {
+func (c *Client) WaitDevPod(ctx context.Context, name, uid string, timeoutSeconds int) (api.DevPodInfo, error) {
 	if timeoutSeconds != 0 {
 		if _, err := api.MCPWaitTimeout(timeoutSeconds); err != nil {
 			return api.DevPodInfo{}, err
@@ -44,8 +45,13 @@ func (c *Client) WaitDevPod(ctx context.Context, name string, timeoutSeconds int
 	if err != nil {
 		return api.DevPodInfo{}, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid DevPod name"}
 	}
+	query := url.Values{}
+	if uid != "" {
+		query.Set("uid", uid)
+	}
 	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.DevPodInfo) error {
-		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(seconds), nil, out, waitWindowDeadline(seconds))
+		query.Set("timeout_seconds", strconv.Itoa(seconds))
+		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?"+query.Encode(), nil, out, waitWindowDeadline(seconds))
 	}, func(pod api.DevPodInfo) bool { return pod.Settled() })
 }
 

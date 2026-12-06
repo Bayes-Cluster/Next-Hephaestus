@@ -97,15 +97,32 @@ func TestMCPNewTools(t *testing.T) {
 		t.Fatalf("update_artifact omitted tags changed them: %s (error %v)", patched, failed)
 	}
 
-	// The reads under an empty group ledger answer with the empty arrays, not nulls.
-	if got, failed := call("get_billing_ledger", map[string]any{"group": "lab"}); failed || got != `{"entries":[],"total":0}` {
+	// The reads under an empty group ledger answer with the empty arrays, not nulls, and carry
+	// the rate card's currency like REST does.
+	if got, failed := call("get_billing_ledger", map[string]any{"group": "lab"}); failed || !strings.Contains(got, `"entries":[]`) || !strings.Contains(got, `"total":0`) || !strings.Contains(got, `"currency":"USD"`) {
 		t.Fatalf("get_billing_ledger = %s (error %v)", got, failed)
 	}
-	if got, failed := call("get_billing_usage", map[string]any{"group": "lab"}); failed || got != `{"buckets":[]}` {
+	if got, failed := call("get_billing_usage", map[string]any{"group": "lab"}); failed || !strings.Contains(got, `"buckets":[]`) || !strings.Contains(got, `"currency":"USD"`) {
 		t.Fatalf("get_billing_usage = %s (error %v)", got, failed)
 	}
 
+	// A ledger row comes back through the default call: the omitted limit reaches the store
+	// as 50, not as the 0 that would answer an empty page on every group.
+	if _, err := db.Credit(t.Context(), "lab", "topup", 5_000_000, "fixture", "alice", alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	ledger, failed := call("get_billing_ledger", map[string]any{"group": "lab"})
+	if failed || !strings.Contains(ledger, `"total":1`) || !strings.Contains(ledger, `"amount_micros":5000000`) {
+		t.Fatalf("get_billing_ledger with a row = %s (error %v)", ledger, failed)
+	}
+	if got, failed := call("get_billing_ledger", map[string]any{"group": "lab", "limit": 0, "offset": -1}); !failed || !strings.Contains(got, "INVALID_ARGUMENT") {
+		t.Fatalf("get_billing_ledger with a negative offset = %s (error %v), want INVALID_ARGUMENT", got, failed)
+	}
+
 	// Failures carry the API error codes.
+	if got, failed := call("get_devpod_metrics", map[string]any{"name": "../etc"}); !failed || !strings.Contains(got, "INVALID_ARGUMENT: invalid resource name") {
+		t.Fatalf("get_devpod_metrics with a path name = %s (error %v), want the coded refusal", got, failed)
+	}
 	if got, failed := call("get_export", map[string]any{"id": "missing"}); !failed || !strings.Contains(got, "NOT_FOUND") {
 		t.Fatalf("get_export = %s (error %v), want NOT_FOUND", got, failed)
 	}

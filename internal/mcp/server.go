@@ -38,8 +38,24 @@ type logsInput struct {
 type billingLedgerInput struct {
 	Group  string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Entries to return, 1 to 500. Defaults to 50"`
-	Offset int    `json:"offset,omitempty" jsonschema:"Entries to skip"`
+	Offset int    `json:"offset,omitempty" jsonschema:"Entries to skip, 0 or more"`
 }
+
+// ledgerWindow validates the ledger page: an omitted limit is 50, anything outside 1 to 500
+// and a negative offset are refused.
+func ledgerWindow(limit, offset int) (int, int, error) {
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 500 {
+		return 0, 0, api.Error{Code: "INVALID_ARGUMENT", Message: "limit must be between 1 and 500"}
+	}
+	if offset < 0 {
+		return 0, 0, api.Error{Code: "INVALID_ARGUMENT", Message: "offset must not be negative"}
+	}
+	return limit, offset, nil
+}
+
 type groupInput struct {
 	Group string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
 }
@@ -64,7 +80,12 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 		return c.BillingSummary(ctx, in.Group)
 	})
 	AddTool(server, "get_billing_ledger", "Read a group's balance movements, newest first", func(ctx context.Context, in billingLedgerInput) (api.BillingLedger, error) {
-		return c.BillingLedger(ctx, in.Group, in.Limit, in.Offset)
+		// Both servers share the closure so an omitted limit cannot reach the services as 0.
+		limit, offset, err := ledgerWindow(in.Limit, in.Offset)
+		if err != nil {
+			return api.BillingLedger{}, err
+		}
+		return c.BillingLedger(ctx, in.Group, limit, offset)
 	})
 	AddTool(server, "get_billing_usage", "Read a group's usage buckets with their costs for the month to date", func(ctx context.Context, in groupInput) (api.BillingUsage, error) {
 		return c.MonthBillingUsage(ctx, in.Group)
