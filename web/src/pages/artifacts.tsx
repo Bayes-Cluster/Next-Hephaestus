@@ -295,9 +295,10 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
           </div>
           {a.description && <p className="whitespace-pre-wrap wrap-anywhere text-sm">{a.description}</p>}
           {error && <ErrorAlert>{error}</ErrorAlert>}
-          {(a.owned || a.creator) && <div className="flex flex-wrap gap-2">
+          {(a.owned || a.creator || me.role === "admin") && <div className="flex flex-wrap gap-2">
             {/* Creating and filling versions stays with the creator, whose claim holds the
-                data; managing the artifact is the creator's and the group administrator's. */}
+                data; managing the artifact is the creator's and the group administrator's, and
+                the platform administrator's. */}
             {a.creator && <Button size="sm" variant="outline" disabled={busy}
               onClick={() => void update(resource("artifacts", a.id) + "/versions", "Version created")}>New version</Button>}
             {a.owned && <Button size="sm" variant="outline" disabled={busy}
@@ -316,11 +317,13 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
               const recover = a.creator && v.import?.status === "recovery_paused"
               const importable = a.creator && v.status === "private" && !v.import
               const publish = a.owned && (v.status === "private" || v.status === "rejected")
+              const withdraw = a.owned && (v.status === "pending_approval" || v.status === "rejected")
+              const deletable = a.owned && ["private", "failed", "rejected"].includes(v.status)
               const actions = <div className="flex justify-end gap-1">
                 {ready && <FileBrowser key={JSON.stringify([v.id, group])}
                   endpoint={`${resource("artifact-versions", v.id)}/files`} group={group}
                   label="Browse" title={`${a.name} v${v.version} files`} />}
-                {(workload || upload || recover || importable || publish) && <DropdownMenu>
+                {(workload || upload || recover || importable || publish || withdraw || deletable) && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="icon-sm" variant="ghost" aria-label={`Version v${v.version} actions`} title="Version actions"
                       onFocus={(event) => { menuTrigger.current = event.currentTarget }}
@@ -343,12 +346,10 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
                   onSelect={() => openDialog({ action: "import", artifact: a, version: v.version, group }, menuTrigger.current)}>Import</DropdownMenuItem>}
                 {publish && <DropdownMenuItem disabled={busy || !ready}
                   onSelect={() => void update(resource("artifacts", a.id) + "/publish", "Publication requested", { version: v.version })}>{groupOwned ? "Publish to group" : "Publish"}</DropdownMenuItem>}
-                {a.owned && (v.status === "pending_approval" || v.status === "rejected") &&
-                  <DropdownMenuItem disabled={busy}
-                    onSelect={() => void update(resource("artifacts", a.id) + `/versions/${v.version}/withdraw`, "Publication withdrawn")}>Withdraw</DropdownMenuItem>}
-                {a.owned && ["private", "failed", "rejected"].includes(v.status) &&
-                  <DropdownMenuItem variant="destructive" disabled={busy}
-                    onSelect={() => openDialog({ action: "delete-version", artifact: a, version: v }, menuTrigger.current)}>Delete version</DropdownMenuItem>}
+                {withdraw && <DropdownMenuItem disabled={busy}
+                  onSelect={() => void update(resource("artifacts", a.id) + `/versions/${v.version}/withdraw`, "Publication withdrawn")}>Withdraw</DropdownMenuItem>}
+                {deletable && <DropdownMenuItem variant="destructive" disabled={busy}
+                  onSelect={() => openDialog({ action: "delete-version", artifact: a, version: v }, menuTrigger.current)}>Delete version</DropdownMenuItem>}
                   </DropdownMenuContent>
                 </DropdownMenu>}
               </div>

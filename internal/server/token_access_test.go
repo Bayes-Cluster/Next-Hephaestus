@@ -14,12 +14,15 @@ func TestPermitsToken(t *testing.T) {
 		rest, read bool // admission with a rest and a read:rest token
 	}{
 		{"GET /api/v1/groups/{id}", true, true},
+		{"GET /api/v1/groups/{id}/member-lookup", true, true},
 		{"GET /api/v1/storage-classes", true, true},
 		{"GET /api/v1/storage-sources", true, true},
 		{"GET /api/v1/datasets", true, true},
 		{"PUT /api/v1/groups/{id}/default", true, false},
 		{"GET /api/v1/secrets", false, false},
 		{"PUT /api/v1/groups/{id}/members/{tenant}", true, false},
+		{"DELETE /api/v1/groups/{id}/members/{tenant}", true, false},
+		{"PATCH /api/v1/secrets/{name}", false, false},
 		{"POST /api/v1/storage-sources", false, false},
 		{"POST /api/v1/devpods/{name}/exec", false, false},
 	} {

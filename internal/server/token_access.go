@@ -56,7 +56,6 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"POST /api/v1/artifacts/{id}/import", "POST /api/v1/job-history/{uid}/artifact",
 		"POST /api/v1/artifacts/{id}/uploads", "POST /api/v1/artifacts/{id}/uploads/{upload}",
 		"POST /api/v1/artifacts/{id}/retry-recovery",
-		"PATCH /api/v1/secrets/{name}",
 		"DELETE /api/v1/data", "POST /api/v1/exports", "POST /api/v1/exports/{id}/retry",
 		"POST /api/v1/exports/{id}/cancel":
 		return slices.Contains(scope, api.ScopeREST)

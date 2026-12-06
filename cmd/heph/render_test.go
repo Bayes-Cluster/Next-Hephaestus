@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"golang.org/x/term"
 )
@@ -50,6 +51,8 @@ func TestTerminalRendering(t *testing.T) {
 		{"workflow nodes", api.WorkflowInfo{Name: "pipeline", Status: "Succeeded", Nodes: []api.WorkflowNode{{Name: "training", Phase: "Succeeded"}}}, []string{"Workflow", "pipeline", "Nodes", "training", "Succeeded"}},
 		{"quota", api.QuotaResponse{ClusterQueue: api.QueueInfo{Name: "cpu", NominalQuota: map[string]map[string]string{"default": {"memory": "20Gi"}}}}, []string{"Queue", "Nominal", "Used", "Reserved", "20 GiB"}},
 		{"events", []api.PlatformEvent{{ID: 7, Kind: "job.succeeded", ResourceKind: "jobset", ResourceName: "example", Message: "Finished", CreatedAt: created}}, []string{"Resource", "jobset/example", "Finished", "12s ago"}},
+		{"group roster", api.Group{ID: "lab", DisplayName: "Lab", Members: []api.GroupMember{{Username: "riley", Role: "admin"}, {Username: "sage", Role: "member"}}}, []string{"Member", "Role", "riley", "admin", "sage", "member"}},
+		{"storage classes", []config.StorageClass{{Name: "local-path", AllowExpansion: true, Default: true, Description: "Node-local"}, {Name: "fixed", Description: "Cannot grow"}}, []string{"Name", "Expansion", "Default", "local-path", "yes", "default", "Node-local", "fixed", "no"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer

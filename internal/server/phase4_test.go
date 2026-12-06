@@ -140,6 +140,56 @@ func TestGroupArtifactAPI(t *testing.T) {
 	checkListing(bob.ID, 0)
 }
 
+// TestArtifactBrowseForAdministratorOutsideGroups pins the approvals preview: the platform
+// administrator who approves the first publications belongs to no group, and the files of a
+// pending version must not answer the group scope's "no default group".
+func TestArtifactBrowseForAdministratorOutsideGroups(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Datasets, cfg.Tenant.AutoApprove = nil, false
+	cfg.StoragePool.SharedStorageClass = "shared"
+	cfg.Auth.AdminUsernames = []string{"admin"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-alice": "alice"}
+	cfg.Billing = config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := phase4Store(t)
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		k8s.JobSets: "JobSetList", k8s.Workflows: "WorkflowList",
+	})
+	h := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil, Options{Store: db})
+	alice := joinGroup(t, db, "alice", "lab")
+	a, _, err := db.CreateArtifact(ctx, alice.ID, "group/lab", "dataset", "draft", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := db.AddArtifactVersion(ctx, alice.ID, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RequestPublication(ctx, alice.ID, a.ID, 1, true, false); err != nil {
+		t.Fatal(err)
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req := httptest.NewRequest("GET", "/api/v1/artifact-versions/"+v.ID+"/files", nil).WithContext(rctx)
+	req.Header.Set("Authorization", "Bearer fixture-admin")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	// The group scope is skipped for a platform administrator: the transfer behind the preview
+	// cannot run against the fake cluster, so the call ends unavailable - anything but the
+	// group scope's not-found.
+	if w.Code == http.StatusNotFound || strings.Contains(w.Body.String(), "no default group") {
+		t.Fatalf("browse as an administrator outside every group = %d %s", w.Code, w.Body)
+	}
+}
+
 func TestArtifactImportGroup(t *testing.T) {
 	ctx := t.Context()
 	cfg, err := config.Load("../../configs/server.example.yaml")
@@ -272,7 +322,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	}
 	cfg.Datasets, cfg.Tenant.AutoApprove = nil, false
 	cfg.Auth.AdminUsernames = []string{"admin"}
-	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-member": "alice"}
+	cfg.Auth.DevStaticTokens = map[string]string{"fixture-admin": "admin", "fixture-lead": "lead", "fixture-member": "alice"}
 	cfg.Billing = config.Billing{Mode: "prepaid", WebhookSecrets: map[string]string{"fixture": "test-signing-key"}}
 	v, err := auth.NewStaticVerifier(cfg.Auth)
 	if err != nil {
@@ -314,6 +364,13 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	if err := db.SetDefaultGroup(ctx, id, group); err != nil {
 		t.Fatal(err)
 	}
+	// A group administrator and a platform administrator both act under the group, so the
+	// ledger assertions below can cover every visibility over HTTP.
+	lead := joinGroup(t, db, "lead", group)
+	if err := db.SetGroupMember(ctx, platform, group, lead.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	joinGroup(t, db, "admin", group)
 	if err := db.Meter(ctx, id, group, api.UsageBucket{WorkloadUID: "pod", BucketStart: start, StorageGiB: 1.25, CostMicros: 100}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +489,13 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		ledger.Entries[0].EntryType != "charge" || string(ledger.Entries[0].Username) != `"alice"` {
 		t.Fatalf("ledger = %s, want one own charge, decode error: %v", w.Body, err)
 	}
-	// The full ledger, top-up included, stays reachable through the store for administrators.
+	// The full ledger, top-up included, is the administrators' view over HTTP too.
+	for _, who := range []string{"lead", "admin"} {
+		w = checkRequest(t, h, bear("GET", "/api/v1/billing/ledger?limit=10", who, ""), 200, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &ledger); err != nil || ledger.Total != 2 || len(ledger.Entries) != 2 {
+			t.Fatalf("%s ledger = %s, want both entries, decode error: %v", who, w.Body, err)
+		}
+	}
 	all, total, err := db.Ledger(ctx, group, "", 10, 0)
 	if err != nil || total != 2 {
 		t.Fatalf("unfiltered ledger = %d entries, %v", total, err)

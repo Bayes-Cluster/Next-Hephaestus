@@ -55,9 +55,15 @@ func browseQuery(r *http.Request) (string, bool, int, error) {
 }
 
 func (s server) browseArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	ctx, err := s.groupRequest(r, u)
-	if err != nil {
-		return err
+	// The group scope decides which configured datasets the listing names; a platform
+	// administrator outside every group has none, and the permission to read a pending
+	// version's files comes from the administrator read below.
+	ctx := r.Context()
+	if u.Role != "admin" {
+		var err error
+		if ctx, err = s.groupRequest(r, u); err != nil {
+			return err
+		}
 	}
 	id := r.PathValue("id")
 	v, err := s.db.ReadableArtifactVersion(ctx, u.TenantID, id, u.Role == "admin")
