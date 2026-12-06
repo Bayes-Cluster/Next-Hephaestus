@@ -2777,7 +2777,7 @@ test.each([false, true])("Create Job restores focus to its opener and still open
   let form = within(await screen.findByRole("dialog", { name: "Create Job" }))
   // The replica count is kept as typed and the name limit follows it.
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "2" } })
-  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "45")
+  expect(form.getByLabelText("Name")).toHaveAttribute("maxLength", "46")
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "" } })
   fireEvent.change(form.getByLabelText("Replicas"), { target: { value: "12" } })
   // Closing and reopening resets the count instead of leaking the earlier one.

@@ -445,6 +445,40 @@ func TestSubmissionRunsUnderTheRequestGroup(t *testing.T) {
 	}
 }
 
+func TestListJobsReportsReplicas(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"
+	set := func(name string, parallelism int64) *unstructured.Unstructured {
+		spec := map[string]any{"suspend": false, "replicatedJobs": []any{map[string]any{
+			"name": "worker", "replicas": int64(1),
+			"template": map[string]any{"spec": map[string]any{"parallelism": parallelism}},
+		}}}
+		s := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind, "spec": spec}}
+		s.SetName(name)
+		s.SetNamespace("tenant")
+		s.SetUID(types.UID(name))
+		return s
+	}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		JobSets: "JobSetList", {Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList",
+	}, set("multi", 2), set("single", 1))
+	jobs := New(fake.NewSimpleClientset(), dyn, cfg).Jobs
+	got, err := jobs.ListJobs(t.Context(), "tenant", api.JobListOptions{})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("jobs = %+v, err = %v", got, err)
+	}
+	byName := map[string]*int32{}
+	for _, job := range got {
+		byName[job.Name] = job.Replicas
+	}
+	if got := byName["multi"]; got == nil || *got != 2 {
+		t.Fatalf("multi replicas = %v, want 2", got)
+	}
+	if got := byName["single"]; got == nil || *got != 1 {
+		t.Fatalf("single replicas = %v, want 1", got)
+	}
+}
+
 func TestListJobsIgnoresTerminatingNamesakePods(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Tenant.KueueAPIVersion = "kueue.x-k8s.io/v1beta1"

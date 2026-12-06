@@ -169,6 +169,7 @@ type JobInfo struct {
 	CreatedAt   *time.Time           `json:"created_at,omitempty"`
 	Pods        []PodStatusInfo      `json:"pods"`
 	Admission   *AdmissionInfo       `json:"admission,omitempty"`
+	Replicas    *int32               `json:"replicas,omitempty" jsonschema:"Replica count (minimum 1, default 1)"`
 }
 
 func (j JobInfo) Terminal() bool {

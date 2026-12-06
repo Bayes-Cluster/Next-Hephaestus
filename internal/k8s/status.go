@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 )
 
 type workload struct {
@@ -238,6 +239,14 @@ func (m *Jobs) enrich(ctx context.Context, ns string, jobs []workload) ([]api.Jo
 	}
 	for _, w := range jobs {
 		j := jobInfo(w.object, w.kind, w.status)
+		if set, ok := w.object.(*unstructured.Unstructured); ok {
+			replicated, _, _ := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+			if len(replicated) > 0 {
+				if parallelism, found, _ := unstructured.NestedInt64(replicated[0].(map[string]any), "template", "spec", "parallelism"); found {
+					j.Replicas = ptr.To(int32(parallelism))
+				}
+			}
+		}
 		key := ownerKey{jobSetKind, j.Name, w.object.GetUID()}
 		list := podsBySet[w.object.GetUID()]
 		for _, pod := range list {
