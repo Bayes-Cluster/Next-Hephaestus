@@ -2834,10 +2834,12 @@ test.each(["active", "archived", "missing image", "missing flavor", "missing art
     fireEvent.change(form.getByLabelText("Name"), { target: { value: "train-copy" } })
     fireEvent.click(form.getByRole("button", { name: "Create Job" }))
     await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs/train-copy?uid=copy&group=lab"))
-    expect(posts().map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{
-      group: "lab", name: "train-copy", kind: "job", image: "pytorch", flavor,
+    const posted = posts().map(([, init]) => JSON.parse(String(init?.body)))
+    expect(posted).toEqual([{
+      group: "lab", name: "train-copy", image: "pytorch", flavor,
       command: clone_config.command, bindings,
     }])
+    expect(posted[0]).not.toHaveProperty("kind")
   },
 )
 

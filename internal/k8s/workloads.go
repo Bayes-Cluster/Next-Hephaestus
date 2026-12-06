@@ -97,7 +97,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	}
 	// Child Jobs and indexed pods embed the name; the JobSet webhook admits only
 	// names whose longest generated pod name stays a DNS-1035 label.
-	maxName := 47 - len(strconv.Itoa(int(replicas - 1)))
+	maxName := 47 - len(strconv.Itoa(int(replicas-1)))
 	if len(validation.IsDNS1035Label(req.Name)) != 0 || len(req.Name) > maxName {
 		return api.JobInfo{}, invalid("name must be a DNS-1035 label starting with a lowercase letter, of at most %d characters for %d replicas",
 			maxName, replicas)
