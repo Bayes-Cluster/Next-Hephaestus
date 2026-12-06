@@ -47,10 +47,31 @@ test("sends the storage quotas on the tenant patch", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(patches).toHaveLength(1))
   expect(patches[0].body).toEqual({ max_storage: "", max_volumes: 9 })
+})
 
-  fireEvent.change(screen.getByLabelText("Max volumes"), { target: { value: "" } })
+// A successful save closes the dialog, so the reset case is its own render: ticking the
+// checkbox sends one PATCH with reset_max_volumes and no volume count.
+test("clears the volume limit through the reset flag", async () => {
+  resizeObserver()
+  const patches: { path: string; body: unknown }[] = []
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/admin/options") return Response.json({ isolation_profiles: [] })
+    if (init?.method === "PATCH" && path === "/api/v1/admin/tenants/tenant-1") {
+      const body = JSON.parse(String(init.body))
+      patches.push({ path, body })
+      return Response.json({ ...tenant, ...body })
+    }
+    return Response.json({})
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>
+    <EditTenant tenant={tenant} onClose={() => {}} refresh={() => {}} />
+  </QueryClientProvider>)
+  await screen.findByLabelText("Max storage (empty restores the default)")
+  fireEvent.change(screen.getByLabelText("Max storage (empty restores the default)"), { target: { value: "" } })
   fireEvent.click(screen.getByLabelText("Clear the volume limit"))
+  expect(screen.getByLabelText("Max volumes")).toBeDisabled()
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-  await waitFor(() => expect(patches).toHaveLength(2))
-  expect(patches[1].body).toEqual({ max_storage: "", reset_max_volumes: true })
+  await waitFor(() => expect(patches).toHaveLength(1))
+  expect(patches[0].body).toEqual({ max_storage: "", reset_max_volumes: true })
 })

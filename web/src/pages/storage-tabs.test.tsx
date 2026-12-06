@@ -32,7 +32,8 @@ test("data, sources and exports tabs", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><Storage /></QueryClientProvider>)
 
-  fireEvent.click(screen.getByRole("tab", { name: "Data" }))
+  // Radix Tabs activate on pointer down, not on click.
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Data" }), { button: 0 })
   expect(await screen.findByText("runs/weights.bin")).toBeInTheDocument()
   expect(screen.getByText("runs/*")).toBeInTheDocument()
   fireEvent.click(screen.getAllByRole("button", { name: "Actions for runs/*" })[0])
@@ -41,13 +42,13 @@ test("data, sources and exports tabs", async () => {
     expect.stringContaining(`/api/v1/data?path=${encodeURIComponent("runs/")}&recursive=true`),
     expect.objectContaining({ method: "DELETE" })))
 
-  fireEvent.click(screen.getByRole("tab", { name: "Sources" }))
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Sources" }), { button: 0 })
   expect(await screen.findByText("lake")).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "Actions for lake" }))
   fireEvent.click(await screen.findByRole("button", { name: "Delete source" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/storage-sources/lake", expect.objectContaining({ method: "DELETE" })))
 
-  fireEvent.click(screen.getByRole("tab", { name: "Exports" }))
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Exports" }), { button: 0 })
   const retry = await screen.findByRole("button", { name: "Retry export s3://lake/out" })
   fireEvent.click(retry)
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/exports/exp-1/retry", expect.objectContaining({ method: "POST" })))
