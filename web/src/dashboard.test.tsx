@@ -1783,6 +1783,43 @@ test.each(["Terminate", "Delete"] as const)("workflow %s confirms, shows API err
   expect(fetch.mock.calls.filter(([path, init]) => path === operation && init?.method === method)).toHaveLength(2)
 })
 
+// Terminate converges on its own: the drawer polls the workflow until a terminal phase lands,
+// instead of waiting for the event stream.
+test("the workflow drawer polls after termination until the phase is terminal", async () => {
+  history.replaceState({}, "", "/workloads/workflows/pipeline")
+  let terminated = false
+  let polls = 0
+  const draining = { ...pipeline, status: "Terminating" }
+  const drained = { ...pipeline, status: "Failed", nodes: pipeline.nodes.map((node) => ({ ...node, phase: "Failed" })) }
+  const fetch = mockAPI(member, {
+    [workflowPath]: () => {
+      if (!terminated) return Response.json(pipeline)
+      polls++
+      return Response.json(polls >= 2 ? drained : draining)
+    },
+    "/api/v1/workflows": () => Response.json(terminated ? [polls >= 2 ? drained : draining] : [pipeline]),
+    [`${workflowPath}/terminate`]: () => {
+      terminated = true
+      return new Response(null, { status: 204 })
+    },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "pipeline" }))
+  const trigger = await drawer.findByRole("button", { name: "Workflow actions" })
+  fireEvent.keyDown(trigger, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Terminate" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Terminate pipeline?" }))
+  fireEvent.click(dialog.getByRole("button", { name: "Terminate" }))
+
+  // The status shows Terminating right away, then the drawer's own polling lands Failed
+  // without any further user action and without a reload.
+  await drawer.findByText("Terminating")
+  const readsBefore = fetch.mock.calls.filter(([path]) => path === workflowPath).length
+  await waitFor(() => expect(drawer.getByText("Failed")).toBeVisible())
+  expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
+  expect(polls).toBeGreaterThan(0)
+})
+
 test("workflow deletion removes the row despite a failed refresh and allows a same-name replacement", async () => {
   history.replaceState({}, "", "/workloads/workflows")
   const survivor = { name: "another-pipeline", status: "Running" }

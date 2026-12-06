@@ -41,6 +41,7 @@ test("data, sources and exports tabs", async () => {
   expect(screen.getByText("runs/")).toBeInTheDocument()
   const dataActions = screen.getAllByRole("button", { name: "Actions for runs/*" })[0]
   fireEvent.keyDown(dataActions, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
   fireEvent.click(await screen.findByRole("button", { name: "Delete data" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(
     expect.stringContaining(`/api/v1/data?path=${encodeURIComponent("runs/")}&recursive=true`),
@@ -50,6 +51,7 @@ test("data, sources and exports tabs", async () => {
   expect(await screen.findByText("lake")).toBeInTheDocument()
   const lakeActions = screen.getByRole("button", { name: "Actions for lake" })
   fireEvent.keyDown(lakeActions, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
   fireEvent.click(await screen.findByRole("button", { name: "Delete source" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/storage-sources/lake", expect.objectContaining({ method: "DELETE" })))
 
