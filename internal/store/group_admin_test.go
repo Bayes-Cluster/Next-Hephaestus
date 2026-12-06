@@ -108,8 +108,6 @@ func TestGroupLastAdminSuspendedRow(t *testing.T) {
 func TestGroupArchive(t *testing.T) {
 	ctx := t.Context()
 	db := groupStore(t)
-	platform := api.UserInfo{Username: "admin", Role: "admin"}
-	alice := api.UserInfo{TenantID: "alice", Username: "alice"}
 	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "lab"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
