@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { messageOf, mutate, resource, useQuery } from "@/lib/api"
+import { ApiError, messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { formatMemory, quantity } from "@/lib/format"
 import type { StorageClass } from "@/lib/types"
 import { PatchSecretDialog, readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
@@ -202,9 +202,11 @@ export function Storage() {
         try {
           await mutate(resource(deleteVolume ? "volumes" : "secrets", deleteName), "DELETE")
         } catch (error) {
-          // A refusal names its reason - a referenced secret, a live workload - so surface it.
+          // The referenced-secret refusal names its reason, and that message is safe to show;
+          // any other failure may echo values, so it keeps the generic text.
           if (deleteVolume) throw error
-          throw new Error(messageOf(error))
+          if (error instanceof ApiError && error.status === 409) throw new Error(messageOf(error))
+          throw new Error("Could not delete secret.")
         }
         trigger.current = null
         void (deleteVolume ? volumes : secrets).refetch()

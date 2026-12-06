@@ -71,13 +71,13 @@ func scanArtifactVersion(row scanner) (api.ArtifactVersion, error) {
 	return v, err
 }
 
-// scanArtifact reads a row of artifactFields followed by the managed and creator flags and the
-// tenant that created the artifact.
+// scanArtifact reads a row of managedFields: the artifact's own columns, the managed and
+// created flags, and the tenant that created the artifact.
 func scanArtifact(row scanner, tenantID string) (api.Artifact, error) {
 	var a api.Artifact
 	var tags, owner string
-	var managed bool
-	if err := row.Scan(&a.ID, &a.Owner, &a.Name, &a.Type, &a.Description, &tags, &managed, &owner); err != nil {
+	var managed, created bool
+	if err := row.Scan(&a.ID, &a.Owner, &a.Name, &a.Type, &a.Description, &tags, &managed, &created, &owner); err != nil {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(tags), &a.Tags); err != nil {
@@ -87,7 +87,7 @@ func scanArtifact(row scanner, tenantID string) (api.Artifact, error) {
 		a.Tags = []string{}
 	}
 	a.Owned = managed
-	a.Creator = owner == tenantID
+	a.Creator = created
 	return a, nil
 }
 
@@ -469,9 +469,11 @@ func (s *Store) Artifacts(ctx context.Context, tenantID, groupID string, opt api
 // platform administrator reads any version that is not deleted: the approval page previews the
 // files of a version that is still pending.
 func (s *Store) ReadableArtifactVersion(ctx context.Context, tenantID, id string, admin bool) (api.ArtifactVersion, error) {
+	// readArtifact and readVersion each name the caller twice: as the creator and as a member
+	// of the owning group; the two booleans admit a platform administrator.
 	return scanArtifactVersion(s.db.QueryRowContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+
 		" WHERE v.id=? AND ("+readArtifact+" OR ?) AND ("+readVersion+" OR ?) AND (i.status IS NULL OR i.status='imported')"),
-		id, tenantID, admin, tenantID, admin))
+		id, tenantID, tenantID, admin, tenantID, tenantID, admin))
 }
 
 // ArtifactCreatorNamespace returns the namespace of the tenant that created a version's
@@ -487,7 +489,7 @@ func (s *Store) ArtifactCreatorNamespace(ctx context.Context, versionID string) 
 // any one group, or sql.ErrNoRows.
 func (s *Store) Artifact(ctx context.Context, tenantID, id string) (api.Artifact, error) {
 	a, err := scanArtifact(s.db.QueryRowContext(ctx, s.bind("SELECT "+managedFields+" FROM artifacts a WHERE a.id=? AND "+readArtifact),
-		tenantID, tenantID, tenantID, tenantID, tenantID, id, tenantID), tenantID)
+		tenantID, tenantID, tenantID, tenantID, tenantID, id, tenantID, tenantID), tenantID)
 	if err != nil {
 		return a, err
 	}
@@ -511,7 +513,7 @@ func (s *Store) artifactVersions(ctx context.Context, tenantID string, ids []str
 		out[id] = []api.ArtifactVersion{}
 		args = append(args, id)
 	}
-	args = append(args, tenantID)
+	args = append(args, tenantID, tenantID)
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT "+artifactVersionFields+artifactVersionJoin+" WHERE a.id IN ("+
 		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+") AND "+readVersion+
 		" ORDER BY a.owner,a.name,a.id,v.version"), args...)
