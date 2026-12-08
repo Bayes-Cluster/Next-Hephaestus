@@ -100,8 +100,14 @@ while [ $# -gt 0 ]; do
     --uninstall) print_uninstall=true ;;
     --gpu) mode=gpu ;;
     --cpu) mode=cpu ;;
-    --domain|--namespace|--release|--admin-user|--admin-email|--card-memory-mib|--pod-cidr|--service-cidr)
+    --domain|--namespace|--release|--admin-user|--admin-email|--card-memory-mib|--pod-cidr|--service-cidr|--mode|--channel|--version|--chart)
       [ $# -ge 2 ] || die "$1 requires a value"
+      case $2 in
+        ''|--*) die "$1 requires a value" ;;
+      esac
+      if [ "$1" = --card-memory-mib ]; then
+        case $2 in *[!0-9]*) die "$1 must be a number (MiB)" ;; esac
+      fi
       case $1 in
         --domain) domain=$2 ;;
         --namespace) namespace=$2 ;;
@@ -111,23 +117,11 @@ while [ $# -gt 0 ]; do
         --card-memory-mib) card_memory_mib=$2 ;;
         --pod-cidr) pod_cidr=$2 ;;
         --service-cidr) svc_cidr=$2 ;;
+        --mode) case $2 in cpu|gpu|auto) mode=$2 ;; *) die "--mode must be cpu, gpu or auto" ;; esac ;;
+        --channel) case $2 in stable|edge|nightly) channel=$2 ;; *) die "--channel must be stable, edge or nightly" ;; esac ;;
+        --version) image_tag=$2 ;;
+        --chart) chart_arg=$2 ;;
       esac
-      shift ;;
-    --mode)
-      [ $# -ge 2 ] || die "$1 requires a value"
-      case $2 in cpu|gpu|auto) mode=$2 ;; *) die "--mode must be cpu, gpu or auto" ;; esac
-      shift ;;
-    --channel)
-      [ $# -ge 2 ] || die "$1 requires a value"
-      case $2 in stable|edge|nightly) channel=$2 ;; *) die "--channel must be stable, edge or nightly" ;; esac
-      shift ;;
-    --version)
-      [ $# -ge 2 ] || die "$1 requires a value"
-      image_tag=$2
-      shift ;;
-    --chart)
-      [ $# -ge 2 ] || die "$1 requires a value"
-      chart_arg=$2
       shift ;;
     *) usage >&2; die "unknown flag: $1" ;;
   esac
@@ -141,8 +135,8 @@ Cleanup for release '$release' in namespace '$namespace' — this script deletes
   kubectl delete namespace $namespace
   kubectl delete ns -l next-hephaestus.io/tenant        # tenant namespaces
   # JobSet and Kueue, only if nothing else on the host uses them:
-  kubectl delete --server-side -f https://github.com/kubernetes-sigs/jobset/releases/download/${JOBSET_VERSION}/manifests.yaml
-  kubectl delete --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/${KUEUE_VERSION}/manifests.yaml
+  kubectl delete -f https://github.com/kubernetes-sigs/jobset/releases/download/${JOBSET_VERSION}/manifests.yaml
+  kubectl delete -f https://github.com/kubernetes-sigs/kueue/releases/download/${KUEUE_VERSION}/manifests.yaml
   # HAMi (GPU mode only): helm uninstall hami -n kube-system
   # k3s itself: /usr/local/bin/k3s-uninstall.sh
 EOF
@@ -212,9 +206,11 @@ else
 fi
 
 if [ -z "$domain" ]; then
-  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  # || true keeps a missing tool (BusyBox hostname, no iproute2) from tripping
+  # set -e — the empty $ip then reaches the die below.
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
   if [ -z "$ip" ]; then
-    ip=$(ip -o -4 addr show scope global 2>/dev/null | awk 'NR==1 {print $4}' | cut -d/ -f1)
+    ip=$(ip -o -4 addr show scope global 2>/dev/null | awk 'NR==1 {print $4}' | cut -d/ -f1 || true)
   fi
   [ -n "$ip" ] || die "could not detect the primary IP address — pass --domain"
   domain="$(printf '%s' "$ip" | tr '.' '-').nip.io"
@@ -431,17 +427,29 @@ if $gpu; then
 fi
 
 # --- Phase 5: cluster CIDRs -------------------------------------------------
+# The /16 rooting assumes k3s's IPv4 layout; anything else (IPv6, kubeadm
+# CIDR shapes) leaves the CIDRs unset and the values file defaults apply.
 if [ -z "$pod_cidr" ]; then
   p=$(kube get nodes -o jsonpath='{.items[0].spec.podCIDR}')
   [ -n "$p" ] || die "could not detect the pod CIDR — pass --pod-cidr"
-  pod_cidr=$(printf '%s' "$p" | awk -F. '{print $1"."$2".0.0/16"}')
+  case $p in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9]*)
+      pod_cidr=$(printf '%s' "$p" | awk -F. '{print $1"."$2".0.0/16"}') ;;
+    *)
+      warn "detected pod CIDR '${p}' is not IPv4 — leaving the tenant network policy CIDRs to the values file; pass --pod-cidr for full isolation" ;;
+  esac
 fi
 if [ -z "$svc_cidr" ]; then
   s=$(kube get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}')
   [ -n "$s" ] || die "could not detect the Service CIDR — pass --service-cidr"
-  svc_cidr=$(printf '%s' "$s" | awk -F. '{print $1"."$2".0.0/16"}')
+  case $s in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*)
+      svc_cidr=$(printf '%s' "$s" | awk -F. '{print $1"."$2".0.0/16"}') ;;
+    *)
+      warn "detected Service CIDR base '${s}' is not IPv4 — leaving the tenant network policy CIDRs to the values file; pass --service-cidr for full isolation" ;;
+  esac
 fi
-info "tenant network policy CIDRs: pod ${pod_cidr}, service ${svc_cidr}"
+info "tenant network policy CIDRs: pod ${pod_cidr:-<values-file default>}, service ${svc_cidr:-<values-file default>}"
 
 # --- Phase 6: Secrets -------------------------------------------------------
 # Created only when absent — re-runs never rewrite or rotate them.
@@ -465,6 +473,14 @@ else
 fi
 admin_password=""
 if kube -n "$namespace" get secret "$admin_secret" >/dev/null 2>&1; then
+  # Re-runs converge on the stored administrator: a --admin-user that differs
+  # from the first run's choice would otherwise name a user with no password.
+  stored_user=$(kube -n "$namespace" get secret "$admin_secret" -o jsonpath='{.data.username}' | base64 -d)
+  [ -n "$stored_user" ] || die "secret ${admin_secret} exists but carries no username key — delete it and re-run"
+  if [ "$stored_user" != "$admin_user" ]; then
+    info "secret ${admin_secret} already names administrator '${stored_user}' — wiring that username instead of '${admin_user}'"
+    admin_user=$stored_user
+  fi
   info "secret ${admin_secret} exists — untouched"
 else
   admin_password=$(openssl rand -hex 16)
@@ -477,10 +493,29 @@ fi
 
 # --- Phase 7: Helm release --------------------------------------------------
 
+# The release tag names the server image (release.yml pushes that tag,
+# pre-releases included) and, for piped runs, the values-file ref.
+# Chart.yaml carries appVersion: main as a transitional default, so the
+# stable channel must pin the tag explicitly — without it the release would
+# run the rolling, IfNotPresent-cached :main edge image.
+release_tag=""
+if [ "$channel" = stable ] && [ -z "$image_tag" ]; then
+  final=$(curl -fsSL --proto '=https' -o /dev/null -w '%{url_effective}' "${HEPHAESTUS_BASE}/releases/latest") \
+    || die "could not resolve the latest release"
+  release_tag=${final##*/}
+  case $release_tag in
+    ''|*[!A-Za-z0-9._-]*) die "unexpected release tag from ${HEPHAESTUS_BASE}/releases/latest: ${release_tag}" ;;
+  esac
+  info "stable channel: pinning the server image to release ${release_tag}"
+fi
+
 # The chart comes from the checkout when the script runs from one, otherwise
 # from the OCI chart published by releases (builds.yml publishes no chart).
 # The scenario values file always comes with the chart so both stay in step.
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) || script_dir=""
+script_dir=""
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) || script_dir=""
+fi
 if [ -n "$chart_arg" ]; then
   chart_ref=$chart_arg
   [ -f "${chart_ref}/Chart.yaml" ] || die "--chart must name a chart directory (found no Chart.yaml in ${chart_ref})"
@@ -498,20 +533,17 @@ if [ -f "${chart_ref}/values-dev-cpu.yaml" ]; then
   [ -f "$values_file" ] || die "chart ${chart_ref} does not carry $(basename "$values_file")"
 else
   step "Fetching the scenario values"
-  if [ "$channel" = stable ] && [ -z "$image_tag" ]; then
-    final=$(curl -fsSL --proto '=https' -o /dev/null -w '%{url_effective}' "${HEPHAESTUS_BASE}/releases/latest")
-    values_ref=${final##*/}
-    case $values_ref in
-      ''|*[!A-Za-z0-9._-]*) die "unexpected release tag from ${HEPHAESTUS_BASE}/releases/latest: ${values_ref}" ;;
-    esac
+  if [ -n "$release_tag" ]; then
+    values_ref=$release_tag
   else
     values_ref=master
   fi
   values_name=$([ "$gpu" = true ] && printf values-dev-gpu.yaml || printf values-dev-cpu.yaml)
   values_file=$(mktemp)
   curl -fsSL --proto '=https' -o "$values_file" \
-    "https://raw.githubusercontent.com/${HEPHAESTUS_REPO}/${values_ref}/charts/next-hephaestus/${values_name}"
-  [ -s "$values_file" ] || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref}"
+    "https://raw.githubusercontent.com/${HEPHAESTUS_REPO}/${values_ref}/charts/next-hephaestus/${values_name}" \
+    || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/next-hephaestus (the values file ships with the chart)"
+  [ -s "$values_file" ] || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/next-hephaestus (the values file ships with the chart)"
   info "${values_name} @ ${values_ref} (chart: ${chart_ref})"
 fi
 
@@ -521,9 +553,13 @@ set_args=(
   --set "gitea.host=gitea.${domain}"
   --set "gitea.admin.existingSecret=${admin_secret}"
   --set "config.auth.admin_usernames[0]=${admin_user}"
-  --set "config.tenant.network_policy.cluster_cidrs[0]=${pod_cidr}"
-  --set "config.tenant.network_policy.cluster_cidrs[1]=${svc_cidr}"
 )
+if [ -n "$pod_cidr" ] && [ -n "$svc_cidr" ]; then
+  set_args+=(
+    --set "config.tenant.network_policy.cluster_cidrs[0]=${pod_cidr}"
+    --set "config.tenant.network_policy.cluster_cidrs[1]=${svc_cidr}"
+  )
+fi
 if $gpu; then
   set_args+=(--set "config.billing.card_memory_mib=${card_memory_mib}")
 fi
@@ -531,6 +567,9 @@ case $channel in
   edge) set_args+=(--set image.tag=main --set imagePullPolicy=Always) ;;
   nightly) set_args+=(--set image.tag=nightly --set imagePullPolicy=Always) ;;
 esac
+if [ -n "$release_tag" ]; then
+  set_args+=(--set "image.tag=${release_tag}")
+fi
 if [ -n "$image_tag" ]; then
   set_args+=(--set "image.tag=${image_tag}")
 fi

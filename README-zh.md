@@ -58,7 +58,7 @@ Secret 与本发布；GPU 服务器加 `--gpu` 自动安装 HAMi 并建分片 GP
 幂等收敛，不覆盖已有配置：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | bash -s --
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
 # GPU 服务器加 --gpu；自有域名加 --domain heph.example.com
 ```
 

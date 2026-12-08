@@ -64,8 +64,8 @@ fractional-GPU queue with `--gpu`. Re-running it converges; existing
 configuration is never overwritten:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | bash -s --
-# GPU server: ... | bash -s -- --gpu    real domain: --domain heph.example.com
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
+# GPU server: ... | sudo bash -s -- --gpu    real domain: --domain heph.example.com
 ```
 
 `scripts/install-k3s.sh --help` lists every flag. The steps below are the
