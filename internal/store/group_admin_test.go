@@ -138,6 +138,13 @@ func TestGroupArchive(t *testing.T) {
 		if _, err := db.AddArtifactVersion(ctx, "alice", a.ID); err == nil {
 			t.Fatal("version added under an archived group")
 		}
+		// Publication and default selection are lifecycle writes an archived group refuses.
+		if _, err := db.RequestPublication(ctx, "alice", a.ID, 1, false, false); errorCode(err) != "CONFLICT" {
+			t.Fatalf("version published under an archived group = %v", err)
+		}
+		if err := db.SetDefaultGroup(ctx, "alice", "lab"); errorCode(err) != "CONFLICT" {
+			t.Fatalf("default set to the archived group = %v", err)
+		}
 	}
 }
 

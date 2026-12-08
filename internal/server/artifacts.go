@@ -247,7 +247,7 @@ func (s server) withdrawArtifact(w http.ResponseWriter, r *http.Request, u api.U
 // unpublishArtifact returns every approved version of the artifact to private. The published
 // files stay on the shared claim until the artifact is deleted.
 func (s server) unpublishArtifact(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	err := s.db.UnpublishArtifact(r.Context(), u.TenantID, r.PathValue("id"))
+	err := s.db.UnpublishArtifact(r.Context(), u.TenantID, r.PathValue("id"), u.Role == "admin")
 	return storageResult(w, http.StatusNoContent, nil, err)
 }
 
