@@ -846,7 +846,7 @@ func (s remoteService) ResizeVolume(ctx context.Context, name string, req api.Re
 // SetDefaultGroup selects the caller's default group. A group the caller does not belong to
 // reads as missing, the same as over HTTP.
 func (s remoteService) SetDefaultGroup(ctx context.Context, group string) error {
-	ctx, user, err := s.prepare(ctx, accessActiveNoEnsure, false)
+	ctx, user, err := s.prepare(ctx, accessPending, false)
 	if err != nil {
 		return err
 	}

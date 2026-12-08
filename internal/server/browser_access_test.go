@@ -52,6 +52,8 @@ func TestTenantAccessLevels(t *testing.T) {
 		{http.MethodGet, "/api/v1/groups", ""},
 		{http.MethodGet, "/api/v1/billing/summary", ""},
 		{http.MethodPut, "/api/v1/groups/lab/default", ""},
+		{http.MethodGet, "/api/v1/tokens", ""},
+		{http.MethodPost, "/api/v1/tokens", `{"name":"ci","scope":["rest"],"expires_in":3600}`},
 	}
 	for _, tc := range pendingOK {
 		w := probe(tc.method, tc.path, "member", tc.body)
@@ -67,8 +69,6 @@ func TestTenantAccessLevels(t *testing.T) {
 		{http.MethodGet, "/api/v1/storage-classes", "", "TENANT_PENDING_APPROVAL"},
 		{http.MethodGet, "/api/v1/jobs", "", "TENANT_PENDING_APPROVAL"},
 		{http.MethodPost, "/api/v1/jobs", `{}`, "TENANT_PENDING_APPROVAL"},
-		{http.MethodGet, "/api/v1/tokens", "", "TENANT_PENDING_APPROVAL"},
-		{http.MethodPost, "/api/v1/tokens", `{"name":"ci","scope":["rest"],"expires_in":3600}`, "TENANT_PENDING_APPROVAL"},
 		{http.MethodGet, "/api/v1/volumes", "", "TENANT_PENDING_APPROVAL"},
 		{http.MethodPut, "/api/v1/groups/lab/members/bob", `{"role":"member"}`, "TENANT_PENDING_APPROVAL"},
 	}

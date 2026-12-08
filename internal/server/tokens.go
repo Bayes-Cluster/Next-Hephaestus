@@ -27,9 +27,9 @@ func (s server) registerTokens(mux *routes) {
 			return err
 		})
 	}
-	mux.HandleFunc("GET /api/v1/tokens", protect(accessActiveNoEnsure, s.listTokens))
-	mux.HandleFunc("POST /api/v1/tokens", protect(accessActiveNoEnsure, s.createToken))
-	mux.HandleFunc("DELETE /api/v1/tokens/{id}", protect(accessActiveNoEnsure, s.revokeToken))
+	mux.HandleFunc("GET /api/v1/tokens", protect(accessPending, s.listTokens))
+	mux.HandleFunc("POST /api/v1/tokens", protect(accessPending, s.createToken))
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", protect(accessPending, s.revokeToken))
 }
 
 // listTokens returns the caller's live tokens. A record carries no part of the token itself.
