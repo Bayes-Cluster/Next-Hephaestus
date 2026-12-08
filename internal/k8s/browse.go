@@ -15,6 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -133,7 +134,7 @@ func (m *Transfers) stream(ctx context.Context, ns, claim, base, p string) (*sto
 			}
 			log, err := pods.GetLogs(pod.Name, &core.PodLogOptions{Container: "transfer", Follow: true}).Stream(ctx)
 			if err != nil {
-				if pod.Status.Phase == core.PodPending {
+				if pod.Status.Phase == "" || pod.Status.Phase == core.PodPending {
 					continue // the transfer container has not started; keep waiting
 				}
 				return unavailable()
@@ -144,6 +145,20 @@ func (m *Transfers) stream(ctx context.Context, ns, claim, base, p string) (*sto
 				return nil, nil, err
 			}
 			return out, func() { log.Close(); cleanup() }, nil
+		}
+		// The Job controller deletes a finished Job's active pods, so an empty list says
+		// nothing: without this check a download whose helper Job died unscheduled spins here
+		// forever and pins a browse slot past the Job's own deadline. A pod that is merely
+		// waiting (Kueue admission, image pull, a mount retry) still waits as today, because
+		// only a terminal Job condition ends the wait.
+		current, err := jobs.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			return unavailable()
+		}
+		for _, c := range current.Status.Conditions {
+			if (c.Type == batch.JobComplete || c.Type == batch.JobFailed) && c.Status == core.ConditionTrue {
+				return unavailable()
+			}
 		}
 		select {
 		case <-ctx.Done():
