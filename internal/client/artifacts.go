@@ -119,6 +119,25 @@ func (c *Client) artifactAction(ctx context.Context, id, suffix string, body, ou
 	return c.json(ctx, http.MethodPost, path+suffix, body, out)
 }
 
+// UnpublishArtifact returns every approved version of the artifact to private.
+func (c *Client) UnpublishArtifact(ctx context.Context, id string) error {
+	path, err := resourcePath("/artifacts", id)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodPost, path+"/unpublish", nil, nil)
+}
+
+// DeleteArtifactVersion soft-deletes a private, failed or rejected version; its number is
+// never reused.
+func (c *Client) DeleteArtifactVersion(ctx context.Context, id string, version int) error {
+	path, err := resourcePath("/artifacts", id)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodDelete, path+"/versions/"+strconv.Itoa(version), nil, nil)
+}
+
 func (c *Client) DeleteArtifact(ctx context.Context, id string) error {
 	path, err := resourcePath("/artifacts", id)
 	if err != nil {

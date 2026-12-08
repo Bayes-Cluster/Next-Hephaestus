@@ -312,18 +312,35 @@ func (s server) retryExport(w http.ResponseWriter, r *http.Request, u api.UserIn
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
+// doCancelExport cancels a queued or running export. The caller supplies the export it read.
+// A finished export answers 409, only an id with no export at all answers 404, and an export
+// that finished between the caller's read and this update matches nothing and answers 409 too.
+func (s server) doCancelExport(ctx context.Context, u api.UserInfo, export api.DataExport) error {
+	if export.Status != "pending" && export.Status != "running" {
+		return denied("CONFLICT", "export already finished with status "+export.Status)
+	}
+	changed, err := s.db.CancelExport(ctx, u.TenantID, export.ID)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return denied("CONFLICT", "export already finished")
+	}
+	return nil
+}
+
 // cancelExport cancels a queued or running export. A running attempt stops within one lease
 // renewal, because the renewal refuses to overwrite a canceled row.
 func (s server) cancelExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	if err := s.requireDataStore(u); err != nil {
 		return err
 	}
-	changed, err := s.db.CancelExport(r.Context(), u.TenantID, r.PathValue("id"))
+	export, err := s.findExport(r.Context(), u, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	if !changed {
-		return denied("NOT_FOUND", "no queued or running export with this id")
+	if err := s.doCancelExport(r.Context(), u, export); err != nil {
+		return err
 	}
 	return storageResult(w, http.StatusNoContent, nil, nil)
 }

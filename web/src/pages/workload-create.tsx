@@ -174,6 +174,9 @@ function JobFormFields({ initial }: { initial?: CloneConfig & { flavor?: string 
       <Checkbox name="mount_workspace" checked={workspace} onCheckedChange={(checked) => setWorkspace(checked === true)} />
       Mount workspace
     </label>
+    <TextField label="Timeout (seconds)" name="active_deadline_seconds" type="number" min={1}
+      defaultValue={initial?.active_deadline_seconds} />
+    <TextField label="Retries" name="backoff_limit" type="number" min={0} max={5} defaultValue={initial?.backoff_limit} />
   </>
 }
 
@@ -216,9 +219,13 @@ export function CreateJob({ group, onCreated, initial, binding, onBindingClose, 
       await validateCatalogBinding(bindings, binding, group)
       const storage = readStorageForm(form)
       const count = Math.max(1, Math.trunc(Number(form.get("replicas")) || 1))
+      const timeout = Math.trunc(Number(form.get("active_deadline_seconds")))
+      const retries = form.get("backoff_limit")
       const result = await mutate("/api/v1/jobs", "POST", {
         group, name: formText(form, "name"), image, flavor, command,
         replicas: count === 1 ? undefined : count,
+        active_deadline_seconds: timeout > 0 ? timeout : undefined,
+        backoff_limit: retries == null || retries === "" ? undefined : Math.max(0, Math.trunc(Number(retries))),
         mount_workspace: form.has("mount_workspace") ? undefined : false, bindings, ...storage,
       })
       const job: JobInfo = await result.json()
@@ -249,10 +256,8 @@ export function SubmitWorkflow({ group, onCreated }: {
       const manifest = String(form.get("manifest") ?? "").trim()
       if (!manifest) throw new Error("Paste a workflow manifest.")
       const name = formText(form, "name")
-      const flavor = formText(form, "flavor")
-      const image = formText(form, "image")
       const result = await mutate("/api/v1/workflows", "POST", {
-        ...(group && { group }), ...(name && { name }), ...(flavor && { flavor }), ...(image && { image }),
+        ...(group && { group }), ...(name && { name }),
         manifest_yaml: manifest,
       })
       onCreated(await result.json())

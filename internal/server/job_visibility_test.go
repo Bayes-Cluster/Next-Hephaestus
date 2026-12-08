@@ -222,6 +222,9 @@ func TestUserJobVisibility(t *testing.T) {
 			byUID["hidden-group"] != nil || byUID["other-tenant"] != nil {
 			t.Fatalf("unexpected merged history: %+v", rows)
 		}
+		if clone, ok := byUID["unknown-exit"]["clone_config"].(map[string]any); !ok || clone["image"] != "pytorch" {
+			t.Fatalf("history row without clone config: %+v", byUID["unknown-exit"])
+		}
 		request(t, "GET", "/api/v1/jobs?history=true&status=succeeded&limit=1", 200, `"uid":"previous-train"`)
 		for _, suffix := range []string{"", "/wait", "/metrics"} {
 			request(t, "GET", "/api/v1/jobs/train"+suffix+"?uid=previous-train&timeout_seconds=1", 409, "Job instance changed")

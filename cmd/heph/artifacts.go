@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
@@ -139,7 +140,24 @@ func artifactCommand(client func() (*heph.Client, error)) *cobra.Command {
 		return printDeletion(cmd, "name", name, c.DeleteArtifact(ctx, a.ID))
 	})
 	remove.Flags().StringVar(&removeGroup, "group", "", "group ID of the artifact")
-	root.AddCommand(create, update, publish, load, remove, saveCommand(client, &kind, &description, &tags))
+	recovery := clientCommand(client, "retry-recovery <id> <version>", "Resume an artifact import whose archive recovery is paused",
+		cobra.ExactArgs(2), func(cmd *cobra.Command, c *heph.Client, args []string) error {
+			version, err := strconv.Atoi(args[1])
+			if err != nil || version < 1 {
+				return fmt.Errorf("version must be a positive integer")
+			}
+			group, err := resolveGroup(cmd, "")
+			if err != nil {
+				return err
+			}
+			out, err := c.RetryArchiveRecovery(cmd.Context(), args[0], version, group)
+			if err != nil {
+				return err
+			}
+			return printOutput(cmd, out)
+		})
+	recovery.Flags().String("group", "", "group to charge a retry copy under")
+	root.AddCommand(create, update, publish, load, remove, recovery, saveCommand(client, &kind, &description, &tags))
 	for _, cmd := range root.Commands() {
 		cmd.PreRunE = validateFlags
 	}

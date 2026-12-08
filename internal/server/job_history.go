@@ -66,7 +66,7 @@ func (s server) jobsWithHistory(ctx context.Context, user api.UserInfo, options 
 				live = append(live, api.JobInfo{
 					Name: record.Name, UID: record.UID, Kind: record.Kind, Flavor: record.Flavor,
 					Status: record.Status, CreatedAt: &record.CreatedAt, Historical: true, Pods: []api.PodStatusInfo{},
-					Replicas: replicas,
+					Replicas: replicas, CloneConfig: record.CloneConfig,
 				})
 			}
 			job := &live[i]

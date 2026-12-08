@@ -67,7 +67,7 @@ func (c *Client) openTerminal(ctx context.Context, name string, query url.Values
 			if err != nil {
 				return nil, err
 			}
-			h.Set("Authorization", "Bearer "+bearer)
+			setBearer(h, bearer)
 		}
 		conn, response, err := dialTerminal(ctx, u.String(), h)
 		if ended := ctxEnded(ctx); ended != nil {
@@ -234,7 +234,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		r = r.Clone(r.Context())
-		r.Header.Set("Authorization", "Bearer "+bearer)
+		setBearer(r.Header, bearer)
 	}
 	return b.transport.RoundTrip(r)
 }

@@ -507,9 +507,19 @@ func (s *Store) SetDefaultGroup(ctx context.Context, tenantID, groupID string) e
 		if _, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET default_group_id=default_group_id WHERE id=?`), tenantID); err != nil {
 			return err
 		}
+		// An archived group is not a usable default; the NOT EXISTS in the update keeps the
+		// refusal atomic if the group is archived while this transaction runs.
+		var status string
+		if err := tx.QueryRowContext(ctx, s.bind("SELECT status FROM groups WHERE id=?"), groupID).Scan(&status); err != nil {
+			return err
+		}
+		if status == "archived" {
+			return api.Error{Code: "CONFLICT", Message: "group is archived"}
+		}
 		res, err := tx.ExecContext(ctx, s.bind(`UPDATE tenants SET default_group_id=? WHERE id=?
-			AND EXISTS (SELECT 1 FROM group_members WHERE tenant_id=tenants.id AND group_id=?)`),
-			groupID, tenantID, groupID)
+			AND EXISTS (SELECT 1 FROM group_members WHERE tenant_id=tenants.id AND group_id=?)
+			AND NOT EXISTS (SELECT 1 FROM groups WHERE id=? AND status='archived')`),
+			groupID, tenantID, groupID, groupID)
 		if err != nil {
 			return err
 		}

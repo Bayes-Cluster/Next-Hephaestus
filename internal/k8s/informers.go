@@ -159,7 +159,19 @@ func (m *dependencies) listDynamic(ctx context.Context, gvr schema.GroupVersionR
 	return &unstructured.UnstructuredList{Items: items}, err
 }
 
-func cachedGet[T any](informer cache.SharedIndexInformer, ns, name string, resource schema.GroupResource) (T, error) {
+// getDynamic reads one unstructured object from its registered informer once the cache has
+// synced, and falls back to the API for an unregistered resource or a still-warming cache.
+func (m *dependencies) getDynamic(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	if m.workloadCache != nil {
+		if informer := m.workloadCache.resources[gvr]; informer != nil && informer.HasSynced() {
+			return cachedGet(informer, ns, name, gvr.GroupResource(),
+				func(o any) *unstructured.Unstructured { return o.(*unstructured.Unstructured).DeepCopy() })
+		}
+	}
+	return m.dynamic.Resource(gvr).Namespace(ns).Get(ctx, name, meta.GetOptions{})
+}
+
+func cachedGet[T any](informer cache.SharedIndexInformer, ns, name string, resource schema.GroupResource, copyObject func(any) T) (T, error) {
 	var zero T
 	obj, exists, err := informer.GetIndexer().GetByKey(ns + "/" + name)
 	if err != nil {
@@ -168,5 +180,6 @@ func cachedGet[T any](informer cache.SharedIndexInformer, ns, name string, resou
 	if !exists {
 		return zero, apie.NewNotFound(resource, name)
 	}
-	return obj.(T), nil
+	// Copy cached values because callers may mutate nested maps or slices.
+	return copyObject(obj), nil
 }

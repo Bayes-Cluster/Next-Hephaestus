@@ -144,11 +144,14 @@ type GitContext struct {
 }
 
 type WorkloadCloneConfig struct {
-	Image    string        `json:"image"`
-	Command  []string      `json:"command,omitempty"`
-	Bindings []DataBinding `json:"bindings,omitempty"`
-	Datasets []string      `json:"datasets,omitempty"`
-	Replicas *int32        `json:"replicas,omitempty"`
+	Image                 string        `json:"image"`
+	Command               []string      `json:"command,omitempty"`
+	Bindings              []DataBinding `json:"bindings,omitempty"`
+	Datasets              []string      `json:"datasets,omitempty"`
+	Replicas              *int32        `json:"replicas,omitempty"`
+	ActiveDeadlineSeconds *int64        `json:"active_deadline_seconds,omitempty"`
+	BackoffLimit          *int32        `json:"backoff_limit,omitempty"`
+	Mounts                []MountSpec   `json:"mounts,omitempty"`
 }
 
 type JobInfo struct {
@@ -289,6 +292,7 @@ type WorkflowStep struct {
 type WorkflowInfo struct {
 	Group      string         `json:"group,omitempty"`
 	Name       string         `json:"name"`
+	UID        string         `json:"uid,omitempty"`
 	Status     string         `json:"status"`
 	CreatedAt  time.Time      `json:"created_at"`
 	FinishedAt *time.Time     `json:"finished_at,omitempty"`

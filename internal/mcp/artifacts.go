@@ -85,4 +85,15 @@ func addArtifactTools(s *sdk.Server, c Service) {
 		err := c.DeleteArtifact(ctx, in.ID)
 		return map[string]bool{"deleted": err == nil}, err
 	})
+	AddTool(s, "unpublish_artifact", "Return every approved version of the artifact to private; published files stay on disk for workloads already running, and a platform admin may unpublish any artifact", func(ctx context.Context, in deleteInput) (map[string]bool, error) {
+		err := c.UnpublishArtifact(ctx, in.ID)
+		return map[string]bool{"unpublished": err == nil}, err
+	})
+	AddTool(s, "delete_artifact_version", "Soft-delete a private, failed or rejected version; the number is never reused and no file is removed", func(ctx context.Context, in struct {
+		ID      string `json:"id"`
+		Version int    `json:"version"`
+	}) (map[string]bool, error) {
+		err := c.DeleteArtifactVersion(ctx, in.ID, in.Version)
+		return map[string]bool{"deleted": err == nil}, err
+	})
 }

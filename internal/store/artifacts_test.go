@@ -685,10 +685,10 @@ func TestArtifactLifecycleChanges(t *testing.T) {
 	}
 	// An approved version unpublishes the whole artifact; its copy stays on disk by design.
 	publish(t, db, "alice", a.ID, 1)
-	if err := db.UnpublishArtifact(ctx, "bob", a.ID); err == nil {
+	if err := db.UnpublishArtifact(ctx, "bob", a.ID, false); err == nil {
 		t.Fatal("a stranger unpublished the artifact")
 	}
-	if err := db.UnpublishArtifact(ctx, "alice", a.ID); err != nil {
+	if err := db.UnpublishArtifact(ctx, "alice", a.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	page, _ := artifactPage(t, db, "alice", "lab", api.ArtifactListOptions{Visibility: api.ArtifactPublic})
@@ -713,6 +713,10 @@ func TestArtifactLifecycleChanges(t *testing.T) {
 	publish(t, db, "alice", a.ID, 3)
 	if err := db.DeleteArtifactVersion(ctx, "alice", a.ID, 3); err == nil {
 		t.Fatal("deleted an approved version")
+	}
+	// A platform admin who is neither owner nor group admin unpublishes too.
+	if err := db.UnpublishArtifact(ctx, "bob", a.ID, true); err != nil {
+		t.Fatalf("admin unpublish = %v", err)
 	}
 	// The whole artifact deletion still works.
 	if err := db.DeleteArtifact(ctx, "alice", a.ID, false); err != nil {

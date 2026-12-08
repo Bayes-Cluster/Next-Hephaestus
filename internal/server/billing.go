@@ -33,8 +33,23 @@ func (s server) currency() string {
 	return s.cfg.Billing.Currency
 }
 
-func (s server) billingSummary(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+// billingGroupRequest resolves the group a billing read names. A platform admin may address
+// any group: these reads are the only cross-group surface, and membership stays required
+// everywhere writes flow.
+func (s server) billingGroupRequest(r *http.Request, u api.UserInfo) (context.Context, error) {
 	ctx, err := s.groupRequest(r, u)
+	if err == nil || u.Role != "admin" {
+		return ctx, err
+	}
+	g, gerr := s.db.GroupByID(r.Context(), r.URL.Query().Get("group"))
+	if gerr != nil {
+		return ctx, err
+	}
+	return config.WithGroup(ctx, g), nil
+}
+
+func (s server) billingSummary(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	ctx, err := s.billingGroupRequest(r, u)
 	if err != nil {
 		return err
 	}
@@ -82,7 +97,7 @@ func (s server) ledger(w http.ResponseWriter, r *http.Request, u api.UserInfo, _
 	if err != nil {
 		return err
 	}
-	ctx, err := s.groupRequest(r, u)
+	ctx, err := s.billingGroupRequest(r, u)
 	if err != nil {
 		return err
 	}
@@ -113,7 +128,7 @@ func csvWriter(w http.ResponseWriter, name string) *csv.Writer {
 var usageColumns = []string{"id", "tenant_id", "workload_uid", "workload_kind", "workload_name", "flavor", "bucket_start", "cpu_millis", "memory_mib", "vgpu_fraction", "cost_micros", "storage_gib"}
 
 func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	ctx, err := s.groupRequest(r, u)
+	ctx, err := s.billingGroupRequest(r, u)
 	if err != nil {
 		return err
 	}

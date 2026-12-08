@@ -21,6 +21,10 @@ type launchProfile struct {
 	Flavor                string            `yaml:"flavor"`
 	Image                 string            `yaml:"image"`
 	Group                 string            `yaml:"group"`
+	Replicas              *int32            `yaml:"replicas"`
+	Bindings              []profileBinding  `yaml:"bindings"`
+	Datasets              []string          `yaml:"datasets"`
+	Dirty                 *bool             `yaml:"dirty"`
 	Mounts                []profileMount    `yaml:"mounts"`
 	EnvSecrets            []string          `yaml:"env_secrets"`
 	Env                   map[string]string `yaml:"env"`
@@ -31,6 +35,40 @@ type launchProfile struct {
 	OnIdle                string            `yaml:"on_idle"`
 	IdleTimeoutMinutes    int               `yaml:"idle_timeout_minutes"`
 	MaxRuntimeMinutes     int               `yaml:"max_runtime_minutes"`
+}
+
+// profileBinding names the artifact or run a job mounts, as a binding string or a mapping.
+type profileBinding struct {
+	Type      string `yaml:"type"`
+	Source    string `yaml:"source"`
+	MountPath string `yaml:"mount_path"`
+	Mode      string `yaml:"mode"`
+}
+
+func (b *profileBinding) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+		binding, err := api.ParseBinding(node.Value)
+		*b = profileBinding(binding)
+		return err
+	}
+	type fields profileBinding
+	if node.Kind != yaml.MappingNode {
+		return errors.New("profile binding must be a binding string or mapping")
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		switch key := node.Content[i].Value; key {
+		case "type", "source", "mount_path", "mode":
+		default:
+			return fmt.Errorf("unknown profile binding field %q", key)
+		}
+	}
+	if err := node.Decode((*fields)(b)); err != nil {
+		return err
+	}
+	if b.Type == "" {
+		b.Type = "artifact"
+	}
+	return nil
 }
 
 func (p launchProfile) runCommand(args []string) ([]string, error) {
@@ -168,6 +206,11 @@ func (p launchProfile) apply(cmd *cobra.Command, flavor, image, group *string, e
 	if !flags.Changed("mount") {
 		for _, mount := range p.Mounts {
 			opts.Mounts = append(opts.Mounts, api.MountSpec(mount))
+		}
+	}
+	if !flags.Changed("bind") {
+		for _, binding := range p.Bindings {
+			opts.Bindings = append(opts.Bindings, api.DataBinding(binding))
 		}
 	}
 	if !flags.Changed("env-secret") {

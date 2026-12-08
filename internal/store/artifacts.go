@@ -185,7 +185,7 @@ func (s *Store) AddArtifactVersion(ctx context.Context, tenantID, id string) (ap
 // archived group adds no versions.
 func (s *Store) nextArtifactVersion(ctx context.Context, tx *sql.Tx, tenantID, id, newID string) (api.ArtifactVersion, error) {
 	result, err := tx.ExecContext(ctx, s.bind("UPDATE artifacts SET deleted=FALSE WHERE id=? AND tenant_id=? AND NOT deleted AND "+artifactGroupAccess+
-		" AND NOT EXISTS (SELECT 1 FROM groups WHERE id=SUBSTR(artifacts.owner,7) AND status='archived')"), id, tenantID, tenantID)
+		" AND NOT (artifacts.owner LIKE 'group/%' AND EXISTS (SELECT 1 FROM groups WHERE id=SUBSTR(artifacts.owner,7) AND status='archived'))"), id, tenantID, tenantID)
 	if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 		return api.ArtifactVersion{}, err
 	}
@@ -599,6 +599,7 @@ func (s *Store) RequestPublication(ctx context.Context, tenantID, id string, ver
 	var v api.ArtifactVersion
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, s.bind(`UPDATE artifacts AS a SET deleted=FALSE WHERE a.id=? AND NOT a.deleted
+			AND NOT (a.owner LIKE 'group/%' AND EXISTS (SELECT 1 FROM groups WHERE id=SUBSTR(a.owner,7) AND status='archived'))
 			AND (`+manageArtifact+` OR (? AND a.owner NOT LIKE 'group/%'))`), id, tenantID, tenantID, tenantID, admin)
 		if err := artifactChanged(result, err, "artifact is unavailable"); err != nil {
 			return err
@@ -731,11 +732,12 @@ func (s *Store) WithdrawArtifactVersion(ctx context.Context, tenantID, id string
 }
 
 // UnpublishArtifact returns every approved version of the artifact to private. Its published
-// files stay on the shared claim, where mounts of running workloads keep serving them.
-func (s *Store) UnpublishArtifact(ctx context.Context, tenantID, id string) error {
+// files stay on the shared claim, where mounts of running workloads keep serving them. A
+// platform admin may unpublish any artifact, like deleting it.
+func (s *Store) UnpublishArtifact(ctx context.Context, tenantID, id string, admin bool) error {
 	result, err := s.db.ExecContext(ctx, s.bind("UPDATE artifact_versions SET status='private' WHERE status='approved' AND deleted=FALSE"+
-		" AND artifact_id IN (SELECT a.id FROM artifacts a WHERE a.id=? AND NOT a.deleted AND "+manageArtifact+")"),
-		id, tenantID, tenantID, tenantID)
+		" AND artifact_id IN (SELECT a.id FROM artifacts a WHERE a.id=? AND NOT a.deleted AND ("+manageArtifact+" OR ?))"),
+		id, tenantID, tenantID, tenantID, admin)
 	return artifactChanged(result, err, "artifact is unavailable")
 }
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react"
-import { BrowserRouter, Navigate, useNavigate, useRoutes } from "react-router"
+import { BrowserRouter, Navigate, useNavigate, useRoutes, useSearchParams } from "react-router"
 import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
@@ -156,6 +156,7 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
   const isAdmin = me.role === "admin"
   const blockedAccount = blocked(me.status)
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [paletteOpen, setPaletteOpen] = useState(false)
   useEffect(() => {
     if (blockedAccount) return
@@ -180,7 +181,10 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
   // A group page waits until the memberships name the group to act under. Overview keeps
   // rendering without one, because its group list is where a default is selected.
   const groupPage = groupPages.has(page.path)
-  const missingGroup = groupPage && !scope.group && !scope.pending
+  // The billing drill-down names its group in the URL: a platform admin reads any group's
+  // billing without switching their own, and the param wins over the selected group.
+  const group = page.path === "/billing" && isAdmin ? params.get("group") || scope.group : scope.group
+  const missingGroup = groupPage && !group && !scope.pending
   useEffect(() => {
     document.title = `${heading} | Hephaestus`
   }, [heading])
@@ -202,13 +206,13 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
       <main className="mx-auto grid w-full min-w-0 max-w-7xl content-start gap-5 px-4 py-5 sm:px-6">
         {error && <ErrorAlert>{error}</ErrorAlert>}
         {blockedAccount ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert>
-          : groupPage && !scope.group && scope.pending ? <QueryState query={{ loading: true }}>{null}</QueryState> : <>
+          : groupPage && !group && scope.pending ? <QueryState query={{ loading: true }}>{null}</QueryState> : <>
             {missingGroup && <Alert><CircleAlert /><AlertTitle>{scope.error ?? (scope.memberships.length ? "Select a group" : "No group")}</AlertTitle></Alert>}
             {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
-            {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? scope.group : page.path} className="grid min-w-0 content-start gap-4">
+            {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? group : page.path} className="grid min-w-0 content-start gap-4">
               <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
                 <PageBoundary>
-                  <Page me={me} refresh={refresh} group={scope.group} scope={scope} />
+                  <Page me={me} refresh={refresh} group={group} scope={scope} />
                 </PageBoundary>
               </Suspense>
             </div>}

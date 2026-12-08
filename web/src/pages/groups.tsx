@@ -1,7 +1,6 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Ellipsis, Plus } from "lucide-react"
-import { toast } from "sonner"
-import { useSearchParams } from "react-router"
+import { useNavigate, useSearchParams } from "react-router"
 import { Choice, Combobox, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, QueryState, Status, TextField, numeric } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
@@ -18,7 +17,7 @@ import { roles } from "./admin"
 import type { PageProps } from "./overview"
 
 const groupsPath = "/api/v1/admin/groups"
-type GroupsDialog = { type: "create" } | { type: "edit" | "delete"; group: Group }
+type GroupsDialog = { type: "create" } | { type: "edit" | "archive" | "delete"; group: Group }
 type Member = NonNullable<Group["members"]>[number]
 
 const memberColumn = dataTableColumns<Member>()
@@ -118,8 +117,19 @@ function Members({ group, onClose, refresh, opener, platform }: { group: Group; 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [remove, setRemove] = useState<Member>()
+  // A group administrator has no tenant list: typing searches the group's member lookup,
+  // which answers active tenants only, and picking a suggestion adds by its tenant ID.
+  const [query, setQuery] = useState("")
+  const [search, setSearch] = useState("")
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query.trim()), 200)
+    return () => clearTimeout(timer)
+  }, [query])
+  const lookup = useQuery<GroupMemberCandidate[]>(`${resource("groups", group.id)}/member-lookup?q=${encodeURIComponent(search)}`,
+    undefined, { enabled: !platform && search.length > 0 })
   // Only an account that has signed in once has a tenant to add.
   const candidates = (users.data?.tenants ?? []).filter((tenant) => tenant.id && !members.some((member) => member.tenant_id === tenant.id))
+  const suggestions = (lookup.data ?? []).filter((candidate) => !members.some((member) => member.tenant_id === candidate.id))
   const memberPath = (id: string) => `${resource("groups", group.id)}/members/${encodeURIComponent(id)}`
 
   async function change(action: () => Promise<unknown>) {
@@ -135,14 +145,14 @@ function Members({ group, onClose, refresh, opener, platform }: { group: Group; 
     }
   }
 
-  // A group administrator has no tenant list: the username is resolved through the group's
-  // member lookup, which answers active tenants only.
-  async function addByName() {
-    const found = await get<GroupMemberCandidate[]>(resource("groups", group.id) + `/member-lookup?q=${encodeURIComponent(user)}`)
-    const match = found.filter((candidate) => candidate.username === user)
-    if (match.length !== 1) throw new Error(match.length ? "That username matches several tenants." : `No active user named “${user}”.`)
-    await mutate(memberPath(match[0].id), "PUT", { role })
-    setUser("")
+  // Submitting a typed username resolves it through the lookup the suggestions come from; an
+  // exact match adds, an ambiguous or unknown one reports why.
+  async function resolveTyped() {
+    const name = query.trim()
+    const found = await get<GroupMemberCandidate[]>(resource("groups", group.id) + `/member-lookup?q=${encodeURIComponent(name)}`)
+    const match = found.filter((candidate) => candidate.username === name)
+    if (match.length !== 1) throw new Error(match.length ? "That username matches several tenants." : `No active user named “${name}”.`)
+    return match[0].id
   }
 
   return <Sheet open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
@@ -173,13 +183,24 @@ function Members({ group, onClose, refresh, opener, platform }: { group: Group; 
         <Choice label="Add member" value={user} options={candidates.map((tenant) => ({ value: tenant.id, label: tenant.username }))} onChange={setUser} />
         <Choice label="Role" value={role} options={roles} onChange={setRole} />
         <Button type="submit" size="sm" disabled={!candidates.some((tenant) => tenant.id === user) || busy}>Add</Button>
-      </form> : <form className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end" onSubmit={(event) => {
+      </form> : <form className="grid gap-2" onSubmit={(event) => {
         event.preventDefault()
-        if (!busy && user.trim()) void change(addByName)
+        if (!busy && (user || query.trim())) void change(async () => {
+          await mutate(memberPath(user || await resolveTyped()), "PUT", { role })
+          setUser("")
+          setQuery("")
+        })
       }}>
-        <TextField label="Add member by username" name="username" autoComplete="off" required value={user} onChange={(event) => setUser(event.currentTarget.value)} />
-        <Choice label="Role" value={role} options={roles} onChange={setRole} />
-        <Button type="submit" size="sm" disabled={!user.trim() || busy}>Add</Button>
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
+          <TextField label="Add member by username" name="username" autoComplete="off" required value={query}
+            onChange={(event) => { setQuery(event.currentTarget.value); setUser("") }} />
+          <Choice label="Role" value={role} options={roles} onChange={setRole} />
+          <Button type="submit" size="sm" disabled={(!user && !query.trim()) || busy}>Add</Button>
+        </div>
+        {suggestions.length > 0 && <div role="listbox" aria-label="Matching users" className="flex flex-wrap gap-1">
+          {suggestions.map((candidate) => <Button key={candidate.id} type="button" size="sm" variant={user === candidate.id ? "default" : "outline"}
+            aria-selected={user === candidate.id} disabled={busy} onClick={() => setUser(candidate.id)}>{candidate.username}</Button>)}
+        </div>}
       </form>}
       </div>
       {remove && <ConfirmDialog title="Remove member" description={`${remove.username} · ${group.display_name}`} submit="Remove member"
@@ -201,6 +222,7 @@ function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: ()
   const membershipColumn = dataTableColumns<GroupMembership>()
   const columns = membershipColumn.columns([
     membershipColumn.accessor("display_name", { header: "Group", meta: { className: "font-medium" } }),
+    membershipColumn.accessor("status", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
   ])
   if (!administered.length) return <p className="text-sm text-muted-foreground">You do not administer any group.</p>
   return <>
@@ -211,13 +233,15 @@ function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: ()
           setId(membership.id)
         }}>Members</Button>
       </div> }} />
-    {id && roster.data &&
+    {id && <QueryState query={roster}>{roster.data &&
       <Members key={id} group={roster.data} platform={false} onClose={() => setId("")} refresh={refresh} opener={opener.current} />}
+    </QueryState>}
   </>
 }
 
 export function Groups({ refresh, me, scope }: PageProps) {
   const platform = me.role === "admin"
+  const navigate = useNavigate()
   const query = useQuery<Group[]>(groupsPath, undefined, { enabled: platform })
   const billing = useQuery<AdminBilling>("/api/v1/admin/billing/summary", undefined, { enabled: platform })
   const [dialog, setDialog] = useState<GroupsDialog>()
@@ -248,6 +272,7 @@ export function Groups({ refresh, me, scope }: PageProps) {
     groupColumn.accessor("balance_micros", { header: "Balance", meta: { align: "right", className: numeric },
       cell: ({ getValue }) => formatCredits(getValue(), billing.data?.currency) }),
     groupColumn.accessor("billing_state", { header: "Billing", cell: ({ getValue }) => <Status value={getValue()} /> }),
+    groupColumn.accessor("status", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
   ])
   if (!platform) return <AdministeredGroups scope={scope} refresh={refresh} />
   return <>
@@ -265,8 +290,8 @@ export function Groups({ refresh, me, scope }: PageProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setDialog({ type: "edit", group })}>Edit</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void mutate(resource("admin/groups", group.id), "PATCH",
-                { status: group.status === "archived" ? "active" : "archived" }).then(refresh).catch((err) => toast.error(messageOf(err)))}>
+              <DropdownMenuItem onSelect={() => navigate(`/billing?group=${encodeURIComponent(group.id)}`)}>Billing</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialog({ type: "archive", group })}>
                 {group.status === "archived" ? "Unarchive" : "Archive"}</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ type: "delete", group })}>Delete group</DropdownMenuItem>
             </DropdownMenuContent>
@@ -275,6 +300,14 @@ export function Groups({ refresh, me, scope }: PageProps) {
     </QueryState>
     {dialog?.type === "create" && <CreateGroup onClose={() => setDialog(undefined)} refresh={refresh} />}
     {dialog?.type === "edit" && <EditGroup group={dialog.group} onClose={() => setDialog(undefined)} refresh={refresh} />}
+    {dialog?.type === "archive" && <ConfirmDialog
+      title={dialog.group.status === "archived" ? "Unarchive group" : "Archive group"} description={dialog.group.display_name}
+      submit={dialog.group.status === "archived" ? "Unarchive group" : "Archive group"}
+      onClose={() => setDialog(undefined)} onConfirm={async () => {
+        await mutate(resource("admin/groups", dialog.group.id), "PATCH",
+          { status: dialog.group.status === "archived" ? "active" : "archived" })
+        refresh()
+      }} />}
     {dialog?.type === "delete" && <ConfirmDialog title="Delete group" description={dialog.group.display_name} submit="Delete group"
       onClose={() => setDialog(undefined)} onConfirm={async () => {
         await mutate(resource("admin/groups", dialog.group.id), "DELETE")

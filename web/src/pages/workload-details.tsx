@@ -144,7 +144,14 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
         <JobAction path={path} job={job} disabled={live.refreshing || Boolean(live.error)} onJobRemoved={onJobRemoved} />
       </>}>
     <dl className="grid gap-3 sm:grid-cols-2">
+      <DetailField label="Type">{workloadTypes[job.kind] ?? job.kind}</DetailField>
+      <DetailField label="Flavor">{job.flavor}</DetailField>
+      <DetailField label="Group">{groupLabel(memberships ?? [], job.group || group || "")}</DetailField>
       <DetailField label="Queue">{job.queue || "None"}</DetailField>
+      <DetailField label="Started">{date(job.started_at)}</DetailField>
+      <DetailField label="Finished">{date(job.finished_at)}</DetailField>
+      {job.exit_code != null && <DetailField label="Exit code">{String(job.exit_code)}</DetailField>}
+      <DetailField label="Reason">{job.reason}</DetailField>
       <DetailField label="Kueue admission">
         {job.admission ? <>
           <span>{job.admission.admitted ? "Admitted" : "Not admitted"}</span>

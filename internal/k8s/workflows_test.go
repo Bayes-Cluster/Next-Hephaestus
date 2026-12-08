@@ -7,18 +7,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 )
 
@@ -273,5 +277,132 @@ func TestWorkflowRejectsUntrustedPodAndControllerFields(t *testing.T) {
 				t.Fatalf("submission = %v", err)
 			}
 		})
+	}
+}
+
+// The submission sets the shared finished-workload retention on the Workflow itself. The UID
+// extraction is asserted in TestWorkflowReadsServeFromTheInformer, where the fake carries one.
+func TestSubmitWorkflowSetsTTL(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Workload.FinishedTTLSeconds <= 0 {
+		t.Fatalf("example config has no finished TTL: %d", cfg.Workload.FinishedTTLSeconds)
+	}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		Workflows: "WorkflowList",
+	})
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	ctx := groupContext(context.Background())
+	info, err := m.WorkflowService.SubmitWorkflow(ctx, "u-alice", api.SubmitWorkflowRequest{
+		Name: "ttl", Image: "pytorch-cpu", WorkloadStorage: api.WorkloadStorage{MountWorkspace: ptr.To(false)},
+		Steps: []api.WorkflowStep{{Name: "run", Command: []string{"true"}}},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "ttl", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds, found, _ := unstructured.NestedInt64(obj.Object, "spec", "ttlStrategy", "secondsAfterCompletion")
+	if !found || seconds != int64(cfg.Workload.FinishedTTLSeconds) {
+		t.Fatalf("ttlStrategy = %d, found %v, want %d", seconds, found, cfg.Workload.FinishedTTLSeconds)
+	}
+	if info.Name != "ttl" {
+		t.Fatalf("submitted name = %q", info.Name)
+	}
+}
+
+// Get and List read the registered Workflows informer: a read still answers through the cache
+// after the object disappears behind it, until the watch delivers the removal.
+func TestWorkflowReadsServeFromTheInformer(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := sweepWorkflow("cached", "wf-cached", time.Minute, false, false)
+	// The cache setup probes every workload GVR the cluster answers, so all of them need list kinds.
+	listKinds := map[schema.GroupVersionResource]string{Workflows: "WorkflowList", JobSets: "JobSetList"}
+	listKinds[tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads")] = "WorkloadList"
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, wf)
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	if err := m.Observer.ConfigureWorkloadCache(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.Observer.StartWorkloadCache(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if !cache.WaitForCacheSync(ctx.Done(), m.Observer.workloadCache.resources[Workflows].HasSynced) {
+		t.Fatal("workflow cache did not sync")
+	}
+	info, err := m.WorkflowService.GetWorkflow(ctx, "u-alice", "cached")
+	if err != nil || info.UID != "wf-cached" {
+		t.Fatalf("cached get = %+v, %v", info, err)
+	}
+	list, err := m.WorkflowService.ListWorkflows(ctx, "u-alice")
+	if err != nil || len(list) != 1 || list[0].UID != "wf-cached" {
+		t.Fatalf("cached list = %+v, %v", list, err)
+	}
+	// A phantom object that only the informer's store knows proves the reads are cache-first.
+	phantom := sweepWorkflow("phantom", "wf-phantom", time.Minute, false, false)
+	if err := m.Observer.workloadCache.resources[Workflows].GetStore().Add(phantom); err != nil {
+		t.Fatal(err)
+	}
+	info, err = m.WorkflowService.GetWorkflow(ctx, "u-alice", "phantom")
+	if err != nil || info.UID != "wf-phantom" {
+		t.Fatalf("phantom get = %+v, %v", info, err)
+	}
+	list, err = m.WorkflowService.ListWorkflows(ctx, "u-alice")
+	if err != nil || len(list) != 2 || !slices.ContainsFunc(list, func(w api.WorkflowInfo) bool { return w.UID == "wf-phantom" }) {
+		t.Fatalf("list with a cache-only object = %+v, %v", list, err)
+	}
+}
+
+// A terminate that races an Argo status write retries through the informer: every attempt must
+// read its own copy, or the first attempt's in-place mutation makes the retry see the
+// termination as already requested and answer success without the API ever taking it.
+func TestTerminateWorkflowRetriesThroughTheInformer(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := sweepWorkflow("term", "wf-term", time.Minute, false, false)
+	wf.Object["status"] = map[string]any{"phase": "Running"}
+	listKinds := map[schema.GroupVersionResource]string{Workflows: "WorkflowList", JobSets: "JobSetList"}
+	listKinds[tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads")] = "WorkloadList"
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, wf)
+	updates := 0
+	dyn.PrependReactor("update", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		updates++
+		if updates == 1 {
+			return true, nil, apie.NewConflict(Workflows.GroupResource(), "term", errors.New("resource version changed"))
+		}
+		return false, nil, nil
+	})
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	if err := m.Observer.ConfigureWorkloadCache(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.Observer.StartWorkloadCache(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if !cache.WaitForCacheSync(ctx.Done(), m.Observer.workloadCache.resources[Workflows].HasSynced) {
+		t.Fatal("workflow cache did not sync")
+	}
+	if err := m.WorkflowService.TerminateWorkflow(ctx, "u-alice", "term"); err != nil {
+		t.Fatal(err)
+	}
+	// One conflict plus the retry that carried the shutdown to the API.
+	if updates != 2 {
+		t.Fatalf("terminate updates = %d, want the conflict and the retry", updates)
+	}
+	obj, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "term", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shutdown, _, _ := unstructured.NestedString(obj.Object, "spec", "shutdown"); shutdown != "Terminate" {
+		t.Fatalf("workflow shutdown = %q, want Terminate", shutdown)
 	}
 }

@@ -49,6 +49,14 @@ func addDataTools(s *sdk.Server, c Service) {
 	}) (api.DataExport, error) {
 		return c.RetryExport(ctx, in.ID)
 	})
+	AddTool(s, "cancel_export", "Cancel a queued or running export; a finished export refuses", func(ctx context.Context, in struct {
+		ID string `json:"id"`
+	}) (map[string]string, error) {
+		if err := c.CancelExport(ctx, in.ID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": in.ID, "status": "canceled"}, nil
+	})
 	AddTool(s, "list_exports", "List durable export attempts and status", func(ctx context.Context, _ empty) (items[api.DataExport], error) {
 		exports, err := c.ListExports(ctx)
 		return listOf(exports), err

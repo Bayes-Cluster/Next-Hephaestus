@@ -86,6 +86,8 @@ func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context 
 
 func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", Version: buildinfo.Version, SilenceUsage: true, SilenceErrors: true}
+	// Sub-commands with their own persistent pre-run hook keep the root's progress hook too.
+	cobra.EnableTraverseRunHooks = true
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
@@ -288,6 +290,8 @@ func newRoot() *cobra.Command {
 		}
 		if cmd.Flags().Changed("replicas") {
 			reqInput.Replicas = &replicas
+		} else if profile.Replicas != nil {
+			reqInput.Replicas = profile.Replicas
 		}
 		reqInput.ActiveDeadlineSeconds, reqInput.BackoffLimit = profile.ActiveDeadlineSeconds, profile.BackoffLimit
 		if cmd.Flags().Changed("timeout") {
@@ -295,6 +299,12 @@ func newRoot() *cobra.Command {
 		}
 		if cmd.Flags().Changed("retries") {
 			reqInput.BackoffLimit = &retries
+		}
+		if !cmd.Flags().Changed("dataset") && len(profile.Datasets) > 0 {
+			reqInput.Datasets = profile.Datasets
+		}
+		if !cmd.Flags().Changed("dirty") && profile.Dirty != nil {
+			reqInput.IncludeDirtyDiff = *profile.Dirty
 		}
 		req, err := reqInput.Request(cmd.Context())
 		if err != nil {

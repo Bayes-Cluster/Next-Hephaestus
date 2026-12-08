@@ -169,6 +169,7 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	}
 	metadata.Annotations[cloneConfigAnnotation] = encodeCloneConfig(api.WorkloadCloneConfig{
 		Image: req.Image, Command: req.Command, Bindings: req.Bindings, Datasets: req.Datasets, Replicas: req.Replicas,
+		ActiveDeadlineSeconds: req.ActiveDeadlineSeconds, BackoffLimit: req.BackoffLimit, Mounts: req.Mounts,
 	})
 	if m.historyStore != nil {
 		metadata.Finalizers = []string{historyFinalizer}

@@ -256,6 +256,24 @@ func (s remoteService) RetryExport(ctx context.Context, id string) (api.DataExpo
 	return out, remoteError(err)
 }
 
+func (s remoteService) CancelExport(ctx context.Context, id string) error {
+	ctx, user, err := s.prepare(ctx, true, false)
+	if err != nil {
+		return err
+	}
+	if err := s.requireDataStore(user); err != nil {
+		return err
+	}
+	if !validRemoteName(id) {
+		return invalidRemoteName()
+	}
+	export, err := s.findExport(ctx, user, id)
+	if err != nil {
+		return remoteError(err)
+	}
+	return remoteError(s.doCancelExport(ctx, user, export))
+}
+
 func validRemoteName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\")
 }
@@ -365,6 +383,28 @@ func (s remoteService) DeleteArtifact(ctx context.Context, id string) error {
 
 	err = s.doDeleteArtifact(ctx, u, id)
 	return remoteArtifactError(err)
+}
+
+func (s remoteService) UnpublishArtifact(ctx context.Context, id string) error {
+	ctx, u, err := s.prepareArtifact(ctx)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(id) {
+		return invalidRemoteName()
+	}
+	return remoteArtifactError(s.db.UnpublishArtifact(ctx, u.TenantID, id, u.Role == "admin"))
+}
+
+func (s remoteService) DeleteArtifactVersion(ctx context.Context, id string, version int) error {
+	ctx, u, err := s.prepareArtifact(ctx)
+	if err != nil {
+		return err
+	}
+	if !validRemoteName(id) {
+		return invalidRemoteName()
+	}
+	return remoteArtifactError(s.db.DeleteArtifactVersion(ctx, u.TenantID, id, version))
 }
 
 func (s remoteService) DeleteData(ctx context.Context, path string, recursive bool) error {

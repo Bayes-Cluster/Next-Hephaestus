@@ -138,6 +138,13 @@ func TestGroupArchive(t *testing.T) {
 		if _, err := db.AddArtifactVersion(ctx, "alice", a.ID); err == nil {
 			t.Fatal("version added under an archived group")
 		}
+		// Publication and default selection are lifecycle writes an archived group refuses.
+		if _, err := db.RequestPublication(ctx, "alice", a.ID, 1, false, false); errorCode(err) != "CONFLICT" {
+			t.Fatalf("version published under an archived group = %v", err)
+		}
+		if err := db.SetDefaultGroup(ctx, "alice", "lab"); errorCode(err) != "CONFLICT" {
+			t.Fatalf("default set to the archived group = %v", err)
+		}
 	}
 }
 
@@ -177,5 +184,33 @@ func TestMemberLookup(t *testing.T) {
 	}
 	if _, err = db.MemberLookup(ctx, api.UserInfo{TenantID: "carol", Username: "carol"}, "lab", "c", 10); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("outsider lookup = %v", err)
+	}
+}
+
+// A personal artifact is keyed by its creator's username, not by any group: even when the
+// seventh-onward suffix of that username happens to spell an archived group's ID, the
+// artifact still publishes and adds versions.
+func TestPersonalArtifactsIgnoreArchivedGroups(t *testing.T) {
+	ctx := t.Context()
+	db := groupStore(t)
+	// SUBSTR('terenceliu', 7) = 'eliu': the username ends in the archived group's ID.
+	owner, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "test", Subject: "terenceliu", Username: "terenceliu"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateGroup(ctx, api.CreateGroupRequest{DisplayName: "eliu"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	archived := "archived"
+	if err := db.UpdateGroup(ctx, "eliu", api.GroupPatch{Status: &archived}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := db.CreateArtifact(ctx, owner.ID, "terenceliu", "dataset", "weights", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(t, db, owner.ID, a.ID, 1)
+	if _, err := db.AddArtifactVersion(ctx, owner.ID, a.ID); err != nil {
+		t.Fatalf("version added to a personal artifact = %v", err)
 	}
 }
