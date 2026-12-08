@@ -15,6 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 )
 
@@ -173,6 +174,32 @@ func (m *Transfers) RunPrefetchRefresh(ctx context.Context) {
 	}
 }
 
+// refreshDevPodPrefetch rewrites the prefetch manifests a DevPod owns as it starts: the
+// periodic refresh skips stopped DevPods, so the start itself must hand the new pod's init
+// containers presigned URLs that outlive the stop.
+func (m *Transfers) refreshDevPodPrefetch(ctx context.Context, ns string, uid types.UID) {
+	if m.objectStorage == nil || m.dataStore == nil {
+		return
+	}
+	secrets, err := m.client.CoreV1().Secrets(ns).List(ctx, meta.ListOptions{LabelSelector: prefetchLabel + "=true"})
+	if err != nil {
+		slog.Warn("list prefetch manifests on DevPod start failed", "namespace", ns)
+		return
+	}
+	for i := range secrets.Items {
+		secret := &secrets.Items[i]
+		if owner := meta.GetControllerOf(secret); owner == nil || owner.UID != uid {
+			continue
+		}
+		if err := m.writeManifest(ctx, secret); err == nil {
+			_, err = m.client.CoreV1().Secrets(ns).Update(ctx, secret, meta.UpdateOptions{})
+		}
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("refresh prefetch manifest on DevPod start failed", "namespace", ns, "name", secret.Name)
+		}
+	}
+}
+
 func (m *Transfers) refreshPrefetch(ctx context.Context) {
 	all, err := m.client.CoreV1().Secrets("").List(ctx, meta.ListOptions{LabelSelector: prefetchLabel + "=true"})
 	if err != nil {
@@ -184,6 +211,11 @@ func (m *Transfers) refreshPrefetch(ctx context.Context) {
 	for _, secret := range all.Items {
 		expires, _ := time.Parse(time.RFC3339, secret.Annotations[prefetchExpiry])
 		if time.Until(expires) > 5*time.Minute || secret.DeletionTimestamp != nil || len(secret.OwnerReferences) != 1 {
+			continue
+		}
+		if !m.workloadOwnerLive(secret.Namespace, secret.OwnerReferences[0]) {
+			// A finished workload never reads its manifest again, and a stopped DevPod
+			// gets fresh manifests when it starts.
 			continue
 		}
 		tenant, err := m.dataStore.Tenant(ctx, secret.Annotations[prefetchTenant])

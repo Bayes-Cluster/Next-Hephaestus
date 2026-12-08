@@ -15,6 +15,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/prometheus/common/expfmt"
+	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -67,8 +68,26 @@ type ClusterGPU struct {
 
 func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 	out := Cluster{Nodes: []ClusterNode{}, Queues: []ClusterQueue{}}
-	nodes, err := m.client.CoreV1().Nodes().List(ctx, meta.ListOptions{})
-	if err != nil {
+	// The node, queue and HAMi reads are independent: run them concurrently and judge the
+	// results once every source answered.
+	group, gathered := errgroup.WithContext(ctx)
+	var nodes *core.NodeList
+	var queues []unstructured.Unstructured
+	group.Go(func() error {
+		list, err := m.client.CoreV1().Nodes().List(gathered, meta.ListOptions{})
+		nodes = list
+		return err
+	})
+	group.Go(func() error {
+		list, err := m.clusterQueues(gathered)
+		queues = list
+		return err
+	})
+	group.Go(func() error {
+		out.HAMi = readHAMi(gathered, m.cfg.Web.HAMiSchedulerMetricsURL, m.cfg.Web.HAMiDeviceMetricsURL)
+		return nil
+	})
+	if err := group.Wait(); err != nil {
 		return out, err
 	}
 	for _, n := range nodes.Items {
@@ -90,10 +109,6 @@ func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 		sort.Strings(node.Roles)
 		out.Nodes = append(out.Nodes, node)
 	}
-	queues, err := m.clusterQueues(ctx)
-	if err != nil {
-		return out, err
-	}
 	for i := range queues {
 		q := &queues[i]
 		pending, _, _ := unstructured.NestedInt64(q.Object, "status", "pendingWorkloads")
@@ -109,7 +124,6 @@ func (m *Observer) Cluster(ctx context.Context) (Cluster, error) {
 		collectResources(usage, q.Object, "status.flavorsUsage", "total")
 		out.Queues = append(out.Queues, ClusterQueue{Name: q.GetName(), Cohort: tenant.Cohort(q), Pending: pending, Admitted: admitted, NominalQuota: quota, Usage: usage})
 	}
-	out.HAMi = readHAMi(ctx, m.cfg.Web.HAMiSchedulerMetricsURL, m.cfg.Web.HAMiDeviceMetricsURL)
 	return out, nil
 }
 
@@ -171,13 +185,14 @@ func readHAMi(ctx context.Context, scheduler, device string) HAMi {
 	return out
 }
 
+var hamiMetricsClient = &http.Client{Timeout: 3 * time.Second}
+
 func scrapeHAMi(ctx context.Context, endpoint string, gpus map[string]*ClusterGPU) error {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Do(r)
+	resp, err := hamiMetricsClient.Do(r)
 	if err != nil {
 		return err
 	}

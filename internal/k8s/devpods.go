@@ -537,6 +537,7 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 		return "", nil, err
 	}
 	if waking {
+		m.refreshPrefetchManifests(ctx, d)
 		return "", nil, api.Error{Code: "NOT_READY", Message: "DevPod is resuming"}
 	}
 	info, err := m.describeDevPod(ctx, current, nil)
@@ -547,6 +548,18 @@ func (m *DevPods) OpenDevPod(ctx context.Context, ns, name string, port int) (po
 		return "", nil, api.Error{Code: "NOT_READY", Message: "DevPod is " + info.Status}
 	}
 	return info.PodName, func(ctx context.Context) error { _, _, err := update(ctx, false); return err }, nil
+}
+
+// refreshPrefetchManifests rewrites a just-started DevPod's prefetch manifests without
+// failing the start: the periodic refresh skips stopped DevPods, so the wake itself must
+// hand the new pod's init containers fresh presigned URLs.
+func (m *DevPods) refreshPrefetchManifests(ctx context.Context, d *apps.Deployment) {
+	if m.transfers == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	m.transfers.refreshDevPodPrefetch(ctx, d.Namespace, d.UID)
 }
 
 func devStopReason(d *apps.Deployment) string {

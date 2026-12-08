@@ -186,7 +186,9 @@ func run(ctx context.Context, path, kubeconfig string, staticOnly bool) error {
 	go func() {
 		defer close(workersDone)
 		runLeaderWorkers(shutdownCtx, client,
-			func(ctx context.Context) { k8s.RunGitCredentialCleanup(ctx, secretMetadata) },
+			func(ctx context.Context) {
+				k8s.RunGitCredentialCleanup(ctx, secretMetadata, manager.Observer.GitCredentialOwnerActive)
+			},
 			func(ctx context.Context) { manager.Transfers.RunArtifactTransfers(ctx, tenants) },
 			func(ctx context.Context) { manager.Transfers.RunExports(ctx, restCfg) },
 			manager.Transfers.RunPrefetchRefresh,

@@ -282,7 +282,7 @@ Each token belongs to the tenant that issued it. No other tenant and no administ
 
 Send the token in the `Authorization: Bearer` header. The server checks the token and its tenant on every request, including each remote MCP request. The tenant must be active and the operation must pass the existing group and resource authorization checks. An expired or revoked token fails the next authentication, including for an already connected MCP client. Work admitted before revocation can finish.
 
-`rest` grants the REST operations in the server's allowlist, and `read:rest` grants its GET and HEAD subset. `mcp` grants the remote MCP tools in its allowlist, including workload submission and cancellation. PATs cannot manage tokens or group membership, invoke platform administration, access secret management, or open DevPod exec and proxy sessions. New routes and tools require explicit inclusion. For repository authentication, pass the repository credential separately using `X-Heph-Git-Token`.
+`rest` grants the REST operations in the server's allowlist, and `read:rest` grants its GET and HEAD subset. `mcp` grants the remote MCP tools in its allowlist, including workload submission and cancellation. PATs cannot manage tokens or group membership, invoke platform administration, or open DevPod interactive shell and app proxy sessions; by deliberate policy a `rest` token may run non-interactive DevPod commands (`POST /devpods/{name}/exec`, `sync`) and presign data transfers, and an `mcp` token may call `exec_in_devpod` and `list_secrets` (metadata only). New routes and tools require explicit inclusion. For repository authentication, pass the repository credential separately using `X-Heph-Git-Token`.
 
 ---
 

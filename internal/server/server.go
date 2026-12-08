@@ -38,6 +38,7 @@ type server struct {
 	collector      metricCollector
 	logs           proxy.Source
 	interactive    proxy.Interactive
+	forwards       *forwardPool
 	db             *store.Store
 	directory      directory.Directory
 	identities     *identityCache
@@ -78,6 +79,15 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
 		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
 		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+	if dialer, ok := interactive.(proxy.ForwardDialer); ok {
+		// Shared DevPod tunnels: the sweep stops with the stream shutdown context.
+		s.forwards = newForwardPool(dialer)
+		sweepCtx := opts.StreamShutdown
+		if sweepCtx == nil {
+			sweepCtx = context.Background()
+		}
+		go s.forwards.run(sweepCtx, forwardSweepInterval)
+	}
 	mux := &routes{chi.NewRouter()}
 	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every
 	// stream untouched: event streams and log tails pass through byte for byte. The DevPod app
@@ -101,20 +111,20 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	mux.HandleFunc("GET /api/v1/auth/config", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, api.AuthConfigResponse{IssuerURL: cfg.Auth.IssuerURL, ClientID: cfg.Auth.ClientID})
 	})
-	mux.HandleFunc("GET /api/v1/me", s.protected(s.me))
-	mux.HandleFunc("GET /api/v1/flavors", s.protected(s.flavors))
-	mux.HandleFunc("GET /api/v1/images", s.protected(s.images))
-	mux.HandleFunc("GET /api/v1/datasets", s.protected(s.datasets))
-	mux.HandleFunc("GET /api/v1/quota", s.protected(s.quota))
-	mux.HandleFunc("GET /api/v1/jobs", s.protected(s.list))
-	mux.HandleFunc("GET /api/v1/job-history", s.protected(s.jobHistory))
-	mux.HandleFunc("GET /api/v1/job-history/{uid}", s.protected(s.jobHistory))
-	mux.HandleFunc("GET /api/v1/job-history/{uid}/metrics", s.protected(s.jobHistoryMetrics))
-	mux.HandleFunc("POST /api/v1/jobs", s.protected(s.submit))
-	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protected(s.get))
-	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protected(s.delete))
-	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protected(s.jobLogs))
-	mux.HandleFunc("GET /api/v1/jobs/{name}/wait", s.protected(s.jobWait))
+	mux.HandleFunc("GET /api/v1/me", s.protect(accessOpen, s.me))
+	mux.HandleFunc("GET /api/v1/flavors", s.protect(accessActiveNoEnsure, s.flavors))
+	mux.HandleFunc("GET /api/v1/images", s.protect(accessActiveNoEnsure, s.images))
+	mux.HandleFunc("GET /api/v1/datasets", s.protect(accessActiveNoEnsure, s.datasets))
+	mux.HandleFunc("GET /api/v1/quota", s.protect(accessActive, s.quota))
+	mux.HandleFunc("GET /api/v1/jobs", s.protect(accessActive, s.list))
+	mux.HandleFunc("GET /api/v1/job-history", s.protect(accessPending, s.jobHistory))
+	mux.HandleFunc("GET /api/v1/job-history/{uid}", s.protect(accessPending, s.jobHistory))
+	mux.HandleFunc("GET /api/v1/job-history/{uid}/metrics", s.protect(accessPending, s.jobHistoryMetrics))
+	mux.HandleFunc("POST /api/v1/jobs", s.protect(accessActive, s.submit))
+	mux.HandleFunc("GET /api/v1/jobs/{name}", s.protect(accessActive, s.get))
+	mux.HandleFunc("DELETE /api/v1/jobs/{name}", s.protect(accessActive, s.delete))
+	mux.HandleFunc("GET /api/v1/jobs/{name}/logs", s.protect(accessActive, s.jobLogs))
+	mux.HandleFunc("GET /api/v1/jobs/{name}/wait", s.protect(accessActive, s.jobWait))
 	s.registerComputeRoutes(mux)
 	s.registerMetrics(mux)
 	s.registerRemoteMCP(mux)
@@ -124,12 +134,12 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	s.registerArtifacts(mux)
 	s.registerGroups(mux)
 	s.registerRuntimeSettings(mux)
-	mux.HandleFunc("GET /api/v1/storage-classes", s.protected(s.storageClasses))
+	mux.HandleFunc("GET /api/v1/storage-classes", s.protect(accessActiveNoEnsure, s.storageClasses))
 	s.registerTokens(mux)
-	mux.HandleFunc("GET /api/v1/volumes", s.protected(s.listVolumes))
-	mux.HandleFunc("POST /api/v1/volumes", s.protected(s.createVolume))
-	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protected(s.resizeVolume))
-	mux.HandleFunc("DELETE /api/v1/volumes/{name}", s.protected(s.deleteVolume))
+	mux.HandleFunc("GET /api/v1/volumes", s.protect(accessActive, s.listVolumes))
+	mux.HandleFunc("POST /api/v1/volumes", s.protect(accessActive, s.createVolume))
+	mux.HandleFunc("PATCH /api/v1/volumes/{name}", s.protect(accessActive, s.resizeVolume))
+	mux.HandleFunc("DELETE /api/v1/volumes/{name}", s.protect(accessActive, s.deleteVolume))
 	web := webui.NewHandler(opts.WebFS)
 	mux.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
@@ -174,9 +184,10 @@ func isAppProxy(path string) bool {
 	return strings.HasPrefix(route, "proxy/")
 }
 
-func (s server) protected(next handler) http.HandlerFunc {
+// protect admits a handler at a declared access level.
+func (s server) protect(level access, next handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := s.authorize(w, r, next); err != nil {
+		if err := s.authorize(w, r, level, next); err != nil {
 			respondError(w, r, err)
 		}
 	}

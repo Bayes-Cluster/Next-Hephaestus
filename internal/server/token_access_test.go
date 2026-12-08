@@ -24,7 +24,11 @@ func TestPermitsToken(t *testing.T) {
 		{"DELETE /api/v1/groups/{id}/members/{tenant}", true, false},
 		{"PATCH /api/v1/secrets/{name}", false, false},
 		{"POST /api/v1/storage-sources", false, false},
-		{"POST /api/v1/devpods/{name}/exec", false, false},
+		{"POST /api/v1/devpods/{name}/exec", true, false},
+		{"POST /api/v1/devpods/{name}/sync", true, false},
+		{"GET /api/v1/devpods/{name}/exec", false, false},
+		{"POST /api/v1/data/presign-upload", true, false},
+		{"POST /api/v1/data/presign-download", true, false},
 	} {
 		if got := permitsTokenREST([]string{api.ScopeREST}, tc.pattern); got != tc.rest {
 			t.Errorf("%s with rest = %v, want %v", tc.pattern, got, tc.rest)
@@ -39,8 +43,8 @@ func TestPermitsToken(t *testing.T) {
 	}{
 		{"set_default_group", true},
 		{"list_storage_sources", true},
-		{"list_secrets", false},
-		{"exec_in_devpod", false},
+		{"list_secrets", true},
+		{"exec_in_devpod", true},
 	} {
 		if got := permitsTokenMCPTool(tc.tool); got != tc.allowed {
 			t.Errorf("tool %s = %v, want %v", tc.tool, got, tc.allowed)

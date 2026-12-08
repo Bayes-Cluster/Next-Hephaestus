@@ -35,6 +35,12 @@ type Interactive interface {
 	Forward(context.Context, string, string, int) (string, error)
 }
 
+// ForwardDialer exposes port-forwarding with a channel that closes once the tunnel is dead,
+// so a caller pooling forwards can rebuild one the moment it breaks.
+type ForwardDialer interface {
+	DialForward(ctx context.Context, ns, pod string, port int) (address string, dead <-chan struct{}, err error)
+}
+
 type NonInteractive interface {
 	Run(context.Context, string, string, []string, remotecommand.StreamOptions) error
 }
@@ -96,9 +102,14 @@ func workloadContainerName(pod *core.Pod) string {
 }
 
 func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port int) (string, error) {
+	address, _, err := k.DialForward(ctx, ns, pod, port)
+	return address, err
+}
+
+func (k KubernetesInteractive) DialForward(ctx context.Context, ns, pod string, port int) (string, <-chan struct{}, error) {
 	transport, upgrader, err := spdy.RoundTripperFor(k.Config)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	address := k.Client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(pod).SubResource("portforward").URL()
 	// Set a finite upgrade deadline. The context owns the forwarded connection.
@@ -109,28 +120,33 @@ func (k KubernetesInteractive) Forward(ctx context.Context, ns, pod string, port
 	})
 	ws, err := portforward.NewSPDYOverWebsocketDialer(address, cfg)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	dialer := portforward.NewFallbackDialer(ws, legacy, streamFallback)
 	ready := make(chan struct{})
 	forwarder, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:" + strconv.Itoa(port)},
 		ctx.Done(), ready, io.Discard, io.Discard)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- forwarder.ForwardPorts() }()
 	select {
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return "", nil, ctx.Err()
 	case err := <-failed:
-		return "", fmt.Errorf("pod port-forward ended: %w", err)
+		return "", nil, fmt.Errorf("pod port-forward ended: %w", err)
 	case <-ready:
 		ports, err := forwarder.GetPorts()
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		return "127.0.0.1:" + strconv.Itoa(int(ports[0].Local)), nil
+		dead := make(chan struct{})
+		go func() {
+			<-failed
+			close(dead)
+		}()
+		return "127.0.0.1:" + strconv.Itoa(int(ports[0].Local)), dead, nil
 	}
 }
 

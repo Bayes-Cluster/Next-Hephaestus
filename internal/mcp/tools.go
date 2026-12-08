@@ -64,9 +64,11 @@ var toolTable = map[string]toolSpec{
 	"get_group":            {readOnly: true, idempotent: true, token: tokenRead},
 	"lookup_group_members": {readOnly: true, idempotent: true, token: tokenRead},
 	"list_storage_sources": {readOnly: true, idempotent: true, token: tokenRead},
-	// User-only reads: secrets and exec stay out of API tokens.
-	"list_secrets":   {readOnly: true, idempotent: true},
-	"exec_in_devpod": {destructive: true},
+	// Admitted to tokens by deliberate policy (a reversal of the earlier user-only rule): an
+	// automation token may run non-interactive commands in its DevPods and list secret
+	// metadata. The interactive shell and the app proxy stay out of API tokens.
+	"list_secrets":   {readOnly: true, idempotent: true, token: tokenRead},
+	"exec_in_devpod": {destructive: true, token: tokenRest},
 	// Writes.
 	"set_default_group":       {idempotent: true, token: tokenRest},
 	"set_group_member":        {idempotent: true, token: tokenRest},

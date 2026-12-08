@@ -10,6 +10,9 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"golang.org/x/sync/errgroup"
+	apps "k8s.io/api/apps/v1"
+	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -403,21 +406,65 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 	}
 	// Deletion needs to see workloads submitted before acquiring the storage lock. Every DevPod
 	// is listed; the stopped marker separates the ones that block a deletion from the hints.
-	devpods, err := m.client.AppsV1().Deployments(ns).List(ctx, meta.ListOptions{LabelSelector: devSelector.String()})
-	if err != nil {
+	// The four List calls are independent, so they run concurrently and the results merge in
+	// the original serial order.
+	var devpods *apps.DeploymentList
+	var jobsList *batch.JobList
+	var sets, workflows *unstructured.UnstructuredList
+	var setsErr, workflowsErr error
+	group, gathered := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		list, err := m.client.AppsV1().Deployments(ns).List(gathered, meta.ListOptions{LabelSelector: devSelector.String()})
+		devpods = list
+		return err
+	})
+	group.Go(func() error {
+		list, err := m.client.BatchV1().Jobs(ns).List(gathered, meta.ListOptions{})
+		jobsList = list
+		return err
+	})
+	group.Go(func() error {
+		if m.dynamic == nil {
+			sets = &unstructured.UnstructuredList{}
+			return nil
+		}
+		list, err := m.dynamic.Resource(JobSets).Namespace(ns).List(gathered, meta.ListOptions{})
+		if apie.IsNotFound(err) {
+			sets = &unstructured.UnstructuredList{}
+			return nil
+		}
+		sets, setsErr = list, err
+		return nil
+	})
+	group.Go(func() error {
+		if m.dynamic == nil {
+			workflows = &unstructured.UnstructuredList{}
+			return nil
+		}
+		list, err := m.dynamic.Resource(Workflows).Namespace(ns).List(gathered, meta.ListOptions{})
+		if apie.IsNotFound(err) {
+			workflows = &unstructured.UnstructuredList{}
+			return nil
+		}
+		workflows, workflowsErr = list, err
+		return nil
+	})
+	if err := group.Wait(); err != nil {
 		return nil, err
+	}
+	if setsErr != nil {
+		return nil, setsErr
+	}
+	if workflowsErr != nil {
+		return nil, workflowsErr
 	}
 	for i := range devpods.Items {
 		d := &devpods.Items[i]
 		stopped := d.DeletionTimestamp != nil || devStopReason(d) != "" || ptr.Deref(d.Spec.Replicas, 1) == 0
 		recordPod(d.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindDevPod, Name: d.Name, Stopped: stopped})
 	}
-	jobs, err := m.client.BatchV1().Jobs(ns).List(ctx, meta.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	for i := range jobs.Items {
-		job := &jobs.Items[i]
+	for i := range jobsList.Items {
+		job := &jobsList.Items[i]
 		if jobSetChild(job) {
 			continue
 		}
@@ -425,36 +472,22 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 			recordPod(job.Spec.Template.Spec.Volumes, api.VolumeUse{Kind: api.KindJob, Name: job.Name})
 		}
 	}
-	if m.dynamic != nil {
-		sets, err := m.dynamic.Resource(JobSets).Namespace(ns).List(ctx, meta.ListOptions{})
-		if err != nil && !apie.IsNotFound(err) {
-			return nil, err
+	for i := range sets.Items {
+		job := &sets.Items[i]
+		if status := describeJobSet(job).status; status == "Succeeded" || status == "Failed" {
+			continue
 		}
-		if err == nil {
-			for i := range sets.Items {
-				job := &sets.Items[i]
-				if status := describeJobSet(job).status; status == "Succeeded" || status == "Failed" {
-					continue
-				}
-				replicas, _, _ := unstructured.NestedSlice(job.Object, "spec", "replicatedJobs")
-				for _, raw := range replicas {
-					if replica, ok := raw.(map[string]any); ok {
-						recordRaw(replica, api.VolumeUse{Kind: api.KindJob, Name: job.GetName()}, "template", "spec", "template", "spec", "volumes")
-					}
-				}
+		replicas, _, _ := unstructured.NestedSlice(job.Object, "spec", "replicatedJobs")
+		for _, raw := range replicas {
+			if replica, ok := raw.(map[string]any); ok {
+				recordRaw(replica, api.VolumeUse{Kind: api.KindJob, Name: job.GetName()}, "template", "spec", "template", "spec", "volumes")
 			}
 		}
-		workflows, err := m.dynamic.Resource(Workflows).Namespace(ns).List(ctx, meta.ListOptions{})
-		if err != nil && !apie.IsNotFound(err) {
-			return nil, err
-		}
-		if err == nil {
-			for _, wf := range workflows.Items {
-				phase, _, _ := unstructured.NestedString(wf.Object, "status", "phase")
-				if phase != "Succeeded" && phase != "Failed" && phase != "Error" {
-					recordRaw(wf.Object, api.VolumeUse{Kind: api.KindWorkflow, Name: wf.GetName()}, "spec", "volumes")
-				}
-			}
+	}
+	for _, wf := range workflows.Items {
+		phase, _, _ := unstructured.NestedString(wf.Object, "status", "phase")
+		if phase != "Succeeded" && phase != "Failed" && phase != "Error" {
+			recordRaw(wf.Object, api.VolumeUse{Kind: api.KindWorkflow, Name: wf.GetName()}, "spec", "volumes")
 		}
 	}
 	for _, refs := range uses {

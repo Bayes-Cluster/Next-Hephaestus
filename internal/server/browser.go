@@ -68,7 +68,30 @@ func (s server) user(t api.AdminTenantInfo, groups []string) api.UserInfo {
 		Role: t.Role, Status: t.Status, AuthSource: t.AuthSource, BillingMode: s.billingMode(), GiteaAuthSourcesURL: s.authSourcesURL(), TenantID: t.ID, Issuer: t.Issuer, Subject: t.Subject}
 }
 
-func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) error {
+// access states how far a request may go before the tenant status gates it. Every protected
+// route declares its level at registration, so the suspended-tenant cut-off is a property of
+// the route table instead of a path-string scan in the middleware.
+type access int
+
+const (
+	// accessOpen answers every tenant status: a suspended tenant may still learn who it is.
+	accessOpen access = iota
+	// accessPending keeps pending tenants reading their groups, billing and events; only
+	// suspension cuts them off.
+	accessPending
+	// accessAdmin checks the administrator role and refuses a suspended tenant, while a
+	// pending administrator keeps today's reach over the admin API.
+	accessAdmin
+	// accessActiveNoEnsure demands an active tenant but never reconciles or caches the
+	// namespace: catalog reads ran without the ensure before, and token management and
+	// group mutations never touch the tenant namespace.
+	accessActiveNoEnsure
+	// accessActive is everything else: the tenant must be active and the namespace is
+	// ensured.
+	accessActive
+)
+
+func (s server) authorize(w http.ResponseWriter, r *http.Request, level access, next handler) error {
 	var u api.UserInfo
 	var t api.AdminTenantInfo
 	var token string
@@ -111,23 +134,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 		w.Header().Set("WWW-Authenticate", `Bearer realm="next-hephaestus"`)
 		return denied("UNAUTHENTICATED", "valid session or bearer token required")
 	}
-	p := r.URL.Path
-	admin := strings.HasPrefix(p, "/api/v1/admin/")
-	// Catalog reads list only configuration the server already holds, so they keep the tenant
-	// status check but never reconcile the tenant namespace.
-	catalog := !mutation(r.Method) && (r.Pattern == "GET /api/v1/flavors" || r.Pattern == "GET /api/v1/images" ||
-		r.Pattern == "GET /api/v1/datasets" || r.Pattern == "GET /api/v1/storage-classes")
-	compute := !catalog && p != "/api/v1/me" && p != "/api/v1/events" && p != "/api/v1/events/stream" &&
-		r.Pattern != "GET /api/v1/job-history" && r.Pattern != "GET /api/v1/job-history/{uid}" &&
-		r.Pattern != "GET /api/v1/job-history/{uid}/metrics" &&
-		r.Pattern != "POST /api/v1/me/avatar/init" && r.Pattern != "GET /api/v1/tenants/{id}/avatar" &&
-		!admin && !strings.HasPrefix(p, "/api/v1/billing/") && !strings.HasPrefix(p, "/api/v1/groups") &&
-		!strings.HasPrefix(p, "/api/v1/tokens")
-	// `read` routes compute requests through the ensure cache and keeps the tenant status check
-	// on catalog reads. Paths excluded from compute below keep their old behaviour: no status
-	// check and no reconciliation, so a pending tenant can still see its groups and billing.
-	read := !mutation(r.Method) && (catalog || compute)
-	ctx, u, err := s.prepareOperation(r.Context(), u, t, admin, compute, s.db == nil && p == "/api/v1/me", read)
+	ctx, u, err := s.prepareOperation(r.Context(), u, t, level, mutation(r.Method))
 	if err != nil {
 		return err
 	}
@@ -135,36 +142,43 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, next handler) 
 	if err := next(w, r, u, token); err != nil {
 		return err
 	}
-	if s.db != nil && compute && r.PathValue("port") == "" {
-		s.auditWorkload(r.Context(), u, r.Method, strings.TrimPrefix(p, "/api/v1/"))
+	if s.db != nil && level == accessActive && r.PathValue("port") == "" {
+		s.auditWorkload(r.Context(), u, r.Method, strings.TrimPrefix(r.URL.Path, "/api/v1/"))
 	}
 	return nil
 }
 
-// prepareOperation authorizes the caller for the operation and, when the operation runs
-// compute, resolves the tenant namespace. A read (`read`, true for catalog reads and non-mutating
-// methods) goes through the ensure cache; a mutation always reconciles synchronously.
-func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, admin, compute, provision, read bool) (context.Context, api.UserInfo, error) {
+// prepareOperation authorizes the caller by the route's access level and, for active-only
+// routes, resolves the tenant namespace: a read goes through the ensure cache, a mutation
+// reconciles synchronously.
+func (s server) prepareOperation(ctx context.Context, u api.UserInfo, t api.AdminTenantInfo, level access, mutation bool) (context.Context, api.UserInfo, error) {
 	if s.db == nil {
 		u.Role, u.Status, u.BillingMode, u.AuthSource = "member", "active", s.billingMode(), "local"
 	}
-	if admin && u.Role != "admin" {
+	if level == accessAdmin && u.Role != "admin" {
 		return ctx, u, denied("FORBIDDEN", "administrator role required")
 	}
-	if compute || read {
+	switch level {
+	case accessPending, accessAdmin:
+		// Pending tenants keep reading what these routes share; only suspension cuts
+		// them off.
+		if u.Status != "active" && u.Status != "pending_approval" {
+			return ctx, u, denied("TENANT_SUSPENDED", "tenant is suspended")
+		}
+	case accessActive, accessActiveNoEnsure:
 		if err := tenantActive(u.Status); err != nil {
 			return ctx, u, err
 		}
 	}
 	ctx = config.WithGovernance(ctx, t)
-	if compute || provision {
+	if level == accessActive || (level == accessOpen && s.db == nil) {
 		name := u.Username
 		if t.ID != "" {
 			name = strings.TrimPrefix(t.Namespace, "u-")
 		}
 		var namespace string
 		var err error
-		if read {
+		if !mutation && level == accessActive {
 			namespace, err = s.ensureCached(ctx, name, t)
 		} else {
 			namespace, err = s.ensureNow(ctx, t, name)
@@ -330,6 +344,10 @@ func (s server) callback(w http.ResponseWriter, r *http.Request) error {
 	t, err := s.identify(r.Context(), u)
 	if err != nil {
 		return denied("UNAVAILABLE", "tenant is unavailable")
+	}
+	if t.Status == "suspended" {
+		// A suspended tenant cannot mint new sessions: the login stops here.
+		return denied("TENANT_SUSPENDED", "tenant is suspended")
 	}
 	const ttl = 12 * time.Hour
 	token, err := s.db.NewSession(r.Context(), t.ID, u.Groups, time.Now().Add(ttl))

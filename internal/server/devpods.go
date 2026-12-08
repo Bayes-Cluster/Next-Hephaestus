@@ -180,25 +180,39 @@ func (s server) proxyDevPod(w http.ResponseWriter, r *http.Request, u api.UserIn
 	defer cancel()
 	stopStream := func() {}
 	defer func() { stopStream() }()
-	address, err := s.interactive.Forward(ctx, u.Namespace, pod, port)
-	if err != nil {
-		return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
+	var address string
+	var transport http.RoundTripper
+	if s.forwards != nil {
+		// A pooled tunnel shared across requests; it hangs off its own context, so the
+		// request only registers as activity.
+		addr, shared, release, err := s.forwards.acquire(ctx, u.Namespace, pod, port, touch)
+		if err != nil {
+			return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
+		}
+		defer release()
+		address, transport = addr, shared
+	} else {
+		addr, err := s.interactive.Forward(ctx, u.Namespace, pod, port)
+		if err != nil {
+			return api.Error{Code: "BAD_GATEWAY", Message: "could not connect to the DevPod port"}
+		}
+		address = addr
+		refresh := activity(ctx, touch)
+		transport = &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+				if err != nil {
+					return nil, err
+				}
+				return activityConn{Conn: conn, touch: refresh}, nil
+			}}
 	}
 	prefix := "/api/v1/devpods/" + r.PathValue("name") + "/proxy/" + strconv.Itoa(port)
 	if s.appHost(r.Host) {
 		prefix = ""
 	}
-	refresh := activity(ctx, touch)
-	transport := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
-			if err != nil {
-				return nil, err
-			}
-			return activityConn{Conn: conn, touch: refresh}, nil
-		}}
 	target := &url.URL{Scheme: "http", Host: address}
-	// The port-forward listener is request-scoped. Give the app a stable local authority.
+	// The tunnel may be pooled across requests. Give the app a stable local authority.
 	appHost := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	p := httputil.ReverseProxy{
 		Transport: transport,

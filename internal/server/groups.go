@@ -14,8 +14,8 @@ import (
 )
 
 func (s server) registerGroups(mux *routes) {
-	protect := func(next handler) http.HandlerFunc {
-		return s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	protect := func(level access, next handler) http.HandlerFunc {
+		return s.protect(level, func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
 			}
@@ -26,18 +26,18 @@ func (s server) registerGroups(mux *routes) {
 			return err
 		})
 	}
-	mux.HandleFunc("GET /api/v1/groups", protect(s.listGroups))
-	mux.HandleFunc("PUT /api/v1/groups/{id}/default", protect(s.selectDefaultGroup))
-	mux.HandleFunc("GET /api/v1/groups/{id}", protect(s.getGroup))
-	mux.HandleFunc("GET /api/v1/groups/{id}/member-lookup", protect(s.memberLookup))
-	mux.HandleFunc("PUT /api/v1/groups/{id}/members/{tenant}", protect(s.setGroupMember))
-	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{tenant}", protect(s.removeGroupMember))
-	mux.HandleFunc("GET /api/v1/admin/groups", protect(s.adminGroups))
-	mux.HandleFunc("GET /api/v1/admin/options", protect(s.adminOptions))
-	mux.HandleFunc("POST /api/v1/admin/groups", protect(s.createGroup))
-	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(s.updateGroup))
-	mux.HandleFunc("DELETE /api/v1/admin/groups/{id}", protect(s.deleteGroup))
-	mux.HandleFunc("GET /api/v1/admin/datasets", protect(s.adminDatasets))
+	mux.HandleFunc("GET /api/v1/groups", protect(accessPending, s.listGroups))
+	mux.HandleFunc("PUT /api/v1/groups/{id}/default", protect(accessPending, s.selectDefaultGroup))
+	mux.HandleFunc("GET /api/v1/groups/{id}", protect(accessPending, s.getGroup))
+	mux.HandleFunc("GET /api/v1/groups/{id}/member-lookup", protect(accessPending, s.memberLookup))
+	mux.HandleFunc("PUT /api/v1/groups/{id}/members/{tenant}", protect(accessPending, s.setGroupMember))
+	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{tenant}", protect(accessPending, s.removeGroupMember))
+	mux.HandleFunc("GET /api/v1/admin/groups", protect(accessAdmin, s.adminGroups))
+	mux.HandleFunc("GET /api/v1/admin/options", protect(accessAdmin, s.adminOptions))
+	mux.HandleFunc("POST /api/v1/admin/groups", protect(accessAdmin, s.createGroup))
+	mux.HandleFunc("PATCH /api/v1/admin/groups/{id}", protect(accessAdmin, s.updateGroup))
+	mux.HandleFunc("DELETE /api/v1/admin/groups/{id}", protect(accessAdmin, s.deleteGroup))
+	mux.HandleFunc("GET /api/v1/admin/datasets", protect(accessAdmin, s.adminDatasets))
 }
 
 func (s server) deleteGroup(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

@@ -17,25 +17,25 @@ import (
 )
 
 func (s server) registerPlatform(mux *routes) {
-	protect := func(next handler) http.HandlerFunc {
-		return s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	protect := func(level access, next handler) http.HandlerFunc {
+		return s.protect(level, func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
 			}
 			return next(w, r, u, token)
 		})
 	}
-	mux.HandleFunc("GET /api/v1/admin/catalog", protect(s.catalog))
-	mux.HandleFunc("GET /api/v1/admin/images", protect(s.catalog))
-	mux.HandleFunc("GET /api/v1/admin/flavors", protect(s.catalog))
+	mux.HandleFunc("GET /api/v1/admin/catalog", protect(accessAdmin, s.catalog))
+	mux.HandleFunc("GET /api/v1/admin/images", protect(accessAdmin, s.catalog))
+	mux.HandleFunc("GET /api/v1/admin/flavors", protect(accessAdmin, s.catalog))
 	for _, operation := range []struct{ method, suffix string }{{"POST", ""}, {"PUT", "/{name}"}, {"DELETE", "/{name}"}} {
-		mux.HandleFunc(operation.method+" /api/v1/admin/images"+operation.suffix, protect(s.mutateImage))
-		mux.HandleFunc(operation.method+" /api/v1/admin/flavors"+operation.suffix, protect(s.mutateFlavor))
+		mux.HandleFunc(operation.method+" /api/v1/admin/images"+operation.suffix, protect(accessAdmin, s.mutateImage))
+		mux.HandleFunc(operation.method+" /api/v1/admin/flavors"+operation.suffix, protect(accessAdmin, s.mutateFlavor))
 	}
-	mux.HandleFunc("GET /api/v1/admin/billing/rates", protect(s.rateHistory))
-	mux.HandleFunc("PUT /api/v1/admin/billing/rates", protect(s.updateRates))
-	mux.HandleFunc("GET /api/v1/events", protect(s.events))
-	mux.HandleFunc("GET /api/v1/events/stream", protect(s.streamEvents))
+	mux.HandleFunc("GET /api/v1/admin/billing/rates", protect(accessAdmin, s.rateHistory))
+	mux.HandleFunc("PUT /api/v1/admin/billing/rates", protect(accessAdmin, s.updateRates))
+	mux.HandleFunc("GET /api/v1/events", protect(accessPending, s.events))
+	mux.HandleFunc("GET /api/v1/events/stream", protect(accessPending, s.streamEvents))
 }
 
 func (s server) catalog(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {

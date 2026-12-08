@@ -7,8 +7,8 @@ import (
 )
 
 func (s server) registerMetrics(mux *routes) {
-	mux.HandleFunc("GET /api/v1/devpods/{name}/metrics", s.protected(s.devPodMetrics))
-	mux.HandleFunc("GET /api/v1/jobs/{name}/metrics", s.protected(s.jobMetrics))
+	mux.HandleFunc("GET /api/v1/devpods/{name}/metrics", s.protect(accessActive, s.devPodMetrics))
+	mux.HandleFunc("GET /api/v1/jobs/{name}/metrics", s.protect(accessActive, s.jobMetrics))
 }
 
 func (s server) devPodMetrics(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

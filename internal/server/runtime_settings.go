@@ -8,9 +8,9 @@ import (
 )
 
 func (s server) registerRuntimeSettings(mux *routes) {
-	mux.HandleFunc("GET /api/v1/admin/settings", s.protected(s.listRuntimeSettings))
-	mux.HandleFunc("PATCH /api/v1/admin/settings/{key}", s.protected(s.changeRuntimeSetting))
-	mux.HandleFunc("DELETE /api/v1/admin/settings/{key}", s.protected(s.changeRuntimeSetting))
+	mux.HandleFunc("GET /api/v1/admin/settings", s.protect(accessAdmin, s.listRuntimeSettings))
+	mux.HandleFunc("PATCH /api/v1/admin/settings/{key}", s.protect(accessAdmin, s.changeRuntimeSetting))
+	mux.HandleFunc("DELETE /api/v1/admin/settings/{key}", s.protect(accessAdmin, s.changeRuntimeSetting))
 }
 
 func (s server) listRuntimeSettings(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {

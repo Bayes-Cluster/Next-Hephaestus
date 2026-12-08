@@ -15,8 +15,8 @@ import (
 )
 
 func (s server) registerTokens(mux *routes) {
-	protect := func(next handler) http.HandlerFunc {
-		return s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	protect := func(level access, next handler) http.HandlerFunc {
+		return s.protect(level, func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
 			}
@@ -27,9 +27,9 @@ func (s server) registerTokens(mux *routes) {
 			return err
 		})
 	}
-	mux.HandleFunc("GET /api/v1/tokens", protect(s.listTokens))
-	mux.HandleFunc("POST /api/v1/tokens", protect(s.createToken))
-	mux.HandleFunc("DELETE /api/v1/tokens/{id}", protect(s.revokeToken))
+	mux.HandleFunc("GET /api/v1/tokens", protect(accessPending, s.listTokens))
+	mux.HandleFunc("POST /api/v1/tokens", protect(accessPending, s.createToken))
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", protect(accessPending, s.revokeToken))
 }
 
 // listTokens returns the caller's live tokens. A record carries no part of the token itself.

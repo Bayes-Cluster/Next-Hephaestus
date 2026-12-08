@@ -27,8 +27,8 @@ func (s server) registerPhase4(mux *routes) {
 			}
 		}
 	}
-	protect := func(next handler) http.HandlerFunc {
-		return s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	protect := func(level access, next handler) http.HandlerFunc {
+		return s.protect(level, func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
 			}
@@ -39,21 +39,21 @@ func (s server) registerPhase4(mux *routes) {
 	mux.HandleFunc("GET /auth/callback", wrap(s.callback))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
 	mux.HandleFunc("GET /auth/app-redirect", wrap(s.appRedirect))
-	mux.HandleFunc("GET /api/v1/admin/tenants", protect(s.adminTenants))
-	mux.HandleFunc("POST /api/v1/me/avatar/init", protect(s.initMyAvatar))
-	mux.HandleFunc("POST /api/v1/admin/tenants/{id}/avatar/init", protect(s.initTenantAvatar))
-	mux.HandleFunc("GET /api/v1/tenants/{id}/avatar", protect(s.tenantAvatar))
-	mux.HandleFunc("POST /api/v1/admin/users", protect(s.createUser))
-	mux.HandleFunc("PATCH /api/v1/admin/tenants/{id}", protect(s.patchTenant))
-	mux.HandleFunc("DELETE /api/v1/admin/users/{username}", protect(s.deleteUser))
-	mux.HandleFunc("GET /api/v1/admin/cluster", protect(s.cluster))
-	mux.HandleFunc("GET /api/v1/admin/audit", protect(s.auditPage))
-	mux.HandleFunc("GET /api/v1/billing/summary", protect(s.billingSummary))
-	mux.HandleFunc("GET /api/v1/billing/ledger", protect(s.ledger))
-	mux.HandleFunc("GET /api/v1/billing/usage", protect(s.billingUsage))
+	mux.HandleFunc("GET /api/v1/admin/tenants", protect(accessAdmin, s.adminTenants))
+	mux.HandleFunc("POST /api/v1/me/avatar/init", protect(accessPending, s.initMyAvatar))
+	mux.HandleFunc("POST /api/v1/admin/tenants/{id}/avatar/init", protect(accessAdmin, s.initTenantAvatar))
+	mux.HandleFunc("GET /api/v1/tenants/{id}/avatar", protect(accessPending, s.tenantAvatar))
+	mux.HandleFunc("POST /api/v1/admin/users", protect(accessAdmin, s.createUser))
+	mux.HandleFunc("PATCH /api/v1/admin/tenants/{id}", protect(accessAdmin, s.patchTenant))
+	mux.HandleFunc("DELETE /api/v1/admin/users/{username}", protect(accessAdmin, s.deleteUser))
+	mux.HandleFunc("GET /api/v1/admin/cluster", protect(accessAdmin, s.cluster))
+	mux.HandleFunc("GET /api/v1/admin/audit", protect(accessAdmin, s.auditPage))
+	mux.HandleFunc("GET /api/v1/billing/summary", protect(accessPending, s.billingSummary))
+	mux.HandleFunc("GET /api/v1/billing/ledger", protect(accessPending, s.ledger))
+	mux.HandleFunc("GET /api/v1/billing/usage", protect(accessPending, s.billingUsage))
 	mux.HandleFunc("POST /api/v1/billing/webhooks/{provider}", wrap(s.webhook))
-	mux.HandleFunc("GET /api/v1/admin/billing/summary", protect(s.adminBilling))
-	mux.HandleFunc("POST /api/v1/admin/billing/credits", protect(s.credit))
+	mux.HandleFunc("GET /api/v1/admin/billing/summary", protect(accessAdmin, s.adminBilling))
+	mux.HandleFunc("POST /api/v1/admin/billing/credits", protect(accessAdmin, s.credit))
 }
 
 func (s server) adminTenants(w http.ResponseWriter, r *http.Request, _ api.UserInfo, _ string) error {

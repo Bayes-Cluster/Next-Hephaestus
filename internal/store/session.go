@@ -56,6 +56,10 @@ func SessionHash(token string) (string, error) {
 	return sessionHash(token)
 }
 
+// ErrTenantSuspended marks a live session whose tenant is suspended. The middleware answers
+// it like any invalid session, so a suspension leaves no working browser session behind.
+var ErrTenantSuspended = errors.New("tenant suspended")
+
 // SessionAlive reports whether the session a proxy grant was minted from still exists and has
 // not expired. Existence alone is not enough: the expired-session sweep runs at the next
 // login, so the deadline rules here.
@@ -91,6 +95,9 @@ func (s *Store) Session(ctx context.Context, token string) (api.AdminTenantInfo,
 		return api.AdminTenantInfo{}, nil, err
 	}
 	t, err := s.Tenant(ctx, id)
+	if err == nil && t.Status == "suspended" {
+		return api.AdminTenantInfo{}, nil, ErrTenantSuspended
+	}
 	return t, groups, err
 }
 
