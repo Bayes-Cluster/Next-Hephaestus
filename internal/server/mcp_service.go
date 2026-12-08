@@ -256,7 +256,7 @@ func (s remoteService) RetryExport(ctx context.Context, id string) (api.DataExpo
 }
 
 func (s remoteService) CancelExport(ctx context.Context, id string) error {
-	ctx, user, err := s.prepare(ctx, true, false)
+	ctx, user, err := s.prepare(ctx, accessActive, true)
 	if err != nil {
 		return err
 	}
