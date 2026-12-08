@@ -238,6 +238,14 @@ else
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
     fi
     step "Waiting for the node to become Ready"
+    # kubectl wait does not wait for objects that do not exist yet — a fresh
+    # k3s registers its node object a few seconds after the installer returns,
+    # so poll for the node to appear before waiting for Ready.
+    deadline=$((SECONDS + 300))
+    until [ "$(kube get nodes --no-headers 2>/dev/null | wc -l)" -ge 1 ]; do
+      [ "$SECONDS" -lt "$deadline" ] || die "k3s registered no node within 300s"
+      sleep 2
+    done
     kube wait --for=condition=Ready nodes --all --timeout=300s
   fi
 fi
