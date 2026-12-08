@@ -20,6 +20,9 @@ func TestMCPReadWithoutStore(t *testing.T) {
 		{"Events", func() error { _, err := s.Events(ctx, 0, 0); return err }},
 		{"Groups", func() error { _, err := s.Groups(ctx); return err }},
 		{"SetDefaultGroup", func() error { return s.SetDefaultGroup(ctx, "lab") }},
+		{"GetArtifact", func() error { _, err := s.GetArtifact(ctx, "catalog"); return err }},
+		{"RetryArchiveRecovery", func() error { _, err := s.RetryArchiveRecovery(ctx, "catalog", 1, ""); return err }},
+		{"GetExport", func() error { _, err := s.GetExport(ctx, "export"); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var apiErr api.Error
@@ -27,5 +30,28 @@ func TestMCPReadWithoutStore(t *testing.T) {
 				t.Fatalf("error = %v, want UNAVAILABLE", err)
 			}
 		})
+	}
+}
+
+// The named reads and writes answer the one invalid-resource-name refusal before anything
+// else, the way the stdio tools and REST handlers do.
+func TestMCPNamedRefusals(t *testing.T) {
+	s := remoteService{server{cfg: &config.Config{}}}
+	ctx := context.WithValue(t.Context(), remoteCallerKey{}, remoteCaller{})
+	for _, tc := range []struct {
+		name string
+		call func(string) error
+	}{
+		{"GetArtifact", func(id string) error { _, err := s.GetArtifact(ctx, id); return err }},
+		{"GetExport", func(id string) error { _, err := s.GetExport(ctx, id); return err }},
+	} {
+		for _, id := range []string{"", ".", "..", "a/b", `a\b`} {
+			t.Run(tc.name+"/"+id, func(t *testing.T) {
+				var apiErr api.Error
+				if err := tc.call(id); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_ARGUMENT" {
+					t.Fatalf("%s(%q) = %v, want INVALID_ARGUMENT", tc.name, id, err)
+				}
+			})
+		}
 	}
 }

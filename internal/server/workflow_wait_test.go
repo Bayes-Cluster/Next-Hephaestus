@@ -16,10 +16,94 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	types "k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
+
+// A wait without a uid pins the first observed run: replacing the workflow under the same
+// name answers CONFLICT instead of silently following the rebuild.
+func TestWorkflowWaitPinsTheObservedUID(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tenant.AutoApprove = true
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := func(name, uid, status string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Workflow",
+			"status": map[string]any{"phase": status},
+		}}
+		obj.SetName(name)
+		obj.SetNamespace("u-alice")
+		obj.SetUID(types.UID(uid))
+		obj.SetLabels(map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"})
+		return obj
+	}
+	db := phase4Store(t)
+	alice, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), workflow("active", "first", "Running"))
+	client := fake.NewSimpleClientset()
+	read := make(chan struct{}, 1)
+	client.PrependReactor("list", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
+		select {
+		case read <- struct{}{}:
+		default:
+		}
+		return false, nil, nil
+	})
+	shutdown, stop := context.WithCancel(t.Context())
+	defer stop()
+	handler := New(cfg, verifier, tenant.New(client, dyn, cfg), k8s.New(client, dyn, cfg), nil, nil,
+		Options{Store: db, StreamShutdown: shutdown})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/workflows/active/wait?timeout_seconds=20", nil)
+		req.Header.Set("Authorization", "Bearer alice-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		done <- w
+	}()
+	select {
+	case <-read:
+	case w := <-done:
+		t.Fatalf("wait returned before reading the workflow: %d %s", w.Code, w.Body)
+	case <-time.After(2 * time.Second):
+		t.Fatal("wait did not read the workflow")
+	}
+	// The same name comes back as a different run; the pinned uid refuses it.
+	if err := dyn.Resource(k8s.Workflows).Namespace("u-alice").Delete(t.Context(), "active", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(k8s.Workflows).Namespace("u-alice").Create(t.Context(), workflow("active", "rebuild", "Running"), meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	event := api.PlatformEvent{ResourceKind: api.KindWorkflow, ResourceName: "active", Kind: "workflow.updated", Severity: "info", Title: "wake"}
+	if err := db.RecordEvent(t.Context(), alice.ID, "wake-pins", event); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case w := <-done:
+		var out struct {
+			Error *api.Error `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if w.Code != http.StatusConflict || out.Error == nil || out.Error.Code != "CONFLICT" {
+			t.Fatalf("pinned wait after rebuild = %d %s, want CONFLICT", w.Code, w.Body)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("wait did not detect the rebuild")
+	}
+}
 
 func TestWorkflowWait(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")

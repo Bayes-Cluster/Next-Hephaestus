@@ -17,7 +17,12 @@ func (w settledDevPod) Terminal() bool { return w.DevPodInfo.Settled() }
 func (s server) doWaitDevPod(ctx context.Context, user api.UserInfo, name, expectedUID string, timeout time.Duration) (api.DevPodInfo, error) {
 	out, err := waitForWorkload(ctx, s, user, timeout, func(ctx context.Context) (settledDevPod, error) {
 		info, err := s.doGetDevPod(ctx, user, name)
-		if err == nil && expectedUID != "" && info.UID != expectedUID {
+		if err == nil && expectedUID == "" {
+			// The first observation pins the instance: a same-name rebuild can no longer
+			// hijack the wait the way it would if only the name were followed.
+			expectedUID = info.UID
+		}
+		if err == nil && info.UID != expectedUID {
 			return settledDevPod{info}, api.Error{Code: "CONFLICT", Message: "DevPod instance changed"}
 		}
 		return settledDevPod{info}, err

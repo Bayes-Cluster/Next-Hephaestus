@@ -45,12 +45,15 @@ func (s server) doListWorkflows(ctx context.Context, u api.UserInfo) ([]api.Work
 
 func (s server) getWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
 	name := r.PathValue("name")
-	out, err := s.doGetWorkflow(r.Context(), u, name)
+	out, err := s.doGetWorkflow(api.WithExpectedJobUID(r.Context(), r.URL.Query().Get("uid")), u, name)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 func (s server) doGetWorkflow(ctx context.Context, u api.UserInfo, name string) (api.WorkflowInfo, error) {
 	result, err := s.jobs.WorkflowService.GetWorkflow(ctx, u.Namespace, name)
+	if uid := api.ExpectedJobUID(ctx); err == nil && uid != "" && result.UID != uid {
+		return api.WorkflowInfo{}, denied("CONFLICT", "Workflow instance changed")
+	}
 	return result, err
 }
 

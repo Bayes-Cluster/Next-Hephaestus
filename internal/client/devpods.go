@@ -113,10 +113,17 @@ func (c *Client) GetDevPod(ctx context.Context, name string) (out api.DevPodInfo
 	return
 }
 
-func (c *Client) DeleteDevPod(ctx context.Context, name string) error {
+func (c *Client) DeleteDevPod(ctx context.Context, name, uid string) error {
 	path, err := resourcePath(devPodsPath, name)
 	if err != nil {
 		return err
+	}
+	query := url.Values{}
+	if uid != "" {
+		query.Set("uid", uid)
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	return c.json(ctx, http.MethodDelete, path, nil, nil)
 }

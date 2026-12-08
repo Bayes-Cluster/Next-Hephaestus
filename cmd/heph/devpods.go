@@ -90,9 +90,12 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))
-	dev.AddCommand(namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
-		return printDeletion(cmd, "name", name, c.DeleteDevPod(ctx, name))
-	}))
+	devDelete := namedCommand(client, "delete", "Delete a development pod", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+		uid, _ := cmd.Flags().GetString("uid")
+		return printDeletion(cmd, "name", name, c.DeleteDevPod(ctx, name, uid))
+	})
+	devDelete.Flags().String("uid", "", "require this live DevPod UID")
+	dev.AddCommand(devDelete)
 	dev.AddCommand(namedCommand(client, "shell", "Open an interactive terminal", func(_ context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		req := api.DevPodExecRequest{Command: []string{"/bin/sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -i; fi; exec /bin/sh -i`}}
 		return streamDevPodCommand(cmd, c, name, req, true, true)
