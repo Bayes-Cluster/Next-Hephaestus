@@ -50,7 +50,8 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 	status := store.MetricComplete
 	if jobs[0].RunDirectory != "" {
 		if after == nil {
-			if status, err = s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory, jobs[0].Terminal); err != nil {
+			refresh := r.URL.Query().Get("refresh") == "true"
+			if status, err = s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory, jobs[0].Terminal, refresh); err != nil {
 				return err
 			}
 		} else if _, _, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
@@ -87,9 +88,12 @@ type metricCollector interface {
 
 // refreshJobMetrics advances metric collection for one request. A live job scans once with
 // a small per-file allowance; a terminal job advances up to three scans under one deadline
-// with a batch-filling allowance, so a finished run converges in a single visit. Every scan
-// waits for a free metric slot; with none free the persisted data and its status are served.
-func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir string, terminal bool) (string, error) {
+// with a batch-filling allowance, so a finished run converges in a single visit. A terminal
+// job whose persisted status is complete has nothing left to collect — its run directory is
+// frozen — so scans stop until `force` asks for a rescan. A failed status keeps rescanning:
+// it can come from a transient helper outage. Every scan waits for a free metric slot; with
+// none free the persisted data and its status are served.
+func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir string, terminal, force bool) (string, error) {
 	allowance, scans, deadline := 16, 1, time.Now().Add(20*time.Second)
 	if terminal {
 		allowance, scans, deadline = 256, 3, time.Now().Add(30*time.Second)
@@ -97,6 +101,9 @@ func (s server) refreshJobMetrics(ctx context.Context, uid, namespace, dir strin
 	cursors, revision, status, err := s.db.JobMetricCursors(ctx, uid)
 	if err != nil {
 		return "", err
+	}
+	if terminal && status == store.MetricComplete && !force {
+		return status, nil
 	}
 	for range scans {
 		remaining := time.Until(deadline)

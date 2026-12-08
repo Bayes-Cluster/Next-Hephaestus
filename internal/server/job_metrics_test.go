@@ -69,7 +69,7 @@ func TestMetricScanBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SaveJobMetrics(ctx, uid, 0, scanned, store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, uid, 0, scanned, store.MetricPending); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,7 +135,7 @@ func TestMetricScanBudget(t *testing.T) {
 	})
 	if w := request(metricsPattern, metricsRoute, metricsURI, uid); w.Code != http.StatusOK ||
 		!strings.Contains(w.Body.String(), `"points":[{"tag":"loss","step":7`) ||
-		!strings.Contains(w.Body.String(), `"collection":"complete"`) {
+		!strings.Contains(w.Body.String(), `"collection":"pending"`) {
 		t.Fatalf("metrics under a full metric budget = %d %s", w.Code, w.Body)
 	}
 	if n := helperCreates(); n != 0 {
@@ -414,9 +414,37 @@ func TestJobMetricsCollection(t *testing.T) {
 		<-s.metricSlots
 	}
 
-	// A failing helper reports failed once and keeps the cursors for the next attempt.
+	// A terminal job whose persisted status is complete never scans again.
+	record("done", "Succeeded", true)
+	if _, err := db.SaveJobMetrics(ctx, "done", 0, fixture(false, 0), store.MetricComplete); err != nil {
+		t.Fatal(err)
+	}
+	var done *fake.Clientset
+	s, done = build(collectorFunc(func(context.Context, string, string, map[string]storage.MetricCursor, int) (storage.MetricBatch, error) {
+		t.Error("a complete terminal job must not scan")
+		return storage.MetricBatch{}, errors.New("unreachable")
+	}))
+	if w := request(s, "done", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collection":"complete"`) {
+		t.Fatalf("complete terminal = %d %s", w.Code, w.Body)
+	}
+	if n, _ := creates(done); n != 0 {
+		t.Fatalf("complete terminal made %d helper job creates", n)
+	}
+	// ?refresh=true forces exactly one scan attempt; the fixture helper is unavailable, so
+	// the forced scan reports failed.
+	s, client = build(nil)
+	s.collector = s.jobs.Transfers
+	if w := request(s, "done", "&refresh=true"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collection":"failed"`) {
+		t.Fatalf("forced refresh = %d %s", w.Code, w.Body)
+	}
+	if n, allowance := creates(client); n != 1 || allowance != "256" {
+		t.Fatalf("forced refresh made %d creates with allowance %q, want 1 of 256", n, allowance)
+	}
+
+	// A failing helper reports failed and keeps the cursors for the next attempt; a failed
+	// status keeps rescanning, because the failure can come from a transient outage.
 	record("broken", "Succeeded", true)
-	if _, err := db.SaveJobMetrics(ctx, "broken", 0, storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 7}}}, store.MetricComplete); err != nil {
+	if _, err := db.SaveJobMetrics(ctx, "broken", 0, storage.MetricBatch{Cursors: map[string]storage.MetricCursor{"k": {Offset: 7}}}, store.MetricPending); err != nil {
 		t.Fatal(err)
 	}
 	s, client = build(nil)
@@ -430,6 +458,12 @@ func TestJobMetricsCollection(t *testing.T) {
 	cursors, _, status, err := db.JobMetricCursors(ctx, "broken")
 	if err != nil || status != store.MetricFailed || cursors["k"].Offset != 7 {
 		t.Fatalf("after failure cursors = %v, status = %q, err = %v", cursors, status, err)
+	}
+	if w := request(s, "broken", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collection":"failed"`) {
+		t.Fatalf("rescanned failure = %d %s", w.Code, w.Body)
+	}
+	if n, _ := creates(client); n != 2 {
+		t.Fatalf("failed status rescans made %d creates, want 2", n)
 	}
 
 	// A live job scans once with the small per-file allowance.
