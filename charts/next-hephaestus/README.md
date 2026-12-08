@@ -8,6 +8,11 @@ was introduced.
 
 ## Install
 
+On a single Linux server, `scripts/install-k3s.sh` automates everything below
+for a single-node k3s cluster — k3s itself, JobSet, Kueue with the manager
+settings from docs/operations.md, HAMi with `--gpu`, the Secrets and this
+release — and prints the sign-in command; re-running it is idempotent.
+
 Always install with a scenario values file — `values.yaml` alone is not
 a complete deployment: it fills no `queues.resources`, so while
 `config.tenant.default_cluster_queue` names a queue, Kueue has no
@@ -30,6 +35,7 @@ default false and manage the namespace themselves).
 | File | Environment |
 | --- | --- |
 | `values-dev-cpu.yaml` | CPU development on k3s (bundled Traefik, `local-path`, SQLite PVC) |
+| `values-dev-gpu.yaml` | Single-node k3s GPU server with HAMi scheduling (`local-path`, SQLite PVC) |
 | `values-prod-gpu.yaml` | Production GPU cluster (external PostgreSQL, TLS ingress, prepaid billing) |
 | `values-prod-hami.yaml` | Production GPU cluster on Kubernetes 1.33 with HAMi scheduling (SQLite PVC, no platform Ingress objects) |
 
