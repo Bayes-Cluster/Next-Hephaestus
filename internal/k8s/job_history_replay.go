@@ -13,6 +13,7 @@ import (
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
 var historyNamespace = config.PlatformNamespace()
@@ -81,31 +82,30 @@ func (m *dependencies) saveDeletingHistory(ctx context.Context, obj meta.Object,
 	return m.acknowledgeHistory(ctx, obj)
 }
 
+const (
+	// A snapshot that fails this many consecutive passes is skipped: a permanently broken
+	// snapshot must not retry and log forever. The evidence itself is never deleted on
+	// failure, so a long database outage cannot lose it.
+	replaySkipAfter = 10
+	// Every Nth successful-list pass retries the skipped snapshots once, so recovery after
+	// an outage never waits on a write that stopped being attempted.
+	replayProbeEvery = 16
+)
+
 func (m *dependencies) replayJobHistory(ctx context.Context) {
 	maps := m.client.CoreV1().ConfigMaps(historyNamespace)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	var cursor string
+	failures := make(map[string]int)
+	pass := 0
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 		items, err := maps.List(attempt, meta.ListOptions{LabelSelector: historySnapshotLabel + "=true", Limit: 100, Continue: cursor})
 		if err == nil {
 			cursor = items.Continue
-			for _, cm := range items.Items {
-				var e historyEvidence
-				if err := json.Unmarshal([]byte(cm.Data["snapshot"]), &e); err != nil {
-					slog.Error("decode job history snapshot", "name", cm.Name, "error", err)
-					continue
-				}
-				if err := m.writeHistoryEvidence(attempt, e); err == nil {
-					err = maps.Delete(attempt, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &cm.UID}})
-					if err != nil && !apie.IsNotFound(err) {
-						slog.Error("remove job history snapshot", "error", err)
-					}
-				} else {
-					slog.Error("replay job history snapshot", "name", cm.Name, "error", err)
-				}
-			}
+			pass++
+			m.replayPass(attempt, maps, items.Items, failures, pass%replayProbeEvery == 0)
 		} else {
 			slog.Error("list job history snapshots", "error", err)
 			cursor = ""
@@ -115,6 +115,40 @@ func (m *dependencies) replayJobHistory(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+// replayPass replays one listed page. An undecodable snapshot is removed: it can never
+// succeed, and keeping it would retry every pass. A write that fails repeatedly is skipped
+// after replaySkipAfter consecutive failures; the next probe pass retries it, and any
+// success clears every failure budget because it proves the store is healthy again.
+func (m *dependencies) replayPass(ctx context.Context, maps corev1.ConfigMapInterface, items []core.ConfigMap, failures map[string]int, probe bool) {
+	for _, cm := range items {
+		if !probe && failures[cm.Name] >= replaySkipAfter {
+			continue
+		}
+		var e historyEvidence
+		if err := json.Unmarshal([]byte(cm.Data["snapshot"]), &e); err != nil {
+			slog.Error("decode job history snapshot, removing it", "name", cm.Name, "error", err)
+			if err := maps.Delete(ctx, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &cm.UID}}); err != nil && !apie.IsNotFound(err) {
+				slog.Error("remove undecodable job history snapshot", "name", cm.Name, "error", err)
+			}
+			continue
+		}
+		if err := m.writeHistoryEvidence(ctx, e); err != nil {
+			failures[cm.Name]++
+			switch {
+			case failures[cm.Name] == replaySkipAfter:
+				slog.Error("job history snapshot keeps failing, skipping until the next probe pass", "name", cm.Name, "error", err)
+			case failures[cm.Name] < replaySkipAfter:
+				slog.Error("replay job history snapshot", "name", cm.Name, "error", err)
+			}
+			continue
+		}
+		clear(failures)
+		if err := maps.Delete(ctx, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &cm.UID}}); err != nil && !apie.IsNotFound(err) {
+			slog.Error("remove job history snapshot", "error", err)
 		}
 	}
 }

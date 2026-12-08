@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
@@ -68,37 +69,96 @@ func (m *dependencies) patchHistoryFinalizers(ctx context.Context, obj meta.Obje
 	return err
 }
 
+// historyWrite holds one pending history write under its object key.
+type historyWrite struct {
+	write func(context.Context) error
+}
+
+// historyQueue pairs the workqueue with the newest write per object key. Informer handlers
+// observe the same object many times before the worker runs, and each observation used to
+// enqueue its own closure pointer, which defeated the workqueue's by-equality dedup. Now the
+// comparable key rides the queue and each key stages only its newest write.
+type historyQueue struct {
+	mu     sync.Mutex
+	latest map[string]*historyWrite
+	queue  workqueue.TypedRateLimitingInterface[string]
+}
+
+func newHistoryQueue() *historyQueue {
+	return &historyQueue{
+		latest: make(map[string]*historyWrite),
+		queue:  workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
+	}
+}
+
+// add stages write as the key's pending write and enqueues the key. A write staged while the
+// key is mid-flight marks the workqueue entry dirty, so the worker runs it again after Done.
+func (h *historyQueue) add(key string, write func(context.Context) error) {
+	h.mu.Lock()
+	h.latest[key] = &historyWrite{write: write}
+	h.mu.Unlock()
+	h.queue.Add(key)
+}
+
+// pop returns the oldest queued key with its staged write.
+func (h *historyQueue) pop() (string, *historyWrite, bool) {
+	key, stopped := h.queue.Get()
+	if stopped {
+		return "", nil, true
+	}
+	h.mu.Lock()
+	write := h.latest[key]
+	h.mu.Unlock()
+	return key, write, false
+}
+
+// finish reports a popped write's outcome. A failed write keeps its staged closure (a newer
+// observation may have replaced it) and requeues under the rate limiter. A successful write
+// is removed only while it is still the newest for its key, so a write staged between pop and
+// finish is never lost: the worker then runs it on the dirty re-queue.
+func (h *historyQueue) finish(key string, write *historyWrite, err error) {
+	if err != nil {
+		slog.Error("record job history", "uid", key, "error", err)
+		h.queue.AddRateLimited(key)
+	} else {
+		if write != nil {
+			h.mu.Lock()
+			if h.latest[key] == write {
+				delete(h.latest, key)
+			}
+			h.mu.Unlock()
+		}
+		h.queue.Forget(key)
+	}
+	h.queue.Done(key)
+}
+
 func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) error {
 	m.historyStore = db
 	go m.replayJobHistory(ctx)
-	type snapshot struct {
-		uid   string
-		write func(context.Context) error
-	}
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[*snapshot]())
+	queue := newHistoryQueue()
 	m.enqueueHistory = func(job api.JobRecord) {
-		queue.Add(&snapshot{job.UID, func(ctx context.Context) error { return m.persistJobHistory(ctx, job) }})
+		queue.add(job.UID, func(ctx context.Context) error { return m.persistJobHistory(ctx, job) })
 	}
 	go func() {
 		<-ctx.Done()
-		queue.ShutDown()
+		queue.queue.ShutDown()
 	}()
 	go func() {
 		for {
-			job, stopped := queue.Get()
+			key, write, stopped := queue.pop()
 			if stopped {
 				return
 			}
-			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
-			err := job.write(attempt)
-			cancel()
-			if err != nil {
-				slog.Error("record job history", "uid", job.uid, "error", err)
-				queue.AddRateLimited(job)
-			} else {
-				queue.Forget(job)
+			if write == nil {
+				// Unreachable while every add stages its closure before enqueueing.
+				queue.finish(key, nil, nil)
+				continue
 			}
-			queue.Done(job)
+			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+			err := write.write(attempt)
+			cancel()
+			queue.finish(key, write, err)
 		}
 	}()
 	c := m.workloadCache
@@ -126,7 +186,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 				if key := item.Annotations[historyOwnerKey]; key != "" && item.Labels[kindLabel] == api.KindDevPod {
 					parent = key
 				}
-				queue.Add(&snapshot{uid, func(ctx context.Context) error {
+				queue.add(uid, func(ctx context.Context) error {
 					if owner.Kind == "Workflow" && obj.GetDeletionTimestamp() == nil && !slices.Contains(obj.GetFinalizers(), historyFinalizer) {
 						if err := m.patchHistoryFinalizers(ctx, obj, append(slices.Clone(obj.GetFinalizers()), historyFinalizer)); err != nil {
 							return err
@@ -154,12 +214,12 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 						return m.saveDeletingHistory(ctx, obj, historyEvidence{Namespace: ns, UID: uid, Owner: parent, Pod: true, Created: item.CreationTimestamp.Time}, deleted)
 					}
 					return m.acknowledgeHistory(ctx, obj)
-				}})
+				})
 			case *batch.Job, *apps.ReplicaSet:
 				if owner.Kind != jobSetKind && owner.Kind != "Deployment" {
 					return
 				}
-				queue.Add(&snapshot{uid, func(ctx context.Context) error {
+				queue.add(uid, func(ctx context.Context) error {
 					if rs, ok := item.(*apps.ReplicaSet); ok && rs.Spec.Template.Labels[kindLabel] == api.KindDevPod &&
 						obj.GetDeletionTimestamp() == nil && !slices.Contains(obj.GetFinalizers(), historyFinalizer) {
 						if err := m.patchHistoryFinalizers(ctx, obj, append(slices.Clone(obj.GetFinalizers()), historyFinalizer)); err != nil {
@@ -171,7 +231,7 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 						e.Start = &child.Status.StartTime.Time
 					}
 					return m.saveDeletingHistory(ctx, obj, e, deleted)
-				}})
+				})
 			}
 		}
 		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -198,10 +258,10 @@ func (m *Observer) ConfigureJobHistory(ctx context.Context, db *store.Store) err
 				if !ok {
 					return
 				}
-				queue.Add(&snapshot{job.UID, func(ctx context.Context) error {
+				queue.add(job.UID, func(ctx context.Context) error {
 					m.refineFailureReason(ctx, object, &job)
 					return m.saveDeletingHistory(ctx, object, historyEvidence{Job: &job}, deleted)
-				}})
+				})
 			}
 		}
 		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
