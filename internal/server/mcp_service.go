@@ -267,7 +267,11 @@ func (s remoteService) CancelExport(ctx context.Context, id string) error {
 	if !validRemoteName(id) {
 		return invalidRemoteName()
 	}
-	return remoteError(s.doCancelExport(ctx, user, id))
+	export, err := s.findExport(ctx, user, id)
+	if err != nil {
+		return remoteError(err)
+	}
+	return remoteError(s.doCancelExport(ctx, user, export))
 }
 
 func validRemoteName(name string) bool {

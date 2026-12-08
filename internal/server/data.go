@@ -312,21 +312,17 @@ func (s server) retryExport(w http.ResponseWriter, r *http.Request, u api.UserIn
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
-// doCancelExport cancels a queued or running export. A finished export answers 409, and only
-// an id with no export at all answers 404.
-func (s server) doCancelExport(ctx context.Context, u api.UserInfo, id string) error {
-	export, err := s.findExport(ctx, u, id)
-	if err != nil {
-		return err
-	}
+// doCancelExport cancels a queued or running export. The caller supplies the export it read.
+// A finished export answers 409, only an id with no export at all answers 404, and an export
+// that finished between the caller's read and this update matches nothing and answers 409 too.
+func (s server) doCancelExport(ctx context.Context, u api.UserInfo, export api.DataExport) error {
 	if export.Status != "pending" && export.Status != "running" {
 		return denied("CONFLICT", "export already finished with status "+export.Status)
 	}
-	changed, err := s.db.CancelExport(ctx, u.TenantID, id)
+	changed, err := s.db.CancelExport(ctx, u.TenantID, export.ID)
 	if err != nil {
 		return err
 	}
-	// The export finished between the read and the update; that is a conflict, not a miss.
 	if !changed {
 		return denied("CONFLICT", "export already finished")
 	}
@@ -339,7 +335,11 @@ func (s server) cancelExport(w http.ResponseWriter, r *http.Request, u api.UserI
 	if err := s.requireDataStore(u); err != nil {
 		return err
 	}
-	if err := s.doCancelExport(r.Context(), u, r.PathValue("id")); err != nil {
+	export, err := s.findExport(r.Context(), u, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if err := s.doCancelExport(r.Context(), u, export); err != nil {
 		return err
 	}
 	return storageResult(w, http.StatusNoContent, nil, nil)

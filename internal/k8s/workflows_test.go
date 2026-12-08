@@ -280,9 +280,9 @@ func TestWorkflowRejectsUntrustedPodAndControllerFields(t *testing.T) {
 	}
 }
 
-// The submission sets the shared finished-workload retention on the Workflow itself, and the
-// returned info carries the object's UID.
-func TestSubmitWorkflowSetsTTLAndUID(t *testing.T) {
+// The submission sets the shared finished-workload retention on the Workflow itself. The UID
+// extraction is asserted in TestWorkflowReadsServeFromTheInformer, where the fake carries one.
+func TestSubmitWorkflowSetsTTL(t *testing.T) {
 	cfg, err := config.Load("../../configs/server.example.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -310,9 +310,8 @@ func TestSubmitWorkflowSetsTTLAndUID(t *testing.T) {
 	if !found || seconds != int64(cfg.Workload.FinishedTTLSeconds) {
 		t.Fatalf("ttlStrategy = %d, found %v, want %d", seconds, found, cfg.Workload.FinishedTTLSeconds)
 	}
-	// The fake dynamic client leaves the UID empty, but the info must mirror the object.
-	if info.UID != string(obj.GetUID()) {
-		t.Fatalf("submitted UID = %q, object UID %q", info.UID, obj.GetUID())
+	if info.Name != "ttl" {
+		t.Fatalf("submitted name = %q", info.Name)
 	}
 }
 
@@ -358,5 +357,52 @@ func TestWorkflowReadsServeFromTheInformer(t *testing.T) {
 	list, err = m.WorkflowService.ListWorkflows(ctx, "u-alice")
 	if err != nil || len(list) != 2 || !slices.ContainsFunc(list, func(w api.WorkflowInfo) bool { return w.UID == "wf-phantom" }) {
 		t.Fatalf("list with a cache-only object = %+v, %v", list, err)
+	}
+}
+
+// A terminate that races an Argo status write retries through the informer: every attempt must
+// read its own copy, or the first attempt's in-place mutation makes the retry see the
+// termination as already requested and answer success without the API ever taking it.
+func TestTerminateWorkflowRetriesThroughTheInformer(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := sweepWorkflow("term", "wf-term", time.Minute, false, false)
+	wf.Object["status"] = map[string]any{"phase": "Running"}
+	listKinds := map[schema.GroupVersionResource]string{Workflows: "WorkflowList", JobSets: "JobSetList"}
+	listKinds[tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads")] = "WorkloadList"
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, wf)
+	updates := 0
+	dyn.PrependReactor("update", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		updates++
+		if updates == 1 {
+			return true, nil, apie.NewConflict(Workflows.GroupResource(), "term", errors.New("resource version changed"))
+		}
+		return false, nil, nil
+	})
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	if err := m.Observer.ConfigureWorkloadCache(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.Observer.StartWorkloadCache(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if !cache.WaitForCacheSync(ctx.Done(), m.Observer.workloadCache.resources[Workflows].HasSynced) {
+		t.Fatal("workflow cache did not sync")
+	}
+	if err := m.WorkflowService.TerminateWorkflow(ctx, "u-alice", "term"); err != nil {
+		t.Fatal(err)
+	}
+	// One conflict plus the retry that carried the shutdown to the API.
+	if updates != 2 {
+		t.Fatalf("terminate updates = %d, want the conflict and the retry", updates)
+	}
+	obj, err := dyn.Resource(Workflows).Namespace("u-alice").Get(ctx, "term", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shutdown, _, _ := unstructured.NestedString(obj.Object, "spec", "shutdown"); shutdown != "Terminate" {
+		t.Fatalf("workflow shutdown = %q, want Terminate", shutdown)
 	}
 }

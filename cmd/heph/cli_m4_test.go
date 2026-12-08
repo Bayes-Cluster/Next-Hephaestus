@@ -19,6 +19,9 @@ import (
 // The token command's guard hook chains to the root's PersistentPreRun instead of replacing
 // it, so token commands keep the progress context.
 func TestTokenHookChainsToRoot(t *testing.T) {
+	// The binary sets this global in main; the test must not depend on another test having set it.
+	defer func(previous bool) { cobra.EnableTraverseRunHooks = previous }(cobra.EnableTraverseRunHooks)
+	cobra.EnableTraverseRunHooks = true
 	root := &cobra.Command{Use: "heph", SilenceErrors: true, SilenceUsage: true}
 	var hooked bool
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { hooked = true }

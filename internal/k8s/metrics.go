@@ -50,7 +50,8 @@ func (m *Observer) JobMetrics(ctx context.Context, ns, name string) (api.Workloa
 			if m.workloadCache == nil || !m.workloadCache.pods.HasSynced() {
 				pod, err = m.client.CoreV1().Pods(ns).Get(queryCtx, status.Name, meta.GetOptions{})
 			} else {
-				pod, err = cachedGet[*core.Pod](m.workloadCache.pods, ns, status.Name, core.Resource("pods"))
+				pod, err = cachedGet(m.workloadCache.pods, ns, status.Name, core.Resource("pods"),
+					func(o any) *core.Pod { return o.(*core.Pod).DeepCopy() })
 			}
 			if apie.IsNotFound(err) {
 				results[i] = api.PodMetrics{Pod: status.Name, Status: "unavailable"}

@@ -78,4 +78,10 @@ func TestCancelExportStatus(t *testing.T) {
 	if err := call("queued"); exportErrorCode(err) != "CONFLICT" {
 		t.Fatalf("second cancel = %v, want CONFLICT", err)
 	}
+	// The race branch: the caller's read saw the export active, but the update matched
+	// nothing because it finished in between — still a conflict, never a miss.
+	stale := api.DataExport{ID: "failed", TenantID: alice.ID, Status: "running"}
+	if err := s.doCancelExport(ctx, u, stale); exportErrorCode(err) != "CONFLICT" {
+		t.Fatalf("cancel after a stale active read = %v, want CONFLICT", err)
+	}
 }
