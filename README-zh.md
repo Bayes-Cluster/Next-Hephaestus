@@ -53,6 +53,18 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 
 ## 快速开始
 
+**只有一台 Linux 服务器？** 一条命令拉起全部组件 —— k3s、JobSet、Kueue、带外
+Secret 与本发布；GPU 服务器加 `--gpu` 自动安装 HAMi 并建分片 GPU 队列。重复执行
+幂等收敛，不覆盖已有配置：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
+# GPU 服务器加 --gpu；自有域名加 --domain heph.example.com
+```
+
+全部参数见 `scripts/install-k3s.sh --help`。下方步骤是多节点集群与既有
+Kubernetes 的手动路径。
+
 ### 1. 部署控制面（Helm）
 
 `charts/next-hephaestus` Helm Chart 将部署收敛为每场景一份 `values.yaml`：
@@ -60,6 +72,7 @@ Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式
 | 场景配置 | 适用环境 | 部署文档 |
 | --- | --- | --- |
 | `values-dev-cpu.yaml` | 开发/测试 CPU 集群（SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
+| `values-dev-gpu.yaml` | 单节点 k3s GPU 服务器（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
 | `values-prod-hami.yaml` | 生产 GPU 集群（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
 | `values-prod-gpu.yaml` | 生产 GPU 集群（PostgreSQL + TLS + 可选外部对象存储） | [生产运维手册](docs/operations.md) |
 

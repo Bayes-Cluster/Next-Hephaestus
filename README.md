@@ -58,6 +58,19 @@ continues to show terminal Workflow and node status after Pod cleanup.
 
 ## Quick Start
 
+**Single Linux server?** One command boots everything — k3s, JobSet, Kueue, the
+out-of-band Secrets and this release; a GPU server also gets HAMi and the
+fractional-GPU queue with `--gpu`. Re-running it converges; existing
+configuration is never overwritten:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
+# GPU server: ... | sudo bash -s -- --gpu    real domain: --domain heph.example.com
+```
+
+`scripts/install-k3s.sh --help` lists every flag. The steps below are the
+manual path for multi-node clusters and existing Kubernetes.
+
 ### 1. Deploy the Control Plane (Helm)
 
 The Helm chart under `charts/next-hephaestus` converges the deployment into
@@ -66,6 +79,7 @@ one `values.yaml` per scenario:
 | Scenario values | Target Environment | Guide |
 | --- | --- | --- |
 | `values-dev-cpu.yaml` | Single/multi-node CPU dev cluster (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
+| `values-dev-gpu.yaml` | Single-node k3s GPU server with HAMi scheduling (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
 | `values-prod-hami.yaml` | Production GPU cluster with HAMi scheduling (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
 | `values-prod-gpu.yaml` | Production GPU cluster (PostgreSQL + TLS + optional external S3) | [Operations Guide](docs/operations.md) |
 

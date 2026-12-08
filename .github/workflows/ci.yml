@@ -36,13 +36,13 @@ jobs:
       - name: Lint Helm chart
         run: |
           helm lint charts/next-hephaestus
-          for values in values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+          for values in values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             echo "Linting with $values"
             helm lint charts/next-hephaestus -f "charts/next-hephaestus/$values.yaml"
           done
       - name: Render Helm chart
         run: |
-          for values in "" values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+          for values in "" values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             if [ -n "$values" ]; then
               echo "Rendering with $values"
               helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
@@ -125,7 +125,7 @@ jobs:
             echo "gitea Deployment must run the migrate then register initContainers"
             exit 1
           fi
-          for values in "" values-dev-cpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
+          for values in "" values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             if [ -n "$values" ]; then
               rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
                 -f "charts/next-hephaestus/$values.yaml")"
