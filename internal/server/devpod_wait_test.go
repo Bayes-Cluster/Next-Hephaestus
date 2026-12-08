@@ -180,6 +180,13 @@ func TestDevPodWaitPinsTheObservedUID(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("wait did not read the DevPod")
 	}
+	// The pin comes from this observation and nothing earlier: the wait is still running
+	// here, so only the rebuild below can end it with a conflict.
+	select {
+	case w := <-done:
+		t.Fatalf("wait answered before the rebuild: %d %s", w.Code, w.Body)
+	case <-time.After(300 * time.Millisecond):
+	}
 	// The same name comes back as a different instance; the pinned uid refuses it.
 	if err := clientset.AppsV1().Deployments("u-alice").Delete(t.Context(), "studio", meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)

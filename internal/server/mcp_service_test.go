@@ -33,8 +33,10 @@ func TestMCPReadWithoutStore(t *testing.T) {
 	}
 }
 
-// The named reads and writes answer the one invalid-resource-name refusal before anything
-// else, the way the stdio tools and REST handlers do.
+// The named reads answer the one invalid-resource-name refusal before anything else — true
+// of GetArtifact and GetExport, whose preparation needs no store. The group-scoped paths
+// (prepareGroup, prepareArtifact) answer UNAVAILABLE or NOT_FOUND from that preparation
+// before the name check runs, so their refusals are covered by TestMCPReadWithoutStore.
 func TestMCPNamedRefusals(t *testing.T) {
 	s := remoteService{server{cfg: &config.Config{}}}
 	ctx := context.WithValue(t.Context(), remoteCallerKey{}, remoteCaller{})
