@@ -67,12 +67,17 @@ func TestGitCredentialRoutes(t *testing.T) {
 	ctx := t.Context()
 	const bind = `{"host":"git.example.com","secret_name":"github"}`
 
-	// A read token lists bindings; it may not bind or unbind.
+	// A read token lists bindings; it may not bind or unbind. Neither may a write-scope token:
+	// binding stays interactive, like the vault secret CRUD it depends on.
 	s.call(t, "fixture-alice", "GET", "/api/v1/git-credentials", "", 200, "[]")
 	reader := s.issue(t, "alice", `{"name":"reader","scope":["read:rest"],"expires_in":3600}`)
 	s.call(t, reader.Token, "GET", "/api/v1/git-credentials", "", 200, "[]")
 	s.call(t, reader.Token, "POST", "/api/v1/git-credentials", bind, 403, "FORBIDDEN")
 	s.call(t, reader.Token, "DELETE", "/api/v1/git-credentials/git.example.com", "", 403, "FORBIDDEN")
+	writer := s.issue(t, "alice", `{"name":"writer","scope":["rest"],"expires_in":3600}`)
+	s.call(t, writer.Token, "GET", "/api/v1/git-credentials", "", 200, "[]")
+	s.call(t, writer.Token, "POST", "/api/v1/git-credentials", bind, 403, "FORBIDDEN")
+	s.call(t, writer.Token, "DELETE", "/api/v1/git-credentials/git.example.com", "", 403, "FORBIDDEN")
 
 	// Validation refuses the hosts a binding must never take.
 	s.call(t, "fixture-alice", "POST", "/api/v1/git-credentials", `{"host":"https://git.example.com/x","secret_name":"github"}`, 400, "bare hostname")

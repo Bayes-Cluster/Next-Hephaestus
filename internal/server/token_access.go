@@ -49,7 +49,6 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"POST /api/v1/devpods", "PATCH /api/v1/devpods/{name}", "DELETE /api/v1/devpods/{name}",
 		"POST /api/v1/devpods/{name}/start", "POST /api/v1/devpods/{name}/stop",
 		"POST /api/v1/devpods/{name}/exec", "POST /api/v1/devpods/{name}/sync",
-		"POST /api/v1/git-credentials", "DELETE /api/v1/git-credentials/{host}",
 		"POST /api/v1/data/presign-upload", "POST /api/v1/data/presign-download",
 		"POST /api/v1/volumes", "PATCH /api/v1/volumes/{name}", "DELETE /api/v1/volumes/{name}",
 		"POST /api/v1/artifacts", "PATCH /api/v1/artifacts/{id}", "DELETE /api/v1/artifacts/{id}",
