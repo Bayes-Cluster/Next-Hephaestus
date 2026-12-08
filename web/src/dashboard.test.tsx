@@ -1378,6 +1378,9 @@ test("DevPod edit rewrites the preview ports without touching the policy", async
   const save = form.getByRole("button", { name: "Edit" })
   expect(form.getByLabelText("Ports")).toHaveValue("8888, 8080")
   expect(save).toBeDisabled()
+  // A formatting-only edit parses to the same list and must not enable the button.
+  fireEvent.change(form.getByLabelText("Ports"), { target: { value: "8888,8080" } })
+  expect(save).toBeDisabled()
   fireEvent.change(form.getByLabelText("Ports"), { target: { value: "9000" } })
   expect(save).toBeEnabled()
   fireEvent.click(save)

@@ -66,7 +66,7 @@ type defaultGroupInput struct {
 // serverInstructions is returned to clients at initialize. It orients a fresh agent on
 // the workflow the tools assume instead of restating per-tool descriptions.
 const serverInstructions = `Start with whoami and list_groups: most tools act under a group and take a "group" argument that defaults to your default group (set_default_group changes it).
-Use DevPods (create_devpod, exec_in_devpod, sync_devpod) for interactive debugging and one-off checks; use submit_job for batch runs and submit_workflow for multi-step pipelines.
+Use DevPods (create_devpod, exec_in_devpod) for interactive debugging and one-off checks; use submit_job for batch runs and submit_workflow for multi-step pipelines.
 Prefer wait_for_job, wait_for_workflow, and wait_for_devpod over polling list/get; they return the latest state at the timeout instead of failing.
 Storage URIs: workspace:/path is your workspace, vol:<name>:/path a mounted volume, s3://prefix the tenant bucket, ext-s3://source/prefix an external source; mounts take vol:<name>:/path[:ro] or dataset:<name>:/path (read-only).`
 

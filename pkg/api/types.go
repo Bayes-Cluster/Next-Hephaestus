@@ -129,7 +129,7 @@ type SubmitJobRequest struct {
 	Group                 string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 	Name                  string            `json:"name,omitempty" jsonschema:"Job name; auto-generated when omitted"`
 	Flavor                string            `json:"flavor" jsonschema:"Compute flavor from list_flavors"`
-	Image                 string            `json:"image" jsonschema:"Container image from list_images, or any reachable reference"`
+	Image                 string            `json:"image" jsonschema:"Image name from list_images; a raw reference works only when no image catalog is configured"`
 	Command               []string          `json:"command" jsonschema:"argv to run; the first entry is the executable"`
 	Env                   map[string]string `json:"env,omitempty" jsonschema:"Environment variables for the workload container"`
 	Datasets              []string          `json:"datasets,omitempty" jsonschema:"Dataset names from list_datasets to stage into the job"`

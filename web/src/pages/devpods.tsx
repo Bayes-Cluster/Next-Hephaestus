@@ -52,6 +52,21 @@ function parsePorts(input: string): number[] {
   return ports
 }
 
+function samePorts(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((port, i) => port === b[i])
+}
+
+// portsEdited reports whether the field's parsed list differs from the pod's. A
+// formatting-only edit parses to the same list and counts as unchanged; an unparsable
+// one counts as changed so submit surfaces the validation error.
+function portsEdited(input: string, current: number[]): boolean {
+  try {
+    return !samePorts(parsePorts(input), current)
+  } catch {
+    return true
+  }
+}
+
 function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onCloseAutoFocus }: { group?: string; initial?: DevPodInfo; binding?: string; onCreated: (pod: DevPodInfo) => void; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
@@ -229,8 +244,10 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
   const [policy, setPolicy] = useState(current)
   const currentPorts = pod.ports ?? []
   const [ports, setPorts] = useState(currentPorts.join(", "))
+  // The ports comparison is on the parsed list: a formatting-only edit must not enable
+  // the button and send a PATCH the server would refuse as empty.
   const unchanged = policy.onIdle === current.onIdle && policy.idleTimeout === current.idleTimeout &&
-    policy.maxRuntime === current.maxRuntime && ports === currentPorts.join(", ")
+    policy.maxRuntime === current.maxRuntime && !portsEdited(ports, currentPorts)
   return <FormDialog title={`${action} ${pod.name}${action === "Delete" ? "?" : ""}`} submit={action} destructive={action === "Delete"}
     submitDisabled={action === "Edit" && unchanged}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus} onSubmit={async (form) => {
@@ -240,15 +257,15 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
         await mutate(path, "PATCH", { flavor })
       } else if (action === "Edit") {
         // A cleared limit sends zero, which restores the platform default; "off" sends -1.
-        // Ports ride the same PATCH and take effect without a restart.
+        // Ports ride the same PATCH and take effect without a restart; a formatting-only
+        // edit parses to the same list and sends nothing.
         const nextPorts = parsePorts(ports)
-        const portsChanged = nextPorts.length !== currentPorts.length || nextPorts.some((port, i) => port !== currentPorts[i])
         await mutate(path, "PATCH", {
           ...(policy.onIdle !== current.onIdle && { on_idle: policy.onIdle }),
           ...(policy.onIdle !== "off" && policy.idleTimeout !== current.idleTimeout &&
             { idle_timeout_minutes: minutes(policy.idleTimeout, "Idle timeout") ?? 0 }),
           ...(policy.maxRuntime !== current.maxRuntime && { max_runtime_minutes: runtimeLimitValue(policy.maxRuntime, "Max runtime") ?? 0 }),
-          ...(portsChanged && { ports: nextPorts }),
+          ...(!samePorts(nextPorts, currentPorts) && { ports: nextPorts }),
         })
       } else if (action === "Delete") {
         await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")

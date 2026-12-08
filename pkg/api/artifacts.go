@@ -68,7 +68,7 @@ type ArtifactListOptions struct {
 }
 
 type CreateArtifactRequest struct {
-	Name        string   `json:"name" jsonschema:"DNS label that becomes the artifact ID, such as qwen-finetune"`
+	Name        string   `json:"name" jsonschema:"RFC 1123 label naming the artifact, such as qwen-finetune; the ID itself is a UUID"`
 	Type        string   `json:"type" jsonschema:"dataset or model"`
 	GroupID     string   `json:"group_id,omitempty" jsonschema:"Group to own the artifact. Defaults to your personal artifacts"`
 	Description string   `json:"description,omitempty" jsonschema:"Plain text of at most 1024 characters"`

@@ -367,6 +367,45 @@ func TestDevPodPortsFallbackAndResizeConverge(t *testing.T) {
 	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || !slices.Equal(got.Ports, []int{8888, 8080}) {
 		t.Fatalf("annotation-less DevPod ports: %+v, %v", got, err)
 	}
+	// A hand-corrupted annotation falls back to the template on read as well.
+	d, err = deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Annotations[devPorts] = "abc"
+	if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || !slices.Equal(got.Ports, []int{8888, 8080}) {
+		t.Fatalf("corrupt annotation ports: %+v, %v", got, err)
+	}
+	// A resize rewrites the pod template, so it restates the effective whitelist on the
+	// annotation: the corrupt value must be corrected to the template ports.
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: "cpu-medium"}); err != nil {
+		t.Fatal(err)
+	}
+	resized, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resized.Annotations[devPorts] != "8888,8080" {
+		t.Fatalf("resize left ports annotation %q, want the template ports 8888,8080", resized.Annotations[devPorts])
+	}
+	// With the annotation absent entirely, a resize restates the template ports too.
+	delete(resized.Annotations, devPorts)
+	if _, err := deployments.Update(ctx, resized, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: "cpu-small"}); err != nil {
+		t.Fatal(err)
+	}
+	resized, err = deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resized.Annotations[devPorts] != "8888,8080" {
+		t.Fatalf("resize onto an annotation-less DevPod wrote %q, want 8888,8080", resized.Annotations[devPorts])
+	}
 	// An annotation-only ports update still leaves the template untouched.
 	before, err := deployments.Get(ctx, name, meta.GetOptions{})
 	if err != nil {
@@ -382,17 +421,8 @@ func TestDevPodPortsFallbackAndResizeConverge(t *testing.T) {
 	if !reflect.DeepEqual(before.Spec, after.Spec) {
 		t.Fatal("ports update changed the pod template of an annotation-less DevPod")
 	}
-	// A resize rewrites the template, so it restates the effective whitelist on the
-	// annotation and the two never drift apart.
-	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: "cpu-medium"}); err != nil {
-		t.Fatal(err)
-	}
-	resized, err := deployments.Get(ctx, name, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resized.Annotations[devPorts] != "9000" {
-		t.Fatalf("resize wrote ports annotation %q, want 9000", resized.Annotations[devPorts])
+	if after.Annotations[devPorts] != "9000" {
+		t.Fatalf("ports annotation = %q, want 9000", after.Annotations[devPorts])
 	}
 }
 
@@ -433,6 +463,9 @@ func TestDevPodImageDefaults(t *testing.T) {
 			}
 			if command := d.Spec.Template.Spec.Containers[0].Command; !slices.Equal(command, tc.wantCommand) {
 				t.Errorf("container command = %q, want %q", command, tc.wantCommand)
+			}
+			if want := encodeDevPodPorts(tc.wantPorts); d.Annotations[devPorts] != want {
+				t.Errorf("ports annotation = %q, want %q", d.Annotations[devPorts], want)
 			}
 		})
 	}
