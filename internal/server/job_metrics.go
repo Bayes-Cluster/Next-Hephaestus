@@ -21,62 +21,77 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 	if err != nil {
 		return err
 	}
-	uid := r.PathValue("uid")
-	jobs, err := s.db.JobHistory(ctx, user.TenantID, config.Group(ctx).ID, uid)
-	if err != nil {
-		return err
-	}
-	if len(jobs) != 1 || jobs[0].Namespace != user.Namespace || jobs[0].Kind != api.KindJob {
-		return denied("NOT_FOUND", "job not found")
-	}
-	limit := 500
+	limit := 0
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > 500 {
+		if limit, err = strconv.Atoi(raw); err != nil {
 			return invalid("metrics limit must be between 1 and 500")
 		}
 	}
-	var after *storage.TFScalar
-	if raw := r.URL.Query().Get("after"); raw != "" {
-		if len(raw) > 2048 {
-			return invalid("invalid metrics cursor")
+	page, err := s.doJobHistoryMetrics(ctx, user, r.PathValue("uid"), r.URL.Query().Get("after"), limit, r.URL.Query().Get("refresh") == "true")
+	if err != nil {
+		return err
+	}
+	return storageResult(w, http.StatusOK, page, nil)
+}
+
+// doJobHistoryMetrics serves one page of a job's collected training scalars, shared by the REST
+// route and the MCP tool. The caller resolves the group into the context and passes the raw
+// encoded cursor; a limit of zero takes the 500-point default. A live job may advance
+// collection and queue one helper Job; a terminal one reuses its persisted state unless force
+// asks for a rescan.
+func (s server) doJobHistoryMetrics(ctx context.Context, user api.UserInfo, uid, after string, limit int, force bool) (storage.MetricsPage, error) {
+	jobs, err := s.db.JobHistory(ctx, user.TenantID, config.Group(ctx).ID, uid)
+	if err != nil {
+		return storage.MetricsPage{}, err
+	}
+	if len(jobs) != 1 || jobs[0].Namespace != user.Namespace || jobs[0].Kind != api.KindJob {
+		return storage.MetricsPage{}, denied("NOT_FOUND", "job not found")
+	}
+	if limit == 0 {
+		limit = 500
+	}
+	if limit < 1 || limit > 500 {
+		return storage.MetricsPage{}, invalid("metrics limit must be between 1 and 500")
+	}
+	var cursor *storage.TFScalar
+	if after != "" {
+		if len(after) > 2048 {
+			return storage.MetricsPage{}, invalid("invalid metrics cursor")
 		}
-		data, err := base64.RawURLEncoding.DecodeString(raw)
-		if err != nil || json.Unmarshal(data, &after) != nil || after == nil ||
-			after.Tag == "" || len(after.Tag) > 128 || strings.ContainsRune(after.Tag, 0) {
-			return invalid("invalid metrics cursor")
+		data, err := base64.RawURLEncoding.DecodeString(after)
+		if err != nil || json.Unmarshal(data, &cursor) != nil || cursor == nil ||
+			cursor.Tag == "" || len(cursor.Tag) > 128 || strings.ContainsRune(cursor.Tag, 0) {
+			return storage.MetricsPage{}, invalid("invalid metrics cursor")
 		}
 	}
 	status := store.MetricComplete
 	if jobs[0].RunDirectory != "" {
-		if after == nil {
-			refresh := r.URL.Query().Get("refresh") == "true"
-			if status, err = s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory, jobs[0].Terminal, refresh); err != nil {
-				return err
+		if cursor == nil {
+			if status, err = s.refreshJobMetrics(ctx, uid, user.Namespace, jobs[0].RunDirectory, jobs[0].Terminal, force); err != nil {
+				return storage.MetricsPage{}, err
 			}
 		} else if _, _, status, err = s.db.JobMetricCursors(ctx, uid); err != nil {
-			return err
+			return storage.MetricsPage{}, err
 		}
 	}
-	points, err := s.db.JobMetrics(ctx, uid, after, limit+1)
+	points, err := s.db.JobMetrics(ctx, uid, cursor, limit+1)
 	if err != nil {
-		return err
+		return storage.MetricsPage{}, err
 	}
-	page := struct {
-		Points     []storage.TFScalar `json:"points"`
-		Next       string             `json:"next,omitempty"`
-		Collection string             `json:"collection"`
-	}{Points: points, Collection: status}
+	page := storage.MetricsPage{Points: points, Collection: status}
+	if page.Points == nil {
+		page.Points = []storage.TFScalar{}
+	}
 	if len(points) > limit {
 		page.Points = points[:limit]
 		last := points[limit-1]
 		raw, err := json.Marshal(storage.TFScalar{Tag: last.Tag, Step: last.Step})
 		if err != nil {
-			return err
+			return storage.MetricsPage{}, err
 		}
 		page.Next = base64.RawURLEncoding.EncodeToString(raw)
 	}
-	return storageResult(w, http.StatusOK, page, nil)
+	return page, nil
 }
 
 // metricCollector scans a run directory for new metric points. *k8s.Transfers implements

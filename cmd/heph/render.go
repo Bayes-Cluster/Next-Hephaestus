@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
@@ -202,6 +203,11 @@ func (r terminalRenderer) write(value any) error {
 		output = r.devPod(v)
 	case api.WorkloadMetrics:
 		output = r.metrics(v)
+	case storage.MetricsPage:
+		output = fmt.Sprintf("Training metrics (%d points, collection %s)\n", len(v.Points), v.Collection) +
+			r.list([]string{"Tag", "Step", "Wall Time", "Value"}, "training metric points", -1, rowsFor(v.Points, func(p storage.TFScalar) []string {
+				return []string{p.Tag, strconv.FormatInt(p.Step, 10), fmt.Sprintf("%.0fs", p.WallTime), strconv.FormatFloat(p.Value, 'g', -1, 64)}
+			}))
 	case devPodDetails:
 		output = r.devPod(v.DevPodInfo) + "\n\n" + r.metrics(v.Metrics)
 	case api.VolumeInfo:

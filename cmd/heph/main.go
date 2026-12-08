@@ -231,7 +231,7 @@ func newRoot() *cobra.Command {
 		artifactCommand(client),
 		dataCommand(client),
 		secretCommand(client),
-		ps, get,
+		ps, get, metricsCommand(client),
 	)
 	root.AddCommand(waitCommand(client))
 	input := heph.SubmitInput{}
@@ -410,7 +410,7 @@ func newRoot() *cobra.Command {
 
 func groupCommands(root *cobra.Command) {
 	for _, group := range []struct{ id, title, commands string }{
-		{"core", "CORE WORKLOADS", "run ps get logs wait cancel flavors images datasets"},
+		{"core", "CORE WORKLOADS", "run ps get logs wait metrics cancel flavors images datasets"},
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},

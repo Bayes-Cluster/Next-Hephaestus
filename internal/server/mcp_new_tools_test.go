@@ -6,10 +6,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -119,7 +122,36 @@ func TestMCPNewTools(t *testing.T) {
 		t.Fatalf("get_billing_ledger with a negative offset = %s (error %v), want INVALID_ARGUMENT", got, failed)
 	}
 
+	// A job's training metrics read through the same core as REST: seeded points come back
+	// keyed by tag and step, a small limit carries the next cursor, and an unknown uid is a
+	// coded refusal.
+	if err := db.RecordJob(t.Context(), api.JobRecord{UID: "train-1", TenantID: alice.ID, Group: "lab", Namespace: alice.Namespace,
+		Name: "train", Kind: api.KindJob, Status: "Succeeded", Terminal: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	batch := storage.MetricBatch{More: false}
+	for step := int64(1); step <= 2; step++ {
+		batch.Points = append(batch.Points, storage.TFScalar{Tag: "loss", Step: step, Value: 0.5, WallTime: float64(step)})
+	}
+	if _, err := db.SaveJobMetrics(t.Context(), "train-1", 0, batch, store.MetricComplete); err != nil {
+		t.Fatal(err)
+	}
+	got, failed = call("get_job_training_metrics", map[string]any{"uid": "train-1"})
+	if failed || !strings.Contains(got, `"tag":"loss"`) || !strings.Contains(got, `"step":1`) ||
+		!strings.Contains(got, `"collection":"complete"`) || strings.Contains(got, `"points":null`) {
+		t.Fatalf("get_job_training_metrics = %s (error %v)", got, failed)
+	}
+	if got, failed = call("get_job_training_metrics", map[string]any{"uid": "train-1", "limit": 1}); failed || !strings.Contains(got, `"next":"`) {
+		t.Fatalf("get_job_training_metrics paged = %s (error %v), want a next cursor", got, failed)
+	}
+
 	// Failures carry the API error codes.
+	if got, failed := call("get_job_training_metrics", map[string]any{"uid": "ghost"}); !failed || !strings.Contains(got, "NOT_FOUND") {
+		t.Fatalf("get_job_training_metrics ghost = %s (error %v), want NOT_FOUND", got, failed)
+	}
+	if got, failed := call("get_job_training_metrics", map[string]any{"uid": "../etc"}); !failed || !strings.Contains(got, "INVALID_ARGUMENT: invalid resource name") {
+		t.Fatalf("get_job_training_metrics with a path uid = %s (error %v), want the coded refusal", got, failed)
+	}
 	if got, failed := call("get_devpod_metrics", map[string]any{"name": "../etc"}); !failed || !strings.Contains(got, "INVALID_ARGUMENT: invalid resource name") {
 		t.Fatalf("get_devpod_metrics with a path name = %s (error %v), want the coded refusal", got, failed)
 	}

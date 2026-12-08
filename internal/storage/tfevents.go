@@ -25,6 +25,14 @@ type TFScalar struct {
 	Value    float64 `json:"value"`
 }
 
+// MetricsPage is one page of a job's collected training scalars, the shape the REST route, the
+// client and the MCP tool all share. Next carries the encoded cursor of the following page.
+type MetricsPage struct {
+	Points     []TFScalar `json:"points"`
+	Next       string     `json:"next,omitempty"`
+	Collection string     `json:"collection"`
+}
+
 func maskedTFCRC(b []byte) uint32 {
 	return bits.RotateLeft32(crc32.Checksum(b, tfRecordCRC), -15) + 0xa282ead8
 }

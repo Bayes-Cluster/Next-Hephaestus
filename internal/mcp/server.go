@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -39,6 +40,12 @@ type billingLedgerInput struct {
 	Group  string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Entries to return, 1 to 500. Defaults to 50"`
 	Offset int    `json:"offset,omitempty" jsonschema:"Entries to skip, 0 or more"`
+}
+type trainingMetricsInput struct {
+	UID   string `json:"uid" jsonschema:"UID of the job whose training metrics to read"`
+	Group string `json:"group,omitempty" jsonschema:"Group to read from. Defaults to your default group"`
+	Limit int    `json:"limit,omitempty" jsonschema:"Points to return, 1 to 500. Defaults to 500"`
+	After string `json:"after,omitempty" jsonschema:"Cursor from a previous page's next field"`
 }
 
 // ledgerWindow validates the ledger page: an omitted limit is 50, anything outside 1 to 500
@@ -167,7 +174,10 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 		}
 		return job, err
 	})
-	AddTool(server, "get_job_metrics", "Read job metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
+	AddTool(server, "get_job_metrics", "Read the live resource usage of a job's pods: CPU, memory and GPU sampled from its current containers", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) { return c.JobMetrics(ctx, in.Name) })
+	AddTool(server, "get_job_training_metrics", "Read the training metric curves a job recorded: TFEvent scalars collected from its run directory, returned as points keyed by tag and step. Read by the job's uid; pass a page's next cursor as after for the following one", func(ctx context.Context, in trainingMetricsInput) (storage.MetricsPage, error) {
+		return c.JobHistoryMetrics(ctx, in.UID, in.Group, in.Limit, in.After)
+	})
 	AddTool(server, "whoami", "Read the current user and tenant", func(ctx context.Context, _ empty) (api.UserInfo, error) { return c.WhoAmI(ctx) })
 	AddTool(server, "get_job_logs", "Read recent logs for a job or a specific pod", func(ctx context.Context, in logsInput) (logsOutput, error) {
 		tail := api.DefaultTailLines

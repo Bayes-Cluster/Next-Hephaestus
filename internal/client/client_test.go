@@ -189,6 +189,36 @@ func TestGroupScopedReadsSelectTheGroup(t *testing.T) {
 	}
 }
 
+func TestJobHistoryMetricsRequest(t *testing.T) {
+	var requestURI string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestURI = r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"points":[{"tag":"loss","step":7,"wall_time":1,"value":0.31}],"next":"aGk","collection":"complete"}`)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	// The empty group is left to the server, which reads the caller's default group.
+	page, err := client.JobHistoryMetrics(ctx, "train-1", "", 0, "")
+	if err != nil || requestURI != "/api/v1/job-history/train-1/metrics" {
+		t.Fatalf("metrics request = %q, %v", requestURI, err)
+	}
+	if len(page.Points) != 1 || page.Points[0].Tag != "loss" || page.Points[0].Step != 7 || page.Next != "aGk" || page.Collection != "complete" {
+		t.Fatalf("metrics page = %+v", page)
+	}
+	page, err = client.JobHistoryMetrics(ctx, "train-1", "research", 50, "aGk")
+	if err != nil || requestURI != "/api/v1/job-history/train-1/metrics?after=aGk&group=research&limit=50" {
+		t.Fatalf("paged metrics request = %q, %v", requestURI, err)
+	}
+	if _, err := client.JobHistoryMetrics(ctx, "../etc", "", 0, ""); err == nil || !strings.Contains(err.Error(), "invalid resource name") {
+		t.Fatalf("path uid = %v, want the coded refusal", err)
+	}
+}
+
 func TestGroupSelection(t *testing.T) {
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
