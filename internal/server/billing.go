@@ -148,7 +148,7 @@ func (s server) billingUsage(w http.ResponseWriter, r *http.Request, u api.UserI
 		if aggregate != "daily" {
 			return invalid("aggregate must be daily")
 		}
-		days, err := s.db.DailyUsage(ctx, group, from, to)
+		days, err := s.db.DailyUsage(ctx, group, member, from, to)
 		return storageResult(w, http.StatusOK, api.DailyBillingUsage{Daily: days}, err)
 	}
 	buckets, err := s.db.Usage(ctx, group, member, from, to)
