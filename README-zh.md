@@ -200,3 +200,11 @@ npm --prefix web test
 - [工程路线与任务清单](docs/tasks.md)
 - [服务端配置示例](configs/server.example.yaml)
 - [Agent Skill 参考说明](skills/next-hephaestus/SKILL.md)
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。
+
+## 安全
+
+漏洞上报方式与受支持版本说明见 [SECURITY.md](SECURITY.md)。

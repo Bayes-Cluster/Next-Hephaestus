@@ -231,3 +231,11 @@ npm --prefix web test
 - [Engineering Roadmap & Tasks](docs/tasks.md)
 - [Server Configuration Reference](configs/server.example.yaml)
 - [Agent Skill Reference](skills/next-hephaestus/SKILL.md)
+
+## License
+
+Released under the [Apache License 2.0](LICENSE).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for supported versions and how to report vulnerabilities privately.
