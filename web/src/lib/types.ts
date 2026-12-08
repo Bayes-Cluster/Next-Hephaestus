@@ -100,6 +100,9 @@ export interface CloneConfig {
   bindings?: { type: string; source: string; mount_path: string; mode?: string }[]
   datasets?: string[]
   replicas?: number
+  active_deadline_seconds?: number
+  backoff_limit?: number
+  mounts?: { type: string; name: string; mount_path: string; read_only?: boolean }[]
 }
 
 export interface JobInfo {

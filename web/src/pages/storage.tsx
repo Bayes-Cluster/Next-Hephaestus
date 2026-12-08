@@ -30,6 +30,7 @@ type StorageDialog = { action: "create" | "set" }
   | { action: "delete-secret"; name: string }
   | { action: "delete-data"; path: string; recursive: boolean }
   | { action: "delete-source"; name: string }
+  | { action: "create-source" | "create-export" }
 
 type DataObject = { path: string; size: number }
 type DataListing = { objects: DataObject[]; prefixes: string[] }
@@ -79,6 +80,50 @@ function CreateVolume({ classes, error, controls, onCreated }: {
 const volumeColumn = dataTableColumns<Volume>()
 const workloadCollections: Record<string, string> = {
   devpod: "devpods", job: "jobs", workflow: "workflows",
+}
+
+// CreateSource registers an external S3 source; its credentials live in a tenant secret.
+function CreateSource({ secrets, controls, onCreated }: {
+  secrets: SecretMetadata[]; controls: DialogControls; onCreated: () => void
+}) {
+  const [secret, setSecret] = useState("")
+  return <FormDialog title="Add storage source" submit="Add source" {...controls} onSubmit={async (form) => {
+    if (!secret) throw new Error("Pick an access secret.")
+    const region = formText(form, "region")
+    await mutate("/api/v1/storage-sources", "POST", {
+      name: formText(form, "name"), bucket: formText(form, "bucket"), endpoint: formText(form, "endpoint"),
+      prefix: formText(form, "prefix"), ...(region && { region }), secret_name: secret,
+    })
+    onCreated()
+  }}>
+    <TextField name="name" label="Name" required />
+    <TextField name="bucket" label="Bucket" required />
+    <TextField name="endpoint" label="S3 endpoint" placeholder="https://s3.example.com" required />
+    <TextField name="region" label="Region" placeholder="us-east-1" />
+    <TextField name="prefix" label="Prefix" />
+    <Choice label="Access secret" value={secret} options={secrets.map(({ name }) => ({ value: name, label: name }))} onChange={setSecret} />
+  </FormDialog>
+}
+
+// CreateExport ships a workspace or volume path to object storage asynchronously: platform
+// object storage takes an s3:// tenant-relative prefix, an external source an ext-s3:// one.
+function CreateExport({ controls, onCreated }: { controls: DialogControls; onCreated: () => void }) {
+  const [kind, setKind] = useState("workspace")
+  const [volume, setVolume] = useState("")
+  const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: kind === "volume" })
+  return <FormDialog title="New export" submit="Export" {...controls} onSubmit={async (form) => {
+    if (kind === "volume" && !volume) throw new Error("Pick a volume.")
+    const path = formText(form, "path").replace(/^\//, "")
+    const from = kind === "workspace" ? `workspace:/${path}` : `vol:${volume}:/${path}`
+    await mutate("/api/v1/exports", "POST", { from, to: formText(form, "to") })
+    onCreated()
+  }}>
+    <Choice label="Source" value={kind} options={[{ value: "workspace", label: "Workspace" }, { value: "volume", label: "Volume" }]} onChange={setKind} />
+    {kind === "volume" && <Choice label="Volume" value={volume} options={(volumes.data ?? []).filter(({ phase }) => phase === "Bound")
+      .map(({ name }) => ({ value: name, label: name }))} onChange={setVolume} />}
+    <TextField name="path" label="Path" required placeholder="/results" />
+    <TextField name="to" label="Destination" required placeholder="s3://bucket/prefix" />
+  </FormDialog>
 }
 const volumeColumns = volumeColumn.columns([
   volumeColumn.accessor("name", { header: "Name", meta: { className: "font-medium" } }),
@@ -145,15 +190,21 @@ const exportColumns = exportColumn.columns([
   exportColumn.accessor("status", { header: "Status", cell: ({ getValue }) => <Status value={getValue()} /> }),
   exportColumn.display({ id: "attempts", header: "Attempts", cell: ({ row }) => {
     const { attempts, error_message: failure } = row.original
-    return attempts > 0 ? <span title={failure} className="text-muted-foreground">{attempts}</span> : <span className="text-muted-foreground">—</span>
+    return <div className="min-w-0">
+      <span className="text-muted-foreground">{attempts > 0 ? attempts : "—"}</span>
+      {failure && <p className="line-clamp-2 max-w-64 text-xs text-muted-foreground wrap-anywhere">{failure}</p>}
+    </div>
   } }),
 ])
 
 export function Storage() {
   const [tab, setTab] = useState("volumes")
   const showVolumes = tab === "volumes"
-  const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes })
-  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" })
+  // A resizing or pending volume changes on the cluster's own schedule, so the tab polls
+  // until every volume is settled.
+  const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes, refetchInterval: (query) =>
+    query.state.data?.some((volume) => volume.phase === "Pending" || volume.resize_status !== "none") ? 3000 : false })
+  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" || tab === "sources" })
   const classes = useQuery<StorageClass[]>("/api/v1/storage-classes", undefined, { enabled: showVolumes })
   // One recursive listing is the page the tenant objects live behind; prefixes flatten into it.
   const data = useQuery<DataListing>("/api/v1/data?recursive=true", undefined, { enabled: tab === "data" })
@@ -161,7 +212,7 @@ export function Storage() {
   const exports = useQuery<DataExport[]>("/api/v1/exports", undefined, { enabled: tab === "exports" })
   const query = showVolumes ? volumes : tab === "secrets" ? secrets : tab === "data" ? data : tab === "sources" ? sources : exports
   const [dialog, setDialog] = useState<StorageDialog>()
-  const [retryError, setRetryError] = useState("")
+  const [actionError, setActionError] = useState("")
   const primary = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
@@ -193,11 +244,11 @@ export function Storage() {
       <TabsTrigger value="exports">Exports</TabsTrigger>
     </TabsList>} actions={<Button ref={primary} size="sm" disabled={query.loading && !query.data}
       onClick={(event) => {
-        // The primary action belongs to the tab it creates in; the other tabs refresh instead.
-        if (!showVolumes && tab !== "secrets") { query.refetch().then(() => {}); return }
-        openDialog({ action: showVolumes ? "create" : "set" }, event.currentTarget)
+        // The primary action belongs to the tab it creates in; the data tab refreshes instead.
+        if (tab === "data") { query.refetch().then(() => {}); return }
+        openDialog({ action: showVolumes ? "create" : tab === "secrets" ? "set" : tab === "sources" ? "create-source" : "create-export" }, event.currentTarget)
       }}>
-      {showVolumes || tab === "secrets" ? <Plus /> : <RefreshCw />}{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : "Refresh"}
+      {tab === "data" ? <RefreshCw /> : <Plus />}{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : tab === "sources" ? "Add source" : "New export"}
     </Button>} />
     <span role="status" className="sr-only">{query.data && query.refreshing && "Refreshing…"}</span>
     <TabsContent value="volumes" className="min-w-0">
@@ -249,17 +300,29 @@ export function Storage() {
     <TabsContent value="exports" className="min-w-0">
       <QueryState query={exports}>
         <DataTable columns={exportColumns} data={exports.data} rowId={(row) => row.id} empty="No exports yet"
-          actions={{ render: (row) => <Button size="sm" variant="outline" aria-label={`Retry export ${row.destination}`}
-            disabled={exports.loading || row.status !== "failed"}
-            onClick={() => {
-              setRetryError("")
-              mutate(resource("exports", row.id) + "/retry", "POST").then(() => exports.refetch()).catch((err) => setRetryError(messageOf(err)))
-            }}>Retry</Button> }} />
-        {retryError && <ErrorAlert>{retryError}</ErrorAlert>}
+          actions={{ render: (row) => <div className="flex justify-end gap-1">
+            <Button size="sm" variant="outline" aria-label={`Retry export ${row.destination}`}
+              disabled={exports.loading || row.status !== "failed"}
+              onClick={() => {
+                setActionError("")
+                mutate(resource("exports", row.id) + "/retry", "POST").then(() => exports.refetch()).catch((err) => setActionError(messageOf(err)))
+              }}>Retry</Button>
+            {(row.status === "pending" || row.status === "running") && <Button size="sm" variant="outline" aria-label={`Cancel export ${row.destination}`}
+              disabled={exports.loading}
+              onClick={() => {
+                setActionError("")
+                mutate(resource("exports", row.id) + "/cancel", "POST").then(() => exports.refetch()).catch((err) => setActionError(messageOf(err)))
+              }}>Cancel</Button>}
+          </div> }} />
+        {actionError && <ErrorAlert>{actionError}</ErrorAlert>}
       </QueryState>
     </TabsContent>
     {dialog?.action === "create" && <CreateVolume classes={classes.data ?? []} error={classes.error} controls={dialogControls}
       onCreated={() => void volumes.refetch()} />}
+    {dialog?.action === "create-source" && <CreateSource secrets={secrets.data ?? []} controls={dialogControls}
+      onCreated={() => void sources.refetch()} />}
+    {dialog?.action === "create-export" && <CreateExport controls={dialogControls}
+      onCreated={() => void exports.refetch()} />}
     {dialog?.action === "expand" && <FormDialog title={`Expand ${dialog.volume.name}`} submit="Expand volume"
       description={`Current requested size is ${formatMemory(dialog.volume.size)}.`} {...dialogControls}
       onSubmit={async (form) => {
