@@ -533,7 +533,8 @@ func TestHelperJobsBlockVolumeAndGroupDeletion(t *testing.T) {
 	client := fake.NewSimpleClientset(export, importJob, claim)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		JobSets: "JobSetList", Workflows: "WorkflowList",
-		{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}: "WorkloadList"})
+		{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "workloads"}:    "WorkloadList",
+		{Group: "kueue.x-k8s.io", Version: "v1beta1", Resource: "localqueues"}: "LocalQueueList"})
 	m := New(client, dyn, cfg)
 	uses, err := m.Storage.volumeUses(t.Context(), "u-alice")
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	promapi "github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
+	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
 )
 
@@ -23,14 +24,29 @@ func (c Collector) prometheus(ctx context.Context, pod *core.Pod, now time.Time)
 	match := fmt.Sprintf(`{namespace=%q,pod=%q,container!="",container!="POD"}`, pod.Namespace, pod.Name)
 	cpu := "container_cpu_usage_seconds_total" + match
 	memory := "container_memory_working_set_bytes" + match
-	// A vector can hold an older scrape within the Prometheus lookback window.
-	cpuMillis, cpuTime, err := c.containerMetrics(ctx, pod, "1000 * sum by (container)(rate("+cpu+"[2m]) and "+recent(cpu)+")", cpu, now)
-	if err != nil {
+	// The two queries are independent: run them concurrently. An error from the CPU query
+	// wins when both fail, keeping the original reporting order.
+	group, queried := errgroup.WithContext(ctx)
+	var cpuMillis, memoryBytes float64
+	var cpuTime, memoryTime time.Time
+	var cpuErr, memoryErr error
+	group.Go(func() error {
+		// A vector can hold an older scrape within the Prometheus lookback window.
+		cpuMillis, cpuTime, cpuErr = c.containerMetrics(queried, pod, "1000 * sum by (container)(rate("+cpu+"[2m]) and "+recent(cpu)+")", cpu, now)
+		return nil
+	})
+	group.Go(func() error {
+		memoryBytes, memoryTime, memoryErr = c.containerMetrics(queried, pod, "sum by (container)("+recent(memory)+")", memory, now)
+		return nil
+	})
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	memoryBytes, memoryTime, err := c.containerMetrics(ctx, pod, "sum by (container)("+recent(memory)+")", memory, now)
-	if err != nil {
-		return nil, err
+	if cpuErr != nil {
+		return nil, cpuErr
+	}
+	if memoryErr != nil {
+		return nil, memoryErr
 	}
 	at := cpuTime
 	if memoryTime.Before(at) {
