@@ -176,10 +176,11 @@ copied into a `heph-git-*` Secret. DevPods clone into
 stop/start re-uses the existing checkout when its origin still matches the
 request and the requested commit is HEAD or an ancestor of it — a user's own
 commits survive, and a rebuilt name over a leftover tree keeps the newer tree
-and any uncommitted files when the new request names an older commit. A
-rebase that drops the requested commit, an origin mismatch, a rebuilt name
-pointing at another repository, or an interrupted clone sweeps the tree and
-re-clones fresh. The credential mount
+and any uncommitted files when the new request names an older commit that is
+still an ancestor. Anything else sweeps the tree and re-clones fresh: an
+origin mismatch (a rebuilt name pointing at another repository), an interrupted
+clone, or a requested commit HEAD does not descend from — a rebase that
+dropped it, or an older commit on a different branch. The credential mount
 is `Optional` so those cycles keep working after an unbind or a sweep. A
 secret bound for Git is refused as `env_secrets` on every submit path: the
 main container must never see the plaintext token.

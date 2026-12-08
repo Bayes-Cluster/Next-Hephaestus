@@ -245,6 +245,9 @@ esac
 		// target is the mount point. SameFile survives a contents-only sweep and fails on
 		// rm-then-mkdir. An absent target (mkdir branch) has no inode to preserve.
 		before, beforeErr := os.Stat(target)
+		if beforeErr != nil && !os.IsNotExist(beforeErr) {
+			t.Fatalf("target root stat failed before the run: %v", beforeErr)
+		}
 		cmd := exec.Command("sh", "-c", cloneScript, "git-clone", url, commit, target)
 		cmd.Env = append(os.Environ(), "PATH="+stub+":"+os.Getenv("PATH"), "CLONE_COMMIT="+commit)
 		out, err := cmd.CombinedOutput()
@@ -305,14 +308,27 @@ esac
 		url = strings.TrimSpace(string(data))
 		return head, url
 	}
-	// staleCarried reports whether the seeded leftovers survived: true on the reuse path,
-	// false after a contents sweep.
-	staleCarried := func(target string) bool {
+	// reused asserts both seeded leftovers independently survived; swept asserts each one
+	// independently gone. The split matters: a combined both-present check short-circuits
+	// false once a sweep removes the visible marker, so a surviving hidden sentinel would
+	// never fail it — exactly what a `rm -rf "$target"/*` mutation exploits.
+	reused := func(target, what string) {
+		t.Helper()
 		if _, err := os.Stat(filepath.Join(target, "marker")); err != nil {
-			return false
+			t.Fatalf("%s swept the visible marker", what)
 		}
-		_, err := os.Stat(filepath.Join(target, ".stale", "keep"))
-		return err == nil
+		if _, err := os.Stat(filepath.Join(target, ".stale", "keep")); err != nil {
+			t.Fatalf("%s swept the hidden sentinel", what)
+		}
+	}
+	swept := func(target, what string) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(target, "marker")); err == nil {
+			t.Fatalf("%s kept the visible marker", what)
+		}
+		if _, err := os.Stat(filepath.Join(target, ".stale", "keep")); err == nil {
+			t.Fatalf("%s kept the hidden sentinel", what)
+		}
 	}
 
 	const repoA, repoB = "https://git.example.com/a/repo.git", "https://git.example.com/b/repo.git"
@@ -326,18 +342,14 @@ esac
 	if out := run(repoA, "aaaaaaaa", target); !strings.Contains(out, "reusable") {
 		t.Fatalf("matching checkout ran the clone: %s", out)
 	}
-	if !staleCarried(target) {
-		t.Fatal("a matching checkout was rebuilt")
-	}
+	reused(target, "a matching checkout")
 	// A requested commit that is an ancestor of HEAD is reused too: the DevPod user's own
 	// commits survive stop/start and resize.
 	seed(target, "aaaaaaaa", repoA, "0000early")
 	if out := run(repoA, "0000early", target); !strings.Contains(out, "reusable") {
 		t.Fatalf("ancestor commit ran the clone: %s", out)
 	}
-	if !staleCarried(target) {
-		t.Fatal("an ancestor-requested checkout was rebuilt")
-	}
+	reused(target, "an ancestor-requested checkout")
 	// Internal-URL identity across restarts: gitCloneInput rewrites a managed origin to its
 	// internal clone URL before rendering, so a restart compares internal against internal
 	// and must reuse.
@@ -345,27 +357,21 @@ esac
 	if out := run(internal, "aaaaaaaa", target); !strings.Contains(out, "reusable") {
 		t.Fatalf("resolved managed origin ran the clone: %s", out)
 	}
-	if !staleCarried(target) {
-		t.Fatal("a managed-origin checkout was rebuilt")
-	}
+	reused(target, "a managed-origin checkout")
 	// A different commit that is unrelated to HEAD re-clones: the seeded tree is swept,
 	// hidden entries included.
 	seed(target, "aaaaaaaa", repoA)
 	if out := run(repoA, "bbbbbbbb", target); !strings.Contains(out, "cloned") {
 		t.Fatalf("unrelated commit skipped the clone: %s", out)
 	}
-	if staleCarried(target) {
-		t.Fatal("an unrelated HEAD kept the stale tree")
-	}
+	swept(target, "an unrelated HEAD")
 	if head, url := state(target); head != "bbbbbbbb" || url != repoA {
 		t.Fatalf("stale commit kept: head=%q url=%q", head, url)
 	}
 	// A different origin under the same rebuilt name re-clones too.
 	seed(target, "bbbbbbbb", repoA)
 	run(repoB, "bbbbbbbb", target)
-	if staleCarried(target) {
-		t.Fatal("a foreign checkout was not swept")
-	}
+	swept(target, "a foreign checkout")
 	if head, url := state(target); head != "bbbbbbbb" || url != repoB {
 		t.Fatalf("stale origin kept: head=%q url=%q", head, url)
 	}
@@ -374,9 +380,7 @@ esac
 	if out := run(repoB, "bbbbbbbb", target); !strings.Contains(out, "cloned") {
 		t.Fatalf("an interrupted clone skipped the clone: %s", out)
 	}
-	if staleCarried(target) {
-		t.Fatal("an interrupted clone kept the stale tree")
-	}
+	swept(target, "an interrupted clone")
 	// An absent target takes the mkdir branch and lands a fresh checkout.
 	fresh := filepath.Join(t.TempDir(), "devpods", "brand-new")
 	if out := run(repoB, "bbbbbbbb", fresh); !strings.Contains(out, "cloned") {
