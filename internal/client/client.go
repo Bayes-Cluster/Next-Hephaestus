@@ -193,6 +193,23 @@ func (c *Client) WhoAmI(ctx context.Context) (out api.UserInfo, err error) {
 	return
 }
 
+// Healthz probes the server's unauthenticated health endpoint without credentials, so it
+// answers where every other call would demand a login first.
+func (c *Client) Healthz(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/healthz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
 // groupQuery selects the group a read acts under. An empty group is left to the server, which
 // uses the caller's default group.
 func groupQuery(group string) string {
