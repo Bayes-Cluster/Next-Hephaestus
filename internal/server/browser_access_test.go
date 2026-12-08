@@ -88,6 +88,7 @@ func TestTenantAccessLevels(t *testing.T) {
 		{http.MethodGet, "/api/v1/events/stream", ""},
 		{http.MethodGet, "/api/v1/job-history", ""},
 		{http.MethodGet, "/api/v1/job-history/absent/metrics", ""},
+		{http.MethodGet, "/api/v1/job-history/absent/files?path=out.bin&download=true", ""},
 		{http.MethodGet, "/api/v1/groups", ""},
 		{http.MethodPut, "/api/v1/groups/lab/default", ""},
 		{http.MethodGet, "/api/v1/billing/summary", ""},

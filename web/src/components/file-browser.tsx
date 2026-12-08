@@ -1,4 +1,4 @@
-import { ChevronRight, Copy, FileText, Folder, FolderOpen } from "lucide-react"
+import { ChevronRight, Copy, Download, FileText, Folder, FolderOpen } from "lucide-react"
 import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { copyWithToast, ErrorAlert, QueryState } from "@/components/dashboard"
@@ -118,11 +118,18 @@ function Preview({ endpoint, group, path, file }: { endpoint: string; group?: st
         <h3 className="text-sm font-medium wrap-anywhere">{file.name}</h3>
         <p className="font-mono text-xs text-muted-foreground tabular-nums">{formatBytes(file.size)}</p>
       </div>
-      <Button size="sm" variant="outline" disabled={!text} onClick={async (event) => {
-        if (!text) return
-        const container = event.currentTarget.closest<HTMLElement>('[role="dialog"]') ?? undefined
-        if (!await copyWithToast(text, "Copied", container)) toast.error("Unable to copy")
-      }}><Copy />Copy</Button>
+      <div className="flex shrink-0 gap-2">
+        <Button size="sm" variant="outline" asChild>
+          <a href={withGroup(`${endpoint}?${new URLSearchParams({ path, download: "true" })}`, group)} download>
+            <Download />Download
+          </a>
+        </Button>
+        <Button size="sm" variant="outline" disabled={!text} onClick={async (event) => {
+          if (!text) return
+          const container = event.currentTarget.closest<HTMLElement>('[role="dialog"]') ?? undefined
+          if (!await copyWithToast(text, "Copied", container)) toast.error("Unable to copy")
+        }}><Copy />Copy</Button>
+      </div>
     </div>
     <div role="region" aria-label="Preview content" tabIndex={0}
       className="min-h-0 flex-1 overflow-auto p-3 focus-visible:outline-ring focus-visible:-outline-offset-2">

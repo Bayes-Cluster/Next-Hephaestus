@@ -117,6 +117,25 @@ func TestSaveJobArtifact(t *testing.T) {
 		if !found {
 			t.Fatal("historical Job did not address its run directory through a read-only helper")
 		}
+		request("alice", uri+"finished/files?group=lab&download=true", http.StatusBadRequest)
+		request("alice", uri+"finished/files?group=lab&download=true&preview=true&path=out", http.StatusBadRequest)
+		request("alice", uri+"finished/files?group=lab&download=true&offset=1&path=out", http.StatusBadRequest)
+		request("alice", uri+"finished/files?group=lab&download=true&path=../rerun", http.StatusBadRequest)
+		request("carol", "/api/v1/artifact-versions/"+version.ID+"/files?group=lab&download=true&path=weights.bin", http.StatusNotFound)
+		request("alice", uri+"finished/files?group=lab&path=out/weights.bin&download=true", http.StatusServiceUnavailable)
+		dumped := false
+		for _, action := range client.Actions() {
+			if !action.Matches("create", "jobs") {
+				continue
+			}
+			job := action.(ktesting.CreateAction).GetObject().(*batch.Job)
+			args := job.Spec.Template.Spec.Containers[0].Args
+			dumped = dumped || (slices.Contains(args, "dump") && slices.Contains(args, "out/weights.bin") &&
+				job.Spec.Template.Spec.Containers[0].VolumeMounts[0].ReadOnly)
+		}
+		if !dumped {
+			t.Fatal("download did not run the dump helper against a read-only claim")
+		}
 	})
 	const endpoint = "/api/v1/job-history/"
 	const weights = `{"name":"weights","type":"model","idempotency_key":"`

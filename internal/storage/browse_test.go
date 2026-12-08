@@ -1,11 +1,17 @@
 package storage
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
 func TestBrowse(t *testing.T) {
@@ -105,6 +111,71 @@ func TestBrowseLimits(t *testing.T) {
 	}
 	if _, err := Browse(root, ".", "0000", true, 0); err == nil {
 		t.Fatal("accepted binary preview")
+	}
+}
+
+// TestDump covers the download path that carries what preview refuses: files over the 32 KiB
+// limit and binary files stream behind a size header, with the same path rules as Browse.
+func TestDump(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "run", "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	text := bytes.Repeat([]byte("x"), 40<<10)
+	binary := []byte{0x00, 0x01, 0xff, 0xfe, 'a'}
+	for name, data := range map[string][]byte{"big.txt": text, "model.bin": binary, "empty.txt": nil} {
+		if err := os.WriteFile(filepath.Join(root, "run", name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("..", filepath.Join(root, "run", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]byte{"big.txt": text, "model.bin": binary, "empty.txt": nil} {
+		var buf bytes.Buffer
+		size, err := Dump(root, "run", name, &buf)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if size != int64(len(want)) {
+			t.Fatalf("%s: size %d, want %d", name, size, len(want))
+		}
+		line, body, found := bytes.Cut(buf.Bytes(), []byte("\n"))
+		if !found {
+			t.Fatalf("%s: stream has no header line", name)
+		}
+		if !strings.HasPrefix(string(line), `{"size":`) || strings.Contains(string(line), "error") {
+			t.Fatalf("%s: header shape %q", name, line)
+		}
+		var header DumpHeader
+		if json.Unmarshal(line, &header) != nil || header.Size != int64(len(want)) || header.Error != nil {
+			t.Fatalf("%s: header %+v, want size %d", name, header, len(want))
+		}
+		if !bytes.Equal(body, want) {
+			t.Fatalf("%s: body %d bytes, want %d identical bytes", name, len(body), len(want))
+		}
+	}
+	var detail api.Error
+	if _, err := Dump(root, "run", "", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {
+		t.Errorf("empty path: %v", err)
+	}
+	if _, err := Dump(root, "run", ".", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {
+		t.Errorf("mount root: %v", err)
+	}
+	if _, err := Dump(root, "run", "sub", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" || detail.Message != "download requires a regular file" {
+		t.Errorf("directory: %v", err)
+	}
+	if _, err := Dump(root, "run", "../big.txt", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "INVALID_ARGUMENT" {
+		t.Errorf("traversal: %v", err)
+	}
+	if _, err := Dump(root, "run", "escape/big.txt", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "NOT_FOUND" {
+		t.Errorf("symlink escape: %v", err)
+	}
+	if _, err := Dump(root, "run", "absent.txt", &bytes.Buffer{}); !errors.As(err, &detail) || detail.Code != "NOT_FOUND" {
+		t.Errorf("missing file: %v", err)
 	}
 }
 

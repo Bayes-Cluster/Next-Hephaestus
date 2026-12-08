@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
@@ -121,4 +122,57 @@ func openBrowsePath(root *os.File, p string, flags int) (*os.File, error) {
 		current = os.NewFile(uintptr(fd), part)
 	}
 	return current, nil
+}
+
+// DumpHeader is the one JSON line a dump stream starts with: either the file's size or the
+// refusal that answers the request.
+type DumpHeader struct {
+	Size  int64      `json:"size"`
+	Error *api.Error `json:"error,omitempty"`
+}
+
+// DumpStream is a dump stream whose header is consumed: Body reads the file bytes that follow
+// the header line, and Size is the length the header declared.
+type DumpStream struct {
+	Size int64
+	Body io.Reader
+}
+
+// Dump streams one regular file of a browse mount to w: the same open rules as Browse, a
+// one-line JSON header naming the size, then the bytes. A refusal returns the browse api.Error
+// before anything is written; a failure after the header leaves a stream the declared size
+// marks as truncated.
+func Dump(mount, base, p string, w io.Writer) (int64, error) {
+	if p == "" || ValidateBrowse(p, false, 0) != nil {
+		return 0, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid download path"}
+	}
+	root, err := os.Open(mount)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	scope, err := openBrowsePath(root, base, unix.O_DIRECTORY)
+	if err != nil {
+		return 0, api.Error{Code: "NOT_FOUND", Message: "output directory is unavailable"}
+	}
+	defer scope.Close()
+	f, err := openBrowsePath(scope, p, 0)
+	if err != nil {
+		return 0, api.Error{Code: "NOT_FOUND", Message: "requested path is unavailable"}
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, api.Error{Code: "INVALID_ARGUMENT", Message: "download requires a regular file"}
+	}
+	if err := json.NewEncoder(w).Encode(DumpHeader{Size: info.Size()}); err != nil {
+		return 0, err
+	}
+	if _, err := io.CopyN(w, f, info.Size()); err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }
