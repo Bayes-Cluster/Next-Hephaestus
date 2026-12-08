@@ -30,6 +30,22 @@ func WithLocalGitCredential(ctx context.Context, dir, repo string, warn func(str
 	return context.WithValue(ctx, gitCredentialKey{}, credential)
 }
 
+// ProbeGitCredential mirrors a submission's Git context: it resolves the checkout's origin
+// remote and asks the local credential helper for it. ok is false when the helper yields no
+// usable credential; err reports a checkout with no origin to probe. Only the username is
+// returned, never the secret.
+func ProbeGitCredential(ctx context.Context, dir string) (repo, username string, ok bool, err error) {
+	origin, err := gitOutput(ctx, dir, "remote", "get-url", "origin")
+	if err != nil {
+		return "", "", false, err
+	}
+	if repo, err = gitURL(strings.TrimSpace(origin)); err != nil {
+		return "", "", false, err
+	}
+	credential := lookupGitCredential(ctx, dir, repo)
+	return repo, credential.username, credential.secret != "", nil
+}
+
 func lookupGitCredential(ctx context.Context, dir, repo string) gitCredential {
 	u, err := url.Parse(repo)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Path == "" ||

@@ -183,6 +183,7 @@ func newRoot() *cobra.Command {
 	}
 	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand(), groupsCommand(client))
 	root.AddCommand(tokenCommand(client))
+	root.AddCommand(doctorCommand(client))
 	var jobOptions api.JobListOptions
 	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {
 		if jobOptions.Limit < 0 {
@@ -414,7 +415,7 @@ func groupCommands(root *cobra.Command) {
 		{"dev", "INTERACTIVE DEV", "dev sync"},
 		{"storage", "STORAGE & DATA", "artifact volume data"},
 		{"pipelines", "PIPELINES & SECRETS", "workflow secret"},
-		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout group billing quota usage events"},
+		{"account", "AGENT & ACCOUNT", "mcp skills whoami login logout group billing quota usage events doctor"},
 		{"config", "CONFIGURATION", "config"},
 	} {
 		root.AddGroup(&cobra.Group{ID: group.id, Title: group.title})

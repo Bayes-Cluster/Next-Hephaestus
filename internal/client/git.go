@@ -12,16 +12,7 @@ import (
 )
 
 func GitContext(ctx context.Context, dir string, dirty bool) (api.GitContext, error) {
-	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		data, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %w", args[0], err)
-		}
-		return string(data), nil
-	}
-	origin, err := git("remote", "get-url", "origin")
+	origin, err := gitOutput(ctx, dir, "remote", "get-url", "origin")
 	if err != nil {
 		return api.GitContext{}, err
 	}
@@ -29,13 +20,13 @@ func GitContext(ctx context.Context, dir string, dirty bool) (api.GitContext, er
 	if err != nil {
 		return api.GitContext{}, err
 	}
-	head, err := git("rev-parse", "--verify", "HEAD")
+	head, err := gitOutput(ctx, dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return api.GitContext{}, err
 	}
 	result := api.GitContext{RepoURL: repo, CommitSHA: strings.TrimSpace(head)}
 	if dirty {
-		result.Patch, err = git("diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/")
+		result.Patch, err = gitOutput(ctx, dir, "diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/")
 		if err != nil {
 			return api.GitContext{}, err
 		}
@@ -44,6 +35,16 @@ func GitContext(ctx context.Context, dir string, dirty bool) (api.GitContext, er
 		}
 	}
 	return result, nil
+}
+
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	data, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return string(data), nil
 }
 
 func gitURL(origin string) (string, error) {
