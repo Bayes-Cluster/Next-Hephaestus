@@ -216,14 +216,18 @@ func TestJobHistoryStartTimeIsTheFirstAttempt(t *testing.T) {
 
 func TestSingleReplicaFailureReason(t *testing.T) {
 	ctx := t.Context()
-	failed := func(parallelism, maxRestarts int64, reason string) (*unstructured.Unstructured, *batch.Job) {
+	failed := func(parallelism, maxRestarts int64, rules bool, reason, childReason string) (*unstructured.Unstructured, *batch.Job) {
 		template := map[string]any{"spec": map[string]any{}}
 		if parallelism > 0 {
 			template["spec"].(map[string]any)["parallelism"] = parallelism
 		}
+		policy := map[string]any{"maxRestarts": maxRestarts, "restartStrategy": "Recreate"}
+		if rules {
+			policy["rules"] = []any{map[string]any{"action": "FailJobSet", "onJobFailureReasons": []any{"DeadlineExceeded"}}}
+		}
 		set := &unstructured.Unstructured{Object: map[string]any{"apiVersion": jobSetVersion, "kind": jobSetKind,
 			"spec": map[string]any{"replicatedJobs": []any{map[string]any{"name": "worker", "replicas": int64(1), "template": template}},
-				"failurePolicy": map[string]any{"maxRestarts": maxRestarts, "restartStrategy": "Recreate"}},
+				"failurePolicy": policy},
 			"status": map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": reason}}}}}
 		set.SetName("train")
 		set.SetNamespace("u-alice")
@@ -231,22 +235,33 @@ func TestSingleReplicaFailureReason(t *testing.T) {
 		set.SetLabels(map[string]string{managedLabel: managedValue, groupLabel: "lab", flavorLabel: "small"})
 		child := &batch.Job{ObjectMeta: meta.ObjectMeta{Name: "train-worker-0", Namespace: "u-alice", UID: "child",
 			OwnerReferences: []meta.OwnerReference{{APIVersion: jobSetVersion, Kind: jobSetKind, Name: "train", UID: "set-uid", Controller: ptr.To(true)}}},
-			Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "BackoffLimitExceeded"}}}}
+			Status: batch.JobStatus{Conditions: []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: childReason}}}}
 		return set, child
 	}
 	for _, tc := range []struct {
 		parallelism int64
 		maxRestarts int64
+		rules       bool
 		reason      string
+		childReason string
 		want        string
 	}{
-		{1, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"},
-		{0, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
-		{2, 0, "ReachedMaxRestarts", "BackoffLimitExceeded"}, // no restart budget: both pods died, nothing restarted
-		{2, 3, "ReachedMaxRestarts", "ReachedMaxRestarts"},   // restarts configured and exhausted
+		{1, 0, false, "ReachedMaxRestarts", "BackoffLimitExceeded", "BackoffLimitExceeded"},
+		{0, 0, false, "ReachedMaxRestarts", "BackoffLimitExceeded", "BackoffLimitExceeded"}, // unset parallelism defaults to 1
+		{2, 0, false, "ReachedMaxRestarts", "BackoffLimitExceeded", "BackoffLimitExceeded"}, // no restart budget: both pods died, nothing restarted
+		{2, 3, false, "ReachedMaxRestarts", "BackoffLimitExceeded", "ReachedMaxRestarts"},   // restarts configured and exhausted
+		// The deadline rule ends the set with the generic policy-action reason whatever the
+		// budget, so the child's DeadlineExceeded refines through.
+		{2, 3, true, "FailJobSetFailurePolicyAction", "DeadlineExceeded", "DeadlineExceeded"},
+		// A rule-fired set whose children the TTL already removed keeps the generic reason.
+		{2, 3, true, "FailJobSetFailurePolicyAction", "DeadlineExceeded", "FailJobSetFailurePolicyAction"},
 	} {
-		set, child := failed(tc.parallelism, tc.maxRestarts, tc.reason)
-		client := fake.NewSimpleClientset(child)
+		set, child := failed(tc.parallelism, tc.maxRestarts, tc.rules, tc.reason, tc.childReason)
+		var objects []runtime.Object
+		if !tc.rules || tc.want == "DeadlineExceeded" {
+			objects = append(objects, child)
+		}
+		client := fake.NewSimpleClientset(objects...)
 		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
 		m := New(client, dyn, &config.Config{})

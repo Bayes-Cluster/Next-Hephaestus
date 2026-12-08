@@ -255,7 +255,9 @@ func (m *dependencies) persistJobHistory(ctx context.Context, job api.JobRecord)
 // was configured: with maxRestarts 0 the JobSet reports its generic restart
 // reason where a batch Job said BackoffLimitExceeded or DeadlineExceeded,
 // whatever the replica count. When restarts were configured and exhausted, the
-// JobSet reason is the cause and stays.
+// JobSet reason is the cause and stays. A failure-policy rule that ended the
+// set early is refined regardless of the budget: the deadline rule reports
+// FailJobSetFailurePolicyAction where the child Job said DeadlineExceeded.
 func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Object, job *api.JobRecord) {
 	if job.Kind != api.KindJob || job.Status != "Failed" {
 		return
@@ -269,7 +271,7 @@ func (m *dependencies) refineFailureReason(ctx context.Context, object meta.Obje
 	if !ok || set.GetKind() != jobSetKind {
 		return
 	}
-	if maxRestarts, found, _ := unstructured.NestedInt64(set.Object, "spec", "failurePolicy", "maxRestarts"); found && maxRestarts > 0 {
+	if maxRestarts, found, _ := unstructured.NestedInt64(set.Object, "spec", "failurePolicy", "maxRestarts"); found && maxRestarts > 0 && job.Reason != "FailJobSetFailurePolicyAction" {
 		return
 	}
 	children, err := m.listJobs(ctx, set.GetNamespace(), meta.ListOptions{})

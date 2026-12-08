@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -169,7 +170,7 @@ func TestSubmitSingleAndMultiReplica(t *testing.T) {
 	network, _, _ := unstructured.NestedMap(top, "network")
 	failurePolicy, _, _ := unstructured.NestedMap(top, "failurePolicy")
 	if !suspended || network["enableDNSHostnames"] != false || network["publishNotReadyAddresses"] != false ||
-		failurePolicy["maxRestarts"] != int64(0) || failurePolicy["restartStrategy"] != "Recreate" {
+		failurePolicy["maxRestarts"] != int64(0) || failurePolicy["restartStrategy"] != "Recreate" || failurePolicy["rules"] != nil {
 		t.Fatalf("unexpected single-replica JobSet spec: %+v", top)
 	}
 	if ptr.Deref(spec.ActiveDeadlineSeconds, 0) != 600 || ptr.Deref(spec.BackoffLimit, -1) != 5 {
@@ -283,8 +284,10 @@ func TestSubmitSingleAndMultiReplica(t *testing.T) {
 	}
 	network, _, _ = unstructured.NestedMap(top, "network")
 	failurePolicy, _, _ = unstructured.NestedMap(top, "failurePolicy")
+	rules := []any{map[string]any{"action": "FailJobSet", "onJobFailureReasons": []any{"DeadlineExceeded"}}}
 	if network["enableDNSHostnames"] != true || network["publishNotReadyAddresses"] != true ||
-		failurePolicy["maxRestarts"] != int64(0) || failurePolicy["restartStrategy"] != "Recreate" {
+		failurePolicy["maxRestarts"] != int64(0) || failurePolicy["restartStrategy"] != "Recreate" ||
+		!reflect.DeepEqual(failurePolicy["rules"], rules) {
 		t.Fatalf("unexpected multi-replica JobSet spec: %+v", top)
 	}
 	worker := spec.Template
@@ -332,8 +335,8 @@ func TestSubmitSingleAndMultiReplica(t *testing.T) {
 		t.Fatalf("group members must fail fast, got backoffLimit %d", ptr.Deref(spec.BackoffLimit, -1))
 	}
 	failurePolicy, _, _ = unstructured.NestedMap(top, "failurePolicy")
-	if failurePolicy["maxRestarts"] != int64(3) {
-		t.Fatalf("maxRestarts = %v, want 3", failurePolicy["maxRestarts"])
+	if failurePolicy["maxRestarts"] != int64(3) || !reflect.DeepEqual(failurePolicy["rules"], rules) {
+		t.Fatalf("maxRestarts = %v, rules = %v, want 3 with the deadline rule", failurePolicy["maxRestarts"], failurePolicy["rules"])
 	}
 
 	// The longest name the webhook admits: 47 - digits(replicas-1) characters.
