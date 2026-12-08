@@ -58,7 +58,9 @@ restart that exceeds the timeout is evicted and requeued, losing the slot.
        - pod
        - deployment
    fairSharing:
-     enable: true
+     preemptionStrategies:
+     - LessThanOrEqualToFinalShare
+     - LessThanInitialShare
    managedJobsNamespaceSelector:
      matchExpressions:
        - key: next-hephaestus.io/tenant

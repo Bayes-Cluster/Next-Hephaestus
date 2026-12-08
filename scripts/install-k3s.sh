@@ -351,7 +351,9 @@ integrations:
   - pod
   - deployment
 fairSharing:
-  enable: true
+  preemptionStrategies:
+  - LessThanOrEqualToFinalShare
+  - LessThanInitialShare
 managedJobsNamespaceSelector:
   matchExpressions:
   - key: next-hephaestus.io/tenant
