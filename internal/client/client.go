@@ -76,7 +76,7 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+bearer)
+		setBearer(req.Header, bearer)
 		git = token
 	}
 	if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
@@ -95,6 +95,12 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 		}
 	}
 	return c.do(req)
+}
+
+// setBearer puts the tenant's bearer token on a request or handshake header; every
+// authenticated call in this package goes through it.
+func setBearer(header http.Header, bearer string) {
+	header.Set("Authorization", "Bearer "+bearer)
 }
 
 func (c *Client) do(req *http.Request) (*http.Response, error) {

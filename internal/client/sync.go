@@ -47,7 +47,7 @@ func (c *Client) SyncDevPod(ctx context.Context, name, dest string, archive io.R
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", "Bearer "+bearer)
+		setBearer(req.Header, bearer)
 	}
 	resp, err := c.do(req)
 	if err != nil {

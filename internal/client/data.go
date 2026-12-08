@@ -88,6 +88,15 @@ func (c *Client) RetryExport(ctx context.Context, id string) (out api.DataExport
 	return
 }
 
+// CancelExport cancels a queued or running export. A finished export answers 409.
+func (c *Client) CancelExport(ctx context.Context, id string) error {
+	path, err := resourcePath("/exports", id)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodPost, path+"/cancel", nil, nil)
+}
+
 func (c *Client) GetExport(ctx context.Context, id string) (out api.DataExport, err error) {
 	path, err := resourcePath("/exports", id)
 	if err != nil {

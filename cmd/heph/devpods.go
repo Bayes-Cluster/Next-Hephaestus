@@ -123,8 +123,46 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "follow logs as they arrive")
 	logs.Flags().IntVar(&tail, "tail", api.DefaultTailLines, "number of lines to read")
 	dev.AddCommand(logs)
+	dev.AddCommand(devWaitCommand(client))
 	addDevPodLifecycleCommands(dev, client)
 	return dev
+}
+
+// devWaitCommand waits until a DevPod settles: Running, or stopped for any reason. A timed-out
+// wait exits 124 like the job wait.
+func devWaitCommand(client func() (*heph.Client, error)) *cobra.Command {
+	var waitTimeout time.Duration
+	wait := &cobra.Command{
+		Use: "wait name", Short: "Wait for a development pod to settle", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if waitTimeout < 0 {
+				return fmt.Errorf("--wait-timeout must be non-negative")
+			}
+			c, err := client()
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if waitTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, waitTimeout)
+				defer cancel()
+			}
+			pod, err := c.WaitDevPod(ctx, args[0], "", 0)
+			if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			if printErr := printOutput(cmd, pod); printErr != nil {
+				return printErr
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return &exitError{code: waitTimedOut, err: fmt.Errorf("wait timed out for development pod %q", args[0])}
+			}
+			return nil
+		},
+	}
+	wait.Flags().DurationVar(&waitTimeout, "wait-timeout", 0, "maximum time to wait (0 means unlimited)")
+	return wait
 }
 
 // setupDevPod runs the setup once the new DevPod is ready. OpenExec waits for readiness, and the

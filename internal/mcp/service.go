@@ -19,12 +19,14 @@ type Service interface {
 	RetryArchiveRecovery(ctx context.Context, id string, version int, group string) (map[string]string, error)
 	GetExport(ctx context.Context, id string) (out api.DataExport, err error)
 	Cancel(ctx context.Context, name string) error
+	CancelExport(ctx context.Context, id string) error
 	CancelWorkflow(ctx context.Context, name string) error
 	CreateArtifact(ctx context.Context, req api.CreateArtifactRequest) (out api.Artifact, err error)
 	CreateDevPod(ctx context.Context, req api.CreateDevPodRequest) (out api.DevPodInfo, err error)
 	CreateVolume(ctx context.Context, req api.CreateVolumeRequest) (out api.VolumeInfo, err error)
 	Datasets(ctx context.Context, group string) (out []api.DatasetInfo, err error)
 	DeleteArtifact(ctx context.Context, id string) error
+	DeleteArtifactVersion(ctx context.Context, id string, version int) error
 	DeleteData(ctx context.Context, path string, recursive bool) error
 	DeleteDevPod(ctx context.Context, name string) error
 	DeleteVolume(ctx context.Context, name string) error
@@ -72,6 +74,7 @@ type Service interface {
 	UpdateArtifact(ctx context.Context, id string, req api.ArtifactPatch) (out api.Artifact, err error)
 	UpdateDevPod(ctx context.Context, name string, req api.UpdateDevPodRequest) (out api.DevPodInfo, err error)
 	Usage(ctx context.Context, group string) (out api.UsageSummary, err error)
+	UnpublishArtifact(ctx context.Context, id string) error
 	WhoAmI(ctx context.Context) (api.UserInfo, error)
 	DevPodLogExcerpt(ctx context.Context, name string, tail int, w io.Writer) error
 	WorkflowLogs(ctx context.Context, name, node string, tail int, follow bool, w io.Writer) error

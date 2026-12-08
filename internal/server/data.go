@@ -312,28 +312,35 @@ func (s server) retryExport(w http.ResponseWriter, r *http.Request, u api.UserIn
 	return storageResult(w, http.StatusAccepted, out, err)
 }
 
-// cancelExport cancels a queued or running export. A running attempt stops within one lease
-// renewal, because the renewal refuses to overwrite a canceled row. A finished export answers
-// 409, and only an id with no export at all answers 404.
-func (s server) cancelExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
-	if err := s.requireDataStore(u); err != nil {
-		return err
-	}
-	id := r.PathValue("id")
-	export, err := s.findExport(r.Context(), u, id)
+// doCancelExport cancels a queued or running export. A finished export answers 409, and only
+// an id with no export at all answers 404.
+func (s server) doCancelExport(ctx context.Context, u api.UserInfo, id string) error {
+	export, err := s.findExport(ctx, u, id)
 	if err != nil {
 		return err
 	}
 	if export.Status != "pending" && export.Status != "running" {
 		return denied("CONFLICT", "export already finished with status "+export.Status)
 	}
-	changed, err := s.db.CancelExport(r.Context(), u.TenantID, id)
+	changed, err := s.db.CancelExport(ctx, u.TenantID, id)
 	if err != nil {
 		return err
 	}
 	// The export finished between the read and the update; that is a conflict, not a miss.
 	if !changed {
 		return denied("CONFLICT", "export already finished")
+	}
+	return nil
+}
+
+// cancelExport cancels a queued or running export. A running attempt stops within one lease
+// renewal, because the renewal refuses to overwrite a canceled row.
+func (s server) cancelExport(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+	if err := s.requireDataStore(u); err != nil {
+		return err
+	}
+	if err := s.doCancelExport(r.Context(), u, r.PathValue("id")); err != nil {
+		return err
 	}
 	return storageResult(w, http.StatusNoContent, nil, nil)
 }
