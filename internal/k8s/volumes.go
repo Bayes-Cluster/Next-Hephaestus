@@ -411,7 +411,7 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 	var devpods *apps.DeploymentList
 	var jobsList *batch.JobList
 	var sets, workflows *unstructured.UnstructuredList
-	var dynamicErr error
+	var setsErr, workflowsErr error
 	group, gathered := errgroup.WithContext(ctx)
 	group.Go(func() error {
 		list, err := m.client.AppsV1().Deployments(ns).List(gathered, meta.ListOptions{LabelSelector: devSelector.String()})
@@ -433,7 +433,7 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 			sets = &unstructured.UnstructuredList{}
 			return nil
 		}
-		sets, dynamicErr = list, err
+		sets, setsErr = list, err
 		return nil
 	})
 	group.Go(func() error {
@@ -446,14 +446,17 @@ func (m *Storage) volumeUses(ctx context.Context, ns string) (map[string][]api.V
 			workflows = &unstructured.UnstructuredList{}
 			return nil
 		}
-		workflows, dynamicErr = list, err
+		workflows, workflowsErr = list, err
 		return nil
 	})
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	if dynamicErr != nil {
-		return nil, dynamicErr
+	if setsErr != nil {
+		return nil, setsErr
+	}
+	if workflowsErr != nil {
+		return nil, workflowsErr
 	}
 	for i := range devpods.Items {
 		d := &devpods.Items[i]
