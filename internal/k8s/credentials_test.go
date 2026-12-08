@@ -177,7 +177,7 @@ func TestWorkloadOwnerLive(t *testing.T) {
 		}, true},
 		{"running JobSet", func() bool { return live("u-alice", owner(jobSetKind, jobSetVersion, "running")) }, true},
 		{"terminal JobSet", func() bool { return live("u-alice", owner(jobSetKind, jobSetVersion, "done")) }, false},
-		{"missing JobSet", func() bool { return live("u-alice", owner(jobSetKind, jobSetVersion, "absent")) }, false},
+		{"missing JobSet keeps the Secret", func() bool { return live("u-alice", owner(jobSetKind, jobSetVersion, "absent")) }, true},
 		{"uid mismatch", func() bool {
 			o := owner(jobSetKind, jobSetVersion, "running")
 			o.UID = types.UID("uid-other")
@@ -187,7 +187,7 @@ func TestWorkloadOwnerLive(t *testing.T) {
 		{"finished Workflow", func() bool { return live("u-alice", owner("Workflow", workflowVersion, "finished")) }, false},
 		{"running DevPod", func() bool { return live("u-alice", owner("Deployment", "apps/v1", "live")) }, true},
 		{"stopped DevPod", func() bool { return live("u-alice", owner("Deployment", "apps/v1", "stopped")) }, false},
-		{"missing DevPod", func() bool { return live("u-alice", owner("Deployment", "apps/v1", "absent")) }, false},
+		{"missing DevPod keeps the Secret", func() bool { return live("u-alice", owner("Deployment", "apps/v1", "absent")) }, true},
 		{"unknown kind", func() bool { return live("u-alice", owner("DaemonSet", "apps/v1", "live")) }, false},
 	}
 	for _, tc := range cases {

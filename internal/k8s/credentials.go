@@ -28,9 +28,11 @@ var secretsResource = schema.GroupVersionResource{Version: "v1", Resource: "secr
 // workloadOwnerLive reports whether an owner reference still names an object that can start
 // pods consuming its mounted Secrets: it exists in the informer cache under the same UID, is
 // not being deleted and has not reached a terminal state (a JobSet's terminalState, a
-// Workflow's Succeeded/Failed/Error phase, or a DevPod Deployment's stop reason). A cache
-// that cannot answer yet keeps the owner alive — a caller that cannot see must never delete
-// on a guess — while a cache that shows the object gone or finished answers false.
+// Workflow's Succeeded/Failed/Error phase, or a DevPod Deployment's stop reason). Anything
+// the cache cannot answer — not synced yet, a lookup error, a miss that could be a disconnected
+// informer — keeps the owner alive, because a caller that cannot see must never delete on a
+// guess; only a positively seen finished or replaced owner answers false. A deleted owner's
+// Secret is removed by Kubernetes garbage collection, so keeping it on a miss is safe.
 func (m *dependencies) workloadOwnerLive(namespace string, owner meta.OwnerReference) bool {
 	if m.workloadCache == nil {
 		return true
@@ -55,7 +57,8 @@ func (m *dependencies) workloadOwnerLive(namespace string, owner meta.OwnerRefer
 	}
 	obj, found, err := informer.GetIndexer().GetByKey(namespace + "/" + owner.Name)
 	if err != nil || !found {
-		return false
+		// A miss can be a disconnected informer: keep the Secret.
+		return true
 	}
 	if u, ok := obj.(*unstructured.Unstructured); ok {
 		if u.GetDeletionTimestamp() != nil || u.GetUID() != owner.UID {
