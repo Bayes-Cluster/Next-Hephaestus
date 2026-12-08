@@ -17,6 +17,9 @@ const (
 	forwardIdleTTL = 5 * time.Minute
 	// forwardSweepInterval is how often idle tunnels are collected.
 	forwardSweepInterval = time.Minute
+	// forwardActivityWindow throttles the tunnel's DevPod activity touch to one per window
+	// under traffic, the same rate the per-request path used through activity().
+	forwardActivityWindow = 10 * time.Second
 )
 
 // forwardPool keeps one port-forward tunnel per (namespace, pod, port) and shares it across
@@ -25,10 +28,11 @@ const (
 // one channel per DevPod port. A tunnel whose pod died closes its dead channel, so the next
 // acquire rebuilds; the sweep collects tunnels idle past the TTL.
 type forwardPool struct {
-	dialer  proxy.ForwardDialer
-	idleTTL time.Duration
-	mu      sync.Mutex
-	entries map[string]*forwardEntry
+	dialer         proxy.ForwardDialer
+	idleTTL        time.Duration
+	activityWindow time.Duration
+	mu             sync.Mutex
+	entries        map[string]*forwardEntry
 }
 
 type forwardEntry struct {
@@ -41,7 +45,8 @@ type forwardEntry struct {
 }
 
 func newForwardPool(dialer proxy.ForwardDialer) *forwardPool {
-	return &forwardPool{dialer: dialer, idleTTL: forwardIdleTTL, entries: make(map[string]*forwardEntry)}
+	return &forwardPool{dialer: dialer, idleTTL: forwardIdleTTL, activityWindow: forwardActivityWindow,
+		entries: make(map[string]*forwardEntry)}
 }
 
 func (p *forwardPool) finished(e *forwardEntry) bool {
@@ -77,9 +82,20 @@ func (p *forwardPool) acquire(ctx context.Context, ns, pod string, port int, tou
 		cancel()
 		return "", nil, nil, err
 	}
-	// No idle timer here: an idle DevPod must be allowed to sleep, and only connections
-	// that actually carry traffic count as activity.
+	// Only connections that actually carry traffic count as activity, throttled to one
+	// touch per window: an unthrottled touch on every socket chunk would put a Deployment
+	// read on the data path. An idle tunnel never touches, so an idle DevPod can sleep.
+	var bumpMu sync.Mutex
+	var bumpNext time.Time
+	window := p.activityWindow
 	bump := func() {
+		bumpMu.Lock()
+		if !bumpNext.IsZero() && time.Now().Before(bumpNext) {
+			bumpMu.Unlock()
+			return
+		}
+		bumpNext = time.Now().Add(window)
+		bumpMu.Unlock()
 		timeout, cancel := context.WithTimeout(dialCtx, 2*time.Second)
 		defer cancel()
 		_ = touch(timeout)
@@ -146,16 +162,27 @@ func (p *forwardPool) sweep() {
 	}
 }
 
-// run sweeps on an interval until ctx ends.
+// run sweeps on an interval until ctx ends, then cancels every tunnel so a shutdown leaves
+// no detached dial contexts behind.
 func (p *forwardPool) run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			p.close()
 			return
 		case <-ticker.C:
 			p.sweep()
 		}
+	}
+}
+
+// close cancels every pooled tunnel.
+func (p *forwardPool) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, e := range p.entries {
+		p.evictLocked(key, e)
 	}
 }

@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -15,16 +18,22 @@ type scriptedDialer struct {
 	dials     int
 	addresses []string
 	deads     []chan struct{}
+	ctxs      []context.Context
 	err       error
+	override  string // when set, handed out instead of a synthetic address
 }
 
-func (d *scriptedDialer) DialForward(_ context.Context, _, _ string, _ int) (string, <-chan struct{}, error) {
+func (d *scriptedDialer) DialForward(ctx context.Context, _, _ string, _ int) (string, <-chan struct{}, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dials++
 	dead := make(chan struct{})
 	d.deads = append(d.deads, dead)
-	address := fmt.Sprintf("127.0.0.1:%d", 20000+d.dials)
+	d.ctxs = append(d.ctxs, ctx)
+	address := d.override
+	if address == "" {
+		address = fmt.Sprintf("127.0.0.1:%d", 20000+d.dials)
+	}
 	d.addresses = append(d.addresses, address)
 	return address, dead, d.err
 }
@@ -165,5 +174,86 @@ func TestForwardPoolConcurrentAcquire(t *testing.T) {
 	}
 	if pool.entries["u-alice/dev/8888"].inflight != 0 {
 		t.Fatalf("inflight = %d after all releases", pool.entries["u-alice/dev/8888"].inflight)
+	}
+}
+
+// TestForwardPoolThrottlesActivity pins the data-path contract: the tunnel's touch runs at
+// most once per activity window no matter how many socket chunks carry traffic, and an idle
+// tunnel never touches at all.
+func TestForwardPoolThrottlesActivity(t *testing.T) {
+	ctx := context.Background()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	dialer := &scriptedDialer{override: listener.Addr().String()}
+	pool := newForwardPool(dialer)
+	pool.idleTTL = time.Minute
+	pool.activityWindow = 25 * time.Millisecond
+	var touches atomic.Int64
+	_, transport, release, err := pool.acquire(ctx, "u-alice", "dev", 8888, func(context.Context) error {
+		touches.Add(1)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := transport.(*http.Transport).DialContext(ctx, "tcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := conn.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	got := touches.Load()
+	if got == 0 {
+		t.Fatal("carrying traffic never touched the DevPod")
+	}
+	if got >= 50 {
+		t.Fatalf("activity touch ran %d times for 100 writes, the throttle failed", got)
+	}
+	before := touches.Load()
+	time.Sleep(75 * time.Millisecond)
+	if touches.Load() != before {
+		t.Fatal("an idle tunnel touched the DevPod")
+	}
+	release()
+}
+
+// TestForwardPoolCloseCancelsTunnels pins the shutdown contract: run's context ending
+// cancels every pooled tunnel's dial context and empties the pool.
+func TestForwardPoolCloseCancelsTunnels(t *testing.T) {
+	ctx := context.Background()
+	dialer := &scriptedDialer{}
+	pool := newForwardPool(dialer)
+	sweepCtx, cancelSweep := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		pool.run(sweepCtx, time.Minute)
+		close(done)
+	}()
+	if _, _, release, err := pool.acquire(ctx, "u-alice", "dev", 8888, noopTouch); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
+	}
+	cancelSweep()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop after its context ended")
+	}
+	if len(pool.entries) != 0 {
+		t.Fatalf("close left %d tunnels pooled", len(pool.entries))
+	}
+	dialer.mu.Lock()
+	dialCtx := dialer.ctxs[0]
+	dialer.mu.Unlock()
+	if dialCtx.Err() == nil {
+		t.Fatal("the tunnel's dial context survived shutdown")
 	}
 }
