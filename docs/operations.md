@@ -175,8 +175,11 @@ copied into a `heph-git-*` Secret. DevPods clone into
 `/workspace/devpods/<name>` (surfaced as `git_path`); a restart, resize, or
 stop/start re-uses the existing checkout when its origin still matches the
 request and the requested commit is HEAD or an ancestor of it — a user's own
-commits survive — and re-clones fresh on an origin mismatch, a rebuilt name
-pointing at another repository, or an interrupted clone. The credential mount
+commits survive, and a rebuilt name over a leftover tree keeps the newer tree
+and any uncommitted files when the new request names an older commit. A
+rebase that drops the requested commit, an origin mismatch, a rebuilt name
+pointing at another repository, or an interrupted clone sweeps the tree and
+re-clones fresh. The credential mount
 is `Optional` so those cycles keep working after an unbind or a sweep. A
 secret bound for Git is refused as `env_secrets` on every submit path: the
 main container must never see the plaintext token.
