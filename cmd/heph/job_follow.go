@@ -14,10 +14,11 @@ import (
 const terminalLogDrainTimeout = 15 * time.Second
 
 type podLogReader struct {
-	pod      api.PodStatusInfo
-	liveDone chan struct{}
-	cursor   string
-	writeErr error
+	pod       api.PodStatusInfo
+	liveDone  chan struct{}
+	cursor    string
+	writeErr  error
+	delivered int
 }
 
 func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostics io.Writer) (api.JobInfo, error) {
@@ -46,6 +47,7 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 				return err
 			}
 			reader.cursor = event.Cursor
+			reader.delivered++
 			return nil
 		}
 		const maxAttempts = 4
@@ -53,7 +55,13 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 			if readCtx.Err() != nil || reader.writeErr != nil {
 				break
 			}
+			reader.delivered = 0
 			err := c.JobLogRecords(readCtx, name, pod, reader.cursor, follow, emit, warn)
+			if reader.delivered > 0 {
+				// The stream worked before it dropped: a follow over a proxy that times out
+				// idle connections gets a fresh budget instead of dying after four drops.
+				attempt = 0
+			}
 			switch {
 			case reader.writeErr != nil:
 				warn(reader.writeErr.Error())
@@ -79,9 +87,12 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 	for {
 		job, err := c.GetJob(ctx, name)
 		if err != nil {
-			return job, err
-		}
-		if job.Terminal() {
+			// A poll the machinery refused to answer rides out on the next tick; the
+			// workload's own answers, and the caller leaving, end the follow.
+			if !heph.IsTransient(err) || ctx.Err() != nil {
+				return job, err
+			}
+		} else if job.Terminal() {
 			stopLive()
 			for _, pod := range job.Pods {
 				key := podLogKey(pod)
@@ -104,25 +115,26 @@ func followJob(ctx context.Context, c *heph.Client, name string, out, diagnostic
 			}
 			streams.Wait()
 			return job, ctx.Err()
-		}
-		for _, pod := range job.Pods {
-			switch pod.Phase {
-			case "Running", "Succeeded", "Failed":
-			default:
-				continue
+		} else {
+			for _, pod := range job.Pods {
+				switch pod.Phase {
+				case "Running", "Succeeded", "Failed":
+				default:
+					continue
+				}
+				key := podLogKey(pod)
+				if pods[key] != nil {
+					continue
+				}
+				reader := &podLogReader{pod: pod, liveDone: make(chan struct{})}
+				pods[key] = reader
+				streams.Add(1)
+				go func() {
+					defer streams.Done()
+					defer close(reader.liveDone)
+					read(live, reader, true, time.Second)
+				}()
 			}
-			key := podLogKey(pod)
-			if pods[key] != nil {
-				continue
-			}
-			reader := &podLogReader{pod: pod, liveDone: make(chan struct{})}
-			pods[key] = reader
-			streams.Add(1)
-			go func() {
-				defer streams.Done()
-				defer close(reader.liveDone)
-				read(live, reader, true, time.Second)
-			}()
 		}
 		select {
 		case <-ctx.Done():

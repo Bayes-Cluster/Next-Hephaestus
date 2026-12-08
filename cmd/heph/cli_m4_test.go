@@ -46,14 +46,16 @@ func TestSyncTransient(t *testing.T) {
 		{fmt.Errorf("Put %q: connection refused", "http://x"), false},
 		{io.EOF, true},
 		{errors.New("oauth2: token expired"), false},
-		// A proxy's bodiless gateway rejection is the proxy, not the workload.
-		{errors.New("server returned HTTP 502 Bad Gateway"), true},
-		{errors.New("server returned HTTP 503 Service Unavailable"), true},
-		{errors.New("server returned HTTP 500 Internal Server Error"), false},
-		{errors.New("server returned HTTP 404 Not Found"), false},
+		// A proxy's bodiless gateway rejection is the proxy, not the workload: the typed
+		// status answers, not the message's text.
+		{&heph.StatusError{Status: 502, Text: "server returned HTTP 502 Bad Gateway"}, true},
+		{&heph.StatusError{Status: 503, Text: "server returned HTTP 503 Service Unavailable"}, true},
+		{&heph.StatusError{Status: 500, Text: "server returned HTTP 500 Internal Server Error"}, false},
+		{&heph.StatusError{Status: 404, Text: "server returned HTTP 404 Not Found"}, false},
+		{errors.New("server returned HTTP 502 Bad Gateway"), false},
 	} {
-		if got := syncTransient(tc.err); got != tc.transient {
-			t.Errorf("syncTransient(%v) = %v", tc.err, got)
+		if got := heph.IsTransient(tc.err); got != tc.transient {
+			t.Errorf("IsTransient(%v) = %v", tc.err, got)
 		}
 	}
 }
@@ -96,23 +98,15 @@ func TestRenderMoney(t *testing.T) {
 	}
 }
 
-// proxyStatus reads the status out of the client's code-less gateway errors.
-func TestProxyStatus(t *testing.T) {
-	for _, tc := range []struct {
-		err   error
-		want  int
-		found bool
-	}{
-		{errors.New("server returned HTTP 502 Bad Gateway"), 502, true},
-		{errors.New("server returned HTTP 503 Service Unavailable"), 503, true},
-		{errors.New("server returned HTTP 500 Internal Server Error"), 0, false},
-		{errors.New("server returned HTTP 404 Not Found"), 0, false},
-		{io.EOF, 0, false},
-		{nil, 0, false},
-	} {
-		got, found := proxyStatus(tc.err)
-		if got != tc.want || found != tc.found {
-			t.Errorf("proxyStatus(%v) = %d/%v, want %d/%v", tc.err, got, found, tc.want, tc.found)
-		}
+// The client's code-less gateway rejection carries its status as data, and the message keeps
+// the format callers printed for years.
+func TestStatusError(t *testing.T) {
+	err := &heph.StatusError{Status: 502, Text: "server returned HTTP 502 Bad Gateway"}
+	if err.Error() != "server returned HTTP 502 Bad Gateway" {
+		t.Fatalf("message = %q", err.Error())
+	}
+	var status *heph.StatusError
+	if !errors.As(error(err), &status) || status.Status != 502 {
+		t.Fatalf("errors.As lost the status: %+v", status)
 	}
 }

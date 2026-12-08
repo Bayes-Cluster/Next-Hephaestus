@@ -351,6 +351,62 @@ func TestFollowJobTerminalHonorsWaitTimeout(t *testing.T) {
 	}
 }
 
+// A live stream that delivers records before a proxy drops it earns a fresh retry budget:
+// hours of output survive any number of idle-connection drops, while four consecutive
+// no-output failures still end the read (TestFollowJobWarnsAfterRetryExhaustion).
+func TestFollowJobSurvivesDeliveredStreamDrops(t *testing.T) {
+	var drops atomic.Int32
+	const totalDrops = 6
+	var want strings.Builder
+	for n := 1; n <= totalDrops; n++ {
+		fmt.Fprintf(&want, "[worker] line-%d\n", n)
+	}
+	want.WriteString("[worker] drained at completion\n")
+	runFollowTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/jobs/example" {
+			if drops.Load() >= totalDrops {
+				fmt.Fprint(w, `{"status":"Succeeded","pods":[{"name":"worker","phase":"Succeeded"}]}`)
+			} else {
+				fmt.Fprint(w, `{"status":"Running","pods":[{"name":"worker","phase":"Running"}]}`)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Query().Get("follow") == "false" {
+			writeFollowTestRecord(w, "worker", "drained at completion", 1)
+			fmt.Fprint(w, "event: complete\ndata: {}\n\n")
+			return
+		}
+		n := drops.Add(1)
+		if n <= totalDrops {
+			w.Header().Set("Content-Length", "4096")
+			writeFollowTestRecord(w, "worker", fmt.Sprintf("line-%d", n), 1)
+			return
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}, nil, want.String(), "")
+}
+
+// A poll of the job that the machinery refused to answer — a gateway 502 without an API
+// error body — rides out on the next tick instead of ending the follow.
+func TestFollowJobRidesOutTransientJobPolls(t *testing.T) {
+	var polls atomic.Int32
+	runFollowTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/jobs/example" {
+			if polls.Add(1) <= 2 {
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusBadGateway)
+				fmt.Fprint(w, "502 Bad Gateway")
+				return
+			}
+			fmt.Fprint(w, `{"status":"Succeeded","pods":[]}`)
+			return
+		}
+		t.Errorf("unexpected records request %s", r.URL)
+	}, nil, "", "")
+}
+
 func writeFollowTestRecord(w io.Writer, pod, line string, occurrence int) {
 	fmt.Fprintf(w, "data: {\"pod\":%q,\"line\":%q,\"cursor\":%q}\n\n", pod, line, fmt.Sprintf("%s/%d", testLogTime, occurrence))
 }
