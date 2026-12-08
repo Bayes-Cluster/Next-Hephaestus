@@ -87,8 +87,8 @@ func TestMetricScanBudget(t *testing.T) {
 		collector: jobs.Transfers, identities: &identityCache{}, ensures: &ensureCache{},
 		signer:      auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
 		browseSlots: make(chan struct{}, 4), metricSlots: make(chan struct{}, 4)}
-	metricsRoute := s.protected(s.jobHistoryMetrics)
-	filesRoute := s.protected(s.withBrowseBudget(s.browseJob))
+	metricsRoute := s.protect(accessPending, s.jobHistoryMetrics)
+	filesRoute := s.protect(accessActive, s.withBrowseBudget(s.browseJob))
 	const (
 		metricsPattern = "GET /api/v1/job-history/{uid}/metrics"
 		filesPattern   = "GET /api/v1/job-history/{uid}/files"
@@ -235,7 +235,7 @@ func TestJobMetricsCollection(t *testing.T) {
 		r.Pattern = "GET /api/v1/job-history/{uid}/metrics"
 		r.SetPathValue("uid", uid)
 		w := httptest.NewRecorder()
-		s.protected(s.jobHistoryMetrics).ServeHTTP(w, r)
+		s.protect(accessPending, s.jobHistoryMetrics).ServeHTTP(w, r)
 		return w
 	}
 	fixture := func(more bool, offset int64) storage.MetricBatch {

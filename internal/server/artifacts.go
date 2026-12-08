@@ -15,8 +15,8 @@ import (
 )
 
 func (s server) registerArtifacts(mux *routes) {
-	register := func(pattern string, next handler) {
-		mux.HandleFunc(pattern, s.protected(func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
+	register := func(level access, pattern string, next handler) {
+		mux.HandleFunc(pattern, s.protect(level, func(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 			if s.db == nil {
 				return denied("UNAVAILABLE", "persistent storage is unavailable")
 			}
@@ -27,29 +27,29 @@ func (s server) registerArtifacts(mux *routes) {
 			return err
 		}))
 	}
-	register("GET /api/v1/artifacts", s.listArtifacts)
-	register("POST /api/v1/artifacts", s.createArtifact)
-	register("GET /api/v1/artifacts/{id}", s.getArtifact)
-	register("GET /api/v1/artifact-versions/{id}/files", s.withBrowseBudget(s.browseArtifact))
-	register("GET /api/v1/job-history/{uid}/files", s.withBrowseBudget(s.browseJob))
-	register("PATCH /api/v1/artifacts/{id}", s.updateArtifact)
-	register("POST /api/v1/artifacts/{id}/versions", s.createArtifactVersion)
-	register("POST /api/v1/artifacts/{id}/publish", s.publishArtifact)
-	register("POST /api/v1/artifacts/{id}/unpublish", s.unpublishArtifact)
-	register("POST /api/v1/artifacts/{id}/versions/{version}/withdraw", s.withdrawArtifact)
-	register("DELETE /api/v1/artifacts/{id}/versions/{version}", s.deleteArtifactVersion)
-	register("POST /api/v1/artifacts/{id}/import", s.importArtifact)
-	register("POST /api/v1/artifacts/{id}/uploads", s.startArtifactUpload)
-	register("POST /api/v1/artifacts/{id}/uploads/{upload}", s.confirmArtifactUpload)
-	register("POST /api/v1/artifacts/{id}/retry-recovery", s.retryArchiveRecovery)
-	register("POST /api/v1/job-history/{uid}/artifact", s.saveJobArtifact)
-	register("DELETE /api/v1/artifacts/{id}", s.deleteArtifact)
-	register("GET /api/v1/admin/artifacts/pending", s.pendingArtifacts)
-	register("POST /api/v1/admin/artifacts/{id}/approve", s.decideArtifact(api.ApprovalDecision{Approve: true}))
-	register("POST /api/v1/admin/artifacts/{id}/reject", s.decideArtifact(api.ApprovalDecision{}))
-	register("GET /api/v1/admin/storage/settings", s.storageSettings)
-	register("PATCH /api/v1/admin/storage/settings", s.updateStorageSettings)
-	register("PATCH /api/v1/admin/storage/settings/tenants/{id}", s.updateTenantStorageSettings)
+	register(accessActive, "GET /api/v1/artifacts", s.listArtifacts)
+	register(accessActive, "POST /api/v1/artifacts", s.createArtifact)
+	register(accessActive, "GET /api/v1/artifacts/{id}", s.getArtifact)
+	register(accessActive, "GET /api/v1/artifact-versions/{id}/files", s.withBrowseBudget(s.browseArtifact))
+	register(accessActive, "GET /api/v1/job-history/{uid}/files", s.withBrowseBudget(s.browseJob))
+	register(accessActive, "PATCH /api/v1/artifacts/{id}", s.updateArtifact)
+	register(accessActive, "POST /api/v1/artifacts/{id}/versions", s.createArtifactVersion)
+	register(accessActive, "POST /api/v1/artifacts/{id}/publish", s.publishArtifact)
+	register(accessActive, "POST /api/v1/artifacts/{id}/unpublish", s.unpublishArtifact)
+	register(accessActive, "POST /api/v1/artifacts/{id}/versions/{version}/withdraw", s.withdrawArtifact)
+	register(accessActive, "DELETE /api/v1/artifacts/{id}/versions/{version}", s.deleteArtifactVersion)
+	register(accessActive, "POST /api/v1/artifacts/{id}/import", s.importArtifact)
+	register(accessActive, "POST /api/v1/artifacts/{id}/uploads", s.startArtifactUpload)
+	register(accessActive, "POST /api/v1/artifacts/{id}/uploads/{upload}", s.confirmArtifactUpload)
+	register(accessActive, "POST /api/v1/artifacts/{id}/retry-recovery", s.retryArchiveRecovery)
+	register(accessActive, "POST /api/v1/job-history/{uid}/artifact", s.saveJobArtifact)
+	register(accessActive, "DELETE /api/v1/artifacts/{id}", s.deleteArtifact)
+	register(accessAdmin, "GET /api/v1/admin/artifacts/pending", s.pendingArtifacts)
+	register(accessAdmin, "POST /api/v1/admin/artifacts/{id}/approve", s.decideArtifact(api.ApprovalDecision{Approve: true}))
+	register(accessAdmin, "POST /api/v1/admin/artifacts/{id}/reject", s.decideArtifact(api.ApprovalDecision{}))
+	register(accessAdmin, "GET /api/v1/admin/storage/settings", s.storageSettings)
+	register(accessAdmin, "PATCH /api/v1/admin/storage/settings", s.updateStorageSettings)
+	register(accessAdmin, "PATCH /api/v1/admin/storage/settings/tenants/{id}", s.updateTenantStorageSettings)
 }
 
 func (s server) listArtifacts(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
