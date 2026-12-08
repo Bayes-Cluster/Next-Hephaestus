@@ -392,11 +392,26 @@ func (s remoteService) CreateDevPod(ctx context.Context, req api.CreateDevPodReq
 	if err != nil {
 		return *new(api.DevPodInfo), err
 	}
+	caller := ctx.Value(remoteCallerKey{}).(remoteCaller)
 
-	out, err = s.doCreateDevPod(ctx, u, req)
+	out, err = s.doCreateDevPod(ctx, u, req, caller.gitToken, caller.gitUsername)
 	if err == nil && s.db != nil {
 		s.auditWorkload(ctx, u, "POST", "devpods")
 	}
+	return out, remoteError(err)
+}
+
+// ListGitCredentials exposes the tenant's Git host bindings. The metadata only names the
+// binding; the plaintext token stays in the vault.
+func (s remoteService) ListGitCredentials(ctx context.Context) ([]api.GitCredentialBinding, error) {
+	ctx, u, err := s.prepare(ctx, accessActive, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireDataStore(u); err != nil {
+		return nil, err
+	}
+	out, err := s.db.GitCredentials(ctx, u.TenantID)
 	return out, remoteError(err)
 }
 

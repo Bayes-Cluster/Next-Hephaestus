@@ -64,7 +64,14 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		if err := applyStorage(&input.WorkloadStorage); err != nil {
 			return err
 		}
-		result, err := c.CreateDevPod(cmd.Context(), input)
+		ctx := cmd.Context()
+		// A checkout in the working directory rides along: the DevPod clones its origin at the
+		// current commit. Outside a checkout the DevPod starts empty, as before.
+		if repo, err := heph.GitContext(ctx, ".", false); err == nil {
+			input.Git = &api.GitContext{RepoURL: repo.RepoURL, CommitSHA: repo.CommitSHA}
+			ctx = submissionGitContext(cmd, ".", repo.RepoURL)
+		}
+		result, err := c.CreateDevPod(ctx, input)
 		if err != nil {
 			return err
 		}

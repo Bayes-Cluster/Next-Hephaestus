@@ -28,7 +28,7 @@ func permitsTokenREST(scope []string, pattern string) bool {
 	switch pattern {
 	case "GET /api/v1/me", "GET /api/v1/groups", "GET /api/v1/groups/{id}",
 		"GET /api/v1/groups/{id}/member-lookup",
-		"GET /api/v1/storage-classes", "GET /api/v1/storage-sources",
+		"GET /api/v1/storage-classes", "GET /api/v1/storage-sources", "GET /api/v1/git-credentials",
 		"GET /api/v1/flavors", "GET /api/v1/images", "GET /api/v1/datasets", "GET /api/v1/quota",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{name}", "GET /api/v1/jobs/{name}/logs",
 		"GET /api/v1/jobs/{name}/wait", "GET /api/v1/jobs/{name}/metrics",
@@ -49,6 +49,7 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"POST /api/v1/devpods", "PATCH /api/v1/devpods/{name}", "DELETE /api/v1/devpods/{name}",
 		"POST /api/v1/devpods/{name}/start", "POST /api/v1/devpods/{name}/stop",
 		"POST /api/v1/devpods/{name}/exec", "POST /api/v1/devpods/{name}/sync",
+		"POST /api/v1/git-credentials", "DELETE /api/v1/git-credentials/{host}",
 		"POST /api/v1/data/presign-upload", "POST /api/v1/data/presign-download",
 		"POST /api/v1/volumes", "PATCH /api/v1/volumes/{name}", "DELETE /api/v1/volumes/{name}",
 		"POST /api/v1/artifacts", "PATCH /api/v1/artifacts/{id}", "DELETE /api/v1/artifacts/{id}",

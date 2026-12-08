@@ -16,6 +16,13 @@ type localJobInput struct {
 	UseLocalGitCredential bool `json:"use_local_git_credential,omitempty" jsonschema:"Look up a credential using the local Git helper for this checkout"`
 }
 
+// localDevPodInput mirrors create_devpod with the checkout fields the local Git context fills in.
+type localDevPodInput struct {
+	api.CreateDevPodRequest
+	WorkingDir            string `json:"working_dir,omitempty" jsonschema:"Local Git checkout to clone into the DevPod"`
+	UseLocalGitCredential bool   `json:"use_local_git_credential,omitempty" jsonschema:"Look up a credential using the local Git helper for this checkout"`
+}
+
 func localGitWarning(message string) { slog.Warn(message) }
 
 func NewServer(c *client.Client) *sdk.Server {
@@ -47,6 +54,23 @@ func NewServer(c *client.Client) *sdk.Server {
 				ctx = client.WithLocalGitCredential(ctx, in.WorkingDir, req.Git.RepoURL, localGitWarning)
 			}
 			return c.Submit(ctx, req)
+		})
+		mcp.AddTool(server, "create_devpod", "Create an interactive development pod that clones a local Git checkout into /workspace/devpods/<name>. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time, 0 uses the platform default and a negative value turns the limit off", func(ctx context.Context, in localDevPodInput) (api.DevPodInfo, error) {
+			req := in.CreateDevPodRequest
+			if in.UseLocalGitCredential && in.WorkingDir == "" {
+				return api.DevPodInfo{}, fmt.Errorf("use_local_git_credential requires working_dir")
+			}
+			if in.WorkingDir != "" {
+				repo, err := client.GitContext(ctx, in.WorkingDir, false)
+				if err != nil {
+					return api.DevPodInfo{}, err
+				}
+				req.Git = &api.GitContext{RepoURL: repo.RepoURL, CommitSHA: repo.CommitSHA}
+				if in.UseLocalGitCredential {
+					ctx = client.WithLocalGitCredential(ctx, in.WorkingDir, repo.RepoURL, localGitWarning)
+				}
+			}
+			return c.CreateDevPod(ctx, req)
 		})
 		mcp.AddTool(server, "submit_workflow", mcp.WorkflowDescription, func(ctx context.Context, in struct {
 			api.SubmitWorkflowRequest

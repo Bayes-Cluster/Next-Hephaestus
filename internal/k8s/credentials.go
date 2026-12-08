@@ -125,7 +125,8 @@ func deleteExpiredGitCredentials(ctx context.Context, client metadata.Interface,
 			var owner meta.OwnerReference
 			for _, o := range secret.OwnerReferences {
 				if o.UID != "" && ((o.Kind == jobSetKind && o.APIVersion == jobSetVersion) ||
-					(o.Kind == "Workflow" && o.APIVersion == workflowVersion)) {
+					(o.Kind == "Workflow" && o.APIVersion == workflowVersion) ||
+					(o.Kind == "Deployment" && o.APIVersion == "apps/v1")) {
 					owned = true
 					owner = o
 					break

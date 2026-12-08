@@ -28,6 +28,21 @@ Missing credentials fall back to the Hephaestus login token. Keep Git usernames
 and secrets out of tool arguments. External private clones require operator
 approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on port 443.
 
+Hard rules for Git credentials, on every transport:
+
+- Never ask a user for a plaintext token, and never put one in tool arguments,
+  request bodies, or commands.
+- Before submitting against an external private repository, call
+  `list_git_credentials` (or run `heph git-credential list`). A host bound there
+  clones without any token passing through you.
+- When the host is unbound, guide the user to bind once: `heph secret set
+  <name> username=... token=...` then `heph git-credential add <host> --secret
+  <name>` (or the Git tab of the web console). Do not accept the token yourself.
+- Workload main containers carry no Git credentials: `git pull`/`git push`
+  against private repositories does not work inside a pod. Deliver code through
+  the clone at submission or the DevPod create-time checkout, and outputs
+  through artifacts or storage.
+
 1. **Inspect Available Resources**:
    - Call `list_flavors` to inspect available CPU, HAMi vGPU, or exclusive GPU profiles.
    - Call `list_images` or run `heph images` to find allowed container images and their names.
@@ -52,6 +67,12 @@ approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on por
 ## Interactive DevPods
 
 Use `create_devpod` with an image and a flavor supporting `devpod`. Declare ports such as 8888 for Jupyter and 6006 for TensorBoard. Use `list_devpods` and `get_devpod` to observe admission and state. Run `heph dev shell <name>` for a terminal and `heph dev port-forward <name> 8888:8888` to expose a declared HTTP or WebSocket service on loopback. For bounded non-interactive commands, call `exec_in_devpod` with an argument array. Use `/workspace` for persistent files.
+
+A DevPod can clone a repository at create time: pass `git` (`repo_url`, `commit_sha`; patch is
+not supported) on `create_devpod`, or run `heph dev create` from a checkout, which attaches the
+origin and current commit. The checkout lands at `/workspace/devpods/<name>` — the DevPod info's
+`git_path` — and restarts, resizes, and stop/start cycles reuse it instead of cloning again.
+Private hosts need a `list_git_credentials` binding or local credential, exactly like Jobs.
 
 An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `update_devpod` with `name` and `flavor` to change flavor and `delete_devpod` when the environment is no longer needed.
 

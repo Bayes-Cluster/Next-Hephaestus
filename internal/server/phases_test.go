@@ -256,7 +256,7 @@ func TestDevPodWakePolicy(t *testing.T) {
 	h := New(cfg, v, tenant.New(client, dyn, cfg), manager, nil, nil, Options{Store: db})
 	if _, err := manager.DevPods.CreateDevPod(config.WithGroup(t.Context(), api.Group{ID: "lab"}), u.Namespace, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888},
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	deployments := client.AppsV1().Deployments(u.Namespace)

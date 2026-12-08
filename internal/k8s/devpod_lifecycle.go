@@ -217,7 +217,7 @@ func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 			}
 		}
 	}
-	resized := m.jobs.podTemplate(api.SubmitJobRequest{}, f, "", "", false, nil).Spec
+	resized := m.jobs.podTemplate(api.SubmitJobRequest{}, f, "", gitInputs{}, nil).Spec
 	spec.Containers[0].Resources = resized.Containers[0].Resources
 	spec.NodeSelector = resized.NodeSelector
 	spec.Tolerations = resized.Tolerations

@@ -75,6 +75,7 @@ type defaultGroupInput struct {
 const serverInstructions = `Start with whoami and list_groups: most tools act under a group and take a "group" argument that defaults to your default group (set_default_group changes it).
 Use DevPods (create_devpod, exec_in_devpod) for interactive debugging and one-off checks; use submit_job for batch runs and submit_workflow for multi-step pipelines.
 Prefer wait_for_job, wait_for_workflow, and wait_for_devpod over polling list/get; they return the latest state at the timeout instead of failing.
+Git credentials: never ask a user for a plaintext token or put one in tool arguments — call list_git_credentials first; a host bound there clones private repositories without any token passing through you, and unbound hosts need the user to bind once (secret add + git-credential add on the CLI or the web console). Workload main containers carry no Git credentials: git pull/push against private repositories does not work inside a pod.
 Storage URIs: workspace:/path is your workspace, vol:<name>:/path a mounted volume, s3://prefix the tenant bucket, ext-s3://source/prefix an external source; mounts take vol:<name>:/path[:ro] or dataset:<name>:/path (read-only).`
 
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
@@ -149,9 +150,12 @@ func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
 		datasets, err := c.Datasets(ctx, in.Group)
 		return listOf(datasets), err
 	})
+	// The local-git servers (stdio) override the submissions and DevPod creation with variants
+	// that read the checkout and its credential helper; the remote server takes the request as is.
 	if registerSubmissions == nil {
 		AddTool(server, "submit_job", "Submit a Job with explicit Git repository, commit, and optional patch", c.Submit)
 		AddTool(server, "submit_workflow", WorkflowDescription, c.SubmitWorkflow)
+		AddTool(server, "create_devpod", "Create an interactive development pod. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time, 0 uses the platform default and a negative value turns the limit off", c.CreateDevPod)
 	} else {
 		registerSubmissions(server)
 	}

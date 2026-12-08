@@ -68,8 +68,9 @@ var toolTable = map[string]toolSpec{
 	// Admitted to tokens by deliberate policy (a reversal of the earlier user-only rule): an
 	// automation token may run non-interactive commands in its DevPods and list secret
 	// metadata. The interactive shell and the app proxy stay out of API tokens.
-	"list_secrets":   {readOnly: true, idempotent: true, token: tokenRead},
-	"exec_in_devpod": {destructive: true, token: tokenRest},
+	"list_secrets":         {readOnly: true, idempotent: true, token: tokenRead},
+	"list_git_credentials": {readOnly: true, idempotent: true, token: tokenRead},
+	"exec_in_devpod":       {destructive: true, token: tokenRest},
 	// Writes.
 	"set_default_group":       {idempotent: true, token: tokenRest},
 	"set_group_member":        {idempotent: true, token: tokenRest},

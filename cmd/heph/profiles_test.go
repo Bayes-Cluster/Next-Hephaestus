@@ -97,6 +97,10 @@ func (p *setupControlPlane) serve(t *testing.T, w http.ResponseWriter, r *http.R
 
 func (p *setupControlPlane) create(t *testing.T, ctx context.Context) error {
 	t.Helper()
+	// The CLI attaches the working directory's Git context like a submission; pin the
+	// environment-credential mode so a local helper on this machine cannot answer.
+	t.Setenv("HEPH_TOKEN", "id-fixture")
+	t.Setenv("HEPH_GIT_TOKEN", "git-fixture")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.serve(t, w, r) }))
 	t.Cleanup(server.Close)
 	filename := filepath.Join(t.TempDir(), "heph.yaml")
@@ -285,6 +289,10 @@ func TestRunProfileCommand(t *testing.T) {
 }
 
 func TestDevCreateProfileFlagPrecedence(t *testing.T) {
+	// The CLI attaches the working directory's Git context like a submission; pin the
+	// environment-credential mode so a local helper on this machine cannot answer.
+	t.Setenv("HEPH_TOKEN", "id-fixture")
+	t.Setenv("HEPH_GIT_TOKEN", "git-fixture")
 	filename := filepath.Join(t.TempDir(), "heph.yaml")
 	if err := os.WriteFile(filename, []byte(`profiles:
   notebook:

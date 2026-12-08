@@ -30,7 +30,26 @@ func exceedsCaps(name string, size resource.Quantity, caps []string) error {
 
 func (m *Storage) applyStorage(ctx context.Context, limits config.Server, ns string, opts api.WorkloadStorage, f api.FlavorInfo, multi bool, pod *core.PodSpec, plans *[]core.Secret) error {
 	main := &pod.Containers[0]
+	// A secret bound as a Git credential never reaches workload environment variables: the
+	// main container's process tree could read the plaintext token.
+	bound := map[string]string{}
+	if len(opts.EnvSecrets) > 0 && m.dataStore != nil {
+		tenant, err := m.dataStore.TenantByNamespace(ctx, ns)
+		if err != nil {
+			return err
+		}
+		bindings, err := m.dataStore.GitCredentials(ctx, tenant.ID)
+		if err != nil {
+			return err
+		}
+		for _, b := range bindings {
+			bound[b.SecretName] = b.Host
+		}
+	}
 	for _, name := range opts.EnvSecrets {
+		if host := bound[name]; host != "" {
+			return api.Error{Code: "CONFLICT", Message: fmt.Sprintf("secret %q is bound to Git host %q; unbind it before exporting it as environment variables", name, host)}
+		}
 		secret, err := m.vaultSecret(ctx, ns, name)
 		if err != nil {
 			return err

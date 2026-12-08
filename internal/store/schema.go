@@ -153,6 +153,10 @@ var migrations = []string{
 		name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope_json TEXT NOT NULL,
 		expires_at BIGINT NOT NULL, revoked_at BIGINT, created_at BIGINT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS git_credentials (
+		tenant_id TEXT NOT NULL REFERENCES tenants(id), host TEXT NOT NULL, secret_name TEXT NOT NULL,
+		PRIMARY KEY (tenant_id,host)
+	)`,
 	`CREATE TABLE IF NOT EXISTS app_login_grants (
 		grant_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), expires_at BIGINT NOT NULL
 	)`,

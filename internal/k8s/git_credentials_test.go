@@ -1,0 +1,276 @@
+package k8s
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
+)
+
+const testCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // matches the commitSHA gate
+
+// gitCredentialFixture loads the example config with one external allowed host, seeds a tenant
+// whose namespace is u-alice, and returns a manager over the fakes.
+func gitCredentialFixture(t *testing.T) (*Services, *store.Store, *config.Config) {
+	t.Helper()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Git.AllowedHosts = []string{"git.example.com", "gitea.example.com"}
+	cfg.Git.CredentialHosts = []string{"git.example.com"}
+	dsn := filepath.Join(t.TempDir(), "git.db")
+	db := reopenStore(t, dsn)
+	raw, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err := raw.Exec("INSERT INTO tenants (id,issuer,username,email,namespace,auth_source,status,role,created_at) VALUES ('alice','issuer','alice','','u-alice','local','active','member',1)"); err != nil {
+		t.Fatal(err)
+	}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{JobSets: "JobSetList"})
+	m := New(fake.NewSimpleClientset(), dyn, cfg)
+	m.Jobs.dataStore, m.DevPods.dataStore = db, db
+	return m, db, cfg
+}
+
+func jobSetPodOf(t *testing.T, m *Services, ns, name string) core.PodSpec {
+	t.Helper()
+	set, err := m.Jobs.dynamic.Resource(JobSets).Namespace(ns).Get(t.Context(), name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicated, _, err := unstructured.NestedSlice(set.Object, "spec", "replicatedJobs")
+	if err != nil || len(replicated) == 0 {
+		t.Fatalf("replicatedJobs of %s: %v", name, err)
+	}
+	template, _, err := unstructured.NestedMap(replicated[0].(map[string]any), "template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobTemplate batch.JobTemplateSpec
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(template, &jobTemplate); err != nil {
+		t.Fatal(err)
+	}
+	return jobTemplate.Spec.Template.Spec
+}
+
+func TestVaultBindingCloneMountsUserSecret(t *testing.T) {
+	ctx := t.Context()
+	m, db, _ := gitCredentialFixture(t)
+	const ns, host, secret = "u-alice", "git.example.com", "github"
+	if _, err := db.AddGitCredential(ctx, "alice", api.GitCredentialBinding{Host: host, SecretName: secret}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SeedCatalog(ctx, m.Jobs.cfg); err != nil {
+		t.Fatal(err)
+	}
+	request := func(name string) api.SubmitJobRequest {
+		return api.SubmitJobRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
+			Git: api.GitContext{RepoURL: "https://" + host + "/alice/repo.git", CommitSHA: testCommit}}
+	}
+	// Without client headers, the binding mounts the vault Secret with a keys-only projection.
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), ns, request("bound"), ""); err != nil {
+		t.Fatal(err)
+	}
+	pod := jobSetPodOf(t, m, ns, "bound")
+	mounted, volume := gitAuthMount(pod)
+	if !mounted || !volume {
+		t.Fatal("the bound clone lost its git-auth mount")
+	}
+	auth := podVolume(pod, "git-auth")
+	if auth.Secret.SecretName != "heph-sec-"+secret || !ptr.Deref(auth.Secret.Optional, false) || len(auth.Secret.Items) != 2 {
+		t.Fatalf("vault mount = %+v, want the projected user secret, optional", auth.Secret)
+	}
+	for _, item := range auth.Secret.Items {
+		if item.Path != item.Key || (item.Key != "username" && item.Key != "token") {
+			t.Fatalf("projection item = %+v, want username and token only", item)
+		}
+	}
+	if mainMounts(pod, "git-auth") {
+		t.Fatal("the main container mounts Git credentials")
+	}
+	secrets, err := m.Jobs.client.CoreV1().Secrets(ns).List(ctx, meta.ListOptions{})
+	if err != nil || len(secrets.Items) != 0 {
+		t.Fatalf("vault-bound submission minted Secret copies: %d, %v", len(secrets.Items), err)
+	}
+	// Client headers win: the copy Secret replaces the vault mount.
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), ns, request("headers"), "header-token", "cnb"); err != nil {
+		t.Fatal(err)
+	}
+	pod = jobSetPodOf(t, m, ns, "headers")
+	auth = podVolume(pod, "git-auth")
+	if !strings.HasPrefix(auth.Secret.SecretName, "heph-git-") || auth.Secret.Items != nil || ptr.Deref(auth.Secret.Optional, false) {
+		t.Fatalf("header mount = %+v, want the heph-git-* copy Secret as before", auth.Secret)
+	}
+	created, err := m.Jobs.client.CoreV1().Secrets(ns).Get(ctx, auth.Secret.SecretName, meta.GetOptions{})
+	if err != nil || string(created.Data["token"]) != "header-token" || string(created.Data["username"]) != "cnb" {
+		t.Fatalf("header copy Secret = %v", err)
+	}
+	// No binding and no headers: no credential at all, as before.
+	if _, err := db.DeleteGitCredential(ctx, "alice", host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), ns, request("unbound"), ""); err != nil {
+		t.Fatal(err)
+	}
+	pod = jobSetPodOf(t, m, ns, "unbound")
+	if _, volume := gitAuthMount(pod); volume {
+		t.Fatal("an unbound host mounted a credential")
+	}
+}
+
+func TestDevPodGitClone(t *testing.T) {
+	ctx := t.Context()
+	m, db, _ := gitCredentialFixture(t)
+	const ns, host, secret = "u-alice", "git.example.com", "github"
+	if _, err := db.AddGitCredential(ctx, "alice", api.GitCredentialBinding{Host: host, SecretName: secret}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SeedCatalog(ctx, m.Jobs.cfg); err != nil {
+		t.Fatal(err)
+	}
+	req := api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu",
+		Git: &api.GitContext{RepoURL: "https://" + host + "/alice/repo.git", CommitSHA: testCommit}}
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.GitPath != "/workspace/devpods/studio" {
+		t.Fatalf("git_path = %q", created.GitPath)
+	}
+	d, err := m.Jobs.client.AppsV1().Deployments(ns).Get(ctx, "studio", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := d.Spec.Template.Spec
+	if len(spec.InitContainers) != 1 {
+		t.Fatalf("init containers = %d", len(spec.InitContainers))
+	}
+	init := spec.InitContainers[0]
+	if init.Command[6] != "/workspace/devpods/studio" {
+		t.Fatalf("clone target = %q", init.Command[6])
+	}
+	var workspaceMounted, authMounted bool
+	for _, mount := range init.VolumeMounts {
+		if mount.Name == "workspace" && mount.MountPath == "/workspace" {
+			workspaceMounted = true
+		}
+		if mount.Name == "git-auth" {
+			authMounted = mount.ReadOnly && mount.MountPath == "/git-auth"
+		}
+	}
+	if !workspaceMounted || !authMounted {
+		t.Fatalf("clone mounts: workspace=%v auth=%v", workspaceMounted, authMounted)
+	}
+	auth := podVolume(spec, "git-auth")
+	if auth.Secret.SecretName != "heph-sec-"+secret || !ptr.Deref(auth.Secret.Optional, false) || len(auth.Secret.Items) != 2 {
+		t.Fatalf("DevPod vault mount = %+v, want the projected user secret, optional", auth.Secret)
+	}
+	if mainMounts(spec, "git-auth") || mainMounts(spec, "source") {
+		t.Fatal("the DevPod main container mounts clone plumbing")
+	}
+	for _, mount := range spec.Containers[0].VolumeMounts {
+		if mount.Name == "workspace" && mount.MountPath == "/workspace" {
+			return
+		}
+	}
+	t.Fatal("the DevPod main container lost its workspace")
+}
+
+func TestDevPodGitValidation(t *testing.T) {
+	m, _, _ := gitCredentialFixture(t)
+	ctx := groupContext(t.Context())
+	cases := []struct {
+		name string
+		req  api.CreateDevPodRequest
+	}{
+		{"patch refused", api.CreateDevPodRequest{Name: "a", Flavor: "cpu-small", Image: "pytorch-cpu",
+			Git: &api.GitContext{RepoURL: "https://git.example.com/a/b.git", CommitSHA: testCommit, Patch: "x"}}},
+		{"commit without repo", api.CreateDevPodRequest{Name: "b", Flavor: "cpu-small", Image: "pytorch-cpu",
+			Git: &api.GitContext{CommitSHA: testCommit}}},
+		{"workspace mount required", api.CreateDevPodRequest{Name: "c", Flavor: "cpu-small", Image: "pytorch-cpu",
+			WorkloadStorage: api.WorkloadStorage{MountWorkspace: ptr.To(false)},
+			Git:             &api.GitContext{RepoURL: "https://git.example.com/a/b.git", CommitSHA: testCommit}}},
+		{"host outside allowed_hosts", api.CreateDevPodRequest{Name: "d", Flavor: "cpu-small", Image: "pytorch-cpu",
+			Git: &api.GitContext{RepoURL: "https://github.com/a/b.git", CommitSHA: testCommit}}},
+	}
+	for _, tc := range cases {
+		if _, err := m.DevPods.CreateDevPod(ctx, "u-alice", tc.req, ""); err == nil {
+			t.Errorf("%s: accepted", tc.name)
+		}
+	}
+}
+
+func TestBoundSecretRefusedAsEnvSecret(t *testing.T) {
+	ctx := t.Context()
+	m, db, _ := gitCredentialFixture(t)
+	if err := db.SeedCatalog(ctx, m.Jobs.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddGitCredential(ctx, "alice", api.GitCredentialBinding{Host: "git.example.com", SecretName: "github"}); err != nil {
+		t.Fatal(err)
+	}
+	secret := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "heph-sec-github", Namespace: "u-alice",
+		Labels: map[string]string{secretManager: userSecret}},
+		Data: map[string][]byte{"username": []byte("cnb"), "token": []byte("t")}}
+	if _, err := m.Jobs.client.CoreV1().Secrets("u-alice").Create(ctx, secret, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	req := api.SubmitJobRequest{Name: "leaky", Flavor: "cpu-small", Image: "pytorch-cpu", Command: []string{"true"},
+		Git:             api.GitContext{RepoURL: "https://git.example.com/alice/repo.git", CommitSHA: testCommit},
+		WorkloadStorage: api.WorkloadStorage{EnvSecrets: []string{"github"}}}
+	if _, err := m.Jobs.SubmitJob(groupContext(ctx), "u-alice", req, ""); err == nil {
+		t.Fatal("a bound secret became environment")
+	} else if apiErr, ok := err.(api.Error); !ok || apiErr.Code != "CONFLICT" {
+		t.Fatalf("bound secret as env = %v, want CONFLICT", err)
+	}
+}
+
+func gitAuthMount(pod core.PodSpec) (initMounted, volumeSet bool) {
+	if len(pod.InitContainers) > 0 {
+		for _, mount := range pod.InitContainers[0].VolumeMounts {
+			if mount.Name == "git-auth" {
+				initMounted = mount.ReadOnly && mount.MountPath == "/git-auth"
+			}
+		}
+	}
+	volumeSet = podVolume(pod, "git-auth").Secret != nil
+	return initMounted, volumeSet
+}
+
+func podVolume(pod core.PodSpec, name string) core.Volume {
+	for _, volume := range pod.Volumes {
+		if volume.Name == name {
+			return volume
+		}
+	}
+	return core.Volume{}
+}
+
+func mainMounts(pod core.PodSpec, name string) bool {
+	if len(pod.Containers) == 0 {
+		return false
+	}
+	for _, mount := range pod.Containers[0].VolumeMounts {
+		if mount.Name == name {
+			return true
+		}
+	}
+	return false
+}

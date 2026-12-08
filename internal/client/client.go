@@ -81,7 +81,7 @@ func (c *Client) request(ctx context.Context, method, path string, data any) (*h
 		setBearer(req.Header, bearer)
 		git = token
 	}
-	if method == http.MethodPost && (path == "/jobs" || path == "/workflows") {
+	if method == http.MethodPost && (path == "/jobs" || path == "/workflows" || path == "/devpods") {
 		var username string
 		if credential, ok := ctx.Value(gitCredentialKey{}).(gitCredential); ok {
 			git, username = credential.secret, credential.username

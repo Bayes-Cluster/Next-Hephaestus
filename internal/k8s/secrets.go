@@ -170,3 +170,30 @@ func (m *Storage) ValidateSourceSecret(ctx context.Context, ns, name string) err
 	}
 	return nil
 }
+
+// ValidateGitCredentialSecret checks that a vault secret can serve as a Git credential: nonempty
+// `username` and `token` keys. The plaintext never leaves the vault.
+func (m *Storage) ValidateGitCredentialSecret(ctx context.Context, ns, name string) error {
+	s, err := m.vaultSecret(ctx, ns, name)
+	if err != nil {
+		return err
+	}
+	if len(s.Data["username"]) == 0 || len(s.Data["token"]) == 0 {
+		return invalid("Git credential secret requires nonempty username and token keys")
+	}
+	return nil
+}
+
+// SecretKeys lists a vault secret's key names without their values.
+func (m *Storage) SecretKeys(ctx context.Context, ns, name string) ([]string, error) {
+	s, err := m.vaultSecret(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(s.Data))
+	for key := range s.Data {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys, nil
+}

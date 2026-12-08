@@ -24,6 +24,9 @@ func TestPermitsToken(t *testing.T) {
 		{"DELETE /api/v1/groups/{id}/members/{tenant}", true, false},
 		{"PATCH /api/v1/secrets/{name}", false, false},
 		{"POST /api/v1/storage-sources", false, false},
+		{"GET /api/v1/git-credentials", true, true},
+		{"POST /api/v1/git-credentials", true, false},
+		{"DELETE /api/v1/git-credentials/{host}", true, false},
 		{"POST /api/v1/devpods/{name}/exec", true, false},
 		{"POST /api/v1/devpods/{name}/sync", true, false},
 		{"GET /api/v1/devpods/{name}/exec", false, false},
@@ -44,6 +47,7 @@ func TestPermitsToken(t *testing.T) {
 		{"set_default_group", true},
 		{"list_storage_sources", true},
 		{"list_secrets", true},
+		{"list_git_credentials", true},
 		{"exec_in_devpod", true},
 	} {
 		if got := permitsTokenMCPTool(tc.tool); got != tc.allowed {

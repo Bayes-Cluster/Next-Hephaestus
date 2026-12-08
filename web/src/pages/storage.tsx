@@ -30,12 +30,15 @@ type StorageDialog = { action: "create" | "set" }
   | { action: "delete-secret"; name: string }
   | { action: "delete-data"; path: string; recursive: boolean }
   | { action: "delete-source"; name: string }
+  | { action: "bind-credential" }
+  | { action: "unbind-credential"; host: string }
   | { action: "create-source" | "create-export" }
 
 type DataObject = { path: string; size: number }
 type DataListing = { objects: DataObject[]; prefixes: string[] }
 type StorageSource = { name: string; endpoint: string; bucket: string; region?: string; prefix?: string; secret_name: string }
 type DataExport = { id: string; source_type: string; source_name: string; source_path: string; destination: string; status: string; attempts: number; error_message?: string; created_at: string; updated_at: string }
+type GitCredential = { host: string; secret_name: string }
 
 type DialogControls = { onClose: () => void; onCloseAutoFocus: (event: Event) => void }
 
@@ -74,6 +77,22 @@ function CreateVolume({ classes, error, controls, onCreated }: {
       ...modes.map((mode) => ({ value: mode, label: mode })),
     ]} onChange={setAccessMode} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+  </FormDialog>
+}
+
+// BindGitCredential ties an external Git host to a vault secret holding its username and token;
+// clones of that host read the secret, never a plaintext token in a request.
+function BindGitCredential({ secrets, controls, onCreated }: {
+  secrets: SecretMetadata[]; controls: DialogControls; onCreated: () => void
+}) {
+  const [secret, setSecret] = useState("")
+  return <FormDialog title="Bind Git host" submit="Bind host" {...controls} onSubmit={async (form) => {
+    if (!secret) throw new Error("Pick a credential secret.")
+    await mutate("/api/v1/git-credentials", "POST", { host: formText(form, "host"), secret_name: secret })
+    onCreated()
+  }}>
+    <TextField name="host" label="Git host" placeholder="github.com" required autoComplete="off" />
+    <Choice label="Credential secret" value={secret} options={secrets.map(({ name }) => ({ value: name, label: name }))} onChange={setSecret} />
   </FormDialog>
 }
 
@@ -182,6 +201,12 @@ const sourceColumns = sourceColumn.columns([
   sourceColumn.accessor("secret_name", { header: "Secret" }),
 ])
 
+const gitCredentialColumn = dataTableColumns<GitCredential>()
+const gitCredentialColumns = gitCredentialColumn.columns([
+  gitCredentialColumn.accessor("host", { header: "Git host", meta: { className: "font-medium" } }),
+  gitCredentialColumn.accessor("secret_name", { header: "Secret" }),
+])
+
 const exportColumn = dataTableColumns<DataExport>()
 const exportColumns = exportColumn.columns([
   exportColumn.accessor((row) => `${row.source_type}:${row.source_name}${row.source_path}`, {
@@ -204,13 +229,14 @@ export function Storage() {
   // until every volume is settled.
   const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes, refetchInterval: (query) =>
     query.state.data?.some((volume) => volume.phase === "Pending" || volume.resize_status !== "none") ? 3000 : false })
-  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" || tab === "sources" })
+  const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" || tab === "sources" || tab === "git" })
   const classes = useQuery<StorageClass[]>("/api/v1/storage-classes", undefined, { enabled: showVolumes })
   // One recursive listing is the page the tenant objects live behind; prefixes flatten into it.
   const data = useQuery<DataListing>("/api/v1/data?recursive=true", undefined, { enabled: tab === "data" })
   const sources = useQuery<StorageSource[]>("/api/v1/storage-sources", undefined, { enabled: tab === "sources" })
   const exports = useQuery<DataExport[]>("/api/v1/exports", undefined, { enabled: tab === "exports" })
-  const query = showVolumes ? volumes : tab === "secrets" ? secrets : tab === "data" ? data : tab === "sources" ? sources : exports
+  const gitCredentials = useQuery<GitCredential[]>("/api/v1/git-credentials", undefined, { enabled: tab === "git" })
+  const query = showVolumes ? volumes : tab === "secrets" ? secrets : tab === "data" ? data : tab === "sources" ? sources : tab === "git" ? gitCredentials : exports
   const [dialog, setDialog] = useState<StorageDialog>()
   const [actionError, setActionError] = useState("")
   const primary = useRef<HTMLButtonElement>(null)
@@ -241,14 +267,17 @@ export function Storage() {
       <TabsTrigger value="secrets">Secrets</TabsTrigger>
       <TabsTrigger value="data">Data</TabsTrigger>
       <TabsTrigger value="sources">Sources</TabsTrigger>
+      <TabsTrigger value="git">Git</TabsTrigger>
       <TabsTrigger value="exports">Exports</TabsTrigger>
     </TabsList>} actions={<Button ref={primary} size="sm" disabled={query.loading && !query.data}
       onClick={(event) => {
         // The primary action belongs to the tab it creates in; the data tab refreshes instead.
         if (tab === "data") { query.refetch().then(() => {}); return }
-        openDialog({ action: showVolumes ? "create" : tab === "secrets" ? "set" : tab === "sources" ? "create-source" : "create-export" }, event.currentTarget)
+        openDialog({ action: showVolumes ? "create" : tab === "secrets" ? "set" : tab === "sources" ? "create-source"
+          : tab === "git" ? "bind-credential" : "create-export" }, event.currentTarget)
       }}>
-      {tab === "data" ? <RefreshCw /> : <Plus />}{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret" : tab === "sources" ? "Add source" : "New export"}
+      {tab === "data" ? <RefreshCw /> : <Plus />}{showVolumes ? "Create volume" : tab === "secrets" ? "Set secret"
+        : tab === "sources" ? "Add source" : tab === "git" ? "Bind host" : "New export"}
     </Button>} />
     <span role="status" className="sr-only">{query.data && query.refreshing && "Refreshing…"}</span>
     <TabsContent value="volumes" className="min-w-0">
@@ -297,6 +326,13 @@ export function Storage() {
             onDelete={(button) => openDialog({ action: "delete-source", name }, button)} /> }} />
       </QueryState>
     </TabsContent>
+    <TabsContent value="git" className="min-w-0">
+      <QueryState query={gitCredentials}>
+        <DataTable columns={gitCredentialColumns} data={gitCredentials.data} rowId={(binding) => binding.host} empty="No bound Git hosts"
+          actions={{ render: ({ host }) => <DeleteMenu name={host} disabled={gitCredentials.loading}
+            onDelete={(button) => openDialog({ action: "unbind-credential", host }, button)} /> }} />
+      </QueryState>
+    </TabsContent>
     <TabsContent value="exports" className="min-w-0">
       <QueryState query={exports}>
         <DataTable columns={exportColumns} data={exports.data} rowId={(row) => row.id} empty="No exports yet"
@@ -321,6 +357,8 @@ export function Storage() {
       onCreated={() => void volumes.refetch()} />}
     {dialog?.action === "create-source" && <CreateSource secrets={secrets.data ?? []} controls={dialogControls}
       onCreated={() => void sources.refetch()} />}
+    {dialog?.action === "bind-credential" && <BindGitCredential secrets={secrets.data ?? []} controls={dialogControls}
+      onCreated={() => void gitCredentials.refetch()} />}
     {dialog?.action === "create-export" && <CreateExport controls={dialogControls}
       onCreated={() => void exports.refetch()} />}
     {dialog?.action === "expand" && <FormDialog title={`Expand ${dialog.volume.name}`} submit="Expand volume"
@@ -343,6 +381,12 @@ export function Storage() {
       onConfirm={async () => {
         await mutate(resource("storage-sources", dialog.name), "DELETE")
         void sources.refetch()
+      }} />}
+    {dialog?.action === "unbind-credential" && <ConfirmDialog title={`Unbind ${dialog.host}?`} submit="Unbind host"
+      description="New clones of this host run without a credential until it is bound again." {...dialogControls}
+      onConfirm={async () => {
+        await mutate(resource("git-credentials", dialog.host), "DELETE")
+        void gitCredentials.refetch()
       }} />}
     {dialog?.action === "patch-secret" && <PatchSecretDialog name={dialog.name} keys={dialog.keys} {...dialogControls}
       onSaved={() => void secrets.refetch()} />}

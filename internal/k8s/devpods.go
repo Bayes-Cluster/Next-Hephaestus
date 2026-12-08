@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,11 +37,14 @@ const (
 	// devPorts carries the preview port whitelist as a comma-separated list, so
 	// UpdateDevPod can swap it without touching the pod template, which would
 	// recreate the pod under the Recreate strategy.
-	devPorts    = "next-hephaestus.io/devpod-ports"
-	stopIdle    = "idle"
-	stopManual  = "manual"
-	stopBilling = "billing_hold"
-	stopRuntime = "max_runtime"
+	devPorts = "next-hephaestus.io/devpod-ports"
+	// gitPath names the workspace path the create-time clone filled in, so
+	// DevPodInfo can point at it after any restart.
+	gitPathAnnotation = "next-hephaestus.io/git-path"
+	stopIdle          = "idle"
+	stopManual        = "manual"
+	stopBilling       = "billing_hold"
+	stopRuntime       = "max_runtime"
 	// stopDeleted is the reaper's commit of an idle deletion. It is never served:
 	// such a Deployment is stopped, invisible to its user, and only garbage-collected.
 	stopDeleted = "idle_deleted"
@@ -86,7 +90,7 @@ func parseDevPodPorts(raw string) ([]int, error) {
 	return out, nil
 }
 
-func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDevPodRequest, token string, username ...string) (api.DevPodInfo, error) {
 	var prefetch []core.Secret
 	defer m.lockTenantStorage(ns, false)()
 	group, err := requestGroup(ctx)
@@ -102,6 +106,33 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	}
 	if !config.IsLabel(req.Name) {
 		return api.DevPodInfo{}, invalid("invalid DevPod name")
+	}
+	var git api.GitContext
+	if req.Git != nil {
+		git = *req.Git
+		if git.Patch != "" {
+			return api.DevPodInfo{}, invalid("a DevPod clone takes a clean checkout; git.patch is not supported")
+		}
+		if git.RepoURL == "" {
+			if git.CommitSHA != "" {
+				return api.DevPodInfo{}, invalid("git.commit requires git.repo_url")
+			}
+			git = api.GitContext{}
+		}
+		if git.RepoURL != "" && !ptr.Deref(req.MountWorkspace, true) {
+			return api.DevPodInfo{}, invalid("a DevPod clone needs the workspace mount; set mount_workspace or drop git")
+		}
+	}
+	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
+	var auth gitAuth
+	if git.RepoURL != "" {
+		git, auth, err = m.jobs.gitCloneInput(ctx, &settings, git, token, ns)
+		if err != nil {
+			return api.DevPodInfo{}, err
+		}
+		token = auth.token
+	} else {
+		token = ""
 	}
 	catalog, err := store.ResolveCatalog(ctx, m.dataStore, m.cfg)
 	if err != nil {
@@ -123,7 +154,6 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	if action == "" {
 		action = api.DevPodIdleStop
 	}
-	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
 	minutes, err := idleMinutes(settings.Server, action, req.IdleTimeoutMinutes)
 	if err != nil {
 		return api.DevPodInfo{}, err
@@ -136,7 +166,15 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	if len(img.DevPodCommand) > 0 {
 		command = slices.Clone(img.DevPodCommand)
 	}
-	t := m.jobs.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage}, f, img.Image, "", false, datasets)
+	inputs := gitInputs{clone: gitCloneSpec{target: path.Join("/workspace", "devpods", req.Name), initMount: "/workspace", volume: "workspace", reuse: true}, optionalAuth: true}
+	if git.RepoURL != "" {
+		inputName, err := randomName("heph-git-")
+		if err != nil {
+			return api.DevPodInfo{}, err
+		}
+		inputs.name, inputs.auth = inputName, auth
+	}
+	t := m.jobs.podTemplate(api.SubmitJobRequest{Env: req.Env, Command: command, WorkloadStorage: req.WorkloadStorage, Git: git}, f, img.Image, inputs, datasets)
 	if err := m.storage.applyStorage(ctx, settings.Server, ns, req.WorkloadStorage, f, false, &t.Spec, &prefetch); err != nil {
 		return api.DevPodInfo{}, err
 	}
@@ -167,6 +205,9 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	annotations[cloneConfigAnnotation] = encodeCloneConfig(api.WorkloadCloneConfig{
 		Image: req.Image, Bindings: req.Bindings, Datasets: req.Datasets, Mounts: req.Mounts,
 	})
+	if git.RepoURL != "" {
+		annotations[gitPathAnnotation] = inputs.clone.target
+	}
 	var finalizers []string
 	if m.historyStore != nil {
 		finalizers = []string{historyFinalizer}
@@ -187,7 +228,14 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	if err != nil {
 		return api.DevPodInfo{}, err
 	}
-	if err := m.transfers.createPrefetch(ctx, ns, prefetch, "apps/v1", "Deployment", d); err != nil {
+	err = m.transfers.createPrefetch(ctx, ns, prefetch, "apps/v1", "Deployment", d)
+	// The clone inputs live with the Deployment: a client-header credential lands in a
+	// workload-owned Secret the credential sweeper removes after its hour, and the DevPod's
+	// optional mount keeps later starts working without it.
+	if err == nil && inputs.name != "" && auth.token != "" {
+		err = m.jobs.createGitInputs(ctx, ns, inputs.name, "", auth.token, "apps/v1", "Deployment", d, username...)
+	}
+	if err != nil {
 		return api.DevPodInfo{}, rollbackSubmission(ctx, err, func(cleanup context.Context) error {
 			return m.client.AppsV1().Deployments(ns).Delete(cleanup, d.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &d.UID}})
 		})
@@ -246,7 +294,7 @@ func devDeploymentStatus(d *apps.Deployment) string {
 
 func devInfo(d *apps.Deployment) api.DevPodInfo {
 	out := api.DevPodInfo{CloneConfig: decodeCloneConfig(d.Annotations), Name: d.Name, UID: string(d.UID), Group: d.Labels[groupLabel], Flavor: d.Labels[flavorLabel], Queue: d.Labels[queueLabel],
-		Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
+		GitPath: d.Annotations[gitPathAnnotation], Ports: []int{}, CreatedAt: d.CreationTimestamp.Time}
 	out.LastActiveAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[lastActive])
 	out.StartedAt, _ = time.Parse(time.RFC3339Nano, d.Annotations[startedAt])
 	out.StopReason = devStopReason(d)

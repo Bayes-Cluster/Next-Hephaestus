@@ -35,6 +35,13 @@ type SecretInfo struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// GitCredentialBinding ties one external Git host to the vault secret that carries its
+// `username` and `token` keys. Only the names travel: the plaintext never leaves the vault.
+type GitCredentialBinding struct {
+	Host       string `json:"host"`
+	SecretName string `json:"secret_name"`
+}
+
 type StorageSource struct {
 	Name           string `json:"name"`
 	Endpoint       string `json:"endpoint"`

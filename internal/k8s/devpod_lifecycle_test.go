@@ -55,7 +55,7 @@ func TestDevPodResizeChecksDiskLimits(t *testing.T) {
 	const ns = "u-alice"
 	_, err = m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, WorkloadStorage: api.WorkloadStorage{SHMSize: "64Gi"},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestDevPodStartIsIdempotent(t *testing.T) {
 	const ns = "u-alice"
 	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, MaxRuntimeMinutes: -1,
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	deployments := client.AppsV1().Deployments(ns)
@@ -189,7 +189,7 @@ func TestDevPodResizePreservesLaunchSettings(t *testing.T) {
 	const ns = "u-alice"
 	_, err = m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: "studio", Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,11 +260,11 @@ func TestBillingTickReleasesDevPodToManualAfterTopUp(t *testing.T) {
 		}
 	}
 	// Both DevPods belong to the same tenant, so only their groups can tell the hold apart.
-	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	other := config.WithGroup(ctx, api.Group{ID: "other"})
-	if _, err := m.DevPods.CreateDevPod(other, u.Namespace, api.CreateDevPodRequest{Name: "other-studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+	if _, err := m.DevPods.CreateDevPod(other, u.Namespace, api.CreateDevPodRequest{Name: "other-studio", Flavor: "cpu-small", Image: "pytorch-cpu"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	engine := billing.Engine{Store: db, Source: m.Observer, Config: cfg}

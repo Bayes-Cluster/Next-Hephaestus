@@ -131,7 +131,7 @@ func remoteToolMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		if caller.patTenant != nil && !permitsTokenMCPTool(call.Params.Name) {
 			return nil, denied("FORBIDDEN", "API token scope does not permit this tool")
 		}
-		if call.Extra != nil && (call.Params.Name == "submit_job" || call.Params.Name == "submit_workflow") {
+		if call.Extra != nil && (call.Params.Name == "submit_job" || call.Params.Name == "submit_workflow" || call.Params.Name == "create_devpod") {
 			caller.gitToken = call.Extra.Header.Get("X-Heph-Git-Token")
 			if caller.gitToken != "" {
 				caller.gitUsername = call.Extra.Header.Get("X-Heph-Git-Username")

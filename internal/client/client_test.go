@@ -137,6 +137,9 @@ func TestGitCredentialSubmissionRequiresHTTPS(t *testing.T) {
 	if _, err := client.SubmitWorkflow(t.Context(), api.SubmitWorkflowRequest{}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
 		t.Errorf("Workflow submission returned %v, want an HTTPS requirement", err)
 	}
+	if _, err := client.CreateDevPod(ctx, api.CreateDevPodRequest{}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Errorf("DevPod creation returned %v, want an HTTPS requirement", err)
+	}
 }
 
 func TestGroupScopedReadsSelectTheGroup(t *testing.T) {

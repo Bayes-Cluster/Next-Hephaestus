@@ -214,6 +214,7 @@ type CreateDevPodRequest struct {
 	OnIdle             string            `json:"on_idle,omitempty" jsonschema:"Idle policy: stop, delete, or off"`
 	IdleTimeoutMinutes int               `json:"idle_timeout_minutes,omitempty"`
 	MaxRuntimeMinutes  int               `json:"max_runtime_minutes,omitempty" jsonschema:"Maximum running time in minutes; 0 uses the platform default, negative turns the limit off"`
+	Git                *GitContext       `json:"git,omitempty" jsonschema:"Clone this external or managed repository into /workspace/devpods/<name> at create; patch is not supported"`
 }
 
 type DevPodInfo struct {
@@ -223,6 +224,7 @@ type DevPodInfo struct {
 	UID                string               `json:"uid"`
 	Flavor             string               `json:"flavor"`
 	Image              string               `json:"image"`
+	GitPath            string               `json:"git_path,omitempty"`
 	Queue              string               `json:"queue"`
 	Status             string               `json:"status"`
 	StopReason         string               `json:"stop_reason"`
