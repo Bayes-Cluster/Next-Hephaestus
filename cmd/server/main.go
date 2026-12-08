@@ -275,6 +275,18 @@ func runStorageHelper(ctx context.Context, args []string) error {
 			result.Error = &detail
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
+	case len(args) == 4 && args[0] == "dump":
+		_, err := storage.Dump(args[1], args[2], args[3], os.Stdout)
+		if err == nil {
+			return nil
+		}
+		var detail api.Error
+		if !errors.As(err, &detail) {
+			// A failure after the header: the stream the size declared is already truncated,
+			// so the exit code carries the failure and stdout stays a byte stream.
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(storage.DumpHeader{Error: &detail})
 	case len(args) == 3 && args[0] == "read-tfevents":
 		return readTFEvents(ctx, args[1], args[2], os.Stdout)
 	case len(args) == 2 && args[0] == "install-log-helper":
