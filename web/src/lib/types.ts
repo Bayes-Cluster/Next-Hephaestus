@@ -155,6 +155,7 @@ export interface WorkloadMetrics {
 }
 export interface DevPodInfo {
   clone_config?: CloneConfig
+  group?: string
   name: string
   uid: string
   flavor: string
@@ -182,6 +183,7 @@ export interface WorkflowNode {
   message?: string
 }
 export interface WorkflowInfo {
+  group?: string
   name: string
   status: string
   created_at: string

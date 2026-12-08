@@ -3869,13 +3869,19 @@ test("Overview lists running and blocked workloads first and drops the Namespace
     ],
     "/api/v1/jobs/sweep": sweep,
     "/api/v1/devpods": [
-      { name: "studio", uid: "studio", status: "Running" },
-      { name: "hold", uid: "hold", status: "Stopped", stop_reason: "billing_hold" },
-      { name: "crash", uid: "crash", status: "Failed" },
-      { name: "nap", uid: "nap", status: "Stopped", stop_reason: "idle" },
-      { name: "off", uid: "off", status: "Stopped", stop_reason: "manual" },
+      { name: "studio", uid: "studio", status: "Running", group: "lab" },
+      { name: "hold", uid: "hold", status: "Stopped", stop_reason: "billing_hold", group: "lab" },
+      { name: "crash", uid: "crash", status: "Failed", group: "lab" },
+      { name: "nap", uid: "nap", status: "Stopped", stop_reason: "idle", group: "lab" },
+      { name: "off", uid: "off", status: "Stopped", stop_reason: "manual", group: "lab" },
+      { name: "away", uid: "away", status: "Running", group: "research" },
     ],
-    "/api/v1/workflows": [{ name: "pipeline", status: "Running" }, { name: "wait", status: "Pending" }, { name: "lost", status: "Failed" }],
+    "/api/v1/workflows": [
+      { name: "pipeline", status: "Running", group: "lab" },
+      { name: "wait", status: "Pending", group: "lab" },
+      { name: "lost", status: "Failed", group: "lab" },
+      { name: "away", status: "Running", group: "research" },
+    ],
   })
   render(<App />)
   const running = within(await screen.findByRole("region", { name: "Running" }))
@@ -5298,6 +5304,28 @@ test("patching a secret changes single keys without touching the others", async 
   fireEvent.click(form.getByRole("button", { name: "Patch secret" }))
   await waitFor(() => expect(patch).toEqual({ set: { NEW: "fresh" }, remove: ["OLD_KEY"] }))
   expect(fetch.mock.calls.filter(([url, init]) => url === `${secretsPath}/demo` && init?.method === "PATCH")).toHaveLength(1)
+})
+
+test("patching a secret can remove a key without naming another one", async () => {
+  history.replaceState({}, "", "/storage")
+  let patch: object | undefined
+  mockAPI(member, {
+    [secretsPath]: () => Response.json([{ name: "demo", keys: ["OLD_KEY", "TOKEN"] }]),
+    [`${secretsPath}/demo`]: (init: RequestInit) => {
+      if (init.method === "PATCH") {
+        patch = JSON.parse(String(init.body))
+        return Response.json({ name: "demo", keys: ["TOKEN"] })
+      }
+      return Response.json([{ name: "demo", keys: ["TOKEN"] }])
+    },
+  })
+  const panel = within(await openSecrets())
+  fireEvent.click(await panel.findByRole("button", { name: "Patch demo" }))
+  const form = within(screen.getByRole("dialog", { name: "Patch demo" }))
+  // The empty key row stays empty: the removal alone must pass the form's own validation.
+  fireEvent.click(form.getAllByRole("checkbox")[0])
+  fireEvent.click(form.getByRole("button", { name: "Patch secret" }))
+  await waitFor(() => expect(patch).toEqual({ set: {}, remove: ["OLD_KEY"] }))
 })
 
 test("a platform administrator can delete an artifact of another tenant", async () => {

@@ -144,7 +144,7 @@ const blockedStatuses: Record<string, readonly string[]> = {
 }
 
 // The DevPod inventory rows carry the lifecycle fields.
-type DevPodRow = Pick<DevPodInfo, "name" | "status"> & Partial<Pick<DevPodInfo, "uid" | "stop_reason">>
+type DevPodRow = Pick<DevPodInfo, "name" | "status"> & Partial<Pick<DevPodInfo, "uid" | "stop_reason" | "group">>
 
 type ActiveWorkload = { kind: string; name: string; status: string; stopReason?: string; reason?: string; to: string }
 
@@ -154,10 +154,11 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
       kind: job.kind, name: job.name, status: job.status, reason: job.admission?.message ?? job.admission?.reason,
       to: workloadLink("jobs", job.name, job),
     })),
-    ...devPods.map((pod) => ({
+    ...devPods.filter((pod) => !group || pod.group === group).map((pod) => ({
       kind: "devpod", name: pod.name, status: pod.status, stopReason: pod.stop_reason, to: workloadLink("devpods", pod.name),
     })),
-    ...workflows.map(({ name, status }) => ({ kind: "workflow", name, status, to: workloadLink("workflows", name) })),
+    ...workflows.filter((workflow) => !group || workflow.group === group)
+      .map(({ name, status }) => ({ kind: "workflow", name, status, to: workloadLink("workflows", name) })),
   ]
   return {
     running: rows.filter((row) => isWorkflowRunning(row.status)),
