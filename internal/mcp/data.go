@@ -56,10 +56,10 @@ func addDataTools(s *sdk.Server, c Service) {
 }
 
 type dataPrefix struct {
-	Prefix string `json:"prefix,omitempty"`
+	Prefix string `json:"prefix,omitempty" jsonschema:"Tenant key prefix to list under, empty for the namespace root"`
 }
 
 type dataDelete struct {
-	Path      string `json:"path"`
-	Recursive bool   `json:"recursive,omitempty"`
+	Path      string `json:"path" jsonschema:"Object key or tenant prefix; recursive removes everything under it"`
+	Recursive bool   `json:"recursive,omitempty" jsonschema:"Delete every object under path"`
 }

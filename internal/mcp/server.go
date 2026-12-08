@@ -33,7 +33,7 @@ type logsInput struct {
 	UID       string `json:"uid,omitempty" jsonschema:"Expected live job UID"`
 	Name      string `json:"name"`
 	Pod       string `json:"pod,omitempty"`
-	TailLines *int   `json:"tail_lines,omitempty"`
+	TailLines *int   `json:"tail_lines,omitempty" jsonschema:"Recent lines to return; defaults to 200"`
 }
 type billingLedgerInput struct {
 	Group  string `json:"group,omitempty" jsonschema:"Group to read. Defaults to your default group"`
@@ -63,8 +63,15 @@ type defaultGroupInput struct {
 	Group string `json:"group" jsonschema:"Group to use. Run list_groups to see your groups"`
 }
 
+// serverInstructions is returned to clients at initialize. It orients a fresh agent on
+// the workflow the tools assume instead of restating per-tool descriptions.
+const serverInstructions = `Start with whoami and list_groups: most tools act under a group and take a "group" argument that defaults to your default group (set_default_group changes it).
+Use DevPods (create_devpod, exec_in_devpod, sync_devpod) for interactive debugging and one-off checks; use submit_job for batch runs and submit_workflow for multi-step pipelines.
+Prefer wait_for_job, wait_for_workflow, and wait_for_devpod over polling list/get; they return the latest state at the timeout instead of failing.
+Storage URIs: workspace:/path is your workspace, vol:<name>:/path a mounted volume, s3://prefix the tenant bucket, ext-s3://source/prefix an external source; mounts take vol:<name>:/path[:ro] or dataset:<name>:/path (read-only).`
+
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, &sdk.ServerOptions{Instructions: serverInstructions})
 	AddTool(server, "list_groups", "List the groups you belong to, each with your role and whether it is your default group", func(ctx context.Context, _ empty) (items[api.GroupMembership], error) {
 		groups, err := c.Groups(ctx)
 		return listOf(groups), err

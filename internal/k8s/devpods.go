@@ -33,16 +33,58 @@ const (
 	stopReason   = "next-hephaestus.io/stop-reason"
 	maxRuntime   = "next-hephaestus.io/max-runtime-minutes"
 	startedAt    = "next-hephaestus.io/started-at"
-	stopIdle     = "idle"
-	stopManual   = "manual"
-	stopBilling  = "billing_hold"
-	stopRuntime  = "max_runtime"
+	// devPorts carries the preview port whitelist as a comma-separated list, so
+	// UpdateDevPod can swap it without touching the pod template, which would
+	// recreate the pod under the Recreate strategy.
+	devPorts    = "next-hephaestus.io/devpod-ports"
+	stopIdle    = "idle"
+	stopManual  = "manual"
+	stopBilling = "billing_hold"
+	stopRuntime = "max_runtime"
 	// stopDeleted is the reaper's commit of an idle deletion. It is never served:
 	// such a Deployment is stopped, invisible to its user, and only garbage-collected.
 	stopDeleted = "idle_deleted"
 )
 
 var devSelector = labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod}
+
+// validDevPodPorts applies the create-time port rules to an update: unique integers
+// between 1024 and 65535. An empty list clears the whitelist.
+func validDevPodPorts(ports []int) ([]int, error) {
+	seen := map[int]bool{}
+	for _, p := range ports {
+		if p < 1024 || p > 65535 || seen[p] {
+			return nil, invalid("ports must be unique integers between 1024 and 65535")
+		}
+		seen[p] = true
+	}
+	return ports, nil
+}
+
+func encodeDevPodPorts(ports []int) string {
+	parts := make([]string, len(ports))
+	for i, p := range ports {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ",")
+}
+
+// parseDevPodPorts decodes the devPorts annotation. An empty string is no ports.
+func parseDevPodPorts(raw string) ([]int, error) {
+	if raw == "" {
+		return []int{}, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]int, 0, len(parts))
+	for _, part := range parts {
+		p, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
 
 func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
 	var prefetch []core.Secret
@@ -105,12 +147,10 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	if len(ports) == 0 {
 		ports = img.DefaultPorts
 	}
-	seen := map[int]bool{}
+	if _, err := validDevPodPorts(ports); err != nil {
+		return api.DevPodInfo{}, err
+	}
 	for _, p := range ports {
-		if p < 1024 || p > 65535 || seen[p] {
-			return api.DevPodInfo{}, invalid("ports must be unique integers between 1024 and 65535")
-		}
-		seen[p] = true
 		t.Spec.Containers[0].Ports = append(t.Spec.Containers[0].Ports, core.ContainerPort{ContainerPort: int32(p)})
 	}
 	selector := labels.Set{managedLabel: managedValue, kindLabel: api.KindDevPod, devPodLabel: req.Name}
@@ -120,7 +160,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	// One timestamp anchors both the idle and runtime clocks.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	annotations := map[string]string{lastActive: now, startedAt: now, idleAction: action, idleTimeout: strconv.Itoa(minutes),
-		maxRuntime: strconv.Itoa(runtime), stopReason: ""}
+		maxRuntime: strconv.Itoa(runtime), stopReason: "", devPorts: encodeDevPodPorts(ports)}
 	for key, value := range t.Annotations {
 		annotations[key] = value
 	}
@@ -221,6 +261,14 @@ func devInfo(d *apps.Deployment) api.DevPodInfo {
 		out.Image = c.Image
 		for _, p := range c.Ports {
 			out.Ports = append(out.Ports, int(p.ContainerPort))
+		}
+	}
+	// The annotation is the live whitelist: an update rewrites it without a template
+	// change. Deployments created before it existed only declare ports on the template,
+	// and an undecodable value falls back the same way.
+	if raw, ok := d.Annotations[devPorts]; ok {
+		if ports, err := parseDevPodPorts(raw); err == nil {
+			out.Ports = ports
 		}
 	}
 	out.Status = devDeploymentStatus(d)

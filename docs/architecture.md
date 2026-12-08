@@ -218,7 +218,7 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <jwt>` except `/healthz
 
 ### 7.1 Interactive DevPods
 
-DevPods run as single-replica Deployments using Kueue's Deployment integration. Port declarations constrain proxy access to TCP ports 1024–65535. The terminal exchanges JSON `stdin` and `stdout` messages with base64 `data`, and `resize` messages with `width` and `height`. The HTTP proxy removes the API prefix from upstream requests and keeps API credentials out of application requests. Use the CLI loopback proxy for applications that serve root-relative URLs.
+DevPods run as single-replica Deployments using Kueue's Deployment integration. Port declarations constrain proxy access to TCP ports 1024–65535; the whitelist lives on a Deployment annotation, so `PATCH /api/v1/devpods/{name}` swaps preview ports without recreating the pod, and a flavor resize restates the effective set on it. The terminal exchanges JSON `stdin` and `stdout` messages with base64 `data`, and `resize` messages with `width` and `height`. The HTTP proxy removes the API prefix from upstream requests and keeps API credentials out of application requests. Use the CLI loopback proxy for applications that serve root-relative URLs.
 
 The idle reaper sets the Deployment's replica count to zero after the configured idle period. Exec and port proxy requests resume the Deployment and return HTTP 409 while the replacement Pod is getting ready. Traffic and terminal activity refresh the Deployment annotation. `/workspace` persists across scale-down and deletion. Files outside the workspace belong to the individual Pod.
 
@@ -313,6 +313,7 @@ Send the token in the `Authorization: Bearer` header. The server checks the toke
 | `get_job_logs` | Fetch recent logs for diagnostics (OOM, NCCL/gloo, dependency errors) | `name`, `pod?`, `tail_lines?` |
 | `cancel_job` | Cancel and delete a job | `name` |
 | `create_devpod`, `list_devpods`, `get_devpod`, `delete_devpod` | Create and manage interactive development environments | `flavor`, `image`, `name?`, `ports?` on create. `name` on get and delete. |
+| `update_devpod`, `stop_devpod`, `start_devpod`, `wait_for_devpod` | Retune a DevPod, stop or resume it, and wait for it to settle | `ports?` (omit keeps, empty clears, no restart) and `flavor` (restarts) on update. `name` on the rest. |
 | `submit_workflow`, `list_workflows`, `get_workflow`, `cancel_workflow`, `delete_workflow` | Submit and manage Argo pipelines | `manifest_yaml`, `steps`, or `dag` on submit. `name` on get, cancel, and delete. |
 | `get_workflow_logs` | Read recent logs from workflow nodes | `name`, `node?`, `tail_lines?` |
 | `get_usage` | Inspect active workloads and mapped quota | none |
@@ -703,7 +704,7 @@ next-hephaestus/
   - Add global `--json` and Machine0-style `lipgloss` terminal rendering across all `heph` CLI commands.
 - **Phase 9 (Self-Hosted CLI UX, Per-DevPod Idle Policy & Zero-Friction Agent Onboarding)**:
   - Interactive self-hosted `heph login [url]` + `heph logout`, `heph config get/set/unset`, domain-grouped `heph --help`, box-framed tables with `~$/month` & actionable empty states, and TTY-only spinners.
-  - Explicit per-DevPod idle policy (`--on-idle stop|delete|off`, `--idle-timeout-minutes`) and maximum runtime (`--max-runtime`), `PATCH /api/v1/devpods/{name}` policy updates, `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
+  - Explicit per-DevPod idle policy (`--on-idle stop|delete|off`, `--idle-timeout-minutes`) and maximum runtime (`--max-runtime`), `PATCH /api/v1/devpods/{name}` policy and preview-port updates (`--ports`, `--ports=` clears, no restart), `heph dev get [--show-metrics]` & `heph dev update`, and MCP `update_devpod`.
   - Embedded `heph skills install/uninstall` for local Claude Code / Codex / Gemini CLI and RFC 9728 OAuth Protected Resource Metadata discovery for remote Streamable HTTP `/mcp`.
 - **Phase 10 (Minimal Account Portal & `studio-admin` Admin Console)**:
   - Refactor embedded Web UI into a role-separated Account Portal (standard users: `Account` + `Billing`, no sidebar, one-click CLI/MCP connect snippets) and `studio-admin`-styled collapsible inset Admin Console (defaulting to `Cluster & GPUs`).

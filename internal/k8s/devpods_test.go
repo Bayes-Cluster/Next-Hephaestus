@@ -254,6 +254,148 @@ func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	}
 }
 
+func TestDevPodUpdatePorts(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns, name = "u-alice", "studio"
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
+		Name: name, Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888, 8080},
+	})
+	if err != nil || !slices.Equal(created.Ports, []int{8888, 8080}) {
+		t.Fatalf("create with ports: %+v, %v", created, err)
+	}
+	deployments := client.AppsV1().Deployments(ns)
+	before, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Annotations[devPorts] != "8888,8080" {
+		t.Fatalf("create wrote ports annotation %q, want 8888,8080", before.Annotations[devPorts])
+	}
+	uid := before.UID
+
+	// A ports-only update must keep the pod template byte-identical: under the Recreate
+	// strategy any template change would kill the running pod.
+	updated, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Ports: &[]int{9000}})
+	if err != nil || !slices.Equal(updated.Ports, []int{9000}) {
+		t.Fatalf("update ports: %+v, %v", updated, err)
+	}
+	after, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.UID != uid {
+		t.Fatalf("ports update recreated the Deployment: %s -> %s", uid, after.UID)
+	}
+	if !reflect.DeepEqual(before.Spec, after.Spec) {
+		t.Fatal("ports update changed the pod template")
+	}
+	if after.Annotations[devPorts] != "9000" {
+		t.Fatalf("ports annotation = %q, want 9000", after.Annotations[devPorts])
+	}
+
+	// The proxy whitelist follows the annotation on the next read: the declared port gets
+	// past the whitelist to the readiness gate, the removed one never does.
+	_, _, err = m.DevPods.OpenDevPod(ctx, ns, name, 9000)
+	var notReady api.Error
+	if !errors.As(err, &notReady) || notReady.Code != "NOT_READY" {
+		t.Fatalf("new port: %v, want NOT_READY past the whitelist", err)
+	}
+	var forbidden api.Error
+	if _, _, err := m.DevPods.OpenDevPod(ctx, ns, name, 8888); !errors.As(err, &forbidden) || forbidden.Code != "FORBIDDEN" {
+		t.Fatalf("removed port: %v, want FORBIDDEN", err)
+	}
+
+	// Invalid lists are refused, an empty list clears, and an omitted list keeps ports.
+	for _, ports := range [][]int{{700}, {9000, 9000}} {
+		if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Ports: &ports}); err == nil {
+			t.Fatalf("accepted ports %v", ports)
+		}
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Ports: &[]int{}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || len(got.Ports) != 0 {
+		t.Fatalf("cleared ports: %+v, %v", got, err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Ports: &[]int{7000}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{OnIdle: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || !slices.Equal(got.Ports, []int{7000}) {
+		t.Fatalf("policy update kept ports: %+v, %v", got, err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{}); err == nil {
+		t.Fatal("accepted an empty update")
+	}
+}
+
+func TestDevPodPortsFallbackAndResizeConverge(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Metrics.Enabled = ptr.To(false)
+	client := fake.NewSimpleClientset()
+	m := New(client, nil, cfg)
+	ctx := t.Context()
+	const ns, name = "u-alice", "studio"
+	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
+		Name: name, Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888, 8080},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deployments := client.AppsV1().Deployments(ns)
+	// Strip the annotation to stand in for a Deployment created before ports moved there.
+	d, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(d.Annotations, devPorts)
+	if _, err := deployments.Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The template ports still serve as the whitelist.
+	if got, err := m.DevPods.GetDevPod(ctx, ns, name); err != nil || !slices.Equal(got.Ports, []int{8888, 8080}) {
+		t.Fatalf("annotation-less DevPod ports: %+v, %v", got, err)
+	}
+	// An annotation-only ports update still leaves the template untouched.
+	before, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Ports: &[]int{9000}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before.Spec, after.Spec) {
+		t.Fatal("ports update changed the pod template of an annotation-less DevPod")
+	}
+	// A resize rewrites the template, so it restates the effective whitelist on the
+	// annotation and the two never drift apart.
+	if _, err := m.DevPods.UpdateDevPod(ctx, ns, name, api.UpdateDevPodRequest{Flavor: "cpu-medium"}); err != nil {
+		t.Fatal(err)
+	}
+	resized, err := deployments.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resized.Annotations[devPorts] != "9000" {
+		t.Fatalf("resize wrote ports annotation %q, want 9000", resized.Annotations[devPorts])
+	}
+}
+
 func TestDevPodImageDefaults(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

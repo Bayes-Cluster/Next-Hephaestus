@@ -1366,6 +1366,44 @@ test("DevPod edit saves only the limits that changed", async () => {
     .toEqual([JSON.stringify({ max_runtime_minutes: 120 }), JSON.stringify({ on_idle: "off" })])
 })
 
+test("DevPod edit rewrites the preview ports without touching the policy", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  const fetch = mockAPI(member, {
+    [devPods]: [studioPod], [studio]: studioPod, [`${studio}/metrics`]: { name: "studio", pods: [] },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  await chooseDevPodAction(drawer, "Edit")
+  const form = within(screen.getByRole("dialog", { name: "Edit studio" }))
+  const save = form.getByRole("button", { name: "Edit" })
+  expect(form.getByLabelText("Ports")).toHaveValue("8888, 8080")
+  expect(save).toBeDisabled()
+  fireEvent.change(form.getByLabelText("Ports"), { target: { value: "9000" } })
+  expect(save).toBeEnabled()
+  fireEvent.click(save)
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
+  // An empty field clears every port.
+  await chooseDevPodAction(drawer, "Edit")
+  const clear = within(screen.getByRole("dialog", { name: "Edit studio" }))
+  fireEvent.change(clear.getByLabelText("Ports"), { target: { value: "" } })
+  fireEvent.click(clear.getByRole("button", { name: "Edit" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit studio" })).toBeNull())
+  expect(fetch.mock.calls.filter(([path, init]) => path === studio && init?.method === "PATCH").map(([, init]) => init?.body))
+    .toEqual([JSON.stringify({ ports: [9000] }), JSON.stringify({ ports: [] })])
+})
+
+test("the DevPod resize dialog warns that the flavor change restarts the pod", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  mockAPI(member, {
+    ...devPodCatalog, [devPods]: [studioPod], [studio]: studioPod, [`${studio}/metrics`]: { name: "studio", pods: [] },
+  })
+  render(<App />)
+  const drawer = within(await screen.findByRole("dialog", { name: "studio" }))
+  await chooseDevPodAction(drawer, "Resize")
+  const form = within(screen.getByRole("dialog", { name: "Resize studio" }))
+  expect(await form.findByText("Changing the flavor restarts the DevPod.")).toBeVisible()
+})
+
 test("the DevPod edit dialog turns the runtime limit off", async () => {
   history.replaceState({}, "", "/workloads/devpods/studio")
   const pod = { ...studioPod, max_runtime_minutes: 480 }

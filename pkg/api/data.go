@@ -46,8 +46,8 @@ type StorageSource struct {
 }
 
 type ExportRequest struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From string `json:"from" jsonschema:"Source URI: workspace:/path or vol:<name>:/path"`
+	To   string `json:"to" jsonschema:"Destination URI: s3://prefix or ext-s3://source/prefix"`
 }
 
 type DataExport struct {
