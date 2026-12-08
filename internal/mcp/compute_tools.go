@@ -12,13 +12,13 @@ import (
 type workflowLogsInput struct {
 	Name      string `json:"name"`
 	Node      string `json:"node,omitempty"`
-	TailLines *int   `json:"tail_lines,omitempty"`
+	TailLines *int   `json:"tail_lines,omitempty" jsonschema:"Recent lines to return; defaults to 200"`
 }
 
 func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_devpod_logs", "Read recent DevPod logs", func(ctx context.Context, in struct {
 		Name      string `json:"name"`
-		TailLines *int   `json:"tail_lines,omitempty"`
+		TailLines *int   `json:"tail_lines,omitempty" jsonschema:"Recent lines to return; defaults to 200"`
 	}) (logsOutput, error) {
 		tail := api.DefaultTailLines
 		if in.TailLines != nil {
@@ -63,7 +63,7 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_devpod_metrics", "Read DevPod metrics", func(ctx context.Context, in jobInput) (api.WorkloadMetrics, error) {
 		return c.DevPodMetrics(ctx, in.Name)
 	})
-	AddTool(s, "update_devpod", "Update a DevPod's compute flavor, idle policy, or runtime limit and retain its workspace. max_runtime_minutes: 0 uses the platform default, a negative value turns the limit off", func(ctx context.Context, in struct {
+	AddTool(s, "update_devpod", "Update a DevPod's compute flavor, idle policy, runtime limit, or preview ports and retain its workspace. max_runtime_minutes: 0 uses the platform default, a negative value turns the limit off. ports: omit to keep, empty to clear; changing ports takes effect without a restart, changing the flavor restarts the DevPod", func(ctx context.Context, in struct {
 		jobInput
 		api.UpdateDevPodRequest
 	}) (api.DevPodInfo, error) {

@@ -127,20 +127,20 @@ type SubmitJobRequest struct {
 	ActiveDeadlineSeconds *int64            `json:"active_deadline_seconds,omitempty" jsonschema:"Job active deadline in seconds (minimum 1, starts on admission)"`
 	BackoffLimit          *int32            `json:"backoff_limit,omitempty" jsonschema:"Job retry limit (0 to 5, default 0)"`
 	Group                 string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
-	Name                  string            `json:"name,omitempty"`
-	Flavor                string            `json:"flavor"`
-	Image                 string            `json:"image"`
-	Command               []string          `json:"command"`
-	Env                   map[string]string `json:"env,omitempty"`
-	Datasets              []string          `json:"datasets,omitempty"`
-	Git                   GitContext        `json:"git"`
+	Name                  string            `json:"name,omitempty" jsonschema:"Job name; auto-generated when omitted"`
+	Flavor                string            `json:"flavor" jsonschema:"Compute flavor from list_flavors"`
+	Image                 string            `json:"image" jsonschema:"Image name from list_images; a raw reference works only when no image catalog is configured"`
+	Command               []string          `json:"command" jsonschema:"argv to run; the first entry is the executable"`
+	Env                   map[string]string `json:"env,omitempty" jsonschema:"Environment variables for the workload container"`
+	Datasets              []string          `json:"datasets,omitempty" jsonschema:"Dataset names from list_datasets to stage into the job"`
+	Git                   GitContext        `json:"git" jsonschema:"Repository context the job checks out before running"`
 	Replicas              *int32            `json:"replicas,omitempty" jsonschema:"Replica count (minimum 1, default 1)"`
 }
 
 type GitContext struct {
-	RepoURL   string `json:"repo_url"`
-	CommitSHA string `json:"commit_sha"`
-	Patch     string `json:"patch,omitempty"`
+	RepoURL   string `json:"repo_url" jsonschema:"Repository URL to clone"`
+	CommitSHA string `json:"commit_sha" jsonschema:"Commit to check out"`
+	Patch     string `json:"patch,omitempty" jsonschema:"Unified diff applied on top of the commit"`
 }
 
 type WorkloadCloneConfig struct {
@@ -267,26 +267,26 @@ type TerminalMessage struct {
 type SubmitWorkflowRequest struct {
 	WorkloadStorage
 	Group        string            `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
-	Name         string            `json:"name,omitempty"`
-	ManifestYAML string            `json:"manifest_yaml,omitempty"`
-	Steps        []WorkflowStep    `json:"steps,omitempty"`
-	DAG          []WorkflowStep    `json:"dag,omitempty"`
-	RepoURL      string            `json:"repo_url,omitempty"`
-	Commit       string            `json:"commit,omitempty"`
-	Patch        string            `json:"patch,omitempty"`
-	Flavor       string            `json:"flavor,omitempty"`
-	Image        string            `json:"image,omitempty"`
-	Datasets     []string          `json:"datasets,omitempty"`
-	Env          map[string]string `json:"env,omitempty"`
+	Name         string            `json:"name,omitempty" jsonschema:"Workflow name; auto-generated when omitted"`
+	ManifestYAML string            `json:"manifest_yaml,omitempty" jsonschema:"Full Argo Workflow manifest; exactly one of manifest_yaml, steps, or dag"`
+	Steps        []WorkflowStep    `json:"steps,omitempty" jsonschema:"Sequential steps; exactly one of manifest_yaml, steps, or dag"`
+	DAG          []WorkflowStep    `json:"dag,omitempty" jsonschema:"Steps whose dependencies order them; exactly one of manifest_yaml, steps, or dag"`
+	RepoURL      string            `json:"repo_url,omitempty" jsonschema:"Repository URL every step checks out"`
+	Commit       string            `json:"commit,omitempty" jsonschema:"Commit every step checks out"`
+	Patch        string            `json:"patch,omitempty" jsonschema:"Unified diff applied on top of the commit"`
+	Flavor       string            `json:"flavor,omitempty" jsonschema:"Compute flavor from list_flavors for every step"`
+	Image        string            `json:"image,omitempty" jsonschema:"Default container image for steps without their own"`
+	Datasets     []string          `json:"datasets,omitempty" jsonschema:"Dataset names from list_datasets to stage into every step"`
+	Env          map[string]string `json:"env,omitempty" jsonschema:"Environment variables for every step"`
 }
 
 type WorkflowStep struct {
-	Mounts       []MountSpec `json:"mounts,omitempty"`
-	Name         string      `json:"name"`
-	Image        string      `json:"image,omitempty"`
-	Command      []string    `json:"command"`
-	Args         []string    `json:"args,omitempty"`
-	Dependencies []string    `json:"dependencies,omitempty"`
+	Mounts       []MountSpec `json:"mounts,omitempty" jsonschema:"Storage mounts for this step"`
+	Name         string      `json:"name" jsonschema:"Step name, referenced by dependencies"`
+	Image        string      `json:"image,omitempty" jsonschema:"Container image; falls back to the workflow image"`
+	Command      []string    `json:"command" jsonschema:"argv to run; the first entry is the executable"`
+	Args         []string    `json:"args,omitempty" jsonschema:"Extra arguments appended to command"`
+	Dependencies []string    `json:"dependencies,omitempty" jsonschema:"Step names this step waits for (dag only)"`
 }
 
 type WorkflowInfo struct {

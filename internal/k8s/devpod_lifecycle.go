@@ -107,8 +107,8 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 }
 
 func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
-	if req.Flavor == "" && req.OnIdle == "" && req.IdleTimeoutMinutes == nil && req.MaxRuntimeMinutes == nil {
-		return api.DevPodInfo{}, invalid("provide flavor, on_idle, idle_timeout_minutes, or max_runtime_minutes")
+	if req.Flavor == "" && req.OnIdle == "" && req.IdleTimeoutMinutes == nil && req.MaxRuntimeMinutes == nil && req.Ports == nil {
+		return api.DevPodInfo{}, invalid("provide flavor, on_idle, idle_timeout_minutes, max_runtime_minutes, or ports")
 	}
 	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
 		if req.Flavor == "" {
@@ -152,6 +152,18 @@ func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.Upd
 			if action != api.DevPodIdleOff && info.OnIdle != action {
 				touchDevPod(d, time.Now())
 			}
+		}
+		if req.Ports != nil {
+			// Only the annotation moves, so a running DevPod keeps its pod and processes;
+			// the proxy and port-forward whitelist pick the new list up on the next read.
+			ports, err := validDevPodPorts(*req.Ports)
+			if err != nil {
+				return false, err
+			}
+			if d.Annotations == nil {
+				d.Annotations = map[string]string{}
+			}
+			d.Annotations[devPorts] = encodeDevPodPorts(ports)
 		}
 		if req.Flavor == "" {
 			return true, nil
@@ -221,6 +233,13 @@ func (m *DevPods) resizeDevPod(ctx context.Context, d *apps.Deployment, flavor s
 		maps.Copy(d.Spec.Template.Annotations, rates)
 		maps.Copy(d.Annotations, rates)
 	}
+	// A resize rewrites the pod template, so restate the effective whitelist on the
+	// annotation every read uses: a deployment that only declared ports on the template
+	// converges here, and the two can never drift apart.
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
+	}
+	d.Annotations[devPorts] = encodeDevPodPorts(devInfo(d).Ports)
 	if devStopReason(d) == "" {
 		touchDevPod(d, time.Now())
 	}

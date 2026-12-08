@@ -7,19 +7,19 @@ import (
 )
 
 type WorkloadStorage struct {
-	EnvSecrets     []string      `json:"env_secrets,omitempty"`
-	MountWorkspace *bool         `json:"mount_workspace,omitempty"`
-	SHMSize        string        `json:"shm_size,omitempty"`
-	ScratchSize    string        `json:"scratch_size,omitempty"`
-	Mounts         []MountSpec   `json:"mounts,omitempty"`
-	Bindings       []DataBinding `json:"bindings,omitempty"`
+	EnvSecrets     []string      `json:"env_secrets,omitempty" jsonschema:"Secret names to expose as environment variables"`
+	MountWorkspace *bool         `json:"mount_workspace,omitempty" jsonschema:"Mount the tenant workspace at /workspace (default true)"`
+	SHMSize        string        `json:"shm_size,omitempty" jsonschema:"Shared-memory size as a Kubernetes quantity, capped by the flavor, e.g. 8Gi"`
+	ScratchSize    string        `json:"scratch_size,omitempty" jsonschema:"Scratch size as a Kubernetes quantity, capped by the flavor, e.g. 100Gi"`
+	Mounts         []MountSpec   `json:"mounts,omitempty" jsonschema:"Volumes, datasets, or S3 sources to mount into the workload"`
+	Bindings       []DataBinding `json:"bindings,omitempty" jsonschema:"Catalog dataset bindings to stage before the workload starts"`
 }
 
 type MountSpec struct {
-	Type      string `json:"type"`
-	Name      string `json:"name"`
-	MountPath string `json:"mount_path"`
-	ReadOnly  bool   `json:"read_only,omitempty"`
+	Type      string `json:"type" jsonschema:"vol, dataset (always read-only), s3, or ext-s3 (an // name mounts it read-only)"`
+	Name      string `json:"name" jsonschema:"Volume, dataset, or storage-source name the type refers to"`
+	MountPath string `json:"mount_path" jsonschema:"Absolute container path to mount at"`
+	ReadOnly  bool   `json:"read_only,omitempty" jsonschema:"Mount read-only"`
 }
 
 func ParseMount(spec string) (MountSpec, error) {
@@ -39,14 +39,14 @@ func ParseMount(spec string) (MountSpec, error) {
 }
 
 type CreateVolumeRequest struct {
-	Name         string `json:"name"`
-	Size         string `json:"size"`
-	StorageClass string `json:"storage_class,omitempty"`
-	AccessMode   string `json:"access_mode,omitempty"`
+	Name         string `json:"name" jsonschema:"Volume name; becomes the PVC name, so a DNS-compatible name"`
+	Size         string `json:"size" jsonschema:"Capacity as a Kubernetes quantity, e.g. 10Gi"`
+	StorageClass string `json:"storage_class,omitempty" jsonschema:"StorageClass from list_storage_classes; omit for the platform default"`
+	AccessMode   string `json:"access_mode,omitempty" jsonschema:"An access mode the StorageClass allows, e.g. ReadWriteOnce; defaults to the class's first"`
 }
 
 type ResizeVolumeRequest struct {
-	Size string `json:"size"`
+	Size string `json:"size" jsonschema:"New capacity as a Kubernetes quantity, e.g. 20Gi; grow only"`
 }
 
 type VolumeInfo struct {

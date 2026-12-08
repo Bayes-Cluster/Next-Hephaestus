@@ -68,9 +68,9 @@ type ArtifactListOptions struct {
 }
 
 type CreateArtifactRequest struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	GroupID     string   `json:"group_id,omitempty"`
+	Name        string   `json:"name" jsonschema:"RFC 1123 label naming the artifact, such as qwen-finetune; the ID itself is a UUID"`
+	Type        string   `json:"type" jsonschema:"dataset or model"`
+	GroupID     string   `json:"group_id,omitempty" jsonschema:"Group to own the artifact. Defaults to your personal artifacts"`
 	Description string   `json:"description,omitempty" jsonschema:"Plain text of at most 1024 characters"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"Up to 20 lowercase DNS labels, such as llm or computer-vision, that group the artifact in search"`
 }
@@ -88,8 +88,8 @@ type PublishArtifactRequest struct {
 }
 
 type ImportArtifactRequest struct {
-	Version int    `json:"version"`
-	Source  string `json:"source"`
+	Version int    `json:"version" jsonschema:"Private version of the artifact to fill"`
+	Source  string `json:"source" jsonschema:"Source URI: workspace:relative/path or ext-s3://source/prefix"`
 	Group   string `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
 }
 

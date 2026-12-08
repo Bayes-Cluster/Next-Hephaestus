@@ -42,6 +42,31 @@ export function CreateDevPod({ group, onCreated, initial, binding, onBindingClos
   </>
 }
 
+// parsePorts reads the comma-separated ports field shared by create and edit: unique
+// integers between 1024 and 65535, an empty input clearing every port.
+function parsePorts(input: string): number[] {
+  const ports = input ? input.split(",").map((part) => Number(part.trim())) : []
+  if (ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65535) || new Set(ports).size !== ports.length) {
+    throw new Error("Ports must be unique integers between 1024 and 65535.")
+  }
+  return ports
+}
+
+function samePorts(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((port, i) => port === b[i])
+}
+
+// portsEdited reports whether the field's parsed list differs from the pod's. A
+// formatting-only edit parses to the same list and counts as unchanged; an unparsable
+// one counts as changed so submit surfaces the validation error.
+function portsEdited(input: string, current: number[]): boolean {
+  try {
+    return !samePorts(parsePorts(input), current)
+  } catch {
+    return true
+  }
+}
+
 function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onCloseAutoFocus }: { group?: string; initial?: DevPodInfo; binding?: string; onCreated: (pod: DevPodInfo) => void; onClose: () => void; onCloseAutoFocus: (event: Event) => void }) {
   const client = useQueryClient()
   const images = useQuery<ImageInfo[] | null>("/api/v1/images")
@@ -53,11 +78,7 @@ function CreateDevPodDialog({ group, initial, binding, onCreated, onClose, onClo
       const image = formText(form, "image")
       const flavor = formText(form, "flavor")
       if (!image || !flavor) throw new Error("Select an image and flavor.")
-      const input = formText(form, "ports")
-      const ports = input ? input.split(",").map((part) => Number(part.trim())) : []
-      if (ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65535) || new Set(ports).size !== ports.length) {
-        throw new Error("Ports must be unique integers between 1024 and 65535.")
-      }
+      const ports = parsePorts(formText(form, "ports"))
       const idleTimeout = policy.onIdle === "off" ? undefined : minutes(policy.idleTimeout, "Idle timeout")
       const maxRuntime = runtimeLimitValue(policy.maxRuntime, "Max runtime")
       const bindings = readBindings(form)
@@ -221,7 +242,12 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
   const client = useQueryClient()
   const current = policyOf(pod)
   const [policy, setPolicy] = useState(current)
-  const unchanged = policy.onIdle === current.onIdle && policy.idleTimeout === current.idleTimeout && policy.maxRuntime === current.maxRuntime
+  const currentPorts = pod.ports ?? []
+  const [ports, setPorts] = useState(currentPorts.join(", "))
+  // The ports comparison is on the parsed list: a formatting-only edit must not enable
+  // the button and send a PATCH the server would refuse as empty.
+  const unchanged = policy.onIdle === current.onIdle && policy.idleTimeout === current.idleTimeout &&
+    policy.maxRuntime === current.maxRuntime && !portsEdited(ports, currentPorts)
   return <FormDialog title={`${action} ${pod.name}${action === "Delete" ? "?" : ""}`} submit={action} destructive={action === "Delete"}
     submitDisabled={action === "Edit" && unchanged}
     onClose={onClose} onCloseAutoFocus={onCloseAutoFocus} onSubmit={async (form) => {
@@ -231,11 +257,15 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
         await mutate(path, "PATCH", { flavor })
       } else if (action === "Edit") {
         // A cleared limit sends zero, which restores the platform default; "off" sends -1.
+        // Ports ride the same PATCH and take effect without a restart; a formatting-only
+        // edit parses to the same list and sends nothing.
+        const nextPorts = parsePorts(ports)
         await mutate(path, "PATCH", {
           ...(policy.onIdle !== current.onIdle && { on_idle: policy.onIdle }),
           ...(policy.onIdle !== "off" && policy.idleTimeout !== current.idleTimeout &&
             { idle_timeout_minutes: minutes(policy.idleTimeout, "Idle timeout") ?? 0 }),
           ...(policy.maxRuntime !== current.maxRuntime && { max_runtime_minutes: runtimeLimitValue(policy.maxRuntime, "Max runtime") ?? 0 }),
+          ...(!samePorts(nextPorts, currentPorts) && { ports: nextPorts }),
         })
       } else if (action === "Delete") {
         await mutate(`${path}?${new URLSearchParams({ uid: pod.uid })}`, "DELETE")
@@ -252,7 +282,11 @@ function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDe
       await refreshDevPod(client, path)
     }}>
     {action === "Resize" && <ResizeFlavor current={pod.flavor} />}
-    {action === "Edit" && <PolicyFields policy={policy} onChange={setPolicy} />}
+    {action === "Edit" && <>
+      <PolicyFields policy={policy} onChange={setPolicy} />
+      <TextField label="Ports" name="ports" value={ports} onChange={(event) => setPorts(event.target.value)}
+        placeholder="e.g. 8888, 8080; empty clears every port" />
+    </>}
   </FormDialog>
 }
 
@@ -260,6 +294,7 @@ function ResizeFlavor({ current }: { current: string }) {
   const flavors = useDevPodFlavors()
   return <QueryState query={flavors}>
     <Combobox name="flavor" label="Flavor" options={flavors.data?.filter((flavor) => flavor.name !== current).map(flavorOption) ?? []} />
+    <p className="text-xs text-muted-foreground">Changing the flavor restarts the DevPod.</p>
   </QueryState>
 }
 

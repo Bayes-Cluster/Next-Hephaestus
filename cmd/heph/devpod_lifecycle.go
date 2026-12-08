@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
@@ -41,7 +42,8 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 	get.Flags().BoolVar(&showMetrics, "show-metrics", false, "include CPU, memory, and GPU telemetry")
 	var req api.UpdateDevPodRequest
 	var minutes, maxRuntime int
-	update := namedCommand(client, "update", "Update a DevPod's compute flavor, idle policy, or runtime limit", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
+	var portsList string
+	update := namedCommand(client, "update", "Update a DevPod's compute flavor, idle policy, runtime limit, or preview ports", func(ctx context.Context, c *heph.Client, cmd *cobra.Command, name string) error {
 		flags := cmd.Flags()
 		if flags.Changed("flavor") && req.Flavor == "" {
 			return fmt.Errorf("--flavor requires a value")
@@ -56,8 +58,22 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 		if flags.Changed("max-runtime-minutes") {
 			input.MaxRuntimeMinutes = &maxRuntime
 		}
-		if input.Flavor == "" && input.OnIdle == "" && input.IdleTimeoutMinutes == nil && input.MaxRuntimeMinutes == nil {
-			return fmt.Errorf("specify --flavor, --on-idle, --idle-timeout-minutes, or --max-runtime-minutes")
+		if flags.Changed("ports") {
+			// An empty value clears the whitelist; anything else is a comma-separated list.
+			ports := []int{}
+			if portsList != "" {
+				for _, part := range strings.Split(portsList, ",") {
+					port, err := strconv.Atoi(strings.TrimSpace(part))
+					if err != nil {
+						return fmt.Errorf("--ports must be comma-separated integers (--ports= clears every port)")
+					}
+					ports = append(ports, port)
+				}
+			}
+			input.Ports = &ports
+		}
+		if input.Flavor == "" && input.OnIdle == "" && input.IdleTimeoutMinutes == nil && input.MaxRuntimeMinutes == nil && input.Ports == nil {
+			return fmt.Errorf("specify --flavor, --on-idle, --idle-timeout-minutes, --max-runtime-minutes, or --ports")
 		}
 		out, err := c.UpdateDevPod(ctx, name, input)
 		if err != nil {
@@ -70,6 +86,7 @@ func addDevPodLifecycleCommands(dev *cobra.Command, client func() (*heph.Client,
 	update.Flags().SetNormalizeFunc(normalizeDevPodFlags)
 	update.Flags().IntVar(&minutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout, 0 uses the server default)")
 	update.Flags().IntVar(&maxRuntime, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default, negative turns the limit off)")
+	update.Flags().StringVar(&portsList, "ports", "", "preview ports to expose, comma-separated (--ports= clears every port)")
 	dev.AddCommand(lifecycle("stop", "Stop a development pod", (*heph.Client).StopDevPod),
 		lifecycle("start", "Start a development pod", (*heph.Client).StartDevPod), get, update, devPodExecCommand(client), devPodCopyCommand(client))
 }
