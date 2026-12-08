@@ -2,19 +2,28 @@ package client
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
 // probeRepo prepares a checkout with the origin remote and credential helper a test asks
-// for, under an isolated HOME so machine-level Git configuration stays out of the way.
+// for, under an isolated HOME with no ambient Git config, so a machine-level credential
+// helper cannot flip the expectations.
 func probeRepo(t *testing.T, origin, helper string) string {
 	t.Helper()
 	home := t.TempDir()
 	dir := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	empty := filepath.Join(home, "empty-gitconfig")
+	if err := os.WriteFile(empty, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_SYSTEM", empty)
 	git := func(args ...string) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
