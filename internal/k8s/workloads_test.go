@@ -413,7 +413,7 @@ func TestSubmissionRunsUnderTheRequestGroup(t *testing.T) {
 	if _, err := m.Jobs.SubmitJob(under, ns, req, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.DevPods.CreateDevPod(under, ns, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); err != nil {
+	if _, err := m.DevPods.CreateDevPod(under, ns, api.CreateDevPodRequest{Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	set, err := dyn.Resource(JobSets).Namespace(ns).Get(ctx, "cpu", meta.GetOptions{})

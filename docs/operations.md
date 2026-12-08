@@ -140,12 +140,50 @@ on the authenticated submission request.
 also needs `git.credential_hosts` membership and HTTPS on port 443 to receive
 credentials. Managed Git keeps its existing origin and internal clone routing.
 Eligible credentials are stored in a workload-owned Secret mounted read-only
-in the clone init container. The expiry sweeper removes expired JobSet and
-Workflow credential Secrets after their one-hour lifetime. Note the lifetime:
-a member Job created more than an hour after submission — a `backoff_limit`
-retry, a `failurePolicy` restart, or admission after a long queue wait —
-finds the credential swept and hangs in `ContainerCreating` on private or
-managed repositories. Rerun instead of waiting it out.
+in the clone init container. The expiry sweeper removes expired JobSet,
+Workflow, and DevPod credential Secrets after their one-hour lifetime; a live
+DevPod's Secret is extended instead of deleted, and a stopped DevPod restarts
+on its optional mount with the checkout already in the workspace. Note the
+lifetime: a member Job created more than an hour after submission — a
+`backoff_limit` retry, a `failurePolicy` restart, or admission after a long
+queue wait — finds the credential swept and hangs in `ContainerCreating` on
+private or managed repositories. Rerun instead of waiting it out.
+
+## Vault Git credential bindings
+
+Tenants bind external Git hosts to vault secrets through
+`GET`/`POST`/`DELETE /api/v1/git-credentials` (the Git tab of the Storage &
+Secrets page, `heph git-credential add|list|delete`, or the read-only MCP
+`list_git_credentials` tool). A binding stores only `{host, secret_name}`: the
+token itself lives in a tenant secret with nonempty `username` and `token`
+keys, and never travels through requests, tool arguments, or logs.
+
+A binding requires the host in `git.allowed_hosts`, as a bare external HTTPS
+hostname — the platform's managed Git host keeps its own routing — and the
+secret present in the tenant vault. While a binding holds, the secret cannot be
+deleted and cannot lose its `username` or `token` keys: DELETE and PUT/PATCH
+answer 409 until the host is unbound, and a rotation must keep both keys.
+Binding a secret that carries other keys is fine; a rotation (PUT or PATCH that
+keeps `username` and `token`) is the supported way to update a token, and the
+next clone picks it up with no workload changes.
+
+At admission, a Job, Workflow, or DevPod cloning an external HTTPS allowed host
+on port 443 uses the client's Git headers when present; otherwise the tenant
+binding mounts the vault secret directly into the clone init container —
+projected to `username`/`token` only, never the main container, and never
+copied into a `heph-git-*` Secret. DevPods clone into
+`/workspace/devpods/<name>` (surfaced as `git_path`); a restart, resize, or
+stop/start re-uses the existing checkout when its origin still matches the
+request and the requested commit is HEAD or an ancestor of it — a user's own
+commits survive, and a rebuilt name over a leftover tree keeps the newer tree
+and any uncommitted files when the new request names an older commit that is
+still an ancestor. Anything else sweeps the tree and re-clones fresh: an
+origin mismatch (a rebuilt name pointing at another repository), an interrupted
+clone, or a requested commit HEAD does not descend from — a rebase that
+dropped it, or an older commit on a different branch. The credential mount
+is `Optional` so those cycles keep working after an unbind or a sweep. A
+secret bound for Git is refused as `env_secrets` on every submit path: the
+main container must never see the plaintext token.
 
 ## Artifact storage
 
@@ -298,6 +336,10 @@ you do not need a repository credential override.
 - `git.credential_hosts` controls which allowed external hosts may receive a
   Git credential. External credentials require HTTPS on port 443. A host
   allowed only for cloning is cloned without the supplied credential.
+- A tenant vault binding (see "Vault Git credential bindings") serves a
+  per-request clone credential from the tenant's own secret when no Git header
+  rides on the submission, for external HTTPS hosts on port 443 regardless of
+  `git.credential_hosts`.
 
 The managed Git origin follows the server's existing clone routing. The server
 uses the existing short-lived Git Secret for eligible clones and mounts it in

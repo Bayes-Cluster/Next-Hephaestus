@@ -44,7 +44,7 @@ func TestCatalogAdmissionAndResizePinBillingRates(t *testing.T) {
 	m.Jobs.dataStore = db
 	create := func(name string) {
 		t.Helper()
-		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}); err != nil {
+		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{Name: name, Flavor: f.Name, Image: "studio"}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

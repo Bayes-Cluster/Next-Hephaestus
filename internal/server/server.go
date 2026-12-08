@@ -131,6 +131,7 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 	s.registerPhase4(mux)
 	s.registerPlatform(mux)
 	s.registerData(mux)
+	s.registerGitCredentials(mux)
 	s.registerArtifacts(mux)
 	s.registerGroups(mux)
 	s.registerRuntimeSettings(mux)

@@ -31,7 +31,6 @@ func addComputeTools(s *sdk.Server, c Service) {
 		}
 		return logsOutput{Logs: out.String(), Truncated: excerpt.remaining == 0}, nil
 	})
-	AddTool(s, "create_devpod", "Create an interactive development pod. on_idle delete removes the DevPod once it stays idle for idle_timeout_minutes; max_runtime_minutes stops it after that running time, 0 uses the platform default and a negative value turns the limit off", c.CreateDevPod)
 	AddTool(s, "list_devpods", "List interactive development pods", func(ctx context.Context, _ empty) (items[api.DevPodInfo], error) {
 		pods, err := c.ListDevPods(ctx)
 		return listOf(pods), err

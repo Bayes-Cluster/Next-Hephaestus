@@ -51,6 +51,26 @@ func (c *Client) DeleteSecret(ctx context.Context, name string) error {
 	return c.json(ctx, http.MethodDelete, path, nil, nil)
 }
 
+func (c *Client) ListGitCredentials(ctx context.Context) (out []api.GitCredentialBinding, err error) {
+	err = c.json(ctx, http.MethodGet, "/git-credentials", nil, &out)
+	return
+}
+
+// BindGitCredential binds one Git host to a vault secret. The server validates the host and the
+// secret's keys; the plaintext never passes through the client.
+func (c *Client) BindGitCredential(ctx context.Context, req api.GitCredentialBinding) (out api.GitCredentialBinding, err error) {
+	err = c.json(ctx, http.MethodPost, "/git-credentials", req, &out)
+	return
+}
+
+func (c *Client) UnbindGitCredential(ctx context.Context, host string) error {
+	path, err := resourcePath("/git-credentials", host)
+	if err != nil {
+		return err
+	}
+	return c.json(ctx, http.MethodDelete, path, nil, nil)
+}
+
 func (c *Client) ListStorageSources(ctx context.Context) (out []api.StorageSource, err error) {
 	err = c.json(ctx, http.MethodGet, "/storage-sources", nil, &out)
 	return

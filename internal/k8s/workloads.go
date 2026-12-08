@@ -119,10 +119,12 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 		return api.JobInfo{}, invalid("command is required")
 	}
 	settings := m.dataStore.EffectiveSettings(ctx, m.cfg)
-	req.Git, token, err = m.gitCloneInput(&settings, req.Git, token)
+	var auth gitAuth
+	req.Git, auth, err = m.gitCloneInput(ctx, &settings, req.Git, token, namespace)
 	if err != nil {
 		return api.JobInfo{}, err
 	}
+	token = auth.token
 	selected, err := m.datasets(ctx, req.Datasets, req.Env)
 	if err != nil {
 		return api.JobInfo{}, err
@@ -131,7 +133,11 @@ func (m *Jobs) SubmitJob(ctx context.Context, namespace string, req api.SubmitJo
 	if err != nil {
 		return api.JobInfo{}, err
 	}
-	template := m.podTemplate(req, flavor, image.Image, inputName, token != "", selected)
+	inputs := gitInputs{auth: auth, clone: jobCloneSpec()}
+	if req.Git.RepoURL != "" {
+		inputs.name = inputName
+	}
+	template := m.podTemplate(req, flavor, image.Image, inputs, selected)
 	template.Annotations = rateAnnotations(catalog.Version, flavor, m.cfg.Billing.CardMemoryMiB)
 	logImage := os.Getenv("HEPH_JOB_LOG_HELPER_IMAGE")
 	shared := m.cfg.StoragePool.SharedStorageClass != ""
@@ -363,27 +369,61 @@ EOF
   chmod 700 /tmp/heph-askpass
   export GIT_ASKPASS=/tmp/heph-askpass
 fi
-git -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always -c protocol.https.allow=always clone --no-checkout -- "$1" /source
-git -C /source checkout --detach "$2"
+target="$3"
+# A persistent target is reused only when its checkout still serves the request: the resolved
+# origin matches, and the requested commit is HEAD or an ancestor of it — equal covers a fresh
+# checkout, ancestor lets a DevPod user's own later commits survive stop/start and resize.
+# An origin mismatch, a missing or unparseable HEAD (interrupted clone), or a HEAD unrelated
+# to the requested commit sweeps the tree and clones fresh. The sweep never removes the
+# target itself: on Jobs it is the source volume's mount point.
+if [ "$(git -C "$target" config --get remote.origin.url 2>/dev/null)" = "$1" ] &&
+  git -C "$target" merge-base --is-ancestor "$2" HEAD 2>/dev/null; then
+  echo "checkout $1 reusable at $target; skipping clone"
+  exit 0
+fi
+if [ -d "$target" ]; then
+  find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+else
+  mkdir -p "$target"
+fi
+git -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always -c protocol.https.allow=always clone --no-checkout -- "$1" "$target"
+git -C "$target" checkout --detach "$2"
 if [ -f /git-patch/changes.patch ]; then
-  git -C /source apply /git-patch/changes.patch
+  git -C "$target" apply /git-patch/changes.patch
 fi
 `
 
-func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, inputName string, withToken bool, datasets []config.Dataset) core.PodTemplateSpec {
+func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image string, inputs gitInputs, datasets []config.Dataset) core.PodTemplateSpec {
 	security := &core.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Privileged: ptr.To(false),
 		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}}
 	var volumes []core.Volume
 	init := core.Container{Name: "git-clone", Image: m.cfg.Git.InitImage, SecurityContext: security,
-		Command:      []string{"/bin/sh", "-c", cloneScript, "git-clone", req.Git.RepoURL, req.Git.CommitSHA},
-		VolumeMounts: []core.VolumeMount{{Name: "source", MountPath: "/source"}},
+		Command:      []string{"/bin/sh", "-c", cloneScript, "git-clone", req.Git.RepoURL, req.Git.CommitSHA, inputs.clone.target},
+		VolumeMounts: []core.VolumeMount{{Name: inputs.clone.volume, MountPath: inputs.clone.initMount}},
 	}
 	if req.Git.Patch != "" {
-		volumes = append(volumes, core.Volume{Name: "git-patch", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: inputName}}}})
+		volumes = append(volumes, core.Volume{Name: "git-patch", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: inputs.name}}}})
 		init.VolumeMounts = append(init.VolumeMounts, core.VolumeMount{Name: "git-patch", MountPath: "/git-patch", ReadOnly: true})
 	}
-	if withToken {
-		volumes = append(volumes, core.Volume{Name: "git-auth", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: inputName, DefaultMode: ptr.To(int32(0400))}}})
+	// The copy Secret and the vault mount are mutually exclusive by resolution: client Git
+	// headers mint a copy Secret, otherwise a host binding mounts the vault Secret in place.
+	// Only the vault source projects its keys: a vault secret carries arbitrary user keys.
+	// The mount is optional only where a later start must survive a swept or unbound Secret
+	// (DevPod restarts); a one-shot workload with a vanished credential blocks at pod start,
+	// where the event names the missing Secret.
+	if auth := inputs.auth; auth.token != "" || auth.vault != "" {
+		source := core.SecretVolumeSource{DefaultMode: ptr.To(int32(0400))}
+		switch {
+		case auth.token != "":
+			source.SecretName = inputs.name
+		case auth.vault != "":
+			source.SecretName = auth.vault
+			source.Items = []core.KeyToPath{{Key: "username", Path: "username"}, {Key: "token", Path: "token"}}
+		}
+		if inputs.optionalAuth {
+			source.Optional = ptr.To(true)
+		}
+		volumes = append(volumes, core.Volume{Name: "git-auth", VolumeSource: core.VolumeSource{Secret: &source}})
 		init.VolumeMounts = append(init.VolumeMounts, core.VolumeMount{Name: "git-auth", MountPath: "/git-auth", ReadOnly: true})
 	}
 	gpuResource := core.ResourceName("nvidia.com/gpu")
@@ -415,10 +455,10 @@ func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image, in
 		main.Env = append(main.Env, core.EnvVar{Name: name, Value: value})
 	}
 	sort.Slice(main.Env, func(i, j int) bool { return main.Env[i].Name < main.Env[j].Name })
-	if req.Git.RepoURL != "" {
-		volumes = append(volumes, core.Volume{Name: "source", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
-		main.WorkingDir = "/workspace/src"
-		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: "source", MountPath: main.WorkingDir})
+	if req.Git.RepoURL != "" && inputs.clone.mainMount != "" {
+		volumes = append(volumes, core.Volume{Name: inputs.clone.volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+		main.WorkingDir = inputs.clone.mainMount
+		main.VolumeMounts = append(main.VolumeMounts, core.VolumeMount{Name: inputs.clone.volume, MountPath: main.WorkingDir})
 	}
 	for i, d := range datasets {
 		name := fmt.Sprintf("dataset-%d", i)

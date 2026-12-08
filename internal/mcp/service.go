@@ -57,6 +57,7 @@ type Service interface {
 	ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error)
 	ListDevPods(ctx context.Context) (out []api.DevPodInfo, err error)
 	ListExports(ctx context.Context) (out []api.DataExport, err error)
+	ListGitCredentials(ctx context.Context) (out []api.GitCredentialBinding, err error)
 	ListSecrets(ctx context.Context) (out []api.SecretInfo, err error)
 	ListStorageSources(ctx context.Context) ([]api.StorageSource, error)
 	ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error)

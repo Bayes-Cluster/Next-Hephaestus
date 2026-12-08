@@ -34,6 +34,10 @@ func addDataTools(s *sdk.Server, c Service) {
 		secrets, err := c.ListSecrets(ctx)
 		return listOf(secrets), err
 	})
+	AddTool(s, "list_git_credentials", "List the Git hosts bound to tenant vault secrets for private-repo clones", func(ctx context.Context, _ empty) (items[api.GitCredentialBinding], error) {
+		bindings, err := c.ListGitCredentials(ctx)
+		return listOf(bindings), err
+	})
 	AddTool(s, "get_export", "Read one export attempt by ID with its status and destination", func(ctx context.Context, in struct {
 		ID string `json:"id"`
 	}) (api.DataExport, error) {

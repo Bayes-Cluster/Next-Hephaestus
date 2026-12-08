@@ -268,8 +268,9 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 		return api.WorkflowInfo{}, err
 	}
 	git := api.GitContext{RepoURL: req.RepoURL, CommitSHA: req.Commit, Patch: req.Patch}
+	var auth gitAuth
 	if git.RepoURL != "" {
-		git, token, err = m.jobs.gitCloneInput(&settings, git, token)
+		git, auth, err = m.jobs.gitCloneInput(ctx, &settings, git, token, ns)
 		if err != nil {
 			return api.WorkflowInfo{}, err
 		}
@@ -277,8 +278,8 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 		if git.CommitSHA != "" || git.Patch != "" {
 			return api.WorkflowInfo{}, invalid("commit and patch require repo_url")
 		}
-		token = ""
 	}
+	token = auth.token
 	input, err := randomName("heph-git-")
 	if err != nil {
 		return api.WorkflowInfo{}, err
@@ -315,7 +316,7 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 			}
 			opts := req.WorkloadStorage
 			opts.Mounts = slices.Concat(opts.Mounts, t.Mounts)
-			p := m.jobs.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, input, token != "", datasets).Spec
+			p := m.jobs.podTemplate(api.SubmitJobRequest{Command: c.Command, Env: env, Git: git, WorkloadStorage: opts}, f, image.Image, gitInputs{name: input, auth: auth, clone: jobCloneSpec()}, datasets).Spec
 			if err := m.storage.applyStorage(ctx, settings.Server, ns, opts, f, false, &p, &prefetch); err != nil {
 				return api.WorkflowInfo{}, err
 			}

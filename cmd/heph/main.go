@@ -183,6 +183,7 @@ func newRoot() *cobra.Command {
 	}
 	root.AddCommand(loginCommand(serverOverride, clientFor), logoutCommand(), configCommand(), skillsCommand(), groupsCommand(client))
 	root.AddCommand(tokenCommand(client))
+	root.AddCommand(gitCredentialCommand(client))
 	root.AddCommand(doctorCommand(client))
 	var jobOptions api.JobListOptions
 	ps := jsonCommand(client, "ps", "List jobs", func(c *heph.Client, ctx context.Context) ([]api.JobInfo, error) {

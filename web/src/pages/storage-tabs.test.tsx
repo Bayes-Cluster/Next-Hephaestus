@@ -15,13 +15,14 @@ const fixtures = {
   "/api/v1/volumes": [],
   "/api/v1/data": { objects: [{ path: "runs/weights.bin", size: 1024 }], prefixes: ["runs/"] },
   "/api/v1/storage-sources": [{ name: "lake", endpoint: "http://s3", bucket: "bucket", secret_name: "lake-creds" }],
+  "/api/v1/git-credentials": [{ host: "github.com", secret_name: "github" }],
   "/api/v1/exports": [{ id: "exp-1", source_type: "workspace", source_name: "demo", source_path: "/workspace",
     destination: "s3://lake/out", status: "failed", attempts: 1, created_at: "2026-12-06T00:00:00Z", updated_at: "2026-12-06T00:05:00Z" }],
 }
 
-// The Storage page lists tenant data, sources and exports, retries a failed export, and puts
-// the destructive data and source deletions behind a confirm.
-test("data, sources and exports tabs", async () => {
+// The Storage page lists tenant data, sources, Git bindings and exports, retries a failed
+// export, and puts the destructive data, source and unbind deletions behind a confirm.
+test("data, sources, git and exports tabs", async () => {
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
     const path = raw.split("?")[0]
     if (init?.method === "DELETE") return new Response(null, { status: 204 })
@@ -54,6 +55,14 @@ test("data, sources and exports tabs", async () => {
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
   fireEvent.click(await screen.findByRole("button", { name: "Delete source" }))
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/storage-sources/lake", expect.objectContaining({ method: "DELETE" })))
+
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Git" }), { button: 0 })
+  expect(await screen.findByText("github.com")).toBeInTheDocument()
+  const bindingActions = screen.getByRole("button", { name: "Actions for github.com" })
+  fireEvent.keyDown(bindingActions, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Unbind host" }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/git-credentials/github.com", expect.objectContaining({ method: "DELETE" })))
 
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Exports" }), { button: 0 })
   const retry = await screen.findByRole("button", { name: "Retry export s3://lake/out" })

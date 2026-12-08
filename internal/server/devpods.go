@@ -18,19 +18,24 @@ import (
 	"time"
 )
 
-func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {
+func (s server) createDevPod(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {
 	var req api.CreateDevPodRequest
 	if err := readRequest(w, r, 65536, &req); err != nil {
 		return err
 	}
-	out, err := s.doCreateDevPod(r.Context(), u, req)
+	var gitUsername string
+	if gitToken := r.Header.Get("X-Heph-Git-Token"); gitToken != "" {
+		token = gitToken
+		gitUsername = r.Header.Get("X-Heph-Git-Username")
+	}
+	out, err := s.doCreateDevPod(r.Context(), u, req, token, gitUsername)
 	return storageResult(w, http.StatusCreated, out, err)
 }
 
-func (s server) doCreateDevPod(ctx context.Context, u api.UserInfo, req api.CreateDevPodRequest) (api.DevPodInfo, error) {
+func (s server) doCreateDevPod(ctx context.Context, u api.UserInfo, req api.CreateDevPodRequest, token, gitUsername string) (api.DevPodInfo, error) {
 	return submitGroup(ctx, s, u, req.Group, func(ctx context.Context) (api.DevPodInfo, error) {
 		return mutateTenantStorage(ctx, s, u.Namespace, func() (api.DevPodInfo, error) {
-			return s.jobs.DevPods.CreateDevPod(ctx, u.Namespace, req)
+			return s.jobs.DevPods.CreateDevPod(ctx, u.Namespace, req, token, gitUsername)
 		})
 	})
 }

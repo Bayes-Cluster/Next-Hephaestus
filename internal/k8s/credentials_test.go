@@ -63,6 +63,44 @@ func TestDeleteExpiredGitCredentials(t *testing.T) {
 	}
 }
 
+// TestDeleteExpiredDevPodCredential pins the Deployment branch of the sweep: a DevPod's
+// client-header credential Secret is extended while the DevPod runs and deleted once it stops,
+// so a later start relies on the optional mount and the already-present checkout.
+func TestDeleteExpiredDevPodCredential(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	secret := func(name, devpod string, running bool) *meta.PartialObjectMetadata {
+		return &meta.PartialObjectMetadata{
+			TypeMeta: meta.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "u-alice", UID: types.UID("uid-" + name),
+				Annotations:     map[string]string{gitCredentialExpiry: now.Add(-time.Minute).Format(time.RFC3339)},
+				OwnerReferences: []meta.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: devpod, UID: types.UID("uid-" + devpod)}},
+				Labels:          map[string]string{gitCredentialLabel: "true"},
+			},
+		}
+	}
+	scheme := runtime.NewScheme()
+	scheme.AddKnownTypeWithName(schema.GroupVersionKind{Version: "v1", Kind: "Secret"}, &meta.PartialObjectMetadata{})
+	client := metadatafake.NewSimpleMetadataClient(scheme, secret("running", "live-devpod", true), secret("stopped", "halted-devpod", false))
+	if err := deleteExpiredGitCredentials(ctx, client, now, func(_ string, owner meta.OwnerReference) bool {
+		return owner.Name == "live-devpod"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secrets := client.Resource(secretsResource).Namespace("u-alice")
+	kept, err := secrets.Get(ctx, "running", meta.GetOptions{})
+	if err != nil {
+		t.Fatalf("running DevPod's Secret was deleted: %v", err)
+	}
+	extended, err := time.Parse(time.RFC3339, kept.Annotations[gitCredentialExpiry])
+	if err != nil || extended.Sub(now) < 50*time.Minute {
+		t.Fatalf("running DevPod's expiry = %v, want about an hour out", kept.Annotations[gitCredentialExpiry])
+	}
+	if _, err := secrets.Get(ctx, "stopped", meta.GetOptions{}); !apie.IsNotFound(err) {
+		t.Fatalf("stopped DevPod's Secret lookup = %v", err)
+	}
+}
+
 // TestDeleteExpiredGitCredentialsQueued pins the queue-aware contract: an expired Secret
 // whose owning workload can still start cloning keeps its credential with a pushed-out
 // expiry instead of being deleted, while an expired Secret with a terminal owner goes.

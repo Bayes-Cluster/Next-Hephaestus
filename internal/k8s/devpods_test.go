@@ -128,7 +128,7 @@ func TestUnlabelledDevPodBillingLifecycle(t *testing.T) {
 	}
 	if _, err := m.DevPods.CreateDevPod(config.WithGroup(ctx, api.Group{ID: "lab"}), ns, api.CreateDevPodRequest{
 		Name: "new-studio", Flavor: "cpu-small", Image: "pytorch-cpu",
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.ExecContext(ctx, "DELETE FROM group_members WHERE tenant_id='alice' AND group_id='lab'"); err != nil {
@@ -211,7 +211,7 @@ func TestDevPodUpdateIdlePolicy(t *testing.T) {
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
 	req := api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", IdleTimeoutMinutes: 15}
-	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, req)
+	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, req, "")
 	if err != nil || created.OnIdle != "off" || created.IdleTimeoutMinutes != 0 {
 		t.Fatalf("create with idle off: %+v, %v", created, err)
 	}
@@ -266,7 +266,7 @@ func TestDevPodUpdatePorts(t *testing.T) {
 	const ns, name = "u-alice", "studio"
 	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: name, Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888, 8080},
-	})
+	}, "")
 	if err != nil || !slices.Equal(created.Ports, []int{8888, 8080}) {
 		t.Fatalf("create with ports: %+v, %v", created, err)
 	}
@@ -350,7 +350,7 @@ func TestDevPodPortsFallbackAndResizeConverge(t *testing.T) {
 	const ns, name = "u-alice", "studio"
 	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: name, Flavor: "cpu-small", Image: cfg.Images[0].Name, Ports: []int{8888, 8080},
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	deployments := client.AppsV1().Deployments(ns)
@@ -450,7 +450,7 @@ func TestDevPodImageDefaults(t *testing.T) {
 			m := New(client, nil, cfg)
 			created, err := m.DevPods.CreateDevPod(groupContext(t.Context()), "u-alice", api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: tc.image, Ports: tc.ports,
-			})
+			}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -502,7 +502,7 @@ func TestDevPodReaperPolicies(t *testing.T) {
 			created, err := m.DevPods.CreateDevPod(groupContext(ctx), "u-alice", api.CreateDevPodRequest{
 				Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: tc.action,
 				IdleTimeoutMinutes: 1, MaxRuntimeMinutes: tc.runtime,
-			})
+			}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,7 +535,7 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	ctx := t.Context()
 	const ns, name = "u-alice", "studio"
 	// A negative limit turns the runtime limit off explicitly instead of refusing.
-	off, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1})
+	off, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: -1}, "")
 	if err != nil || off.MaxRuntimeMinutes != -1 {
 		t.Fatalf("create with the limit off = %+v, %v", off, err)
 	}
@@ -544,7 +544,7 @@ func TestDevPodMaxRuntimeLifecycle(t *testing.T) {
 	}
 	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
 		Name: name, Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "off", MaxRuntimeMinutes: 1,
-	})
+	}, "")
 	if err != nil || created.MaxRuntimeMinutes != 1 {
 		t.Fatalf("create DevPod = %+v, %v", created, err)
 	}
@@ -635,7 +635,7 @@ func TestDevPodRuntimeLimits(t *testing.T) {
 	for _, tc := range []struct{ request, want int }{{0, 30}, {45, 45}, {600, 60}} {
 		created, err := m.DevPods.CreateDevPod(groupContext(t.Context()), "u-alice", api.CreateDevPodRequest{
 			Name: "studio-" + strconv.Itoa(tc.request), Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: tc.request,
-		})
+		}, "")
 		if err != nil || created.MaxRuntimeMinutes != tc.want {
 			t.Fatalf("max_runtime_minutes %d = %+v, %v; want %d", tc.request, created, err, tc.want)
 		}
@@ -670,7 +670,7 @@ func TestDevPodReaperRecordsEvents(t *testing.T) {
 		{Name: "ephemeral", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1},
 		{Name: "longrun", Flavor: "cpu-small", Image: "pytorch-cpu", MaxRuntimeMinutes: 1},
 	} {
-		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, req); err != nil {
+		if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, req, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -735,7 +735,7 @@ func newIdleDeleteDevPod(t *testing.T, dsn string) (*fake.Clientset, *Services, 
 		t.Fatal(err)
 	}
 	created, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{
-		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1})
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: "delete", IdleTimeoutMinutes: 1}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +837,7 @@ func recreateStudio(t *testing.T, devPods *DevPods, namespace, uid string) {
 	t.Helper()
 	ctx := t.Context()
 	created, err := devPods.CreateDevPod(groupContext(ctx), namespace, api.CreateDevPodRequest{
-		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: api.DevPodIdleOff})
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", OnIdle: api.DevPodIdleOff}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1115,7 +1115,7 @@ func TestDevPodIdleDeletedDevPodIsNotServed(t *testing.T) {
 	db := reopenStore(t, dsn)
 	m.DevPods.dataStore = db
 	if _, err := m.DevPods.CreateDevPod(groupContext(ctx), u.Namespace, api.CreateDevPodRequest{
-		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}); !apie.IsAlreadyExists(err) {
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu"}, ""); !apie.IsAlreadyExists(err) {
 		t.Fatalf("the name of a DevPod whose deletion is incomplete was reused: %v", err)
 	}
 	// A new leader writes the event from the Deployment, then collects it.
@@ -1421,7 +1421,7 @@ func TestDevPodIdleLifecycle(t *testing.T) {
 	ctx := context.Background()
 	ns := "u-alice"
 	created, err := m.DevPods.CreateDevPod(groupContext(ctx), ns, api.CreateDevPodRequest{
-		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888}, IdleTimeoutMinutes: 100})
+		Name: "studio", Flavor: "cpu-small", Image: "pytorch-cpu", Ports: []int{8888}, IdleTimeoutMinutes: 100}, "")
 	if err != nil || created.Status != "Queued" || created.IdleTimeoutMinutes != 90 {
 		t.Fatalf("create DevPod = %+v, %v", created, err)
 	}
