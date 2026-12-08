@@ -143,7 +143,9 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		rows, err := db.JobHistory(ctx, u.ID, "lab", "")
-		if err == nil && len(rows) != 0 && rows[0].ExitCode != nil {
+		// Exit code and start time arrive on separate evidence paths; wait for both
+		// before asserting, or a slow runner observes the exit first.
+		if err == nil && len(rows) != 0 && rows[0].ExitCode != nil && rows[0].StartedAt != nil {
 			if err != nil || len(rows) != 1 || rows[0].UID != "original" || rows[0].Status != "Succeeded" || rows[0].DeletedAt == nil {
 				t.Fatalf("history: %+v, %v", rows, err)
 			}
@@ -151,7 +153,7 @@ func TestJobHistoryReplaysDeletingJob(t *testing.T) {
 				t.Fatalf("replayed exit code: %d", *rows[0].ExitCode)
 			}
 			// The child Job's start time arrives through the evidence path.
-			if rows[0].StartedAt == nil || !rows[0].StartedAt.Equal(child.Status.StartTime.Time) {
+			if !rows[0].StartedAt.Equal(child.Status.StartTime.Time) {
 				t.Fatalf("replayed start time = %v, want %v", rows[0].StartedAt, child.Status.StartTime.Time)
 			}
 			if rows[0].CloneConfig == nil || encodeCloneConfig(*rows[0].CloneConfig) != encodeCloneConfig(clone) {
