@@ -45,6 +45,7 @@ approval in both `git.allowed_hosts` and `git.credential_hosts` and HTTPS on por
 3. **Monitor & Diagnose**:
    - Call `get_job` to inspect whether a workload is queued/suspended by Kueue or running on Pods.
    - Call `get_job_metrics` with the job `name` to inspect CPU, memory, and GPU samples.
+   - Call `get_job_training_metrics` with the job `uid` to read its TFEvent training curves (loss, accuracy) after it starts; follow a page's `next` cursor for more points.
    - Call `get_job_logs` to diagnose OOM, missing packages, or NCCL/gloo issues, then fix locally and resubmit.
    - Call `cancel_job` for obsolete runs to release queue quota promptly.
 

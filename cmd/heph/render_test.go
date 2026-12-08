@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"golang.org/x/term"
 )
@@ -30,6 +31,8 @@ func TestTerminalRendering(t *testing.T) {
 			{Pod: "worker-1", Status: "Pending"},
 		}}, []string{"Metrics", "worker-0", "250m", "1 KiB", "12s ago", "worker-1", "Pending"}},
 		{"empty job metrics", api.WorkloadMetrics{}, []string{"Metrics", "No metric samples yet."}},
+		{"training metrics", storage.MetricsPage{Points: []storage.TFScalar{{Tag: "loss", Step: 7, WallTime: float64(created.Unix()), Value: 0.31}}, Collection: "complete"}, []string{"Training metrics (1 point, collection complete)", "Tag", "Step", "Wall Time", "Value", "loss", "7", "12s ago", "0.31"}},
+		{"training metrics empty", storage.MetricsPage{Collection: "pending"}, []string{"Training metrics (0 points, collection pending)", "No training metric points yet."}},
 		{"devpod metrics", devPodDetails{DevPodInfo: api.DevPodInfo{Name: "workspace"}, Metrics: api.WorkloadMetrics{Pods: []api.PodMetrics{{Pod: "workspace-0", Status: "Pending"}}}}, []string{"DevPod", "workspace", "Metrics", "Sampled", "workspace-0", "Pending"}},
 		{"job summary", api.JobInfo{Name: "example", Kind: "job", Status: "Queued"}, []string{"Job", "example", "job", "Status", "Queued"}},
 		{"groups", []api.GroupMembership{{ID: "lab", Role: "member", Default: true}, {ID: "research", Role: "admin"}}, []string{"Name", "Role", "Default", "lab", "member", "default", "research", "admin", "--"}},

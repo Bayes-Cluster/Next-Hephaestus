@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
@@ -257,6 +258,32 @@ func (c *Client) JobMetrics(ctx context.Context, name string) (out api.WorkloadM
 	if err == nil {
 		err = c.json(ctx, http.MethodGet, path+"/metrics", nil, &out)
 	}
+	return
+}
+
+// JobHistoryMetrics reads one page of a job's collected training scalars. An empty group leaves
+// the choice to the server, after continues from a previous page's next cursor, and a limit of
+// zero takes the server's page size.
+func (c *Client) JobHistoryMetrics(ctx context.Context, uid, group string, limit int, after string) (out storage.MetricsPage, err error) {
+	path, err := resourcePath("/job-history", uid)
+	if err != nil {
+		return out, err
+	}
+	query := url.Values{}
+	if group != "" {
+		query.Set("group", group)
+	}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	if after != "" {
+		query.Set("after", after)
+	}
+	suffix := ""
+	if len(query) > 0 {
+		suffix = "?" + query.Encode()
+	}
+	err = c.json(ctx, http.MethodGet, path+"/metrics"+suffix, nil, &out)
 	return
 }
 

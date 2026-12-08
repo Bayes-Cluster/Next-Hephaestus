@@ -15,8 +15,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The seven tools this card adds answer over stdio through the same REST routes, with the
-// ledger's omitted page normalized before the client is called.
+// The tools answer over stdio through the same REST routes, with the ledger's omitted page
+// normalized before the client is called.
 func TestStdioNewToolGoldens(t *testing.T) {
 	var ledgerQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,6 +24,8 @@ func TestStdioNewToolGoldens(t *testing.T) {
 		switch {
 		case strings.HasSuffix(path, "/retry-recovery"):
 			w.WriteHeader(http.StatusNoContent)
+		case strings.Contains(path, "/job-history/") && strings.HasSuffix(path, "/metrics"):
+			w.Write([]byte(`{"points":[{"tag":"loss","step":1,"wall_time":1,"value":0.5}],"collection":"complete"}`))
 		case strings.Contains(path, "/job-history/"):
 			w.Write([]byte(`{"job":"import-1","version":{"id":"v9","artifact_id":"a1","owner":"alice","name":"weights","type":"model","version":3,"status":"private","import":{"status":"importing"}}}`))
 		case strings.HasPrefix(path, "/api/v1/artifacts/"):
@@ -100,6 +102,10 @@ func TestStdioNewToolGoldens(t *testing.T) {
 	got, failed = call("get_billing_usage", map[string]any{"group": "lab"})
 	if failed || !strings.Contains(got, `"currency":"USD"`) {
 		t.Fatalf("get_billing_usage = %s (error %v)", got, failed)
+	}
+	got, failed = call("get_job_training_metrics", map[string]any{"uid": "u1"})
+	if failed || !strings.Contains(got, `"tag":"loss"`) || !strings.Contains(got, `"collection":"complete"`) || strings.Contains(got, `"points":null`) {
+		t.Fatalf("get_job_training_metrics = %s (error %v)", got, failed)
 	}
 
 	// The payloads stay decodable into the API types they advertise.

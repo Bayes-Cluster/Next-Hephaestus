@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"io"
 )
@@ -50,6 +51,7 @@ type Service interface {
 	Images(ctx context.Context) (out []api.ImageInfo, err error)
 	ImportArtifact(ctx context.Context, id string, req api.ImportArtifactRequest) (api.ArtifactImport, error)
 	JobMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)
+	JobHistoryMetrics(ctx context.Context, uid, group string, limit int, after string) (out storage.MetricsPage, err error)
 	Jobs(ctx context.Context, options api.JobListOptions) (out []api.JobInfo, err error)
 	ListArtifacts(ctx context.Context, opt api.ArtifactListOptions, group string) (out api.ArtifactPage, err error)
 	ListData(ctx context.Context, prefix string, recursive bool) (out api.DataListing, err error)
