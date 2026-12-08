@@ -370,16 +370,22 @@ EOF
   export GIT_ASKPASS=/tmp/heph-askpass
 fi
 target="$3"
-# A persistent target is reused only when its checkout IS the request: same resolved origin,
-# same commit. Anything else — a rebuilt DevPod of the same name, a different commit, an
-# interrupted clone — is swept and cloned fresh.
-if [ "$(git -C "$target" rev-parse --verify HEAD 2>/dev/null)" = "$2" ] &&
-  [ "$(git -C "$target" config --get remote.origin.url 2>/dev/null)" = "$1" ]; then
-  echo "checkout $1@$2 already present at $target; skipping clone"
+# A persistent target is reused only when its checkout still serves the request: the resolved
+# origin matches, and the requested commit is HEAD or an ancestor of it — equal covers a fresh
+# checkout, ancestor lets a DevPod user's own later commits survive stop/start and resize.
+# An origin mismatch, a missing or unparseable HEAD (interrupted clone), or a HEAD unrelated
+# to the requested commit sweeps the tree and clones fresh. The sweep never removes the
+# target itself: on Jobs it is the source volume's mount point.
+if [ "$(git -C "$target" config --get remote.origin.url 2>/dev/null)" = "$1" ] &&
+  git -C "$target" merge-base --is-ancestor "$2" HEAD 2>/dev/null; then
+  echo "checkout $1 reusable at $target; skipping clone"
   exit 0
 fi
-rm -rf "$target"
-mkdir -p "$target"
+if [ -d "$target" ]; then
+  find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+else
+  mkdir -p "$target"
+fi
 git -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always -c protocol.https.allow=always clone --no-checkout -- "$1" "$target"
 git -C "$target" checkout --detach "$2"
 if [ -f /git-patch/changes.patch ]; then

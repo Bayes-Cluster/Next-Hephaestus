@@ -11,6 +11,14 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
+// GitOrigin reports the raw origin URL of a checkout, or an error when dir is not a repo with
+// an origin remote. It is the caller's way of telling "not a checkout" apart from "a checkout
+// whose origin cannot map to an HTTP(S) clone URL", which GitContext refuses.
+func GitOrigin(ctx context.Context, dir string) (string, error) {
+	origin, err := gitOutput(ctx, dir, "remote", "get-url", "origin")
+	return strings.TrimSpace(origin), err
+}
+
 func GitContext(ctx context.Context, dir string, dirty bool) (api.GitContext, error) {
 	origin, err := gitOutput(ctx, dir, "remote", "get-url", "origin")
 	if err != nil {

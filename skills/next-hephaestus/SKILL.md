@@ -72,7 +72,8 @@ A DevPod can clone a repository at create time: pass `git` (`repo_url`, `commit_
 not supported) on `create_devpod`, or run `heph dev create` from a checkout, which attaches the
 origin and current commit (`--no-git` opts out). The checkout lands at `/workspace/devpods/<name>`
 — the DevPod info's `git_path` — and restarts, resizes, and stop/start cycles reuse it when the
-checkout still matches the requested origin and commit, re-cloning otherwise.
+origin still matches and the requested commit is HEAD or an ancestor of it (your own commits
+survive); anything else re-clones fresh.
 Private hosts need a `list_git_credentials` binding or local credential, exactly like Jobs.
 
 An idle-stopped DevPod resumes on the next shell, exec, or proxy request. Use `start_devpod` after `stop_devpod` to resume a manual stop. Billing holds block access and lifecycle actions that resume or resize a DevPod until the tenant balance recovers. Use `update_devpod` with `name` and `flavor` to change flavor and `delete_devpod` when the environment is no longer needed.

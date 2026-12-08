@@ -173,11 +173,13 @@ binding mounts the vault secret directly into the clone init container —
 projected to `username`/`token` only, never the main container, and never
 copied into a `heph-git-*` Secret. DevPods clone into
 `/workspace/devpods/<name>` (surfaced as `git_path`); a restart, resize, or
-stop/start re-clones unless the existing checkout still matches the requested
-origin and commit, and mounts the credential `Optional` so those cycles keep
-working after an unbind or a sweep. A secret bound for Git is refused as
-`env_secrets` on every submit path: the main container must never see the
-plaintext token.
+stop/start re-uses the existing checkout when its origin still matches the
+request and the requested commit is HEAD or an ancestor of it — a user's own
+commits survive — and re-clones fresh on an origin mismatch, a rebuilt name
+pointing at another repository, or an interrupted clone. The credential mount
+is `Optional` so those cycles keep working after an unbind or a sweep. A
+secret bound for Git is refused as `env_secrets` on every submit path: the
+main container must never see the plaintext token.
 
 ## Artifact storage
 

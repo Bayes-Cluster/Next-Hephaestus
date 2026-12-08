@@ -67,14 +67,21 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		}
 		ctx := cmd.Context()
 		// A checkout in the working directory rides along: the DevPod clones its origin at the
-		// current commit. Outside a checkout the DevPod starts empty, as before.
+		// current commit. Outside a checkout the DevPod starts empty, as before; a checkout
+		// whose origin cannot map to an HTTP(S) clone URL says so instead of starting empty.
 		var gitAttached bool
-		if repo, err := heph.GitContext(ctx, ".", false); err == nil {
-			if noGit {
+		if _, originErr := heph.GitOrigin(ctx, "."); originErr == nil {
+			repo, gitErr := heph.GitContext(ctx, ".", false)
+			switch {
+			case gitErr != nil:
+				if !noGit {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Creating without a clone: this checkout's origin cannot serve a clone (%v)\n", gitErr)
+				}
+			case noGit:
 				fmt.Fprintln(cmd.ErrOrStderr(), "Creating without a clone: --no-git")
-			} else if input.MountWorkspace != nil && !*input.MountWorkspace {
+			case input.MountWorkspace != nil && !*input.MountWorkspace:
 				return fmt.Errorf("this checkout cannot clone into the DevPod without the workspace mount; retry with --mount-workspace or create without it using --no-git")
-			} else {
+			default:
 				input.Git = &api.GitContext{RepoURL: repo.RepoURL, CommitSHA: repo.CommitSHA}
 				ctx = submissionGitContext(cmd, ".", repo.RepoURL)
 				gitAttached = true
