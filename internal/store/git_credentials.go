@@ -7,7 +7,7 @@ import (
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 )
 
-// GitCredentials lists a tenant's Git host bindings, newest host last.
+// GitCredentials lists a tenant's Git host bindings in host order.
 func (s *Store) GitCredentials(ctx context.Context, tenant string) ([]api.GitCredentialBinding, error) {
 	rows, err := s.db.QueryContext(ctx, s.bind("SELECT host,secret_name FROM git_credentials WHERE tenant_id=? ORDER BY host"), tenant)
 	if err != nil {

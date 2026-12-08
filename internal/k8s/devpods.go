@@ -166,7 +166,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 	if len(img.DevPodCommand) > 0 {
 		command = slices.Clone(img.DevPodCommand)
 	}
-	inputs := gitInputs{clone: gitCloneSpec{target: path.Join("/workspace", "devpods", req.Name), initMount: "/workspace", volume: "workspace", reuse: true}, optionalAuth: true}
+	inputs := gitInputs{clone: gitCloneSpec{target: path.Join("/workspace", "devpods", req.Name), initMount: "/workspace", volume: "workspace"}, optionalAuth: true}
 	if git.RepoURL != "" {
 		inputName, err := randomName("heph-git-")
 		if err != nil {

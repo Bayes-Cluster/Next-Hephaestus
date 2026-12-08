@@ -30,13 +30,13 @@ type gitInputs struct {
 
 // gitCloneSpec describes where the git-clone init container puts the checkout and which volume
 // carries it. Jobs clone into a fresh EmptyDir the main container mounts at /workspace/src; a
-// DevPod clones into its persistent workspace and skips an existing checkout.
+// DevPod clones into its persistent workspace, reusing an existing checkout that still matches
+// the requested origin and commit.
 type gitCloneSpec struct {
 	target    string // clone target path inside the init container
 	initMount string // mount path of the clone volume in the init container
 	volume    string // name of the volume carrying the target
 	mainMount string // where the main container mounts the checkout; empty keeps the workspace mount
-	reuse     bool   // skip the clone when the target already holds a checkout
 }
 
 func jobCloneSpec() gitCloneSpec {

@@ -21,6 +21,7 @@ import (
 func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	dev := &cobra.Command{Use: "dev", Aliases: []string{"devpod"}, Short: "Manage interactive development pods"}
 	var req api.CreateDevPodRequest
+	var noGit bool
 	var applyStorage func(*api.WorkloadStorage) error
 	var readProfile func() (launchProfile, error)
 	create := &cobra.Command{Use: "create [name]", Short: "Create a development pod", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,11 +68,27 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 		ctx := cmd.Context()
 		// A checkout in the working directory rides along: the DevPod clones its origin at the
 		// current commit. Outside a checkout the DevPod starts empty, as before.
+		var gitAttached bool
 		if repo, err := heph.GitContext(ctx, ".", false); err == nil {
-			input.Git = &api.GitContext{RepoURL: repo.RepoURL, CommitSHA: repo.CommitSHA}
-			ctx = submissionGitContext(cmd, ".", repo.RepoURL)
+			if noGit {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Creating without a clone: --no-git")
+			} else if input.MountWorkspace != nil && !*input.MountWorkspace {
+				return fmt.Errorf("this checkout cannot clone into the DevPod without the workspace mount; retry with --mount-workspace or create without it using --no-git")
+			} else {
+				input.Git = &api.GitContext{RepoURL: repo.RepoURL, CommitSHA: repo.CommitSHA}
+				ctx = submissionGitContext(cmd, ".", repo.RepoURL)
+				gitAttached = true
+			}
 		}
 		result, err := c.CreateDevPod(ctx, input)
+		if err != nil && gitAttached {
+			// A checkout the server refuses to clone (host outside git.allowed_hosts, mount
+			// policy) reads as a checkout problem, not a DevPod one.
+			var apiErr api.Error
+			if errors.As(err, &apiErr) && apiErr.Code == "INVALID_ARGUMENT" && strings.Contains(strings.ToLower(apiErr.Message), "git") {
+				return fmt.Errorf("%w (to create an empty DevPod instead, pass --no-git)", err)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -94,6 +111,7 @@ func devCommand(client func() (*heph.Client, error)) *cobra.Command {
 	flags.StringVar(&req.OnIdle, "on-idle", "", "idle policy (stop, delete, or off)")
 	flags.IntVar(&req.IdleTimeoutMinutes, "idle-timeout-minutes", 0, "idle timeout in minutes (alias: --idle-timeout)")
 	flags.IntVar(&req.MaxRuntimeMinutes, "max-runtime-minutes", 0, "maximum running time in minutes (alias: --max-runtime, 0 uses the server default, negative turns the limit off)")
+	flags.BoolVar(&noGit, "no-git", false, "create an empty DevPod even when the working directory is a Git checkout")
 	applyStorage = workloadStorageFlags(create)
 	readProfile = profileFlags(create)
 	dev.AddCommand(create, jsonCommand(client, "ls", "List development pods", (*heph.Client).ListDevPods))

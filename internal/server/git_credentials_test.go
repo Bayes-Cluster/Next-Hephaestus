@@ -95,6 +95,7 @@ func TestGitCredentialRoutes(t *testing.T) {
 	s.call(t, "fixture-alice", "DELETE", "/api/v1/secrets/github", "", 409, "unbind the host first")
 	s.call(t, "fixture-alice", "PUT", "/api/v1/secrets/github", `{"extra":"x"}`, 409, "rotation")
 	s.call(t, "fixture-alice", "PATCH", "/api/v1/secrets/github", `{"set":{},"remove":["token"]}`, 409, "rotation")
+	s.call(t, "fixture-alice", "PATCH", "/api/v1/secrets/github", `{"set":{"token":""}}`, 409, "rotation")
 	s.call(t, "fixture-alice", "PATCH", "/api/v1/secrets/github", `{"set":{"token":"rotated"},"remove":["extra"]}`, 200, "github")
 	secret, err := s.client.CoreV1().Secrets("u-alice").Get(ctx, "heph-sec-github", meta.GetOptions{})
 	if err != nil || string(secret.Data["token"]) != "rotated" || len(secret.Data) != 2 {

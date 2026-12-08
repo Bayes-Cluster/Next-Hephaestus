@@ -370,10 +370,15 @@ EOF
   export GIT_ASKPASS=/tmp/heph-askpass
 fi
 target="$3"
-if [ -d "$target/.git" ]; then
-  echo "checkout already present at $target; skipping clone"
+# A persistent target is reused only when its checkout IS the request: same resolved origin,
+# same commit. Anything else — a rebuilt DevPod of the same name, a different commit, an
+# interrupted clone — is swept and cloned fresh.
+if [ "$(git -C "$target" rev-parse --verify HEAD 2>/dev/null)" = "$2" ] &&
+  [ "$(git -C "$target" config --get remote.origin.url 2>/dev/null)" = "$1" ]; then
+  echo "checkout $1@$2 already present at $target; skipping clone"
   exit 0
 fi
+rm -rf "$target"
 mkdir -p "$target"
 git -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always -c protocol.https.allow=always clone --no-checkout -- "$1" "$target"
 git -C "$target" checkout --detach "$2"
@@ -397,6 +402,9 @@ func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image str
 	// The copy Secret and the vault mount are mutually exclusive by resolution: client Git
 	// headers mint a copy Secret, otherwise a host binding mounts the vault Secret in place.
 	// Only the vault source projects its keys: a vault secret carries arbitrary user keys.
+	// The mount is optional only where a later start must survive a swept or unbound Secret
+	// (DevPod restarts); a one-shot workload with a vanished credential blocks at pod start,
+	// where the event names the missing Secret.
 	if auth := inputs.auth; auth.token != "" || auth.vault != "" {
 		source := core.SecretVolumeSource{DefaultMode: ptr.To(int32(0400))}
 		switch {
@@ -405,7 +413,6 @@ func (m *Jobs) podTemplate(req api.SubmitJobRequest, f api.FlavorInfo, image str
 		case auth.vault != "":
 			source.SecretName = auth.vault
 			source.Items = []core.KeyToPath{{Key: "username", Path: "username"}, {Key: "token", Path: "token"}}
-			source.Optional = ptr.To(true)
 		}
 		if inputs.optionalAuth {
 			source.Optional = ptr.To(true)

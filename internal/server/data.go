@@ -150,26 +150,25 @@ func (s server) setSecret(w http.ResponseWriter, r *http.Request, u api.UserInfo
 	if err := readRequest(w, r, 512<<10, &values); err != nil {
 		return invalid("expected a JSON object mapping secret keys to strings")
 	}
-	if host := s.gitBindingHost(r.Context(), u, r.PathValue("name")); host != "" {
-		if values["username"] == "" || values["token"] == "" {
-			return denied("CONFLICT", fmt.Sprintf("secret is bound to Git host %q; a rotation must keep nonempty username and token keys", host))
-		}
+	host, err := s.gitBindingHost(r.Context(), u, r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	if host != "" && (values["username"] == "" || values["token"] == "") {
+		return denied("CONFLICT", fmt.Sprintf("secret is bound to Git host %q; a rotation must keep nonempty username and token keys", host))
 	}
 	out, err := s.jobs.Storage.SetSecret(r.Context(), u.Namespace, r.PathValue("name"), values)
 	return storageResult(w, http.StatusOK, out, err)
 }
 
 // gitBindingHost names the Git host a vault secret is bound to, if any. Without a store no
-// bindings exist and nothing is protected.
-func (s server) gitBindingHost(ctx context.Context, u api.UserInfo, name string) string {
+// bindings exist and nothing is protected; a store error fails closed, so a database blip
+// refuses the write instead of silently dropping the reference guard.
+func (s server) gitBindingHost(ctx context.Context, u api.UserInfo, name string) (string, error) {
 	if s.db == nil || u.TenantID == "" {
-		return ""
+		return "", nil
 	}
-	host, err := s.db.GitCredentialForSecret(ctx, u.TenantID, name)
-	if err != nil {
-		return ""
-	}
-	return host
+	return s.db.GitCredentialForSecret(ctx, u.TenantID, name)
 }
 
 // deleteSecret refuses a secret a storage source or a Git credential binding references; a
@@ -189,7 +188,9 @@ func (s server) deleteSecret(w http.ResponseWriter, r *http.Request, u api.UserI
 			return denied("CONFLICT", fmt.Sprintf("storage source %q references this secret", source.Name))
 		}
 	}
-	if host := s.gitBindingHost(r.Context(), u, name); host != "" {
+	if host, err := s.gitBindingHost(r.Context(), u, name); err != nil {
+		return err
+	} else if host != "" {
 		return denied("CONFLICT", fmt.Sprintf("secret is bound to Git host %q; unbind the host first", host))
 	}
 	return storageResult(w, http.StatusNoContent, nil, s.jobs.Storage.DeleteSecret(r.Context(), u.Namespace, name))
@@ -208,7 +209,11 @@ func (s server) patchSecret(w http.ResponseWriter, r *http.Request, u api.UserIn
 	if len(in.Set) == 0 && len(in.Remove) == 0 {
 		return invalid("set at least one key or remove one")
 	}
-	if host := s.gitBindingHost(r.Context(), u, r.PathValue("name")); host != "" {
+	host, err := s.gitBindingHost(r.Context(), u, r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	if host != "" {
 		keys, err := s.jobs.Storage.SecretKeys(r.Context(), u.Namespace, r.PathValue("name"))
 		if err != nil {
 			return err
@@ -217,8 +222,11 @@ func (s server) patchSecret(w http.ResponseWriter, r *http.Request, u api.UserIn
 		for _, key := range keys {
 			kept[key] = true
 		}
-		for key := range in.Set {
+		for key, value := range in.Set {
 			kept[key] = true
+			if value == "" && (key == "username" || key == "token") {
+				return denied("CONFLICT", fmt.Sprintf("secret is bound to Git host %q; a rotation must keep nonempty username and token keys", host))
+			}
 		}
 		for _, key := range in.Remove {
 			delete(kept, key)

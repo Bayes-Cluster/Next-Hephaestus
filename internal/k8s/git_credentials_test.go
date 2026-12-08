@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"database/sql"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,8 +96,8 @@ func TestVaultBindingCloneMountsUserSecret(t *testing.T) {
 		t.Fatal("the bound clone lost its git-auth mount")
 	}
 	auth := podVolume(pod, "git-auth")
-	if auth.Secret.SecretName != "heph-sec-"+secret || !ptr.Deref(auth.Secret.Optional, false) || len(auth.Secret.Items) != 2 {
-		t.Fatalf("vault mount = %+v, want the projected user secret, optional", auth.Secret)
+	if auth.Secret.SecretName != "heph-sec-"+secret || ptr.Deref(auth.Secret.Optional, false) || len(auth.Secret.Items) != 2 {
+		t.Fatalf("vault mount = %+v, want the projected user secret, mandatory", auth.Secret)
 	}
 	for _, item := range auth.Secret.Items {
 		if item.Path != item.Key || (item.Key != "username" && item.Key != "token") {
@@ -191,6 +193,99 @@ func TestDevPodGitClone(t *testing.T) {
 		}
 	}
 	t.Fatal("the DevPod main container lost its workspace")
+}
+
+// TestCloneScriptIdentity pins the reuse contract of the clone script: an existing checkout is
+// kept only when its HEAD and its origin match the request; a stale tree from a rebuilt DevPod
+// name, a different commit, or an interrupted clone is swept and cloned fresh. A git stub
+// stands in for the binary so the decision, not the network, is under test.
+func TestCloneScriptIdentity(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(stub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+while [ "$1" = "-c" ]; do shift 2; done
+case "$1" in
+  -C)
+    dir="$2"; sub="$3"
+    case "$sub" in
+      rev-parse) cat "$dir/.stub-head" 2>/dev/null ;;
+      config) cat "$dir/.stub-url" 2>/dev/null ;;
+      checkout) : ;;
+      *) exit 1 ;;
+    esac ;;
+  clone)
+    url=""; target=""
+    for arg in "$@"; do
+      case "$arg" in clone|--no-checkout|--|-c|*Redirects*|*protocol.*) continue ;; esac
+      if [ -z "$url" ]; then url="$arg"; else target="$arg"; fi
+    done
+    printf '%s' "$url" > "$target/.stub-url"
+    printf '%s' "$CLONE_COMMIT" > "$target/.stub-head"
+    echo cloned ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(stub, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(url, commit, target string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", cloneScript, "git-clone", url, commit, target)
+		cmd.Env = append(os.Environ(), "PATH="+stub+":"+os.Getenv("PATH"), "CLONE_COMMIT="+commit)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("clone script failed: %v: %s", err, out)
+		}
+		return string(out)
+	}
+	state := func(target string) (head, url string) {
+		data, _ := os.ReadFile(filepath.Join(target, ".stub-head"))
+		head = strings.TrimSpace(string(data))
+		data, _ = os.ReadFile(filepath.Join(target, ".stub-url"))
+		url = strings.TrimSpace(string(data))
+		return head, url
+	}
+
+	const repoA, repoB = "https://git.example.com/a/repo.git", "https://git.example.com/b/repo.git"
+	target := filepath.Join(t.TempDir(), "devpods", "studio")
+
+	// A matching checkout is reused: a marker written into it survives the run.
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, ".stub-head"), []byte("aaaaaaaa"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, ".stub-url"), []byte(repoA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "marker"), []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(repoA, "aaaaaaaa", target); !strings.Contains(out, "skipping") {
+		t.Fatalf("matching checkout ran the clone: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(target, "marker")); err != nil {
+		t.Fatalf("a matching checkout was rebuilt: %v", err)
+	}
+	// A different commit on the same origin re-clones.
+	run(repoA, "bbbbbbbb", target)
+	if head, url := state(target); head != "bbbbbbbb" || url != repoA {
+		t.Fatalf("stale commit kept: head=%q url=%q", head, url)
+	}
+	// A different origin under the same rebuilt name re-clones too.
+	if err := os.WriteFile(filepath.Join(target, "marker"), []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(repoB, "bbbbbbbb", target)
+	if _, err := os.Stat(filepath.Join(target, "marker")); !os.IsNotExist(err) {
+		t.Fatalf("a foreign checkout was not swept: %v", err)
+	}
+	if head, url := state(target); head != "bbbbbbbb" || url != repoB {
+		t.Fatalf("stale origin kept: head=%q url=%q", head, url)
+	}
 }
 
 func TestDevPodGitValidation(t *testing.T) {
