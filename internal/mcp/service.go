@@ -28,7 +28,7 @@ type Service interface {
 	DeleteArtifact(ctx context.Context, id string) error
 	DeleteArtifactVersion(ctx context.Context, id string, version int) error
 	DeleteData(ctx context.Context, path string, recursive bool) error
-	DeleteDevPod(ctx context.Context, name string) error
+	DeleteDevPod(ctx context.Context, name, uid string) error
 	DeleteVolume(ctx context.Context, name string) error
 	DeleteWorkflow(ctx context.Context, name string) error
 	DevPodMetrics(ctx context.Context, name string) (api.WorkloadMetrics, error)

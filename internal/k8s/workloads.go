@@ -221,6 +221,14 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 	if replicas > 1 {
 		backoff, restarts = 0, int64(retries)
 	}
+	// A group's deadline bounds the whole run: without rules the JobSet restarts on
+	// any child failure, so a timeout would rerun retries more times before the set
+	// failed. The rule fails the set on the first DeadlineExceeded; every other
+	// failure keeps the restart budget.
+	failurePolicy := map[string]any{"maxRestarts": restarts, "restartStrategy": "Recreate"}
+	if replicas > 1 {
+		failurePolicy["rules"] = []any{map[string]any{"action": "FailJobSet", "onJobFailureReasons": []any{"DeadlineExceeded"}}}
+	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&batch.JobTemplateSpec{
 		ObjectMeta: meta.ObjectMeta{Finalizers: metadata.Finalizers},
 		Spec: batch.JobSpec{
@@ -238,7 +246,7 @@ func buildJobSet(metadata meta.ObjectMeta, template core.PodTemplateSpec, replic
 		"spec": map[string]any{
 			"suspend":                 true,
 			"network":                 network,
-			"failurePolicy":           map[string]any{"maxRestarts": restarts, "restartStrategy": "Recreate"},
+			"failurePolicy":           failurePolicy,
 			"successPolicy":           map[string]any{"operator": "All", "targetReplicatedJobs": []any{"worker"}},
 			"ttlSecondsAfterFinished": int64(finishedTTLSeconds),
 			"replicatedJobs":          []any{map[string]any{"name": "worker", "replicas": int64(1), "template": raw}},

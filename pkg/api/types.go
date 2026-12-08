@@ -291,8 +291,8 @@ type WorkflowStep struct {
 
 type WorkflowInfo struct {
 	Group      string         `json:"group,omitempty"`
-	Name       string         `json:"name"`
 	UID        string         `json:"uid,omitempty"`
+	Name       string         `json:"name"`
 	Status     string         `json:"status"`
 	CreatedAt  time.Time      `json:"created_at"`
 	FinishedAt *time.Time     `json:"finished_at,omitempty"`

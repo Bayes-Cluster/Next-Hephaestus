@@ -362,9 +362,13 @@ func volumeInfo(claim *core.PersistentVolumeClaim) api.VolumeInfo {
 		accessMode = string(claim.Spec.AccessModes[0])
 	}
 	// The requested size applies immediately; the bound capacity and the resize conditions tell
-	// whether the filesystem has caught up yet.
+	// whether the filesystem has caught up yet. A condition only counts while it holds: a
+	// finished or failed resize leaves a Resizing entry behind that no longer says resizing.
 	resize := "none"
 	for _, condition := range claim.Status.Conditions {
+		if condition.Status != core.ConditionTrue {
+			continue
+		}
 		switch condition.Type {
 		case core.PersistentVolumeClaimResizing:
 			resize = "resizing"

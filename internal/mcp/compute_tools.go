@@ -37,7 +37,15 @@ func addComputeTools(s *sdk.Server, c Service) {
 		return listOf(pods), err
 	})
 	AddTool(s, "get_devpod", "Read a development pod and its admission state", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) { return c.GetDevPod(ctx, in.Name) })
-	AddTool(s, "delete_devpod", "Delete a development pod and retain its workspace", deleteTool(c.DeleteDevPod))
+	AddTool(s, "delete_devpod", "Delete a development pod and retain its workspace", func(ctx context.Context, in struct {
+		jobInput
+		UID string `json:"uid,omitempty" jsonschema:"Expected live DevPod UID; a mismatch refuses the delete"`
+	}) (map[string]string, error) {
+		if err := c.DeleteDevPod(ctx, in.Name, in.UID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"name": in.Name, "status": "deleted"}, nil
+	})
 	AddTool(s, "stop_devpod", "Stop a DevPod and retain its workspace", func(ctx context.Context, in jobInput) (api.DevPodInfo, error) {
 		return c.StopDevPod(ctx, in.Name)
 	})
@@ -83,12 +91,13 @@ func addComputeTools(s *sdk.Server, c Service) {
 	AddTool(s, "get_workflow", "Read an Argo workflow and its node status", func(ctx context.Context, in jobInput) (api.WorkflowInfo, error) { return c.GetWorkflow(ctx, in.Name) })
 	AddTool(s, "wait_for_workflow", "Wait for an Argo workflow to finish or return its latest status at the timeout", func(ctx context.Context, in struct {
 		Name           string `json:"name"`
+		UID            string `json:"uid,omitempty" jsonschema:"Expected live workflow UID; a rebuild under the same name refuses the wait"`
 		TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"Maximum wait in seconds (1 to 300; a timeout returns the latest status)"`
 	}) (api.WorkflowInfo, error) {
 		if _, err := api.MCPWaitTimeout(in.TimeoutSeconds); err != nil {
 			return api.WorkflowInfo{}, err
 		}
-		workflow, err := c.WaitWorkflowWindow(ctx, in.Name, in.TimeoutSeconds)
+		workflow, err := c.WaitWorkflowWindow(api.WithExpectedJobUID(ctx, in.UID), in.Name, in.TimeoutSeconds)
 		// The client's deadline is a result, not a failure, when it holds an observation and
 		// the caller itself did not go away.
 		if errors.Is(err, context.DeadlineExceeded) && workflow.Name != "" && ctx.Err() == nil {

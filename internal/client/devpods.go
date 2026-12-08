@@ -47,7 +47,14 @@ func (c *Client) WaitDevPod(ctx context.Context, name, uid string, timeoutSecond
 	}
 	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.DevPodInfo) error {
 		query.Set("timeout_seconds", strconv.Itoa(seconds))
-		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?"+query.Encode(), nil, out, waitWindowDeadline(seconds))
+		err := c.jsonTimeout(ctx, http.MethodGet, path+"/wait?"+query.Encode(), nil, out, waitWindowDeadline(seconds))
+		if err == nil && uid == "" && out.UID != "" {
+			// The first observation pins the instance for the remaining windows: the server's
+			// own pin resets with each window when the caller named no uid.
+			uid = out.UID
+			query.Set("uid", uid)
+		}
+		return err
 	}, func(pod api.DevPodInfo) bool { return pod.Settled() })
 }
 
@@ -113,10 +120,17 @@ func (c *Client) GetDevPod(ctx context.Context, name string) (out api.DevPodInfo
 	return
 }
 
-func (c *Client) DeleteDevPod(ctx context.Context, name string) error {
+func (c *Client) DeleteDevPod(ctx context.Context, name, uid string) error {
 	path, err := resourcePath(devPodsPath, name)
 	if err != nil {
 		return err
+	}
+	query := url.Values{}
+	if uid != "" {
+		query.Set("uid", uid)
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	return c.json(ctx, http.MethodDelete, path, nil, nil)
 }

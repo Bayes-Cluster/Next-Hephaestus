@@ -3,11 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"io"
 	"math"
-	"net"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -96,35 +92,10 @@ func waitUntil[O any](ctx context.Context, timeoutSeconds, ceiling int, window f
 	}
 }
 
-// waitRetryable reports whether a failed window is the machinery refusing to answer — the
-// server's transient codes, a bodiless gateway rejection, or a transport failure — rather
+// waitRetryable reports whether a failed window is the machinery refusing to answer rather
 // than its answer about the workload.
 func waitRetryable(err error) bool {
-	if err == nil {
-		return false
-	}
-	var detail api.Error
-	if errors.As(err, &detail) {
-		switch detail.Code {
-		case "UNAVAILABLE", "BAD_GATEWAY", "NOT_READY":
-			return true
-		}
-		return false
-	}
-	// responseError's plain text for a gateway rejection without an error body.
-	message := err.Error()
-	if strings.Contains(message, "HTTP 502 ") || strings.Contains(message, "HTTP 503 ") {
-		return true
-	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
-		return true
-	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return true
-	}
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	return IsTransient(err)
 }
 
 // sleep waits a window's length, unless the caller cancels first.

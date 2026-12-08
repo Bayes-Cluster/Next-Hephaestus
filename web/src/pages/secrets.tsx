@@ -59,7 +59,9 @@ function SecretKeyFields({ rows, setRows, nextRow }: {
       const multiline = /[\r\n]/.test(value)
       return <div key={id} className="flex items-end gap-2">
         <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
-          <TextField name={`key-${id}`} label={`Key ${index + 1}`} required autoComplete="off" />
+          {/* The key is demanded only while its row carries a value, so a patch that only
+              removes keys submits without naming one. */}
+          <TextField name={`key-${id}`} label={`Key ${index + 1}`} required={value !== ""} autoComplete="off" />
           <div className="relative min-w-0">
             <TextField name={valueName} label={`Value ${index + 1}`} type="password" autoComplete="new-password"
               value={multiline ? "********" : value} readOnly={multiline} className={multiline ? "pr-9" : undefined}
@@ -106,6 +108,7 @@ export function PatchSecretDialog({ name, keys, onSaved, ...dialogControls }: {
     {...dialogControls} onSubmit={async (form) => {
       const entries = rows.map(({ id, value }) => [formText(form, `key-${id}`), value] as const)
       if (entries.some(([key, value]) => key && !value)) throw new Error("Every named key needs a value.")
+      if (entries.some(([key, value]) => !key && value)) throw new Error("Every filled value needs a key.")
       const set = Object.fromEntries(entries.filter(([key, value]) => key && value))
       if (Object.keys(set).length + remove.length === 0) throw new Error("Set a key or tick one to remove.")
       try {

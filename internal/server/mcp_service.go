@@ -79,6 +79,9 @@ func (s remoteService) NewArtifactVersion(ctx context.Context, id string) (api.A
 	if err != nil {
 		return api.ArtifactVersion{}, err
 	}
+	if !validRemoteName(id) {
+		return api.ArtifactVersion{}, invalidRemoteName()
+	}
 	out, err := s.doNewArtifactVersion(ctx, user, id)
 	return out, remoteArtifactError(err)
 }
@@ -87,6 +90,9 @@ func (s remoteService) ImportArtifact(ctx context.Context, id string, req api.Im
 	ctx, user, err := s.prepareArtifact(ctx)
 	if err != nil {
 		return api.ArtifactImport{}, err
+	}
+	if !validRemoteName(id) {
+		return api.ArtifactImport{}, invalidRemoteName()
 	}
 	out, err := s.doImportArtifact(ctx, user, id, req)
 	return out, remoteArtifactError(err)
@@ -99,6 +105,12 @@ func (s remoteService) GetArtifact(ctx context.Context, id string) (api.Artifact
 	ctx, user, err := s.prepare(ctx, accessActiveNoEnsure, false)
 	if err != nil {
 		return api.Artifact{}, err
+	}
+	if !validRemoteName(id) {
+		return api.Artifact{}, invalidRemoteName()
+	}
+	if s.db == nil {
+		return api.Artifact{}, denied("UNAVAILABLE", "persistent storage is unavailable")
 	}
 	ctx, err = s.withGroup(ctx, user, "")
 	if err != nil {
@@ -121,6 +133,9 @@ func (s remoteService) SaveJobArtifact(ctx context.Context, uid string, req api.
 	if err != nil {
 		return api.ArtifactImport{}, err
 	}
+	if !validRemoteName(uid) {
+		return api.ArtifactImport{}, invalidRemoteName()
+	}
 	out, err := s.doSaveJobArtifact(ctx, user, group, uid, req)
 	return out, remoteArtifactError(err)
 }
@@ -129,6 +144,12 @@ func (s remoteService) RetryArchiveRecovery(ctx context.Context, id string, vers
 	ctx, user, err := s.prepareGroup(ctx, accessPending, group)
 	if err != nil {
 		return nil, err
+	}
+	if !validRemoteName(id) {
+		return nil, invalidRemoteName()
+	}
+	if s.db == nil {
+		return nil, denied("UNAVAILABLE", "persistent storage is unavailable")
 	}
 	v, err := s.db.PrivateArtifactVersion(ctx, user.TenantID, id, version)
 	if err != nil {
@@ -144,6 +165,9 @@ func (s remoteService) GetExport(ctx context.Context, id string) (api.DataExport
 	ctx, user, err := s.prepare(ctx, accessActiveNoEnsure, false)
 	if err != nil {
 		return api.DataExport{}, err
+	}
+	if !validRemoteName(id) {
+		return api.DataExport{}, invalidRemoteName()
 	}
 	if err := s.requireDataStore(user); err != nil {
 		return api.DataExport{}, err
@@ -250,6 +274,9 @@ func (s remoteService) RetryExport(ctx context.Context, id string) (api.DataExpo
 	ctx, user, err := s.prepare(ctx, accessActive, true)
 	if err != nil {
 		return api.DataExport{}, err
+	}
+	if !validRemoteName(id) {
+		return api.DataExport{}, invalidRemoteName()
 	}
 	out, err := s.doRetryExport(ctx, user, id)
 	return out, remoteError(err)
@@ -416,7 +443,7 @@ func (s remoteService) DeleteData(ctx context.Context, path string, recursive bo
 	return remoteError(err)
 }
 
-func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
+func (s remoteService) DeleteDevPod(ctx context.Context, name, uid string) error {
 	ctx, u, err := s.prepare(ctx, accessActive, true)
 	if err != nil {
 		return err
@@ -425,7 +452,7 @@ func (s remoteService) DeleteDevPod(ctx context.Context, name string) error {
 		return invalidRemoteName()
 	}
 
-	err = s.doDeleteDevPod(ctx, u, name, "")
+	err = s.doDeleteDevPod(ctx, u, name, uid)
 	if err == nil && s.db != nil {
 		s.auditWorkload(ctx, u, "DELETE", "devpods/"+name)
 	}
@@ -595,7 +622,7 @@ func (s remoteService) WaitWorkflowWindow(ctx context.Context, name string, time
 	if !validRemoteName(name) {
 		return api.WorkflowInfo{}, invalidRemoteName()
 	}
-	workflow, err := s.doWaitWorkflow(ctx, user, name, timeout)
+	workflow, err := s.doWaitWorkflow(ctx, user, name, api.ExpectedJobUID(ctx), timeout)
 	return workflow, remoteError(err)
 }
 

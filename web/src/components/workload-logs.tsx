@@ -97,15 +97,17 @@ function LogTail({ endpoint, missing, pods }: LogProps & FollowProps) {
           onChange={(event) => setFilter(event.target.value)} className="h-8 w-40 bg-background" />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
+      {/* Following appends the stream it started; a switch mid-stream would mix pods or
+          tails into one output, so the selectors rest until the follow ends. */}
       {!!pods?.length && <Select value={pod || "all"} onValueChange={(value) => setPod(value === "all" ? "" : value)}>
-        <SelectTrigger aria-label="Pod" size="sm"><SelectValue placeholder="All pods" /></SelectTrigger>
+        <SelectTrigger aria-label="Pod" size="sm" disabled={follow}><SelectValue placeholder="All pods" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All pods</SelectItem>
           {pods.map(({ name }) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
         </SelectContent>
       </Select>}
       <Select value={tailLines} onValueChange={setTailLines}>
-        <SelectTrigger aria-label="Tail lines" size="sm"><SelectValue /></SelectTrigger>
+        <SelectTrigger aria-label="Tail lines" size="sm" disabled={follow}><SelectValue /></SelectTrigger>
         <SelectContent>
           {tailOptions.map((lines) => <SelectItem key={lines} value={lines}>{lines} lines</SelectItem>)}
         </SelectContent>

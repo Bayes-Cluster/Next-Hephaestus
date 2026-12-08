@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -120,7 +121,45 @@ func responseError(resp *http.Response) error {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&details); err == nil && details.Error.Code != "" {
 		return details.Error
 	}
-	return fmt.Errorf("server returned HTTP %s", resp.Status)
+	return &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("server returned HTTP %s", resp.Status)}
+}
+
+// StatusError is a rejection whose body carried no API error: the status line is all the
+// server said. Transient-failure classification reads the status instead of matching the
+// message's text.
+type StatusError struct {
+	Status int
+	Text   string
+}
+
+func (e *StatusError) Error() string { return e.Text }
+
+// IsTransient reports whether a failed call is the machinery refusing to answer — the
+// server's transient codes, a gateway rejection without an error body, or a transport
+// failure — rather than its answer about the workload. Waiters and watchers retry these;
+// anything else is final.
+func IsTransient(err error) bool {
+	var apiErr api.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "UNAVAILABLE", "BAD_GATEWAY", "NOT_READY":
+			return true
+		}
+		return false
+	}
+	var status *StatusError
+	if errors.As(err, &status) {
+		return status.Status == http.StatusBadGateway || status.Status == http.StatusServiceUnavailable
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func (c *Client) json(ctx context.Context, method, path string, input, output any) error {

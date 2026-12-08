@@ -21,6 +21,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	types "k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -118,6 +119,96 @@ func TestDevPodWait(t *testing.T) {
 	status, info, code = wait(t, "?timeout_seconds=1")
 	if status != http.StatusOK || code != "" || info.Status != "Running" {
 		t.Fatalf("running wait: status %d, code %q, info %+v", status, code, info)
+	}
+}
+
+// A wait without a uid pins the first observed instance: deleting and recreating the
+// DevPod under the same name answers CONFLICT instead of silently following the rebuild.
+func TestDevPodWaitPinsTheObservedUID(t *testing.T) {
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tenant.AutoApprove = true
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	deployment := func(uid string) *apps.Deployment {
+		return &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: types.UID(uid), Labels: labels}}
+	}
+	db := phase4Store(t)
+	alice, err := db.UpsertIdentity(t.Context(), api.UserInfo{Issuer: "heph:dev-static", Subject: "alice", Username: "alice"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientset := fake.NewSimpleClientset(deployment("deployment"))
+	reads := make(chan struct{}, 1)
+	clientset.PrependReactor("get", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+		select {
+		case reads <- struct{}{}:
+		default:
+		}
+		return false, nil, nil
+	})
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		tenant.KueueResource(cfg.Tenant.KueueAPIVersion, "workloads"): "WorkloadList",
+	})
+	services := k8s.New(clientset, dyn, cfg)
+	handler := New(cfg, verifier, tenant.New(clientset, dyn, cfg), services, nil, nil, Options{Store: db})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/devpods/studio/wait?timeout_seconds=20", nil)
+		if err != nil {
+			done <- httptest.NewRecorder()
+			return
+		}
+		r.Header.Set("Authorization", "Bearer alice-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		done <- w
+	}()
+	select {
+	case <-reads:
+	case w := <-done:
+		t.Fatalf("wait returned before reading the DevPod: %d %s", w.Code, w.Body)
+	case <-time.After(2 * time.Second):
+		t.Fatal("wait did not read the DevPod")
+	}
+	// The pin comes from this observation and nothing earlier: the wait is still running
+	// here, so only the rebuild below can end it with a conflict.
+	select {
+	case w := <-done:
+		t.Fatalf("wait answered before the rebuild: %d %s", w.Code, w.Body)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// The same name comes back as a different instance; the pinned uid refuses it.
+	if err := clientset.AppsV1().Deployments("u-alice").Delete(t.Context(), "studio", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clientset.AppsV1().Deployments("u-alice").Create(t.Context(), deployment("redeployment"), meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	event := api.PlatformEvent{ResourceKind: api.KindDevPod, ResourceName: "studio", Kind: "devpod.updated", Severity: "info", Title: "wake"}
+	if err := db.RecordEvent(t.Context(), alice.ID, "wake-pins", event); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case w := <-done:
+		var out struct {
+			Error *api.Error `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if w.Code != http.StatusConflict || out.Error == nil || out.Error.Code != "CONFLICT" {
+			t.Fatalf("pinned wait after rebuild = %d %s, want CONFLICT", w.Code, w.Body)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("wait did not detect the rebuild")
 	}
 }
 

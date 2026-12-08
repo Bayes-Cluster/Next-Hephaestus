@@ -263,12 +263,18 @@ func (s *Store) Usage(ctx context.Context, groupID, member string, from, to time
 	return out, rows.Err()
 }
 
-func (s *Store) DailyUsage(ctx context.Context, groupID string, from, to time.Time) ([]api.DailyUsage, error) {
+// DailyUsage collapses a group's buckets into UTC-day rows; a member tenant sees only its own
+// (member set), the way Usage does.
+func (s *Store) DailyUsage(ctx context.Context, groupID, member string, from, to time.Time) ([]api.DailyUsage, error) {
+	own, ownArgs := "", []any{}
+	if member != "" {
+		own, ownArgs = " AND tenant_id=?", []any{member}
+	}
 	// Round Unix seconds down to UTC midnight, including timestamps before the epoch.
 	rows, err := s.db.QueryContext(ctx, s.bind(`SELECT bucket_start - (bucket_start % 86400 + 86400) % 86400 AS day_start,
 		CAST(SUM(cost_micros) AS BIGINT), SUM(vgpu_fraction) / 60.0
-		FROM usage_buckets WHERE group_id=? AND bucket_start>=? AND bucket_start<?
-		GROUP BY day_start ORDER BY day_start`), groupID, from.Unix(), to.Unix())
+		FROM usage_buckets WHERE group_id=?`+own+` AND bucket_start>=? AND bucket_start<?
+		GROUP BY day_start ORDER BY day_start`), append([]any{groupID}, append(ownArgs, from.Unix(), to.Unix())...)...)
 	if err != nil {
 		return nil, err
 	}

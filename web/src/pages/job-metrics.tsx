@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { get, resource, useQuery, withGroup } from "@/lib/api"
+import { jobMetricsRefreshInterval } from "@/lib/intervals"
 import type { JobRecord } from "@/lib/types"
 
 type Point = { tag: string; step: number; value: number }
@@ -47,7 +48,6 @@ export function metricCurve(points: Pick<Point, "step" | "value">[], smooth: boo
   })
 }
 
-export const jobMetricsRefreshInterval = 30_000
 // A terminal curve that is still being collected grows through these polls until the
 // server reports it complete; only failed scans retry with a bounded budget.
 export const jobMetricsPendingPoll = 3_000

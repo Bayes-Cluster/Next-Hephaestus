@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Copy, Ellipsis, FileText, Save, Square, Trash2 } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react"
 import { ConfirmDialog, copyWithToast, DetailField, Field, FormDialog, formText, QueryState, Status, TextField } from "@/components/dashboard"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -11,12 +11,16 @@ import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { groupLabel } from "@/lib/groups"
+import { jobMetricsRefreshInterval } from "@/lib/intervals"
 import { isImportTransferring, isLiveStatus, isWorkflowTerminal } from "@/lib/status"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
 import { JobAction, type JobRemoval } from "./job-action"
-import { JobMetrics, jobMetricsRefreshInterval } from "./job-metrics"
 import { CreateJob } from "./workload-create"
+
+// The metrics charts are the only recharts consumer on the page: loading them on the tab
+// keeps the library out of the entry bundle.
+const JobMetrics = lazy(() => import("./job-metrics").then(({ JobMetrics }) => ({ default: JobMetrics })))
 
 type DetailProps = { path: string }
 type Workload = Pick<JobInfo, "status" | "created_at">
@@ -206,7 +210,9 @@ function JobTabs({ job, group, children, actions, live = false, onMetricsOpen }:
     </div>
     <TabsContent value="overview" className="space-y-5">{children}</TabsContent>
     <TabsContent value="metrics" className="min-w-0 space-y-5">
-      {job.uid && group && <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} live={live} />}
+      {job.uid && group && <Suspense fallback={<div role="status" className="h-56 animate-pulse rounded-md bg-muted" aria-label="Loading metrics" />}>
+        <JobMetrics key={JSON.stringify([group, job.uid])} job={job} group={group} live={live} />
+      </Suspense>}
     </TabsContent>
   </Tabs>
 }

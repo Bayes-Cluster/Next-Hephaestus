@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +14,6 @@ import (
 
 	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 )
@@ -159,41 +156,7 @@ func syncCommand(client func() (*heph.Client, error)) *cobra.Command {
 // transport failure such as a server restart. A credential failure surfaces as a plain error
 // and ends the watch; main prints it once.
 func syncTransient(err error) bool {
-	var apiErr api.Error
-	if errors.As(err, &apiErr) {
-		switch apiErr.Code {
-		case "BAD_GATEWAY", "UNAVAILABLE", "NOT_READY":
-			return true
-		}
-		return false
-	}
-	// A proxy's rejection without an API error body is the gateway, not the watch.
-	if status, ok := proxyStatus(err); ok && (status == 502 || status == 503) {
-		return true
-	}
-	var opErr *net.OpError
-	return errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
-}
-
-// proxyStatus reads the status out of the client's code-less "server returned HTTP …" errors.
-func proxyStatus(err error) (int, bool) {
-	if err == nil {
-		return 0, false
-	}
-	message := err.Error()
-	prefix := "server returned HTTP "
-	at := strings.Index(message, prefix)
-	if at < 0 {
-		return 0, false
-	}
-	rest := message[at+len(prefix):]
-	if strings.HasPrefix(rest, "502 ") {
-		return 502, true
-	}
-	if strings.HasPrefix(rest, "503 ") {
-		return 503, true
-	}
-	return 0, false
+	return heph.IsTransient(err)
 }
 
 // syncDevPodWorkspace uploads the current directory as `heph sync` does without --watch. The

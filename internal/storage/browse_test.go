@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -33,21 +34,42 @@ func TestBrowse(t *testing.T) {
 	}
 }
 
-func TestBrowseHardLinks(t *testing.T) {
+// TestBrowseHardLinkDedup keeps the published-volume hardlink dedup visible: CopyArtifact
+// hardlinks files unchanged since the previous approved version, and both versions must list
+// and preview every file regardless of the shared inode.
+func TestBrowseHardLinkDedup(t *testing.T) {
 	root := t.TempDir()
-	file := filepath.Join(root, "fixture.txt")
-	if err := os.WriteFile(file, []byte("synthetic fixture"), 0600); err != nil {
+	source := filepath.Join(root, "source")
+	for _, v := range []string{"v1", "v2"} {
+		if err := os.MkdirAll(filepath.Join(source, v), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, v, "same.txt"), []byte("hello"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, v, v+".txt"), []byte(v), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish := filepath.Join(root, "pub")
+	if _, err := CopyArtifact(filepath.Join(source, "v1"), ".", filepath.Join(publish, "v1"), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(file, filepath.Join(root, "alias.txt")); err != nil {
+	if _, err := CopyArtifact(filepath.Join(source, "v2"), ".", filepath.Join(publish, "v2"), filepath.Join(publish, "v1")); err != nil {
 		t.Fatal(err)
 	}
-	page, err := Browse(root, ".", "", false, 0)
-	if err != nil || len(page.Entries) != 0 {
-		t.Fatalf("listing returned multiply linked files: %+v, %v", page, err)
+	if info, err := os.Stat(filepath.Join(publish, "v2", "same.txt")); err != nil || info.Sys().(*syscall.Stat_t).Nlink != 2 {
+		t.Fatalf("v2 same.txt did not dedup onto v1: nlink=%d, %v", info.Sys().(*syscall.Stat_t).Nlink, err)
 	}
-	if _, err := Browse(root, ".", "fixture.txt", true, 0); err == nil {
-		t.Fatal("preview accepted a multiply linked file")
+	for _, v := range []string{"v1", "v2"} {
+		page, err := Browse(publish, v, "", false, 0)
+		if err != nil || len(page.Entries) != 2 {
+			t.Fatalf("%s listing: %+v, %v", v, page, err)
+		}
+		preview, err := Browse(publish, v, "same.txt", true, 0)
+		if err != nil || preview.Text != "hello" {
+			t.Fatalf("%s preview of the deduplicated file: %+v, %v", v, preview, err)
+		}
 	}
 }
 

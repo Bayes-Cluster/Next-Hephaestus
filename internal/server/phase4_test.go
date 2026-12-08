@@ -471,6 +471,18 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 		}
 	}
 	window := "/api/v1/billing/usage?from=2026-04-01T18:59:00-05:00&to=2026-04-01T19:01:00-05:00"
+	// A second member bills into the same group and window: the daily aggregate keeps a plain
+	// member to their own rows and still shows the group administrator the whole group.
+	peer, err := db.UpsertIdentity(ctx, api.UserInfo{Issuer: "heph:dev-static", Subject: "peer", Username: "peer"}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMember(ctx, platform, group, peer.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Meter(ctx, peer.ID, group, api.UsageBucket{WorkloadUID: "peer", BucketStart: day.Add(-time.Minute), CostMicros: 777, VGPUFraction: 1}, false); err != nil {
+		t.Fatal(err)
+	}
 	w = checkRequest(t, h, bear("GET", window+"&aggregate=daily&format=json", "member", ""), 200, `"daily"`)
 	type usageDay struct {
 		Day      string  `json:"day"`
@@ -481,6 +493,12 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	want := []usageDay{{"2026-04-01T00:00:00Z", 1_234_567, 0.025}, {"2026-04-02T00:00:00Z", 1_000_001, 0.0125}}
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !slices.Equal(result.Daily, want) {
 		t.Fatalf("daily usage = %s, want %v, decode error = %v", w.Body, want, err)
+	}
+	w = checkRequest(t, h, bear("GET", window+"&aggregate=daily&format=json&group=lab", "lead", ""), 200, `"daily"`)
+	var groupDaily struct{ Daily []usageDay }
+	groupWant := []usageDay{{"2026-04-01T00:00:00Z", 1_234_567 + 777, 0.025 + 1.0/60}, {"2026-04-02T00:00:00Z", 1_000_001, 0.0125}}
+	if err := json.Unmarshal(w.Body.Bytes(), &groupDaily); err != nil || !slices.Equal(groupDaily.Daily, groupWant) {
+		t.Fatalf("group daily usage = %s, want %v, decode error = %v", w.Body, groupWant, err)
 	}
 	checkRequest(t, h, bear("GET", "/api/v1/billing/usage?from=2026-04-03T00:00:00Z&to=2026-04-04T00:00:00Z&aggregate=daily", "member", ""), 200, `"daily":[]`)
 	w = checkRequest(t, h, bear("GET", window, "member", ""), 200, `"buckets"`)
@@ -600,7 +618,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 			lab = &summary.Groups[i]
 		}
 	}
-	if lab == nil || lab.BalanceMicros != 25 || lab.TopupMicros != 125 || lab.TotalSpendMicros != 2234866 {
+	if lab == nil || lab.BalanceMicros != 25 || lab.TopupMicros != 125 || lab.TotalSpendMicros != 2234866+777 {
 		t.Fatalf("lab billing entry = %+v", lab)
 	}
 	checkRequest(t, h, bear("GET", "/api/v1/admin/billing/summary?format=csv", "admin", ""), 200, "group_id,billing_state,balance_micros,topup_micros,month_spend_micros,total_spend_micros,gpu_hours")
@@ -611,7 +629,7 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"ghost","entry_type":"grant","amount_micros":5}`), 404, "group not found")
 	checkRequest(t, h, bear("POST", credits, "admin", `{"group_id":"lab","entry_type":"grant","amount_micros":5,"note":"bonus"}`), 201,
 		`"group_id":"lab","tenant_id":"`+listing.Tenants[0].ID+`","entry_type":"grant","amount_micros":5,"balance_after_micros":30,"reference_id":"","note":"bonus","created_by":"admin"`)
-	// The audit log holds one membership write per joined tenant of lab: alice, lead and admin.
+	// The audit log holds one membership write per joined tenant of lab: alice, lead, admin and peer.
 	w = checkRequest(t, h, bear("GET", "/api/v1/admin/audit", "admin", ""), 200, `"action":"group.member.set"`)
 	var audit struct {
 		Total   int `json:"total"`
@@ -626,8 +644,8 @@ func TestGovernanceRBACAndWebhook(t *testing.T) {
 			memberSets++
 		}
 	}
-	if memberSets != 3 {
-		t.Fatalf("lab membership writes in the audit log = %d, want 3", memberSets)
+	if memberSets != 4 {
+		t.Fatalf("lab membership writes in the audit log = %d, want 4", memberSets)
 	}
 }
 

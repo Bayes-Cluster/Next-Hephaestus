@@ -96,7 +96,7 @@ func TestDailyUsageCollapsesMonthOfMinuteBuckets(t *testing.T) {
 	if err := s.Meter(ctx, tenant.ID, "lab", api.UsageBucket{WorkloadUID: "second", BucketStart: start, CostMicros: 7, VGPUFraction: 0.5}, false); err != nil {
 		t.Fatal(err)
 	}
-	days, err := s.DailyUsage(ctx, "lab", start, start.AddDate(0, 1, 0))
+	days, err := s.DailyUsage(ctx, "lab", "", start, start.AddDate(0, 1, 0))
 	if err != nil || len(days) != 30 {
 		t.Fatalf("daily usage returned %d points, err = %v", len(days), err)
 	}
@@ -110,7 +110,7 @@ func TestDailyUsageCollapsesMonthOfMinuteBuckets(t *testing.T) {
 			t.Fatalf("day %d = %+v, want %d micros and %g GPU-hours", i, day, cost, hours)
 		}
 	}
-	if days, err = s.DailyUsage(ctx, "research", start, start.AddDate(0, 1, 0)); err != nil || len(days) != 1 || days[0].CostMicros != 99 {
+	if days, err = s.DailyUsage(ctx, "research", "", start, start.AddDate(0, 1, 0)); err != nil || len(days) != 1 || days[0].CostMicros != 99 {
 		t.Fatalf("research usage = %+v, %v", days, err)
 	}
 }
@@ -380,5 +380,13 @@ func TestBillingMemberScope(t *testing.T) {
 	buckets, err := db.Usage(ctx, "lab", "alice", time.Unix(0, 0), time.Unix(2, 0))
 	if err != nil || len(buckets) != 1 || buckets[0].TenantID != "alice" {
 		t.Fatalf("member usage = %+v, %v", buckets, err)
+	}
+	// The daily aggregate obeys the same scope as the buckets it collapses.
+	days, err := db.DailyUsage(ctx, "lab", "alice", time.Unix(0, 0), time.Unix(2, 0))
+	if err != nil || len(days) != 1 || days[0].CostMicros != 100 {
+		t.Fatalf("member daily usage = %+v, %v", days, err)
+	}
+	if days, err = db.DailyUsage(ctx, "lab", "", time.Unix(0, 0), time.Unix(2, 0)); err != nil || len(days) != 1 || days[0].CostMicros != 140 {
+		t.Fatalf("group daily usage = %+v, %v", days, err)
 	}
 }

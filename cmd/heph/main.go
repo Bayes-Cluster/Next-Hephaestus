@@ -318,28 +318,25 @@ func newRoot() *cobra.Command {
 		if !wait && !followRun {
 			return printOutput(cmd, result)
 		}
-		if waitTimeout > 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, waitTimeout)
-			defer cancel()
-		}
 		ctx = api.WithExpectedJobUID(ctx, result.UID)
 		if followRun {
+			if waitTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, waitTimeout)
+				defer cancel()
+			}
 			ctx = api.WithJobLogGroup(ctx, result.Group)
 			result, err = followJob(ctx, c, result.Name, cmd.OutOrStdout(), cmd.ErrOrStderr())
-		} else {
-			result, err = c.WaitJob(ctx, result.Name, 0)
-			if err == nil {
-				err = printOutput(cmd, result)
+			if err != nil {
+				return err
 			}
+			if result.Status == "Failed" {
+				return fmt.Errorf("job %q failed", result.Name)
+			}
+			return nil
 		}
-		if err != nil {
-			return err
-		}
-		if result.Status == "Failed" {
-			return fmt.Errorf("job %q failed", result.Name)
-		}
-		return nil
+		// --wait reports like `heph wait`: a timeout prints the latest state and exits 124.
+		return waitJobRun(cmd, c, result.Name, result.UID, waitTimeout)
 	}}
 	flags := run.Flags()
 	flags.BoolVar(&wait, "wait", false, "wait for the job to finish")

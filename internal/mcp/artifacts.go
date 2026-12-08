@@ -54,18 +54,26 @@ func addArtifactTools(s *sdk.Server, c Service) {
 	AddTool(s, "publish_artifact", "Publish by artifact ID and version. Group publication copies directly for group sharing; personal publication follows public approval policy", func(ctx context.Context, in publishInput) (api.ArtifactVersion, error) {
 		return c.PublishArtifact(ctx, in.ID, in.PublishArtifactRequest)
 	})
-	AddTool(s, "save_job_artifact", "Save the run directory of a finished job as the next version of an artifact, creating the artifact when needed: the group is charged for the copy and also owns the artifact this creates. The version reports an import until the copy Job ends; a retry with the same idempotency_key returns the version the first save stored", func(ctx context.Context, in struct {
+	AddTool(s, "save_job_artifact", "Save the run directory of a finished job as the next version of an artifact, creating the artifact when needed: the group is charged for the copy, and owns the artifact this creates only with group_owned. The version reports an import until the copy Job ends; a retry with the same idempotency_key returns the version the first save stored", func(ctx context.Context, in struct {
 		UID            string   `json:"uid" jsonschema:"UID of the finished job whose run directory is saved"`
 		Name           string   `json:"name"`
 		Type           string   `json:"type" jsonschema:"dataset or model"`
 		Group          string   `json:"group,omitempty" jsonschema:"Group to charge and queue under. Defaults to your default group"`
+		GroupOwned     bool     `json:"group_owned,omitempty" jsonschema:"Register a new artifact as group-owned by the job's group; requires group"`
 		Description    string   `json:"description,omitempty"`
 		Tags           []string `json:"tags,omitempty"`
 		IdempotencyKey string   `json:"idempotency_key" jsonschema:"Unique per save. A retry with the same key returns the version the first save stored"`
 	}) (api.ArtifactImport, error) {
+		if in.GroupOwned && in.Group == "" {
+			return api.ArtifactImport{}, api.Error{Code: "INVALID_ARGUMENT", Message: "group_owned requires group"}
+		}
+		groupID := ""
+		if in.GroupOwned {
+			groupID = in.Group
+		}
 		req := api.SaveJobArtifactRequest{
 			CreateArtifactRequest: api.CreateArtifactRequest{
-				Name: in.Name, Type: in.Type, GroupID: in.Group, Description: in.Description, Tags: in.Tags,
+				Name: in.Name, Type: in.Type, GroupID: groupID, Description: in.Description, Tags: in.Tags,
 			},
 			IdempotencyKey: in.IdempotencyKey,
 		}

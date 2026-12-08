@@ -107,6 +107,11 @@ func TestHTTPAndMCPTools(t *testing.T) {
 			io.WriteString(w, `{"name":"pipe","nodes":[]}`)
 		case "GET /api/v1/workflows/pipe":
 			io.WriteString(w, `{"name":"pipe","nodes":[]}`)
+		case "GET /api/v1/workflows/pipe/wait":
+			if r.URL.Query().Get("uid") != "old-pipe" {
+				t.Errorf("workflow wait query %s, want the supplied uid", r.URL.RawQuery)
+			}
+			io.WriteString(w, `{"name":"pipe","uid":"old-pipe","status":"Succeeded","nodes":[]}`)
 		case "GET /api/v1/workflows":
 			io.WriteString(w, `[{"name":"pipe","nodes":[]}]`)
 		case "GET /api/v1/workflows/pipe/logs":
@@ -196,6 +201,7 @@ func TestHTTPAndMCPTools(t *testing.T) {
 		{"submit_workflow", "pipe", map[string]any{"working_dir": dir, "use_local_git_credential": true, "dag": []map[string]any{{"name": "train", "command": []string{"true"}}}}},
 		{"list_workflows", "pipe", nil},
 		{"get_workflow", "pipe", map[string]any{"name": "pipe"}},
+		{"wait_for_workflow", "pipe", map[string]any{"name": "pipe", "uid": "old-pipe", "timeout_seconds": 1}},
 		{"get_workflow_logs", "node-output", map[string]any{"name": "pipe", "node": "train", "tail_lines": 7}},
 		{"cancel_workflow", `"status":"termination_requested"`, map[string]any{"name": "pipe"}},
 		{"delete_workflow", "pipe", map[string]any{"name": "pipe"}},
