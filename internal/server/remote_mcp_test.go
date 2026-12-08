@@ -264,7 +264,7 @@ func TestRemoteMCP(t *testing.T) {
 			t.Fatalf("missing group: %s", got)
 		}
 		list, err := pat.ListTools(t.Context(), nil)
-		if err != nil || slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "list_secrets" }) {
+		if err != nil || !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "list_secrets" }) {
 			t.Fatalf("PAT tool discovery: %v, %v", list, err)
 		}
 		for _, name := range []string{"set_default_group", "list_storage_sources"} {
@@ -278,19 +278,19 @@ func TestRemoteMCP(t *testing.T) {
 		if got := call(pat, "list_storage_sources", nil); got != `{"items":[]}` {
 			t.Fatalf("list_storage_sources = %s", got)
 		}
-		// The seven tools this issue adds are discoverable under the same read scope, and the
-		// user-only tools stay out.
+		// The seven tools this issue adds are discoverable under the same read scope, and
+		// the deliberate policy reversal admits exec_in_devpod and list_secrets.
 		for _, name := range []string{"get_artifact", "save_job_artifact", "retry_archive_recovery",
 			"get_export", "wait_for_devpod", "get_billing_ledger", "get_billing_usage"} {
 			if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
 				t.Fatalf("PAT tool discovery lacks %s", name)
 			}
 		}
-		if slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "exec_in_devpod" }) {
-			t.Fatal("PAT tool discovery includes exec_in_devpod")
+		if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == "exec_in_devpod" }) {
+			t.Fatal("PAT tool discovery lacks exec_in_devpod")
 		}
-		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_secrets"}); err == nil && !result.IsError {
-			t.Fatal("PAT called a disallowed tool")
+		if result, err := pat.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_secrets"}); err != nil || result.IsError {
+			t.Fatalf("PAT list_secrets call = %v, %v", result, err)
 		}
 		groups := func(want string) {
 			t.Helper()
