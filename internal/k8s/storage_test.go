@@ -51,6 +51,30 @@ func TestUserVolumeQuotaAndSuspendedDevPodDeletion(t *testing.T) {
 	}
 }
 
+func TestVolumeInfoResizeStatusNeedsTrueConditions(t *testing.T) {
+	resizing := func(status core.ConditionStatus) core.PersistentVolumeClaimCondition {
+		return core.PersistentVolumeClaimCondition{Type: core.PersistentVolumeClaimResizing, Status: status}
+	}
+	for _, tc := range []struct {
+		conditions []core.PersistentVolumeClaimCondition
+		want       string
+	}{
+		{nil, "none"},
+		{[]core.PersistentVolumeClaimCondition{resizing(core.ConditionTrue)}, "resizing"},
+		// A finished or failed resize leaves its Resizing entry behind: only a True
+		// condition says the claim is still growing.
+		{[]core.PersistentVolumeClaimCondition{resizing(core.ConditionFalse)}, "none"},
+		{[]core.PersistentVolumeClaimCondition{resizing(core.ConditionUnknown)}, "none"},
+		{[]core.PersistentVolumeClaimCondition{{Type: core.PersistentVolumeClaimFileSystemResizePending, Status: core.ConditionTrue}}, "filesystem_resize_pending"},
+		{[]core.PersistentVolumeClaimCondition{resizing(core.ConditionFalse), {Type: core.PersistentVolumeClaimFileSystemResizePending, Status: core.ConditionTrue}}, "filesystem_resize_pending"},
+	} {
+		info := volumeInfo(&core.PersistentVolumeClaim{ObjectMeta: meta.ObjectMeta{Name: "data"}, Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound, Conditions: tc.conditions}})
+		if info.ResizeStatus != tc.want {
+			t.Fatalf("conditions %v: resize_status = %q, want %q", tc.conditions, info.ResizeStatus, tc.want)
+		}
+	}
+}
+
 func TestVolumeUsesMarksStoppedDevPods(t *testing.T) {
 	const ns = "u-alice"
 	mount := core.Volume{Name: "disk", VolumeSource: core.VolumeSource{
