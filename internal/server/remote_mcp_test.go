@@ -278,10 +278,11 @@ func TestRemoteMCP(t *testing.T) {
 		if got := call(pat, "list_storage_sources", nil); got != `{"items":[]}` {
 			t.Fatalf("list_storage_sources = %s", got)
 		}
-		// The seven tools this issue adds are discoverable under the same read scope, and
+		// The read tools later cards added are discoverable under the same read scope, and
 		// the deliberate policy reversal admits exec_in_devpod and list_secrets.
 		for _, name := range []string{"get_artifact", "save_job_artifact", "retry_archive_recovery",
-			"get_export", "wait_for_devpod", "get_billing_ledger", "get_billing_usage"} {
+			"get_export", "wait_for_devpod", "get_billing_ledger", "get_billing_usage",
+			"get_job_training_metrics"} {
 			if !slices.ContainsFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == name }) {
 				t.Fatalf("PAT tool discovery lacks %s", name)
 			}

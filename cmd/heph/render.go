@@ -204,9 +204,13 @@ func (r terminalRenderer) write(value any) error {
 	case api.WorkloadMetrics:
 		output = r.metrics(v)
 	case storage.MetricsPage:
-		output = fmt.Sprintf("Training metrics (%d points, collection %s)\n", len(v.Points), v.Collection) +
+		noun := "point"
+		if len(v.Points) != 1 {
+			noun += "s"
+		}
+		output = fmt.Sprintf("Training metrics (%d %s, collection %s)\n", len(v.Points), noun, v.Collection) +
 			r.list([]string{"Tag", "Step", "Wall Time", "Value"}, "training metric points", -1, rowsFor(v.Points, func(p storage.TFScalar) []string {
-				return []string{p.Tag, strconv.FormatInt(p.Step, 10), fmt.Sprintf("%.0fs", p.WallTime), strconv.FormatFloat(p.Value, 'g', -1, 64)}
+				return []string{p.Tag, strconv.FormatInt(p.Step, 10), r.age(time.Unix(int64(p.WallTime), 0)), strconv.FormatFloat(p.Value, 'g', -1, 64)}
 			}))
 	case devPodDetails:
 		output = r.devPod(v.DevPodInfo) + "\n\n" + r.metrics(v.Metrics)

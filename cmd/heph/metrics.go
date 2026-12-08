@@ -33,7 +33,7 @@ func metricsCommand(client func() (*client.Client, error)) *cobra.Command {
 }
 
 // allMetrics fetches one page after another and merges them into a single result. The
-// collection status comes from the last page.
+// collection status comes from the last page, and an empty result stays an empty list.
 func allMetrics(ctx context.Context, c *client.Client, uid, group string) (storage.MetricsPage, error) {
 	var page storage.MetricsPage
 	for {
@@ -45,6 +45,9 @@ func allMetrics(ctx context.Context, c *client.Client, uid, group string) (stora
 		page.Collection = next.Collection
 		if next.Next == "" {
 			page.Next = ""
+			if page.Points == nil {
+				page.Points = []storage.TFScalar{}
+			}
 			return page, nil
 		}
 		page.Next = next.Next

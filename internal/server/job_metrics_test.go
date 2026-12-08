@@ -172,6 +172,70 @@ func TestMetricScanBudget(t *testing.T) {
 	}
 }
 
+// The REST limit contract survived the MCP extraction: an explicit ?limit=0 is refused,
+// ?limit=abc on a missing uid still answers NOT_FOUND because the job lookup runs first, and
+// only an absent limit takes the 500-point default. The MCP tool keeps the 0-is-default rule.
+func TestJobHistoryMetricsLimitContract(t *testing.T) {
+	ctx := t.Context()
+	cfg, err := config.Load("../../configs/server.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth.DevStaticTokens = map[string]string{"alice-token": "alice"}
+	verifier, err := auth.NewStaticVerifier(cfg.Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := phase4Store(t)
+	const ns, group, uid = "u-alice", "lab", "limited"
+	alice := joinGroup(t, db, "alice", group)
+	if err := db.RecordJob(ctx, api.JobRecord{UID: uid, TenantID: alice.ID, Group: group, Namespace: ns,
+		Name: "train", Kind: api.KindJob, Status: "Succeeded", Terminal: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveJobMetrics(ctx, uid, 0, storage.MetricBatch{More: false,
+		Points: []storage.TFScalar{{Tag: "loss", Step: 1, Value: 0.5, WallTime: 1}}}, store.MetricComplete); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	s := server{cfg: cfg, auth: verifier, db: db, tenants: tenant.New(client, dyn, cfg), jobs: k8s.New(client, dyn, cfg),
+		collector: collectorFunc(func(context.Context, string, string, map[string]storage.MetricCursor, int) (storage.MetricBatch, error) {
+			t.Error("a job without a run directory must not scan")
+			return storage.MetricBatch{}, errors.New("unreachable")
+		}),
+		identities: &identityCache{}, ensures: &ensureCache{},
+		signer:      auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...),
+		browseSlots: make(chan struct{}, 4), metricSlots: make(chan struct{}, 4)}
+	route := s.protect(accessPending, s.jobHistoryMetrics)
+	request := func(pathUID, uri string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("GET", uri, nil)
+		r.Header.Set("Authorization", "Bearer alice-token")
+		r.Pattern = "GET /api/v1/job-history/{uid}/metrics"
+		r.SetPathValue("uid", pathUID)
+		w := httptest.NewRecorder()
+		route.ServeHTTP(w, r)
+		return w
+	}
+	if w := request(uid, "/api/v1/job-history/"+uid+"/metrics?group=lab&limit=0"); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "metrics limit must be between 1 and 500") {
+		t.Fatalf("explicit limit=0 = %d %s, want 400", w.Code, w.Body)
+	}
+	if w := request("ghost", "/api/v1/job-history/ghost/metrics?group=lab&limit=abc"); w.Code != http.StatusNotFound ||
+		!strings.Contains(w.Body.String(), "job not found") {
+		t.Fatalf("bad limit on a missing uid = %d %s, want the NOT_FOUND the base route answered", w.Code, w.Body)
+	}
+	if w := request(uid, "/api/v1/job-history/"+uid+"/metrics?group=lab&limit=abc"); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "metrics limit must be between 1 and 500") {
+		t.Fatalf("limit=abc = %d %s, want 400", w.Code, w.Body)
+	}
+	if w := request(uid, "/api/v1/job-history/"+uid+"/metrics?group=lab"); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"step":1`) {
+		t.Fatalf("absent limit = %d %s, want the default page", w.Code, w.Body)
+	}
+}
+
 // collectorFunc adapts a scripted scan into the metricCollector interface.
 type collectorFunc func(ctx context.Context, ns, dir string, cursors map[string]storage.MetricCursor, allowance int) (storage.MetricBatch, error)
 

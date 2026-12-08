@@ -15,8 +15,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The seven tools this card adds answer over stdio through the same REST routes, with the
-// ledger's omitted page normalized before the client is called.
+// The tools answer over stdio through the same REST routes, with the ledger's omitted page
+// normalized before the client is called.
 func TestStdioNewToolGoldens(t *testing.T) {
 	var ledgerQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -60,15 +60,16 @@ func TestCorrectedToolAnnotations(t *testing.T) {
 		tools[tool.Name] = tool
 	}
 	for name, want := range map[string]struct{ destructive, idempotent bool }{
-		"remove_group_member": {destructive: true},
-		"set_default_group":   {idempotent: true},
-		"set_group_member":    {idempotent: true},
-		"start_devpod":        {idempotent: true},
-		"stop_devpod":         {destructive: true, idempotent: true},
-		"update_devpod":       {idempotent: true},
-		"update_artifact":     {idempotent: true},
-		"resize_volume":       {idempotent: true},
-		"save_job_artifact":   {idempotent: true},
+		"remove_group_member":      {destructive: true},
+		"set_default_group":        {idempotent: true},
+		"set_group_member":         {idempotent: true},
+		"start_devpod":             {idempotent: true},
+		"stop_devpod":              {destructive: true, idempotent: true},
+		"update_devpod":            {idempotent: true},
+		"update_artifact":          {idempotent: true},
+		"resize_volume":            {idempotent: true},
+		"save_job_artifact":        {idempotent: true},
+		"get_job_training_metrics": {idempotent: true},
 	} {
 		tool, found := tools[name]
 		if !found {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -252,7 +253,8 @@ func (s remoteService) JobMetrics(ctx context.Context, name string) (api.Workloa
 
 // JobHistoryMetrics reads one page of a job's training metric curves, the same data the REST
 // route serves. The core keeps a terminal job on its persisted state, so repeated calls never
-// re-create the helper Job.
+// re-create the helper Job. A limit of zero takes the server's page size; any other limit
+// reaches the core as its decimal string, so out-of-range values are refused.
 func (s remoteService) JobHistoryMetrics(ctx context.Context, uid, group string, limit int, after string) (storage.MetricsPage, error) {
 	ctx, user, err := s.prepareGroup(ctx, accessPending, group)
 	if err != nil {
@@ -261,7 +263,11 @@ func (s remoteService) JobHistoryMetrics(ctx context.Context, uid, group string,
 	if !validRemoteName(uid) {
 		return storage.MetricsPage{}, invalidRemoteName()
 	}
-	page, err := s.doJobHistoryMetrics(ctx, user, uid, after, limit, false)
+	rawLimit := ""
+	if limit != 0 {
+		rawLimit = strconv.Itoa(limit)
+	}
+	page, err := s.doJobHistoryMetrics(ctx, user, uid, after, rawLimit, false)
 	return page, remoteError(err)
 }
 

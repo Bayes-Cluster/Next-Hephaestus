@@ -21,13 +21,7 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 	if err != nil {
 		return err
 	}
-	limit := 0
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if limit, err = strconv.Atoi(raw); err != nil {
-			return invalid("metrics limit must be between 1 and 500")
-		}
-	}
-	page, err := s.doJobHistoryMetrics(ctx, user, r.PathValue("uid"), r.URL.Query().Get("after"), limit, r.URL.Query().Get("refresh") == "true")
+	page, err := s.doJobHistoryMetrics(ctx, user, r.PathValue("uid"), r.URL.Query().Get("after"), r.URL.Query().Get("limit"), r.URL.Query().Get("refresh") == "true")
 	if err != nil {
 		return err
 	}
@@ -36,10 +30,11 @@ func (s server) jobHistoryMetrics(w http.ResponseWriter, r *http.Request, user a
 
 // doJobHistoryMetrics serves one page of a job's collected training scalars, shared by the REST
 // route and the MCP tool. The caller resolves the group into the context and passes the raw
-// encoded cursor; a limit of zero takes the 500-point default. A live job may advance
-// collection and queue one helper Job; a terminal one reuses its persisted state unless force
-// asks for a rescan.
-func (s server) doJobHistoryMetrics(ctx context.Context, user api.UserInfo, uid, after string, limit int, force bool) (storage.MetricsPage, error) {
+// encoded cursor and the raw limit, so REST keeps its contract: an explicit limit outside
+// 1 to 500 is refused after the job lookup, and only an absent limit takes the 500-point
+// default. A live job may advance collection and queue one helper Job; a terminal one reuses
+// its persisted state unless force asks for a rescan.
+func (s server) doJobHistoryMetrics(ctx context.Context, user api.UserInfo, uid, after, rawLimit string, force bool) (storage.MetricsPage, error) {
 	jobs, err := s.db.JobHistory(ctx, user.TenantID, config.Group(ctx).ID, uid)
 	if err != nil {
 		return storage.MetricsPage{}, err
@@ -47,11 +42,13 @@ func (s server) doJobHistoryMetrics(ctx context.Context, user api.UserInfo, uid,
 	if len(jobs) != 1 || jobs[0].Namespace != user.Namespace || jobs[0].Kind != api.KindJob {
 		return storage.MetricsPage{}, denied("NOT_FOUND", "job not found")
 	}
-	if limit == 0 {
-		limit = 500
-	}
-	if limit < 1 || limit > 500 {
-		return storage.MetricsPage{}, invalid("metrics limit must be between 1 and 500")
+	limit := 500
+	if rawLimit != "" {
+		parsed, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil || parsed < 1 || parsed > 500 {
+			return storage.MetricsPage{}, invalid("metrics limit must be between 1 and 500")
+		}
+		limit = parsed
 	}
 	var cursor *storage.TFScalar
 	if after != "" {
