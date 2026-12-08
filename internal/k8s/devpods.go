@@ -125,7 +125,7 @@ func (m *DevPods) CreateDevPod(ctx context.Context, ns string, req api.CreateDev
 		annotations[key] = value
 	}
 	annotations[cloneConfigAnnotation] = encodeCloneConfig(api.WorkloadCloneConfig{
-		Image: req.Image, Bindings: req.Bindings, Datasets: req.Datasets,
+		Image: req.Image, Bindings: req.Bindings, Datasets: req.Datasets, Mounts: req.Mounts,
 	})
 	var finalizers []string
 	if m.historyStore != nil {

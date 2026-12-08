@@ -159,6 +159,17 @@ func (m *dependencies) listDynamic(ctx context.Context, gvr schema.GroupVersionR
 	return &unstructured.UnstructuredList{Items: items}, err
 }
 
+// getDynamic reads one unstructured object from its registered informer once the cache has
+// synced, and falls back to the API for an unregistered resource or a still-warming cache.
+func (m *dependencies) getDynamic(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	if m.workloadCache != nil {
+		if informer := m.workloadCache.resources[gvr]; informer != nil && informer.HasSynced() {
+			return cachedGet[*unstructured.Unstructured](informer, ns, name, gvr.GroupResource())
+		}
+	}
+	return m.dynamic.Resource(gvr).Namespace(ns).Get(ctx, name, meta.GetOptions{})
+}
+
 func cachedGet[T any](informer cache.SharedIndexInformer, ns, name string, resource schema.GroupResource) (T, error) {
 	var zero T
 	obj, exists, err := informer.GetIndexer().GetByKey(ns + "/" + name)

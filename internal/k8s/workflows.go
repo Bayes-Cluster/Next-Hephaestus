@@ -363,6 +363,11 @@ func (m *WorkflowService) SubmitWorkflow(ctx context.Context, ns string, req api
 	if manifest.Spec.Parallelism > 0 {
 		spec["parallelism"] = int64(manifest.Spec.Parallelism)
 	}
+	// The same finished-workload retention the JobSet backend uses cleans up ended Workflows
+	// and their pods; Argo's own TTL controller does the deletion.
+	if settings.Workload.FinishedTTLSeconds > 0 {
+		spec["ttlStrategy"] = map[string]any{"secondsAfterCompletion": int64(settings.Workload.FinishedTTLSeconds)}
+	}
 	obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": workflowVersion, "kind": "Workflow", "spec": spec}}
 	obj.SetName(name)
 	obj.SetNamespace(ns)
@@ -526,7 +531,7 @@ func (m *WorkflowService) workflow(ctx context.Context, ns, name string) (*unstr
 	if !config.IsLabel(name) {
 		return nil, invalid("invalid workflow name")
 	}
-	obj, err := m.dynamic.Resource(Workflows).Namespace(ns).Get(ctx, name, meta.GetOptions{})
+	obj, err := m.getDynamic(ctx, Workflows, ns, name)
 	if err == nil && obj.GetLabels()[managedLabel] != managedValue {
 		return nil, apie.NewNotFound(Workflows.GroupResource(), name)
 	}
@@ -547,7 +552,7 @@ func (m *WorkflowService) GetWorkflow(ctx context.Context, ns, name string) (api
 }
 
 func (m *WorkflowService) ListWorkflows(ctx context.Context, ns string) ([]api.WorkflowInfo, error) {
-	list, err := m.dynamic.Resource(Workflows).Namespace(ns).List(ctx, meta.ListOptions{
+	list, err := m.listDynamic(ctx, Workflows, ns, meta.ListOptions{
 		LabelSelector: labels.Set{managedLabel: managedValue}.String()})
 	if apie.IsNotFound(err) {
 		return []api.WorkflowInfo{}, nil
@@ -572,7 +577,7 @@ func (m *WorkflowService) ListWorkflows(ctx context.Context, ns string) ([]api.W
 }
 
 func workflowInfo(obj *unstructured.Unstructured, pods []core.Pod) api.WorkflowInfo {
-	out := api.WorkflowInfo{Name: obj.GetName(), Group: obj.GetLabels()[groupLabel], CreatedAt: obj.GetCreationTimestamp().Time, Nodes: []api.WorkflowNode{}}
+	out := api.WorkflowInfo{Name: obj.GetName(), UID: string(obj.GetUID()), Group: obj.GetLabels()[groupLabel], CreatedAt: obj.GetCreationTimestamp().Time, Nodes: []api.WorkflowNode{}}
 	out.Status, _, _ = unstructured.NestedString(obj.Object, "status", "phase")
 	if out.Status == "" {
 		out.Status = "Pending"

@@ -178,7 +178,8 @@ func TestSubmitSingleAndMultiReplica(t *testing.T) {
 	if set.GetLabels()[queueLabel] != config.QueueName("lab") || set.GetLabels()[groupLabel] != "lab" || set.GetLabels()[managedLabel] != managedValue {
 		t.Fatalf("unexpected JobSet labels: %v", set.GetLabels())
 	}
-	wantClone := api.WorkloadCloneConfig{Image: req.Image, Command: req.Command, Datasets: req.Datasets}
+	wantClone := api.WorkloadCloneConfig{Image: req.Image, Command: req.Command, Datasets: req.Datasets,
+		ActiveDeadlineSeconds: req.ActiveDeadlineSeconds, BackoffLimit: req.BackoffLimit}
 	if got := set.GetAnnotations()[cloneConfigAnnotation]; got != encodeCloneConfig(wantClone) {
 		t.Fatal("job clone annotation differs from reusable configuration")
 	}
