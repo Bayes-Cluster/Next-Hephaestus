@@ -38,6 +38,7 @@ type server struct {
 	collector      metricCollector
 	logs           proxy.Source
 	interactive    proxy.Interactive
+	forwards       *forwardPool
 	db             *store.Store
 	directory      directory.Directory
 	identities     *identityCache
@@ -78,6 +79,15 @@ func New(cfg *config.Config, verifier *auth.Verifier, tenants *tenant.Reconciler
 		browseSlots:    make(chan struct{}, 4), metricSlots: make(chan struct{}, 4),
 		db: opts.Store, directory: opts.Directory, identities: &identityCache{}, ensures: &ensureCache{},
 		ensureTTL: opts.EnsureTTL, signer: auth.NewSigner(cfg.Web.SigningKey, cfg.Web.PreviousSigningKeys...)}
+	if dialer, ok := interactive.(proxy.ForwardDialer); ok {
+		// Shared DevPod tunnels: the sweep stops with the stream shutdown context.
+		s.forwards = newForwardPool(dialer)
+		sweepCtx := opts.StreamShutdown
+		if sweepCtx == nil {
+			sweepCtx = context.Background()
+		}
+		go s.forwards.run(sweepCtx, forwardSweepInterval)
+	}
 	mux := &routes{chi.NewRouter()}
 	// Compress the JSON APIs and the embedded frontend. The content-type allowlist leaves every
 	// stream untouched: event streams and log tails pass through byte for byte. The DevPod app
