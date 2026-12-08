@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -144,28 +144,37 @@ func snapshotExists(t *testing.T, client *fake.Clientset, name string) bool {
 }
 
 // TestReplayJobHistorySnapshots covers the replay contract: an undecodable snapshot is
-// removed in one pass, a repeatedly failing write is skipped without deleting its evidence
-// and retried only on probe passes, and one success clears every failure budget.
+// removed in one pass, a snapshot that fails on its own reaches the skip cap even while its
+// neighbours succeed every pass, it is retried only on probe passes, and its evidence is
+// never deleted on failure.
 func TestReplayJobHistorySnapshots(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "history.db")
-	db, err := store.Open(ctx, "sqlite", path)
+	db, err := store.Open(ctx, "sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	client := fake.NewSimpleClientset()
 	m := &dependencies{client: client, historyStore: db}
-	evidence, err := json.Marshal(historyEvidence{Namespace: "u-alice", UID: "replayed", Owner: "owner", Pod: true, Created: time.Now()})
+	podEvidence, err := json.Marshal(historyEvidence{Namespace: "u-alice", UID: "replayed", Owner: "owner", Pod: true, Created: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decodable, but the job's namespace has no tenant, so every write fails for good.
+	jobEvidence, err := json.Marshal(historyEvidence{Job: &api.JobRecord{UID: "flaky", Namespace: "u-ghost",
+		Name: "train", Kind: api.KindJob, Status: "Succeeded", Terminal: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	createSnapshot(t, client, "poison", "{not json")
-	createSnapshot(t, client, "good", string(evidence))
+	createSnapshot(t, client, "good", string(podEvidence))
+	createSnapshot(t, client, "flaky", string(jobEvidence))
 
-	// One pass removes the undecodable snapshot and replays the good one.
 	failures := make(map[string]int)
 	maps := client.CoreV1().ConfigMaps(historyNamespace)
+
+	// One pass removes the undecodable snapshot, replays the good one and counts the
+	// first failure of the permanently broken one.
 	m.replayPass(ctx, maps, listSnapshots(t, client), failures, false)
 	if snapshotExists(t, client, "poison") {
 		t.Fatal("the undecodable snapshot survived its pass")
@@ -173,17 +182,18 @@ func TestReplayJobHistorySnapshots(t *testing.T) {
 	if snapshotExists(t, client, "good") {
 		t.Fatal("the good snapshot was not replayed and removed")
 	}
-	if len(failures) != 0 {
-		t.Fatalf("failures = %v, want none", failures)
+	if failures["flaky"] != 1 || failures["good"] != 0 {
+		t.Fatalf("failures = %v, want only flaky at 1", failures)
 	}
 
-	// A store outage accumulates failures without deleting the evidence.
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	createSnapshot(t, client, "flaky", string(evidence))
-	for range replaySkipAfter {
+	// The broken snapshot reaches the skip cap on its own: a neighbour succeeding every
+	// pass must not reset its counter.
+	for i := 1; i < replaySkipAfter; i++ {
+		createSnapshot(t, client, "good", string(podEvidence))
 		m.replayPass(ctx, maps, listSnapshots(t, client), failures, false)
+		if snapshotExists(t, client, "good") {
+			t.Fatalf("pass %d did not replay the good snapshot", i)
+		}
 	}
 	if failures["flaky"] != replaySkipAfter {
 		t.Fatalf("flaky failures = %d, want %d", failures["flaky"], replaySkipAfter)
@@ -191,27 +201,19 @@ func TestReplayJobHistorySnapshots(t *testing.T) {
 	if !snapshotExists(t, client, "flaky") {
 		t.Fatal("the failing snapshot's evidence was deleted")
 	}
+
+	// A capped snapshot is skipped outside a probe pass, attempted on one, and its
+	// evidence still survives the attempt.
+	frozen := failures["flaky"]
 	m.replayPass(ctx, maps, listSnapshots(t, client), failures, false)
-	if failures["flaky"] != replaySkipAfter {
+	if failures["flaky"] != frozen {
 		t.Fatal("a capped snapshot was attempted outside a probe pass")
 	}
 	m.replayPass(ctx, maps, listSnapshots(t, client), failures, true)
-	if failures["flaky"] != replaySkipAfter+1 {
+	if failures["flaky"] != frozen+1 {
 		t.Fatal("a probe pass did not attempt the capped snapshot")
 	}
-
-	// Recovery: one success clears every budget and removes the snapshot.
-	healed, err := store.Open(ctx, "sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer healed.Close()
-	m.historyStore = healed
-	m.replayPass(ctx, maps, listSnapshots(t, client), failures, true)
-	if len(failures) != 0 {
-		t.Fatalf("a success did not clear the failure budgets: %v", failures)
-	}
-	if snapshotExists(t, client, "flaky") {
-		t.Fatal("the recovered snapshot was not removed")
+	if !snapshotExists(t, client, "flaky") {
+		t.Fatal("the probe pass deleted the failing snapshot's evidence")
 	}
 }

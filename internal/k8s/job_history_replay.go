@@ -121,8 +121,10 @@ func (m *dependencies) replayJobHistory(ctx context.Context) {
 
 // replayPass replays one listed page. An undecodable snapshot is removed: it can never
 // succeed, and keeping it would retry every pass. A write that fails repeatedly is skipped
-// after replaySkipAfter consecutive failures; the next probe pass retries it, and any
-// success clears every failure budget because it proves the store is healthy again.
+// after replaySkipAfter failures of its own, and only its own counter clears on success —
+// another snapshot succeeding says nothing about this one, so a permanently broken snapshot
+// still reaches the cap while its neighbours keep replaying. The next probe pass retries
+// the skipped snapshot.
 func (m *dependencies) replayPass(ctx context.Context, maps corev1.ConfigMapInterface, items []core.ConfigMap, failures map[string]int, probe bool) {
 	for _, cm := range items {
 		if !probe && failures[cm.Name] >= replaySkipAfter {
@@ -146,7 +148,7 @@ func (m *dependencies) replayPass(ctx context.Context, maps corev1.ConfigMapInte
 			}
 			continue
 		}
-		clear(failures)
+		delete(failures, cm.Name)
 		if err := maps.Delete(ctx, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &cm.UID}}); err != nil && !apie.IsNotFound(err) {
 			slog.Error("remove job history snapshot", "error", err)
 		}
