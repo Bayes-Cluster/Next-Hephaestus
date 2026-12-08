@@ -92,7 +92,7 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 		// An idempotent start resets nothing and answers the status the user sees.
 		return m.describeDevPod(ctx, d, nil)
 	}
-	return m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
+	info, err := m.modifyDevPod(ctx, ns, name, func(d *apps.Deployment) (bool, error) {
 		g, err := m.checkDevPodBilling(ctx, d, false)
 		if err != nil {
 			return false, err
@@ -104,6 +104,10 @@ func (m *DevPods) StartDevPod(ctx context.Context, ns, name string) (api.DevPodI
 		startDevPodRun(d, time.Now())
 		return true, nil
 	})
+	if err == nil {
+		m.refreshPrefetchManifests(ctx, d)
+	}
+	return info, err
 }
 
 func (m *DevPods) UpdateDevPod(ctx context.Context, ns, name string, req api.UpdateDevPodRequest) (api.DevPodInfo, error) {
