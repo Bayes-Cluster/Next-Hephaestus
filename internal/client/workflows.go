@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
@@ -33,7 +34,8 @@ func (c *Client) GetWorkflow(ctx context.Context, name string) (out api.Workflow
 // WaitWorkflowWindow waits until the workflow is terminal. A timeoutSeconds of 0 waits until
 // terminal; a positive one, 1 to api.MaxMCPWaitSeconds, is a local deadline checked between
 // windows, each of which is a REST wait of at most api.MaxWorkloadWaitSeconds bounded by the
-// window plus a grace.
+// window plus a grace. The context's expected uid names the run in every window: a same-name
+// rebuild answers CONFLICT instead of being silently followed.
 func (c *Client) WaitWorkflowWindow(ctx context.Context, name string, timeoutSeconds int) (out api.WorkflowInfo, err error) {
 	if timeoutSeconds != 0 {
 		if _, err := api.MCPWaitTimeout(timeoutSeconds); err != nil {
@@ -44,8 +46,19 @@ func (c *Client) WaitWorkflowWindow(ctx context.Context, name string, timeoutSec
 	if err != nil {
 		return out, api.Error{Code: "INVALID_ARGUMENT", Message: "invalid workflow name"}
 	}
+	query := url.Values{}
+	if uid := api.ExpectedJobUID(ctx); uid != "" {
+		query.Set("uid", uid)
+	}
 	return waitUntil(ctx, timeoutSeconds, api.MaxWorkloadWaitSeconds, func(ctx context.Context, seconds int, out *api.WorkflowInfo) error {
-		return c.jsonTimeout(ctx, http.MethodGet, path+"/wait?timeout_seconds="+strconv.Itoa(seconds), nil, out, waitWindowDeadline(seconds))
+		query.Set("timeout_seconds", strconv.Itoa(seconds))
+		err := c.jsonTimeout(ctx, http.MethodGet, path+"/wait?"+query.Encode(), nil, out, waitWindowDeadline(seconds))
+		if err == nil && query.Get("uid") == "" && out.UID != "" {
+			// The first observation pins the run for the remaining windows: the server's own
+			// pin resets with each window when the caller named no uid.
+			query.Set("uid", out.UID)
+		}
+		return err
 	}, func(workflow api.WorkflowInfo) bool { return workflow.Terminal() })
 }
 
