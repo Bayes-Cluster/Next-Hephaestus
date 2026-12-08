@@ -24,8 +24,9 @@ func (c Collector) prometheus(ctx context.Context, pod *core.Pod, now time.Time)
 	match := fmt.Sprintf(`{namespace=%q,pod=%q,container!="",container!="POD"}`, pod.Namespace, pod.Name)
 	cpu := "container_cpu_usage_seconds_total" + match
 	memory := "container_memory_working_set_bytes" + match
-	// The two queries are independent: run them concurrently. An error from the CPU query
-	// wins when both fail, keeping the original reporting order.
+	// The two queries are independent: run them concurrently. The goroutines carry their
+	// errors in the captured variables, so Wait itself cannot fail; an error from the CPU
+	// query wins when both fail, keeping the original reporting order.
 	group, queried := errgroup.WithContext(ctx)
 	var cpuMillis, memoryBytes float64
 	var cpuTime, memoryTime time.Time
@@ -39,9 +40,7 @@ func (c Collector) prometheus(ctx context.Context, pod *core.Pod, now time.Time)
 		memoryBytes, memoryTime, memoryErr = c.containerMetrics(queried, pod, "sum by (container)("+recent(memory)+")", memory, now)
 		return nil
 	})
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
+	_ = group.Wait()
 	if cpuErr != nil {
 		return nil, cpuErr
 	}
