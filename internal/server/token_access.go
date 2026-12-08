@@ -48,6 +48,8 @@ func permitsTokenREST(scope []string, pattern string) bool {
 		"POST /api/v1/workflows", "POST /api/v1/workflows/{name}/terminate", "DELETE /api/v1/workflows/{name}",
 		"POST /api/v1/devpods", "PATCH /api/v1/devpods/{name}", "DELETE /api/v1/devpods/{name}",
 		"POST /api/v1/devpods/{name}/start", "POST /api/v1/devpods/{name}/stop",
+		"POST /api/v1/devpods/{name}/exec", "POST /api/v1/devpods/{name}/sync",
+		"POST /api/v1/data/presign-upload", "POST /api/v1/data/presign-download",
 		"POST /api/v1/volumes", "PATCH /api/v1/volumes/{name}", "DELETE /api/v1/volumes/{name}",
 		"POST /api/v1/artifacts", "PATCH /api/v1/artifacts/{id}", "DELETE /api/v1/artifacts/{id}",
 		"POST /api/v1/artifacts/{id}/versions", "POST /api/v1/artifacts/{id}/publish",
@@ -66,8 +68,10 @@ func permitsTokenREST(scope []string, pattern string) bool {
 }
 
 // permitsTokenMCPTool is the tool table's admission column: every registered tool carries a
-// row, and only user-only tools (secrets, exec) stay out of API tokens. Admission is per tool
-// and scope-independent, matching the REST route policies.
+// row. The interactive shell (GET exec) and the app proxy stay out of API tokens, while the
+// non-interactive argv exec, secret listing and presigning are admitted by deliberate policy
+// (a reversal of the earlier user-only rule). Admission is per tool and scope-independent,
+// matching the REST route policies.
 func permitsTokenMCPTool(tool string) bool {
 	return mcp.TokenAdmitted(tool)
 }
