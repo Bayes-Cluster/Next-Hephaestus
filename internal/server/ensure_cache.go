@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"golang.org/x/sync/singleflight"
 )
 

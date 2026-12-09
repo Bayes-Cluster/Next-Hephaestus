@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // TestPermitsToken pins the token policy at the pattern level: every entry the whitelist

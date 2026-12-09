@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // tokenHash is the stored form of an API token's plaintext.

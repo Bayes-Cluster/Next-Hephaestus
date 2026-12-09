@@ -19,7 +19,7 @@ namespace:
   create: false
 
 image:
-  repository: ghcr.io/bayes-cluster/hephaestus-server
+  repository: ghcr.io/heph-ie/hephaestus-server
   # Defaults to the Chart.yaml appVersion. Edge builds use :main or :sha-<short>.
   tag: ""
 

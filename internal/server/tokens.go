@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) registerTokens(mux *routes) {

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/heph-ie/hephaestus/internal/config"
 )
 
 func TestVerifierJWKS(t *testing.T) {
@@ -105,7 +105,7 @@ func TestCredentialsPathXDG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CredentialsPath() error = %v", err)
 	}
-	want := filepath.Join("/tmp/custom-xdg", "next-hephaestus", "credentials.json")
+	want := filepath.Join("/tmp/custom-xdg", "hephaestus", "credentials.json")
 	if got != want {
 		t.Fatalf("CredentialsPath() = %q, want %q", got, want)
 	}

@@ -1,10 +1,10 @@
-# Next-Hephaestus Architecture Specification
+# Hephaestus Architecture Specification
 
 ## 1. Purpose and Design Principles
 
-Next-Hephaestus is a multi-tenant Kubernetes compute platform delivering Kubeflow-class workloads (interactive development, pipeline orchestration, and distributed model training) with a **development/compute separation** model and an **agent-native** workflow:
+Hephaestus is a multi-tenant Kubernetes compute platform delivering Kubeflow-class workloads (interactive development, pipeline orchestration, and distributed model training) with a **development/compute separation** model and an **agent-native** workflow:
 
-1. **Decoupled Two-Repo Architecture**: Next-Hephaestus is an independent platform exposing HTTP/SSE/WebSocket APIs, a CLI, and a stdio MCP server. [Codeg](https://github.com/spacering-net/codeg) integrates as a thin client (zero-modification MCP integration in Phase 1; lightweight OAuth + compute status UI in Phase 3).
+1. **Decoupled Two-Repo Architecture**: Hephaestus is an independent platform exposing HTTP/SSE/WebSocket APIs, a CLI, and a stdio MCP server. [Codeg](https://github.com/spacering-net/codeg) integrates as a thin client (zero-modification MCP integration in Phase 1; lightweight OAuth + compute status UI in Phase 3).
 2. **Minimalism — Compose Mature Primitives**: Scheduling, queueing, GPU sharing, distributed training, DAG orchestration, and storage reuse battle-tested cloud-native components (Kueue, HAMi, JobSet, Argo Workflows, JuiceFS CSI, Gitea). The control plane focuses strictly on auth, tenant onboarding, workload rendering, and observability proxying.
 3. **Zero `kubeconfig` Boundary**: Clients and agents never talk to the Kubernetes API Server directly. Every request authenticates via OAuth JWT against `hephaestus-server`.
 4. **Internal Team First, External Multi-Tenant Ready**: Standard OIDC, strict per-user namespaces, JuiceFS `subdir` mount isolation, and disabled container service-account tokens ensure a clean path from internal ML teams to external multi-tenancy without architectural rewrites.
@@ -26,7 +26,7 @@ flowchart LR
         Heph -.read remote / HEAD / diff.-> Repo
     end
 
-    subgraph Platform["Next-Hephaestus Control Plane (hephaestus-system)"]
+    subgraph Platform["Hephaestus Control Plane (hephaestus-system)"]
         Gitea["Built-in Gitea
 (Git Server + OIDC Provider)"]
         CP["hephaestus-server
@@ -115,10 +115,10 @@ Production clusters should separate two Kueue `ResourceFlavor` node pools:
 
 ### 4.1 Built-in Gitea (Git + OIDC)
 
-- The Helm chart (`charts/next-hephaestus`, `gitea.enabled`) deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
+- The Helm chart (`charts/hephaestus`, `gitea.enabled`) deploys an internal Gitea instance by default alongside the control plane (replaceable by external GitLab or corporate OIDC via config).
 - Idempotent initContainers in the Gitea pod prepare `app.ini`, migrate the database schema and register the public PKCE OAuth2 client (`next-hephaestus-cli`) on startup.
 - Authentication flow:
-  1. `heph login` discovers OIDC parameters from `/api/v1/auth/config`, runs OAuth2 PKCE with a local loopback callback, and stores tokens in `~/.config/next-hephaestus/credentials.json` (`0600`).
+  1. `heph login` discovers OIDC parameters from `/api/v1/auth/config`, runs OAuth2 PKCE with a local loopback callback, and stores tokens in `~/.config/hephaestus/credentials.json` (`0600`).
   2. API calls carry `Authorization: Bearer <token>`.
   3. `hephaestus-server` verifies JWT signature (JWKS), `iss`, `aud`, and `exp`, then derives a sanitized RFC 1123 username.
 
@@ -340,9 +340,9 @@ Phase 4 adds a single-binary operations and self-service Web Console plus a prod
 
 ### 9.1 Authentication vs. Tenant Governance (Multi-IdP Ready)
 
-Next-Hephaestus strictly separates **Authentication** (identity verification) from **Authorization** (compute tenant governance):
+Hephaestus strictly separates **Authentication** (identity verification) from **Authorization** (compute tenant governance):
 
-- **Recommended Identity Topology**: External corporate IdPs (Keycloak, Okta, LDAP, GitHub, Feishu, etc.) attach to Gitea as external Authentication Sources, while Gitea remains the OIDC broker and Git server for Next-Hephaestus. Private Git repo cloning continues working without token exchange glue.
+- **Recommended Identity Topology**: External corporate IdPs (Keycloak, Okta, LDAP, GitHub, Feishu, etc.) attach to Gitea as external Authentication Sources, while Gitea remains the OIDC broker and Git server for Hephaestus. Private Git repo cloning continues working without token exchange glue.
 - **Immutable Tenant Anchor (`tenants` table)**:
   - Keyed by `(issuer, subject)` so display-name or email changes in an external IdP never orphan a tenant's Kubernetes namespace (`u-<slug>`) or JuiceFS `workspace-pvc`.
   - Tracks platform governance fields:
@@ -382,8 +382,8 @@ Next-Hephaestus strictly separates **Authentication** (identity verification) fr
 ### 9.4 HAMi-Aware Metering & Credit Billing Engine (`internal/billing/`)
 
 - **1-Minute Idempotent Metering Loop**:
-  - Runs on a 1-minute ticker inside `hephaestus-server`, scanning running `next-hephaestus`-managed Pods across `u-*` namespaces.
-  - **HAMi Fractional vGPU Accounting**: Because standard whole-GPU tools overbill fractional HAMi Pods (`nvidia.com/gpu: 1` with `nvidia.com/gpucores: 25`), Next-Hephaestus computes effective GPU share per container directly from HAMi resource requests:
+  - Runs on a 1-minute ticker inside `hephaestus-server`, scanning running `hephaestus`-managed Pods across `u-*` namespaces.
+  - **HAMi Fractional vGPU Accounting**: Because standard whole-GPU tools overbill fractional HAMi Pods (`nvidia.com/gpu: 1` with `nvidia.com/gpucores: 25`), Hephaestus computes effective GPU share per container directly from HAMi resource requests:
     - `mem_fraction = gpumem / card_memory_mib` (configured per flavor or card profile)
     - `core_fraction = gpucores / 100`
     - `effective_vgpu = max(mem_fraction, core_fraction)` (or `nvidia.com/gpu` when exclusive).
@@ -452,8 +452,8 @@ Billing usage defaults to the current UTC month through the time of the request.
 
 ### 10.1 Product Principles & Explicit Non-Goals
 
-- **Agentic-Native First**: `MCP` + `heph` CLI (`--json`) + customized **Codeg** (`Bayes-Cluster/codeg`, desktop + stock upstream `codeg-ios`/`codeg-android` mobile compatibility) are the primary interfaces. The embedded Web Dashboard remains strictly an **Admin Console + minimal read-only visibility surface** (no new heavy Web creation forms).
-- **Batteries-Included, Pluggable Storage Framework**: Just as Next-Hephaestus ships built-in Gitea while supporting external OIDC/Git, it ships built-in S3 object storage (**RustFS**, Apache 2.0) while supporting any external S3/OSS/R2/SeaweedFS/Ceph RGW endpoint and any Kubernetes `StorageClass` (`RWO` or `RWX`).
+- **Agentic-Native First**: `MCP` + `heph` CLI (`--json`) + customized **Codeg** (`heph-ie/codeg`, desktop + stock upstream `codeg-ios`/`codeg-android` mobile compatibility) are the primary interfaces. The embedded Web Dashboard remains strictly an **Admin Console + minimal read-only visibility surface** (no new heavy Web creation forms).
+- **Batteries-Included, Pluggable Storage Framework**: Just as Hephaestus ships built-in Gitea while supporting external OIDC/Git, it ships built-in S3 object storage (**RustFS**, Apache 2.0) while supporting any external S3/OSS/R2/SeaweedFS/Ceph RGW endpoint and any Kubernetes `StorageClass` (`RWO` or `RWX`).
 - **Zero Duplication of IM Push Channels**: Instead of building a separate WeChat/Feishu/Telegram push stack in `hephaestus-server`, the control plane emits persisted, deduplicated platform events (`GET /api/v1/events` + SSE `/api/v1/events/stream`) that customized **Codeg** subscribes to and relays through Codeg's existing `chat_channel` backends (`weixin`, `lark`, `telegram`) and desktop notifications.
 - **Deferred Scope**: Model Serving, Team/Org multi-level hierarchies, and per-GB storage metering/billing (Phase 5 enforces self-service storage via Kubernetes `ResourceQuota` + `StorageClass` allowlists instead).
 
@@ -495,13 +495,13 @@ Key contracts and guardrails:
 
 ### 10.4 Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness (Phase 7)
 
-1. **SRN Replacement & Minimal Upstream Diff (`Bayes-Cluster/codeg`)**:
+1. **SRN Replacement & Minimal Upstream Diff (`heph-ie/codeg`)**:
    - Replaces upstream Codeg's bottom-left SRN account entry with **Hephaestus Account** (login/logout, active cluster, balance, quotas, profiles) via an isolated module and thin UI mount points to minimize rebase/merge conflicts with `spacering-net/codeg`.
    - Unifies `$XDG_CONFIG_HOME` credential storage and OAuth refresh token flow between `codeg` and `heph`. Codeg Web mode Hephaestus login is scoped to single-owner self-hosted deployments.
    - Adds `HephaestusEventBridge` subscribing to `/api/v1/events/stream` with persisted cursor state and forwarding notifications directly through Codeg's existing desktop notifications and `chat_channel` backends (`weixin`, `lark`, `telegram`).
 2. **Stock Mobile App Compatibility & Fork Release Pipeline**:
    - Preserves `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests so stock `codeg-ios` and `codeg-android` clients continue controlling customized desktop/`codeg-server` instances seamlessly.
-   - Repoints `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `Bayes-Cluster/codeg` releases (or disables auto-update until fork signing keys are configured).
+   - Repoints `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `heph-ie/codeg` releases (or disables auto-update until fork signing keys are configured).
 3. **Production GPU Cluster Acceptance**:
    - Ships the `values-prod-gpu.yaml` scenario (HTTPS/TLS Ingress, wildcard proxy, external/built-in S3, PostgreSQL, Prometheus/DCGM, HAMi vGPU + whole-GPU flavors, StorageClass allowlists) and `scripts/verify-prod-gpu.sh` (supporting `--cpu-only` on dev k3s and full HAMi vGPU + NCCL PyTorchJob + billing + event-bridge verification on production K8s 1.33 GPU clusters).
 
@@ -561,7 +561,7 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
   - When invoked without a URL in an interactive TTY, `heph login` prompts for the server URL (showing any previously saved URL as default, and defaulting bare hostnames to `https://` while preserving explicit `http://`). Non-TTY invocations without a URL fail fast with actionable usage text.
   - On success, `heph login` persists the server URL, prints an identity summary card (or JSON with `--json`), and pairs with `heph logout` to remove local credentials cleanly.
 - **Persistent User Defaults (`heph config get / set / unset`)**:
-  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` (precedence: CLI flags > `heph.yaml` launch profile > user config > server defaults).
+  - Stores user-level defaults (`server`, `default_flavor`, `default_image`) at `$XDG_CONFIG_HOME/hephaestus/config.yaml` (precedence: CLI flags > `heph.yaml` launch profile > user config > server defaults).
 - **Machine0-Inspired Information Hierarchy**:
   - Root `heph --help` groups subcommands by workflow domain (`Core Workloads`, `Interactive Dev`, `Storage & Data`, `Pipelines & Secrets`, `Agent & Account`, `Configuration`) with concise usage examples.
   - Lip Gloss rendering adds thin box-framed tables, estimated monthly pricing (`~$/month`) on `heph flavors`, `--` empty placeholders, actionable empty-state hints (suggesting the next command), and a strictly TTY-only progress indicator (never emitted in pipes or `--json`).
@@ -582,11 +582,11 @@ Phase 9 refines day-to-day CLI ergonomics for self-hosted deployments, promotes 
 ### 12.3 Zero-Friction Agent Onboarding (`heph skills` & RFC 9728 Remote `/mcp`)
 
 - **Embedded Skill Distribution (`heph skills install / uninstall`)**:
-  - Embeds `skills/next-hephaestus/SKILL.md` directly into the `heph` binary via `go:embed` (single source of truth).
-  - Installs or removes the skill into local coding-agent directories on the user's workstation (`claude-code`: `~/.claude/skills/next-hephaestus/SKILL.md`, `codex`: `~/.codex/skills/next-hephaestus/SKILL.md`, `gemini`: `~/.gemini/config/skills/next-hephaestus/SKILL.md`) via `-a/--agent` or automatic detection of installed local agents.
+  - Embeds `skills/hephaestus/SKILL.md` directly into the `heph` binary via `go:embed` (single source of truth).
+  - Installs or removes the skill into local coding-agent directories on the user's workstation (`claude-code`: `~/.claude/skills/hephaestus/SKILL.md`, `codex`: `~/.codex/skills/hephaestus/SKILL.md`, `gemini`: `~/.gemini/config/skills/hephaestus/SKILL.md`) via `-a/--agent` or automatic detection of installed local agents.
 - **RFC 9728 Protected Resource Metadata for Remote Streamable HTTP `/mcp`**:
   - Exposes `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` advertising the protected MCP `resource` URL, `authorization_servers` (from `auth.issuer_url`), and `bearer_methods_supported: ["header"]`.
-  - Adds `resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"` to the `401 WWW-Authenticate` challenge returned by `/mcp`, allowing zero-install MCP clients (`claude mcp add --transport http next-hephaestus https://<server>/mcp`) to discover and run OAuth automatically alongside local stdio `heph mcp`.
+  - Adds `resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"` to the `401 WWW-Authenticate` challenge returned by `/mcp`, allowing zero-install MCP clients (`claude mcp add --transport http hephaestus https://<server>/mcp`) to discover and run OAuth automatically alongside local stdio `heph mcp`.
 
 ---
 
@@ -632,7 +632,7 @@ The store keeps the source and first available PNG across retries. When managed 
 ## 14. Repository Layout
 
 ```text
-next-hephaestus/
+hephaestus/
 ├── cmd/
 │   ├── server/                 # Control plane binary (hephaestus-server)
 │   └── heph/                   # Local CLI + stdio MCP binary
@@ -656,12 +656,12 @@ next-hephaestus/
 ├── configs/
 │   └── server.example.yaml     # Sample control-plane configuration
 ├── charts/
-│   └── next-hephaestus/        # Helm chart: control plane, built-in Gitea, queues
+│   └── hephaestus/        # Helm chart: control plane, built-in Gitea, queues
 │       ├── values-dev-cpu.yaml     # Dev k3s v1.36.5+k3s1 (CPU-only + Kueue)
 │       ├── values-prod-hami.yaml   # Prod K8s v1.33.7 (Classic HAMi + Kueue, SQLite PVC)
 │       └── values-prod-gpu.yaml    # Prod GPU (PostgreSQL + TLS + optional external S3)
 ├── skills/
-│   └── next-hephaestus/
+│   └── hephaestus/
 │       └── SKILL.md            # Agent skill instructions
 ├── Dockerfile                  # Non-root multi-stage build (Node web + Go server)
 └── docs/
@@ -695,7 +695,7 @@ next-hephaestus/
   - Metrics-aware safe idle reaper, `heph sync`, `heph.yaml` profiles, and resource-scoped remote Streamable HTTP `/mcp`.
   - Versioned dynamic DB catalog/pricing (pinned at admission/resize) and deduplicated persisted `platform_events` + SSE stream.
 - **Phase 7 (Custom Codeg Integration, Mobile Compatibility & Production GPU Readiness)**:
-  - Replace SRN account with Hephaestus Account in `Bayes-Cluster/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
+  - Replace SRN account with Hephaestus Account in `heph-ie/codeg`, unify `$XDG_CONFIG_HOME` credentials/refresh with `heph`, and bridge `/api/v1/events/stream` into Codeg's existing `chat_channel` (`weixin`, `lark`, `telegram`).
   - Protect stock `codeg-ios`/`codeg-android` protocol compatibility (`web/router.rs`), repoint fork updater, and add dual-repo CI/CD.
   - Ship the `values-prod-gpu.yaml` scenario and end-to-end `scripts/verify-prod-gpu.sh` acceptance script.
 - **Phase 8 (Kubeflow Decoupling via `JobSet`, CNI-Agnostic In-Cluster Git & Rendered `heph` CLI)**:
@@ -719,7 +719,7 @@ next-hephaestus/
 
 ## 16. Unified Artifact Storage Architecture (Phase 11)
 
-Next-Hephaestus decouples platform storage concepts from underlying cluster storage implementations by targeting standard Kubernetes `StorageClass` / PVC primitives (RWX where available) while treating S3 object storage as a strictly optional external layer.
+Hephaestus decouples platform storage concepts from underlying cluster storage implementations by targeting standard Kubernetes `StorageClass` / PVC primitives (RWX where available) while treating S3 object storage as a strictly optional external layer.
 
 ### 16.1 Three-Tier PVC Topology (StorageClass-Agnostic)
 

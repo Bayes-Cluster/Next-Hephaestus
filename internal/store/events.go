@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s *Store) RecordEvent(ctx context.Context, tenantID, key string, event api.PlatformEvent) error {

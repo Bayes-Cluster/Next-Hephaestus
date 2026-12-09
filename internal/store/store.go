@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite"

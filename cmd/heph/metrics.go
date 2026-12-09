@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/storage"
 	"github.com/spf13/cobra"
 )
 

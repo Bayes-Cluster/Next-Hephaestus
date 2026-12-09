@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the heph CLI from Next-Hephaestus GitHub Releases.
+# Install the heph CLI from Hephaestus GitHub Releases.
 #
 #   install.sh            install the latest stable release
 #   install.sh --edge     install the latest master build (the rolling "edge"
@@ -16,7 +16,7 @@
 # pipeline here is the checksum check, whose status is the checker's anyway.
 set -eu
 
-REPO="Bayes-Cluster/Next-Hephaestus"
+REPO="heph-ie/hephaestus"
 BASE="https://github.com/${REPO}"
 
 die() {

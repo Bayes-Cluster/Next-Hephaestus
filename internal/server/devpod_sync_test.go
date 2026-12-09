@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
+	"github.com/heph-ie/hephaestus/internal/workspacesync"
 )
 
 func TestWorkspaceUnpackReplacesFile(t *testing.T) {

@@ -5,7 +5,7 @@
 - `cmd/server/` contains the Go control plane entry point and `cmd/heph/` contains the CLI. Shared request and response types live in `pkg/api/`.
 - `internal/` holds implementation packages, including HTTP handlers in `internal/server/`, Kubernetes workload management in `internal/k8s/`, MCP in `internal/mcp/`, and persistence in `internal/store/`.
 - `web/src/` contains the React and TypeScript dashboard, organized into pages, components, and shared libraries. The Go server embeds the built assets from `web/dist/`.
-- `charts/next-hephaestus/` contains the Helm chart for cluster deployment. `configs/server.example.yaml` documents server configuration, and `docs/` holds architecture and operations guides plus assets in `docs/assets/`.
+- `charts/hephaestus/` contains the Helm chart for cluster deployment. `configs/server.example.yaml` documents server configuration, and `docs/` holds architecture and operations guides plus assets in `docs/assets/`.
 
 ## Build and Develop
 

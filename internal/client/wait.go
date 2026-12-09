@@ -6,7 +6,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // waitWindowGrace extends each window request past the window itself so the server can answer

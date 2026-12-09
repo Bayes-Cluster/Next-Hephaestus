@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -43,7 +43,7 @@ func TestWorkflowWaitPinsTheObservedUID(t *testing.T) {
 		obj.SetName(name)
 		obj.SetNamespace("u-alice")
 		obj.SetUID(types.UID(uid))
-		obj.SetLabels(map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"})
+		obj.SetLabels(map[string]string{"next-hephaestus.io/managed-by": "hephaestus"})
 		return obj
 	}
 	db := phase4Store(t)
@@ -123,7 +123,7 @@ func TestWorkflowWait(t *testing.T) {
 		}}
 		obj.SetName(name)
 		obj.SetNamespace("u-alice")
-		obj.SetLabels(map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"})
+		obj.SetLabels(map[string]string{"next-hephaestus.io/managed-by": "hephaestus"})
 		return obj
 	}
 	unmanaged := workflow("unmanaged", "Succeeded")

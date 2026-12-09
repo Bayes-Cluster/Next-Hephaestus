@@ -6,7 +6,7 @@ metadata:
   name: gitea
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
   {{- with .Values.gitea.ingress.annotations }}
   annotations:
 {{ toYaml . | indent 4 }}

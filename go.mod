@@ -1,4 +1,4 @@
-module github.com/Bayes-Cluster/Next-Hephaestus
+module github.com/heph-ie/hephaestus
 
 go 1.24.0
 

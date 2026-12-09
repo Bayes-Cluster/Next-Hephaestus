@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
+	"github.com/heph-ie/hephaestus/internal/workspacesync"
 )
 
 // SyncWorkspace uploads the files that Git ignore rules keep from localDir to dest in a DevPod,

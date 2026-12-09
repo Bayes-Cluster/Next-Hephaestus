@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/skills"
+	"github.com/heph-ie/hephaestus/skills"
 	"github.com/spf13/cobra"
 )
 
@@ -23,10 +23,10 @@ var skillAgents = []struct{ name, parent, dir string }{
 }
 
 func skillsCommand() *cobra.Command {
-	root := &cobra.Command{Use: "skills", Short: "Manage the Next-Hephaestus skill for coding agents"}
+	root := &cobra.Command{Use: "skills", Short: "Manage the Hephaestus skill for coding agents"}
 	for _, action := range []string{"install", "uninstall"} {
 		var agents []string
-		cmd := &cobra.Command{Use: action, Short: action + " the Next-Hephaestus skill", Args: cobra.NoArgs,
+		cmd := &cobra.Command{Use: action, Short: action + " the Hephaestus skill", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -67,7 +67,7 @@ func manageSkills(home string, names []string, install bool) ([]skillResult, err
 		} else if !selected[agent.name] && !selected["all"] {
 			continue
 		}
-		path := filepath.Join(home, agent.dir, "next-hephaestus", "SKILL.md")
+		path := filepath.Join(home, agent.dir, "hephaestus", "SKILL.md")
 		action, err := manageSkill(path, install)
 		if err != nil {
 			return results, fmt.Errorf("%s: %w", agent.name, err)
@@ -101,10 +101,10 @@ func manageSkill(path string, install bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if string(contents) == skills.NextHephaestus {
+		if string(contents) == skills.Hephaestus {
 			return "skipped", nil
 		}
 		action = "updated"
 	}
-	return action, writeLocalFile(path, []byte(skills.NextHephaestus))
+	return action, writeLocalFile(path, []byte(skills.Hephaestus))
 }

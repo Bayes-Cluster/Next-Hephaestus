@@ -3,7 +3,7 @@ package stdio
 import (
 	"context"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/client"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

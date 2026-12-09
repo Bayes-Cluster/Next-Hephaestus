@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/mcp"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) authenticateAPIToken(r *http.Request) (api.APIToken, api.AdminTenantInfo, bool, error) {

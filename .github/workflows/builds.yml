@@ -95,7 +95,7 @@ jobs:
             os=${target%/*}
             arch=${target#*/}
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath \
-              -ldflags="-s -w -X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=${{ steps.build.outputs.version }}" \
+              -ldflags="-s -w -X github.com/heph-ie/hephaestus/internal/buildinfo.Version=${{ steps.build.outputs.version }}" \
               -o "dist/heph-$os-$arch" ./cmd/heph
           done
           cd dist

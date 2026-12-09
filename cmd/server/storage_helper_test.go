@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/storage"
 )
 
 func TestStorageHelperUnpack(t *testing.T) {

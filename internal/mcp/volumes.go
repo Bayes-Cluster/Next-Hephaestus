@@ -2,8 +2,8 @@ package mcp
 
 import (
 	"context"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

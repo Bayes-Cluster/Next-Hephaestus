@@ -3,7 +3,7 @@ package k8s
 import (
 	"encoding/json"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 const cloneConfigAnnotation = "next-hephaestus.io/clone-config"

@@ -7,8 +7,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 var ErrOrderConflict = errors.New("payment does not match existing order")

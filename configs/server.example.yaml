@@ -8,7 +8,7 @@ object_storage:
   # Set HEPH_S3_ACCESS_KEY and HEPH_S3_SECRET_KEY in the server environment.
   # Platform exports require MinIO STS AssumeRole with a built-in user.
   # The internal endpoint must be reachable from export Pods.
-  # sync_image: registry.example.com/next-hephaestus/hephaestus-server:phase5
+  # sync_image: registry.example.com/hephaestus/hephaestus-server:phase5
 
 storage_pool:
   # shared_storage_class: shared-rwx
@@ -40,7 +40,7 @@ auth:
   client_id: "next-hephaestus-cli"
   audience: "next-hephaestus-cli"
   # Optional dedicated OAuth Bearer JWT audience for /mcp. Defaults to audience.
-  # mcp_audience: "next-hephaestus-mcp"
+  # mcp_audience: "hephaestus-mcp"
   username_claim: "preferred_username"
   groups_claim: "groups"
   admin_usernames: []

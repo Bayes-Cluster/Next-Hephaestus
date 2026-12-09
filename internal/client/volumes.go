@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (c *Client) ListVolumes(ctx context.Context) (out []api.VolumeInfo, err error) {

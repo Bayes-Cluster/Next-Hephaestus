@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	heph "github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"github.com/spf13/cobra"
 )
 

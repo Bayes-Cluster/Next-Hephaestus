@@ -8,7 +8,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/storage"
 )
 
 // readTFEvents writes NDJSON scalar rows followed by a checkpoint on success.

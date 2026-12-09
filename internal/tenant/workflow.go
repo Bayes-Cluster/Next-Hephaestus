@@ -11,7 +11,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-const WorkflowExecutor = "next-hephaestus-workflow-executor"
+const WorkflowExecutor = "hephaestus-workflow-executor"
 
 func (r *Reconciler) EnsureWorkflowExecutor(ctx context.Context, ns string) error {
 	metadata := meta.ObjectMeta{Name: WorkflowExecutor, Namespace: ns}

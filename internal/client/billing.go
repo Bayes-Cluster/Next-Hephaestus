@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (c *Client) BillingLedger(ctx context.Context, group string, limit, offset int) (out api.BillingLedger, err error) {

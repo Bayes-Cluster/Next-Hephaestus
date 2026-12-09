@@ -3,7 +3,7 @@ package tenant
 import (
 	"context"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/config"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"

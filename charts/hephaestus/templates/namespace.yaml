@@ -7,5 +7,5 @@ metadata:
     # Helm never deletes this object once it carries this annotation.
     helm.sh/resource-policy: keep
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 {{- end }}

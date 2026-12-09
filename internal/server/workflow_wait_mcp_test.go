@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/mcp/stdio"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
@@ -93,7 +93,7 @@ func TestMCPWaitForWorkflow(t *testing.T) {
 					default:
 						return nil, fmt.Errorf("unexpected workflow %q", name)
 					}
-					body := fmt.Sprintf(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Workflow","metadata":{"name":%q,"labels":{"next-hephaestus.io/managed-by":"next-hephaestus"}},"status":{"phase":%q}}`, name, phase)
+					body := fmt.Sprintf(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Workflow","metadata":{"name":%q,"labels":{"next-hephaestus.io/managed-by":"hephaestus"}},"status":{"phase":%q}}`, name, phase)
 					if status == http.StatusNotFound {
 						body = `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404}`
 					}

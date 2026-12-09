@@ -5,7 +5,7 @@ metadata:
   name: {{ .Values.persistence.name }}
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 spec:
   {{- with .Values.persistence.storageClass }}
   storageClassName: {{ . }}

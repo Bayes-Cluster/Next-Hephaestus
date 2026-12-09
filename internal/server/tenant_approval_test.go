@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
 )
 
 func TestTenantPublicApprovalExemption(t *testing.T) {

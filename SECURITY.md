@@ -13,7 +13,7 @@ Older releases do not receive security fixes; upgrade to the latest stable relea
 
 Do not open a public GitHub issue for an unpatched vulnerability.
 
-Report it privately through [GitHub Security Advisories](https://github.com/Bayes-Cluster/Next-Hephaestus/security/advisories/new) — "Report a vulnerability" on the repository's Security tab. Private vulnerability reporting is a maintainer-side repository setting; if it is not yet enabled, contact the maintainers to arrange a private disclosure channel.
+Report it privately through [GitHub Security Advisories](https://github.com/heph-ie/hephaestus/security/advisories/new) — "Report a vulnerability" on the repository's Security tab. Private vulnerability reporting is a maintainer-side repository setting; if it is not yet enabled, contact the maintainers to arrange a private disclosure channel.
 
 Include a description, reproduction steps, the affected version or commit, and your assessment of impact.
 

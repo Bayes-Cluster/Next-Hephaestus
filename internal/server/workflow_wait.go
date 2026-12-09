@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) doWaitWorkflow(ctx context.Context, user api.UserInfo, name, expectedUID string, timeout time.Duration) (api.WorkflowInfo, error) {

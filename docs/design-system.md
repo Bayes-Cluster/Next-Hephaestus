@@ -1,6 +1,6 @@
-# Next-Hephaestus Web Design System
+# Hephaestus Web Design System
 
-This specification defines the visual tokens, formatting rules, layout patterns, and component conventions for the Next-Hephaestus Web Console (`web/src/`). All UI changes and PRs must follow this document and match the reference templates in [`docs/template/`](template/README.md).
+This specification defines the visual tokens, formatting rules, layout patterns, and component conventions for the Hephaestus Web Console (`web/src/`). All UI changes and PRs must follow this document and match the reference templates in [`docs/template/`](template/README.md).
 
 ---
 

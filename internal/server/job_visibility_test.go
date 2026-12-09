@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/internal/store"
 	"io"
 	"net/http/httptest"
 	"slices"
@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,7 +60,7 @@ func TestUserJobVisibility(t *testing.T) {
 		o.SetName(name)
 		o.SetNamespace(ns)
 		o.SetUID(types.UID(uid))
-		merged := map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"}
+		merged := map[string]string{"next-hephaestus.io/managed-by": "hephaestus"}
 		for k, v := range userLabels {
 			merged[k] = v
 		}
@@ -160,7 +160,7 @@ func TestUserJobVisibility(t *testing.T) {
 		completedPod := pod(completedChild)
 		completedPod.Name = "previous-train-pod"
 		completedPod.UID = "previous-pod"
-		completedPod.Labels = map[string]string{"next-hephaestus.io/managed-by": "next-hephaestus"}
+		completedPod.Labels = map[string]string{"next-hephaestus.io/managed-by": "hephaestus"}
 		completedPod.Status = core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{
 			Name: "workload", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}},
 		}}}
@@ -291,7 +291,7 @@ func TestUserJobVisibility(t *testing.T) {
 		}
 		other := finished.DeepCopy()
 		other.SetLabels(map[string]string{"next-hephaestus.io/flavor": "cpu-small", "next-hephaestus.io/group": "other",
-			"next-hephaestus.io/managed-by": "next-hephaestus"})
+			"next-hephaestus.io/managed-by": "hephaestus"})
 		if err := dyn.Resource(k8s.JobSets).Namespace(ns).Delete(ctx, job.Name, meta.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}

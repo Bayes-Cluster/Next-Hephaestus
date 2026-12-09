@@ -4,7 +4,7 @@ metadata:
   name: hephaestus-server-election
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -23,7 +23,7 @@ metadata:
   name: hephaestus-server-election
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -38,7 +38,7 @@ kind: ClusterRole
 metadata:
   name: hephaestus-server
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 rules:
   - apiGroups: [""]
     resources: ["namespaces", "persistentvolumes"]
@@ -88,25 +88,25 @@ rules:
     verbs: ["create"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    resourceNames: ["next-hephaestus-tenant-isolation"]
+    resourceNames: ["hephaestus-tenant-isolation"]
     verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
-    resourceNames: ["next-hephaestus-workflow-executor"]
+    resourceNames: ["hephaestus-workflow-executor"]
     verbs: ["get"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["create"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
-    resourceNames: ["next-hephaestus-workflow-executor"]
+    resourceNames: ["hephaestus-workflow-executor"]
     verbs: ["get"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
-    resourceNames: ["next-hephaestus-workflow-executor"]
+    resourceNames: ["hephaestus-workflow-executor"]
     verbs: ["bind"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
@@ -130,9 +130,9 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: next-hephaestus-workflow-executor
+  name: hephaestus-workflow-executor
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 rules:
   - apiGroups: ["argoproj.io"]
     resources: ["workflowtaskresults"]
@@ -143,7 +143,7 @@ kind: ClusterRoleBinding
 metadata:
   name: hephaestus-server
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole

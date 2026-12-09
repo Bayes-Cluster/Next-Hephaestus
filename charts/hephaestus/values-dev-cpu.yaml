@@ -2,7 +2,7 @@
 # the development-specific keys on top of the shared chart defaults.
 # Install SIG JobSet and Kueue first, and set config.tenant.network_policy.cluster_cidrs
 # (extend the chart defaults' config block) to the cluster's pod, service and
-# node networks (see charts/next-hephaestus/README.md).
+# node networks (see charts/hephaestus/README.md).
 
 publicScheme: http
 domain: heph.dev.test

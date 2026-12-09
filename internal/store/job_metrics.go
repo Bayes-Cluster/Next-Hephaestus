@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/storage"
 )
 
 const jobMetricLimit = 10000

@@ -1,4 +1,4 @@
-Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.Namespace }}.
+Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.Namespace }}.
 
 1. Create the out-of-band Secrets before the server can start:
 
@@ -22,7 +22,7 @@ Next-Hephaestus release {{ .Release.Name }} rendered into namespace {{ .Release.
 
 3. Apply the release and wait for the platform to come up:
 
-   helm upgrade --install <release> charts/next-hephaestus -n {{ .Release.Namespace }} \
+   helm upgrade --install <release> charts/hephaestus -n {{ .Release.Namespace }} \
      --create-namespace -f <your-values>
    kubectl -n {{ .Release.Namespace }} rollout status deploy/hephaestus-server --timeout=5m
 

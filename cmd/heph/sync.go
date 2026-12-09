@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
 	"github.com/fsnotify/fsnotify"
+	heph "github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/workspacesync"
 	"github.com/spf13/cobra"
 )
 

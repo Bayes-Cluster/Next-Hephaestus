@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // limiterErrorText is client-go's refusal when the rate limiter's wait would exceed the

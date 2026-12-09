@@ -3,10 +3,10 @@ package stdio
 import (
 	"context"
 	"fmt"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/mcp"
+	"github.com/heph-ie/hephaestus/internal/workspacesync"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"log/slog"
 )

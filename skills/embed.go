@@ -2,7 +2,7 @@ package skills
 
 import _ "embed"
 
-// NextHephaestus is the skill distributed by the heph CLI.
+// Hephaestus is the skill distributed by the heph CLI.
 //
-//go:embed next-hephaestus/SKILL.md
-var NextHephaestus string
+//go:embed hephaestus/SKILL.md
+var Hephaestus string

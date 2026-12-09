@@ -15,7 +15,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-const isolationPolicy = "next-hephaestus-tenant-isolation"
+const isolationPolicy = "hephaestus-tenant-isolation"
 
 func (r *Reconciler) ensureNetworkPolicy(ctx context.Context, ns string) error {
 	cfg := r.cfg.Tenant.NetworkPolicy

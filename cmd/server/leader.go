@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/internal/config"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/leaderelection"
