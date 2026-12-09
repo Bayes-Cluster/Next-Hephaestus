@@ -2,6 +2,6 @@ apiVersion: v2
 name: hephaestus
 description: Agent-native, compute-separated Kubernetes compute platform control plane.
 type: application
-version: 0.1.0
+version: 0.1.0-beta
 appVersion: main
 kubeVersion: ">=1.28"
