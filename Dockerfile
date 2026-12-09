@@ -16,7 +16,7 @@ COPY web/embed.go ./web/embed.go
 COPY --from=frontend /src/web/dist ./web/dist
 ARG VERSION
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath \
-    -ldflags="-s -w ${VERSION:+-X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=$VERSION}" \
+    -ldflags="-s -w ${VERSION:+-X github.com/heph-ie/hephaestus/internal/buildinfo.Version=$VERSION}" \
     -o /out/hephaestus-server ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot

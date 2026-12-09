@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // suspendTenant flips one of the seeded tenants to a status.

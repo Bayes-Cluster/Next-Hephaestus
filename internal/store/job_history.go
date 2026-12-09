@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s *Store) RecordJob(ctx context.Context, job api.JobRecord) error {

@@ -3,7 +3,7 @@ package proxy
 import (
 	"net/http"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/auth"
 )
 
 func StripAuthHeaders(r *http.Request) {

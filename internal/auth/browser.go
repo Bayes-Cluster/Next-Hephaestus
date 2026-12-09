@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/coreos/go-oidc/v3/oidc"
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"golang.org/x/oauth2"
 )
 

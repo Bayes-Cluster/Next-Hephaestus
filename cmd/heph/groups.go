@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	heph "github.com/heph-ie/hephaestus/internal/client"
 	"github.com/spf13/cobra"
 )
 

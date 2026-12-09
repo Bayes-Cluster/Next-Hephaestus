@@ -16,11 +16,11 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -133,7 +133,7 @@ func TestFollowedLogStreamIsNeverCompressed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "hephaestus"}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment", Labels: labels}}
 	rs := &apps.ReplicaSet{ObjectMeta: meta.ObjectMeta{Name: "rs", Namespace: d.Namespace, UID: "rs", Labels: labels,
 		OwnerReferences: []meta.OwnerReference{*meta.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
@@ -209,7 +209,7 @@ func TestProxiedAppIsPassedThroughUncompressed(t *testing.T) {
 	}))
 	defer app.Close()
 	active := time.Now().UTC().Format(time.RFC3339Nano)
-	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "hephaestus"}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment",
 		Labels:      labels,
 		Annotations: map[string]string{"next-hephaestus.io/last-active-at": active}},
@@ -290,7 +290,7 @@ func TestProxiedAppEarlyHintsAndRangeStayUncompressed(t *testing.T) {
 	}))
 	defer app.Close()
 	active := time.Now().UTC().Format(time.RFC3339Nano)
-	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "next-hephaestus"}
+	labels := map[string]string{"next-hephaestus.io/devpod": "studio", "next-hephaestus.io/kind": "devpod", "next-hephaestus.io/managed-by": "hephaestus"}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "studio", Namespace: "u-alice", UID: "deployment",
 		Labels:      labels,
 		Annotations: map[string]string{"next-hephaestus.io/last-active-at": active}},

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -93,7 +93,7 @@ func TestRemoteMCP(t *testing.T) {
 				req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: tc.cookie})
 			}
 			res := checkRequest(t, handler, req, http.StatusUnauthorized, "UNAUTHENTICATED")
-			if got := res.Header().Get("WWW-Authenticate"); got != `Bearer realm="next-hephaestus-mcp", resource_metadata="https://heph.example.com/.well-known/oauth-protected-resource/mcp"` {
+			if got := res.Header().Get("WWW-Authenticate"); got != `Bearer realm="hephaestus-mcp", resource_metadata="https://heph.example.com/.well-known/oauth-protected-resource/mcp"` {
 				t.Fatalf("unexpected Bearer challenge: %q", got)
 			}
 		})

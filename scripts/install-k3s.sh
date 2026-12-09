@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click single-node k3s deployment for Next-Hephaestus.
+# One-click single-node k3s deployment for Hephaestus.
 #
 # Boots the full platform on a clean Linux server: k3s (keeping its bundled
 # Traefik), JobSet, Kueue with the platform's manager settings, the
@@ -7,7 +7,7 @@
 # On a GPU server (--gpu, or auto-detected) it also installs HAMi and labels
 # the node for the shared fractional-GPU pool.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | bash -s -- [flags]
+#   curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install-k3s.sh | bash -s -- [flags]
 #   bash scripts/install-k3s.sh [flags]
 #
 # Every phase is idempotent: an existing cluster is reused, installed
@@ -26,7 +26,7 @@ KUEUE_VERSION=v0.19.0
 HAMI_CHART_VERSION=2.11.0
 HELM_VERSION=v3.18.6
 
-HEPHAESTUS_REPO="Bayes-Cluster/Next-Hephaestus"
+HEPHAESTUS_REPO="heph-ie/hephaestus"
 HEPHAESTUS_BASE="https://github.com/${HEPHAESTUS_REPO}"
 K3S_INSTALL_URL="https://get.k3s.io"
 
@@ -252,7 +252,7 @@ fi
 if kube -n kube-system get deploy traefik >/dev/null 2>&1; then
   info "k3s Traefik ingress found"
 else
-  warn "no Traefik deployment in kube-system — the platform Ingress needs an ingress controller (see charts/next-hephaestus/README.md)"
+  warn "no Traefik deployment in kube-system — the platform Ingress needs an ingress controller (see charts/hephaestus/README.md)"
 fi
 
 # --- Phase 2: Helm and cluster dependencies ---------------------------------
@@ -529,10 +529,10 @@ fi
 if [ -n "$chart_arg" ]; then
   chart_ref=$chart_arg
   [ -f "${chart_ref}/Chart.yaml" ] || die "--chart must name a chart directory (found no Chart.yaml in ${chart_ref})"
-elif [ -n "$script_dir" ] && [ -f "${script_dir}/../charts/next-hephaestus/Chart.yaml" ]; then
-  chart_ref="${script_dir}/../charts/next-hephaestus"
+elif [ -n "$script_dir" ] && [ -f "${script_dir}/../charts/hephaestus/Chart.yaml" ]; then
+  chart_ref="${script_dir}/../charts/hephaestus"
 else
-  chart_ref="oci://ghcr.io/bayes-cluster/charts/next-hephaestus"
+  chart_ref="oci://ghcr.io/heph-ie/charts/hephaestus"
 fi
 if [ -f "${chart_ref}/values-dev-cpu.yaml" ]; then
   if $gpu; then
@@ -551,9 +551,9 @@ else
   values_name=$([ "$gpu" = true ] && printf values-dev-gpu.yaml || printf values-dev-cpu.yaml)
   values_file=$(mktemp)
   curl -fsSL --proto '=https' -o "$values_file" \
-    "https://raw.githubusercontent.com/${HEPHAESTUS_REPO}/${values_ref}/charts/next-hephaestus/${values_name}" \
-    || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/next-hephaestus (the values file ships with the chart)"
-  [ -s "$values_file" ] || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/next-hephaestus (the values file ships with the chart)"
+    "https://raw.githubusercontent.com/${HEPHAESTUS_REPO}/${values_ref}/charts/hephaestus/${values_name}" \
+    || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/hephaestus (the values file ships with the chart)"
+  [ -s "$values_file" ] || die "could not fetch ${values_name} from ${HEPHAESTUS_REPO}@${values_ref} — pass --chart pointing at a checkout's charts/hephaestus (the values file ships with the chart)"
   info "${values_name} @ ${values_ref} (chart: ${chart_ref})"
 fi
 

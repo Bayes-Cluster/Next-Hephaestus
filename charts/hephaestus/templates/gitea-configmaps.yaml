@@ -5,7 +5,7 @@ metadata:
   name: gitea-config
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 data:
   GITEA__server__ROOT_URL: {{ printf "%s://%s/" .Values.publicScheme .Values.gitea.host }}
   app.ini: |
@@ -27,7 +27,7 @@ metadata:
   name: gitea-oauth-bootstrap
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 data:
   bootstrap-oauth.py: |
 {{ .Files.Get "files/bootstrap-oauth.py" | indent 4 }}

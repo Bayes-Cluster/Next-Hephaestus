@@ -35,27 +35,27 @@ jobs:
           version: 'v3.18.6'
       - name: Lint Helm chart
         run: |
-          helm lint charts/next-hephaestus
+          helm lint charts/hephaestus
           for values in values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             echo "Linting with $values"
-            helm lint charts/next-hephaestus -f "charts/next-hephaestus/$values.yaml"
+            helm lint charts/hephaestus -f "charts/hephaestus/$values.yaml"
           done
       - name: Render Helm chart
         run: |
           for values in "" values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             if [ -n "$values" ]; then
               echo "Rendering with $values"
-              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
-                -f "charts/next-hephaestus/$values.yaml" >/dev/null
+              helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
+                -f "charts/hephaestus/$values.yaml" >/dev/null
             else
               echo "Rendering with default values"
-              helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system >/dev/null
+              helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system >/dev/null
             fi
           done
       - name: Check chart-derived config merge
         run: |
-          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
-            -f charts/next-hephaestus/ci/merge-check.yaml)"
+          rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/hephaestus/ci/merge-check.yaml)"
           # Chart-derived keys win over user values for chart-owned keys.
           for want in \
             "public_url: http://heph.dev.test" \
@@ -80,8 +80,8 @@ jobs:
           done
       - name: Check external IdP render
         run: |
-          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
-            -f charts/next-hephaestus/ci/external-idp.yaml)"
+          rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
+            -f charts/hephaestus/ci/external-idp.yaml)"
           # The user's values stand where the fixture differs from the chart.
           for want in \
             "issuer_url: https://sso.example.com" \
@@ -108,16 +108,16 @@ jobs:
           fi
       - name: Check namespace toggle and gitea initContainers
         run: |
-          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system)"
+          rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system)"
           if echo "$rendered" | grep -qF "kind: Namespace"; then
             echo "namespace.create=false must not render the Namespace"
             exit 1
           fi
-          namespace="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          namespace="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set namespace.create=true)"
           echo "$namespace" | grep -qF "kind: Namespace"
           echo "$namespace" | grep -qF "helm.sh/resource-policy: keep"
-          deploy="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          deploy="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --show-only templates/gitea-deployment.yaml)"
           migrate="$(echo "$deploy" | grep -n "name: gitea-migrate" | head -1 | cut -d: -f1)"
           register="$(echo "$deploy" | grep -n "name: register-oauth-app" | head -1 | cut -d: -f1)"
@@ -127,10 +127,10 @@ jobs:
           fi
           for values in "" values-dev-cpu values-dev-gpu values-prod-gpu values-prod-hami ci/merge-check ci/external-idp; do
             if [ -n "$values" ]; then
-              rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
-                -f "charts/next-hephaestus/$values.yaml")"
+              rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
+                -f "charts/hephaestus/$values.yaml")"
             else
-              rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system)"
+              rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system)"
             fi
             if echo "$rendered" | grep -qF "kind: Job"; then
               echo "no scenario may render a Job: $values"
@@ -139,8 +139,8 @@ jobs:
           done
       - name: Check chart customization fields
         run: |
-          values="charts/next-hephaestus/ci/customization.yaml"
-          rendered="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system -f "$values")"
+          values="charts/hephaestus/ci/customization.yaml"
+          rendered="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system -f "$values")"
           for want in \
             "imagePullPolicy: Always" \
             "name: regcred" \
@@ -152,7 +152,7 @@ jobs:
             "secretName: apps-cert"; do
             echo "$rendered" | grep -qF -e "$want"
           done
-          deploy="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          deploy="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             -f "$values" --show-only templates/gitea-deployment.yaml)"
           echo "$deploy" | grep -qF "name: gitea-admin"
           migrate="$(echo "$deploy" | grep -n "name: gitea-migrate" | head -1 | cut -d: -f1)"
@@ -171,29 +171,29 @@ jobs:
           fi
           # A name the chart manages must fail the render instead of silently
           # overriding it.
-          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          if helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set 'extraEnv[0].name=HEPH_SERVER_IMAGE' --set 'extraEnv[0].value=x' >/dev/null 2>&1; then
             echo "extraEnv must fail the render on a chart-managed name"
             exit 1
           fi
-          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          if helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set 'gitea.config.GITEA__server__ROOT_URL=http://stale.test' >/dev/null 2>&1; then
             echo "gitea.config must fail the render on GITEA__server__ROOT_URL"
             exit 1
           fi
-          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          if helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set 'gitea.extraEnv[0].name=GITEA_APP_INI' --set 'gitea.extraEnv[0].value=x' >/dev/null 2>&1; then
             echo "gitea.extraEnv must fail the render on a chart-managed name"
             exit 1
           fi
-          if helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          if helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --set 'gitea.config.app\.ini=x' >/dev/null 2>&1; then
             echo "gitea.config must fail the render on the app.ini key"
             exit 1
           fi
           # With defaults none of the optional fields render; the PVCs render
           # resources:, so scope the absence checks to the two Deployments.
-          default="$(helm template heph charts/next-hephaestus --kube-version 1.33.0 -n hephaestus-system \
+          default="$(helm template heph charts/hephaestus --kube-version 1.33.0 -n hephaestus-system \
             --show-only templates/server-deployment.yaml --show-only templates/gitea-deployment.yaml)"
           for banned in imagePullSecrets imagePullPolicy nodeSelector tolerations affinity resources create-admin-user regcred; do
             if echo "$default" | grep -qF -e "$banned"; then
@@ -202,4 +202,4 @@ jobs:
             fi
           done
       - name: Test OAuth bootstrap script
-        run: python3 charts/next-hephaestus/tests/test_bootstrap_oauth.py
+        run: python3 charts/hephaestus/tests/test_bootstrap_oauth.py

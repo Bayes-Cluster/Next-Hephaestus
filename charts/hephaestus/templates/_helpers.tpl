@@ -1,16 +1,16 @@
 {{/* Labels every chart-owned metadata object carries. Selectors and pod
 templates keep only app.kubernetes.io/name so tenant NetworkPolicies, the git
 service pointers and workload affinity keep matching. */}}
-{{- define "next-hephaestus.labels" -}}
-app.kubernetes.io/part-of: next-hephaestus
-app.kubernetes.io/name: next-hephaestus
+{{- define "hephaestus.labels" -}}
+app.kubernetes.io/part-of: hephaestus
+app.kubernetes.io/name: hephaestus
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-helm.sh/chart: next-hephaestus-{{ .Chart.Version | replace "+" "_" }}
+helm.sh/chart: hephaestus-{{ .Chart.Version | replace "+" "_" }}
 {{- end -}}
 
 {{/* Server image coordinate. HEPH_SERVER_IMAGE derives from the same value. */}}
-{{- define "next-hephaestus.serverImage" -}}
+{{- define "hephaestus.serverImage" -}}
 {{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
 {{- end -}}
 
@@ -18,7 +18,7 @@ helm.sh/chart: next-hephaestus-{{ .Chart.Version | replace "+" "_" }}
 map with the chart-derived keys merged over it. The derived dict owns only the
 keys it sets; all other keys under the same top-level maps are kept. With
 gitea.enabled=false the auth, directory and git maps stand exactly as written. */}}
-{{- define "next-hephaestus.fullConfig" -}}
+{{- define "hephaestus.fullConfig" -}}
 {{- $scheme := .Values.publicScheme -}}
 {{- $web := dict "public_url" (printf "%s://%s" $scheme .Values.domain) -}}
 {{- if .Values.appsDomain -}}

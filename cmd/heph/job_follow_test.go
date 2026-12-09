@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	heph "github.com/heph-ie/hephaestus/internal/client"
 )
 
 func TestFollowJobInterrupt(t *testing.T) {

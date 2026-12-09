@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) submitWorkflow(w http.ResponseWriter, r *http.Request, u api.UserInfo, token string) error {

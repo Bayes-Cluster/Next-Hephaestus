@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // DeleteGroup removes an unreferenced group and audits the deletion in the same transaction.

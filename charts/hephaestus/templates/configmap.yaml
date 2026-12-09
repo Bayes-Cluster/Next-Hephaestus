@@ -4,7 +4,7 @@ metadata:
   name: hephaestus-server-config
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 data:
   server.yaml: |
-{{ include "next-hephaestus.fullConfig" . | indent 4 }}
+{{ include "hephaestus.fullConfig" . | indent 4 }}

@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

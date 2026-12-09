@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	stdio "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
+	"github.com/heph-ie/hephaestus/internal/client"
+	stdio "github.com/heph-ie/hephaestus/internal/mcp/stdio"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

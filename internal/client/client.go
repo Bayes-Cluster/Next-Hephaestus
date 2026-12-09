@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 type Tokens func(context.Context) (bearer, git string, err error)

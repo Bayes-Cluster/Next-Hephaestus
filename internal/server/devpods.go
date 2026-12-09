@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"k8s.io/client-go/tools/remotecommand"
 	"mime"
 	"net"

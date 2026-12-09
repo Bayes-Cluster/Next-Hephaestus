@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"

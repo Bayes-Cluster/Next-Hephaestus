@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/workspacesync"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/internal/workspacesync"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"k8s.io/client-go/tools/remotecommand"
 )
 

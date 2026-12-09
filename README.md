@@ -8,17 +8,17 @@
 
 English | [简体中文](README-zh.md)
 
-[![CI](https://github.com/Bayes-Cluster/Next-Hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/Bayes-Cluster/Next-Hephaestus/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Bayes-Cluster/Next-Hephaestus?include_prereleases&label=release)](https://github.com/Bayes-Cluster/Next-Hephaestus/releases)
+[![CI](https://github.com/heph-ie/hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/heph-ie/hephaestus/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/heph-ie/hephaestus?include_prereleases&label=release)](https://github.com/heph-ie/hephaestus/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)](go.mod)
-[![Container Image](https://img.shields.io/badge/GHCR-hephaestus--server-2496ED?logo=docker&logoColor=white)](https://github.com/Bayes-Cluster/Next-Hephaestus/pkgs/container/hephaestus-server)
+[![Container Image](https://img.shields.io/badge/GHCR-hephaestus--server-2496ED?logo=docker&logoColor=white)](https://github.com/heph-ie/hephaestus/pkgs/container/hephaestus-server)
 [![MCP Ready](https://img.shields.io/badge/MCP-stdio%20%26%20Streamable%20HTTP-7C3AED)](#agent-native-cli--mcp)
 
 </div>
 
 ---
 
-Next-Hephaestus lets engineers and AI agents run interactive GPU environments, single-node and distributed training jobs, and DAG pipelines directly from a local codebase — without distributing `kubeconfig` files or rebuilding container images on every code edit.
+Hephaestus lets engineers and AI agents run interactive GPU environments, single-node and distributed training jobs, and DAG pipelines directly from a local codebase — without distributing `kubeconfig` files or rebuilding container images on every code edit.
 
 > [!NOTE]
 > This repository is iterating rapidly, so expect potential breaking changes.
@@ -64,7 +64,7 @@ fractional-GPU queue with `--gpu`. Re-running it converges; existing
 configuration is never overwritten:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
 # GPU server: ... | sudo bash -s -- --gpu    real domain: --domain heph.example.com
 ```
 
@@ -73,21 +73,21 @@ manual path for multi-node clusters and existing Kubernetes.
 
 ### 1. Deploy the Control Plane (Helm)
 
-The Helm chart under `charts/next-hephaestus` converges the deployment into
+The Helm chart under `charts/hephaestus` converges the deployment into
 one `values.yaml` per scenario:
 
 | Scenario values | Target Environment | Guide |
 | --- | --- | --- |
-| `values-dev-cpu.yaml` | Single/multi-node CPU dev cluster (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
-| `values-dev-gpu.yaml` | Single-node k3s GPU server with HAMi scheduling (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
-| `values-prod-hami.yaml` | Production GPU cluster with HAMi scheduling (SQLite PVC) | [Chart README](charts/next-hephaestus/README.md) |
+| `values-dev-cpu.yaml` | Single/multi-node CPU dev cluster (SQLite PVC) | [Chart README](charts/hephaestus/README.md) |
+| `values-dev-gpu.yaml` | Single-node k3s GPU server with HAMi scheduling (SQLite PVC) | [Chart README](charts/hephaestus/README.md) |
+| `values-prod-hami.yaml` | Production GPU cluster with HAMi scheduling (SQLite PVC) | [Chart README](charts/hephaestus/README.md) |
 | `values-prod-gpu.yaml` | Production GPU cluster (PostgreSQL + TLS + optional external S3) | [Operations Guide](docs/operations.md) |
 
 ```bash
 # Create the out-of-band Secrets, then install with the scenario values
-helm upgrade --install heph charts/next-hephaestus \
+helm upgrade --install heph charts/hephaestus \
   -n hephaestus-system --create-namespace \
-  -f charts/next-hephaestus/values-dev-cpu.yaml
+  -f charts/hephaestus/values-dev-cpu.yaml
 ```
 
 ### 2. Install the `heph` CLI
@@ -95,11 +95,11 @@ helm upgrade --install heph charts/next-hephaestus \
 Three channels: **edge** (every merge to `master`), **nightly** (built daily at 02:00 UTC, also available as the server image tags `nightly-<YYYYMMDD>` and `nightly`) and **stable** (tagged releases, the default):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh
 # latest master build:
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh -s -- --edge
 # latest nightly build:
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --nightly
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh -s -- --nightly
 ```
 
 Or build from source:
@@ -134,7 +134,7 @@ heph config set default_flavor=cpu-small default_image=pytorch-cpu
 Choose a [regression example](examples/) and run it from the
 repository root after signing in. Hephaestus clones your current commit from
 `origin`, so push any local commits to an HTTPS remote the cluster can access,
-such as `https://git.example.com/team/next-hephaestus.git`.
+such as `https://git.example.com/team/hephaestus.git`.
 
 ```bash
 framework=jax  # jax, pytorch, or sklearn
@@ -220,7 +220,7 @@ heph skills install
 heph mcp
 
 # Option B: Remote Streamable HTTP MCP (zero local proxy required)
-claude mcp add --transport http next-hephaestus 'https://heph.example.com/mcp'
+claude mcp add --transport http hephaestus 'https://heph.example.com/mcp'
 ```
 
 ---
@@ -244,7 +244,7 @@ npm --prefix web test
 - [Production Operations Guide](docs/operations.md)
 - [Engineering Roadmap & Tasks](docs/tasks.md)
 - [Server Configuration Reference](configs/server.example.yaml)
-- [Agent Skill Reference](skills/next-hephaestus/SKILL.md)
+- [Agent Skill Reference](skills/hephaestus/SKILL.md)
 
 ## License
 

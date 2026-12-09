@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/mcp"
+	"github.com/heph-ie/hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 type remoteService struct{ server }

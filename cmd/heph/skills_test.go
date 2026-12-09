@@ -44,10 +44,10 @@ func TestSkillsLifecycle(t *testing.T) {
 		if err != nil || !strings.Contains(out, `"action": "`+step.action+`"`) {
 			t.Fatalf("%v: %s, %v", step.args, out, err)
 		}
-		gemini := filepath.Join(home, ".gemini/config/skills/next-hephaestus/SKILL.md")
+		gemini := filepath.Join(home, ".gemini/config/skills/hephaestus/SKILL.md")
 		if step.args[0] == "install" {
 			got, err := os.ReadFile(gemini)
-			want, readErr := os.ReadFile("../../skills/next-hephaestus/SKILL.md")
+			want, readErr := os.ReadFile("../../skills/hephaestus/SKILL.md")
 			if err != nil || readErr != nil || !bytes.Equal(got, want) {
 				t.Fatalf("Gemini skill differs from source: %v, %v", err, readErr)
 			}
@@ -68,9 +68,9 @@ func TestSkillsExplicitTargetsAndUpdates(t *testing.T) {
 	}
 
 	paths := map[string]string{
-		"claude-code": filepath.Join(home, ".claude/skills/next-hephaestus/SKILL.md"),
-		"codex":       filepath.Join(home, ".codex/skills/next-hephaestus/SKILL.md"),
-		"gemini":      filepath.Join(home, ".gemini/config/skills/next-hephaestus/SKILL.md"),
+		"claude-code": filepath.Join(home, ".claude/skills/hephaestus/SKILL.md"),
+		"codex":       filepath.Join(home, ".codex/skills/hephaestus/SKILL.md"),
+		"gemini":      filepath.Join(home, ".gemini/config/skills/hephaestus/SKILL.md"),
 	}
 	out, err := runCLI(t, "skills", "install", "-a", "all", "--json")
 	var results []struct{ Agent, Path, Action string }
@@ -86,7 +86,7 @@ func TestSkillsExplicitTargetsAndUpdates(t *testing.T) {
 		}
 		delete(paths, item.Agent)
 	}
-	codex := filepath.Join(home, ".codex/skills/next-hephaestus/SKILL.md")
+	codex := filepath.Join(home, ".codex/skills/hephaestus/SKILL.md")
 	if err := os.WriteFile(codex, []byte("older skill"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestSkillsExplicitTargetsAndUpdates(t *testing.T) {
 		t.Fatalf("update Codex: %s, %v", out, err)
 	}
 	updated, err := os.ReadFile(codex)
-	source, readErr := os.ReadFile("../../skills/next-hephaestus/SKILL.md")
+	source, readErr := os.ReadFile("../../skills/hephaestus/SKILL.md")
 	if err != nil || readErr != nil || !bytes.Equal(updated, source) {
 		t.Fatalf("updated skill differs from source: %v, %v", err, readErr)
 	}

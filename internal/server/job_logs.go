@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
 )

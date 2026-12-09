@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 // gitAuth names the credential source a clone uses: a short-lived copy Secret minted from the

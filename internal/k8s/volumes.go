@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"golang.org/x/sync/errgroup"
 	apps "k8s.io/api/apps/v1"
 	batch "k8s.io/api/batch/v1"

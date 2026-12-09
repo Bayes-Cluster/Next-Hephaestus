@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	heph "github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/utils/ptr"

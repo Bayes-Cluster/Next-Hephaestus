@@ -2,7 +2,7 @@
 # (bundled Traefik, local-path, SQLite PVC). scripts/install-k3s.sh --gpu
 # provisions k3s, JobSet, Kueue (with the HAMi resource transformations),
 # HAMi and the Secrets before applying this file; for a manual install follow
-# charts/next-hephaestus/README.md. The CIDRs below are the k3s defaults —
+# charts/hephaestus/README.md. The CIDRs below are the k3s defaults —
 # adjust them for a cluster installed with custom networks, and size the
 # ClusterQueue to the node's GPU inventory.
 

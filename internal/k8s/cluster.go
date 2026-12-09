@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/tenant"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/tenant"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"github.com/prometheus/common/expfmt"
 	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"

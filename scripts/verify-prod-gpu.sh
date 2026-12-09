@@ -88,7 +88,7 @@ else
     git -C "$working_dir" rev-parse --verify HEAD >/dev/null || die 'GPU mode needs a committed Git checkout'
     git -C "$working_dir" remote get-url origin >/dev/null || die 'GPU mode needs a Git origin reachable by Pods'
 fi
-credentials=$HOME/.config/next-hephaestus/credentials.json
+credentials=$HOME/.config/hephaestus/credentials.json
 login_server=$(jq -er '.server' "$credentials") || die 'run heph login first'
 server=${server:-$login_server}
 server=${server%/}

@@ -4,7 +4,7 @@ metadata:
   name: hephaestus-server
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: server
-          image: {{ include "next-hephaestus.serverImage" . }}
+          image: {{ include "hephaestus.serverImage" . }}
           {{- with .Values.imagePullPolicy }}
           imagePullPolicy: {{ . }}
           {{- end }}
@@ -69,7 +69,7 @@ spec:
                   key: HEPH_WEB_SIGNING_KEY
             {{- end }}
             - name: HEPH_SERVER_IMAGE
-              value: {{ include "next-hephaestus.serverImage" . }}
+              value: {{ include "hephaestus.serverImage" . }}
             {{- range .Values.extraEnv }}
             {{- if has .name (list "HEPH_LEASE_NAMESPACE" "HEPH_STORAGE_DSN" "HEPH_WEB_SIGNING_KEY" "HEPH_SERVER_IMAGE") }}
             {{- fail (printf "extraEnv must not override the chart-managed variable %s" .name) }}

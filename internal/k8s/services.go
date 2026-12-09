@@ -4,10 +4,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )

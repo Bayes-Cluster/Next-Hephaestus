@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/proxy"
+	"github.com/heph-ie/hephaestus/internal/proxy"
 )
 
 const (

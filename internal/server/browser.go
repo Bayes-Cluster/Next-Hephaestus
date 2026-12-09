@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/directory"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/directory"
+	"github.com/heph-ie/hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) identify(ctx context.Context, u api.UserInfo) (api.AdminTenantInfo, error) {
@@ -131,7 +131,7 @@ func (s server) authorize(w http.ResponseWriter, r *http.Request, level access, 
 		}
 	}
 	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="next-hephaestus"`)
+		w.Header().Set("WWW-Authenticate", `Bearer realm="hephaestus"`)
 		return denied("UNAUTHENTICATED", "valid session or bearer token required")
 	}
 	ctx, u, err := s.prepareOperation(r.Context(), u, t, level, mutation(r.Method))

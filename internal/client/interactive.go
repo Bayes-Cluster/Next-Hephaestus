@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/gorilla/websocket"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (c *Client) OpenTerminal(ctx context.Context, name string) (*websocket.Conn, error) {

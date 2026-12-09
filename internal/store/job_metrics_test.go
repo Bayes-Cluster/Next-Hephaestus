@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/internal/storage"
 )
 
 func TestJobMetricsConcurrentReplayAndReopen(t *testing.T) {

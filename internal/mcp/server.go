@@ -6,9 +6,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/storage"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/buildinfo"
+	"github.com/heph-ie/hephaestus/internal/storage"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -79,7 +79,7 @@ Git credentials: never ask a user for a plaintext token or put one in tool argum
 Storage URIs: workspace:/path is your workspace, vol:<name>:/path a mounted volume, s3://prefix the tenant bucket, ext-s3://source/prefix an external source; mounts take vol:<name>:/path[:ro] or dataset:<name>:/path (read-only).`
 
 func NewServer(c Service, registerSubmissions func(*sdk.Server)) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "next-hephaestus", Version: buildinfo.Version}, &sdk.ServerOptions{Instructions: serverInstructions})
+	server := sdk.NewServer(&sdk.Implementation{Name: "hephaestus", Version: buildinfo.Version}, &sdk.ServerOptions{Instructions: serverInstructions})
 	AddTool(server, "list_groups", "List the groups you belong to, each with your role and whether it is your default group", func(ctx context.Context, _ empty) (items[api.GroupMembership], error) {
 		groups, err := c.Groups(ctx)
 		return listOf(groups), err

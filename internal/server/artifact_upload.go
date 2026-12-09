@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/k8s"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/k8s"
+	"github.com/heph-ie/hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (s server) startArtifactUpload(w http.ResponseWriter, r *http.Request, u api.UserInfo, _ string) error {

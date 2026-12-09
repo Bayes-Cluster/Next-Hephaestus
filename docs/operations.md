@@ -44,7 +44,7 @@ readable by UID in `job_history`; no data migration runs.
    kubectl apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.19.0/manifests.yaml
    kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=5m
    ```
-2. Merge the following settings into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues under `queues.resources` in `charts/next-hephaestus/values-prod-gpu.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
+2. Merge the following settings into `data.controller_manager_config.yaml` in `kueue-system/kueue-manager-config`. Enable the Job, JobSet, Pod, and Deployment integrations, keep `manageJobsWithoutQueueName` false, and restart the manager. The resource transformations account for HAMi memory and core requests per device. Size the ClusterQueues under `queues.resources` in `charts/hephaestus/values-prod-gpu.yaml` to the schedulable pool capacity. Keep CPU and memory quotas large enough for all Indexed JobSet pods together.
 A `failurePolicy.maxRestarts` group restart re-arms `waitForPodsReady`; a
 restart that exceeds the timeout is evicted and requeued, losing the slot.
 
@@ -81,14 +81,14 @@ restart that exceeds the timeout is evicted and requeued, losing the slot.
            nvidia.com/total-gpucores: "1"
    ```
 
-3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/next-hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo, and set `config.tenant.network_policy.api_server_port` if the endpoint uses a port other than 443. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
-4. In `charts/next-hephaestus/values-prod-gpu.yaml`, set the released server image tag (`image.tag`). Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
+3. Provision expandable CSI StorageClasses `fast-nvme` (RWO, POSIX filesystem) and `shared-rwx` (RWX). The chart uses `fast-nvme` for Gitea and `shared-rwx` for tenant workspaces and artifacts. For different names, change them together in `charts/hephaestus/values-prod-gpu.yaml` (the Gitea PVC, the tenant workspace allowlist and `storage_pool.shared_storage_class`). Update tenant egress CIDRs to reflect the Pod, Service, node, and internal ingress networks. Configure API endpoint CIDRs for Argo, and set `config.tenant.network_policy.api_server_port` if the endpoint uses a port other than 443. If tenant workloads need an internal Git or S3 endpoint excluded by these CIDRs, add a narrow NetworkPolicy exception for that endpoint and TCP port.
+4. In `charts/hephaestus/values-prod-gpu.yaml`, set the released server image tag (`image.tag`). Set `billing.card_memory_mib` to the shared pool's physical card memory and adjust the fractional memory requests, rates, and grace period. Configure a reachable Prometheus endpoint and scrape kubelet/cAdvisor, DCGM Exporter and HAMi. Provide `namespace` and `pod` labels on GPU utilization series for the idle reaper, and set the optional `web.hami_*_metrics_url` endpoints to expose HAMi inventory and allocation metrics. `idle_cpu_threshold` is in millicores, and `idle_gpu_threshold` is a percentage. Use an approved test tenant with prepaid credit before submitting workloads. On an existing database, use the admin catalog and rate-card controls to update persisted entries.
 5. Set `domain`, `appsDomain` and `gitea.host`, provision the Secrets below, then render and apply.
 
    ```sh
-   helm lint charts/next-hephaestus -f charts/next-hephaestus/values-prod-gpu.yaml
-   helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
-     --create-namespace -f charts/next-hephaestus/values-prod-gpu.yaml
+   helm lint charts/hephaestus -f charts/hephaestus/values-prod-gpu.yaml
+   helm upgrade --install heph charts/hephaestus -n hephaestus-system \
+     --create-namespace -f charts/hephaestus/values-prod-gpu.yaml
    kubectl -n hephaestus-system rollout status deploy/hephaestus-server --timeout=5m
    ```
 

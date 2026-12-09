@@ -5,7 +5,7 @@ metadata:
   name: gitea
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 spec:
   replicas: 1
   strategy:
@@ -229,7 +229,7 @@ metadata:
   name: gitea
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 spec:
   selector:
     app.kubernetes.io/name: gitea

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"context"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/config"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"

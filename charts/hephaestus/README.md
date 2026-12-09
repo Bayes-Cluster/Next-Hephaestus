@@ -1,4 +1,4 @@
-# next-hephaestus Helm chart
+# hephaestus Helm chart
 
 Deploys the Hephaestus control plane with built-in Gitea and the
 platform Kueue queues. Older Helm clients
@@ -19,9 +19,9 @@ a complete deployment: it fills no `queues.resources`, so while
 ClusterQueue to admit Jobs against.
 
 ```sh
-helm upgrade --install heph charts/next-hephaestus \
+helm upgrade --install heph charts/hephaestus \
   -n hephaestus-system --create-namespace \
-  -f charts/next-hephaestus/values-dev-cpu.yaml
+  -f charts/hephaestus/values-dev-cpu.yaml
 ```
 
 The rendered namespace is the release namespace; all namespaced objects
@@ -181,7 +181,7 @@ claim in the tenant namespace before onboarding.
 ## Upgrade
 
 ```sh
-helm upgrade heph charts/next-hephaestus -n hephaestus-system -f <your-values>
+helm upgrade heph charts/hephaestus -n hephaestus-system -f <your-values>
 ```
 
 A release installed before `namespace.create` existed must keep its
@@ -225,7 +225,7 @@ the first `helm upgrade --install` refuses to touch them. Take ownership
 once (Helm 3.17 or newer):
 
 ```sh
-helm upgrade --install heph charts/next-hephaestus -n hephaestus-system \
+helm upgrade --install heph charts/hephaestus -n hephaestus-system \
   -f <your-values> --take-ownership
 ```
 

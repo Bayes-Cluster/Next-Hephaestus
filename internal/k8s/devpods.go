@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/config"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/store"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/internal/config"
+	"github.com/heph-ie/hephaestus/internal/store"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"
@@ -25,7 +25,7 @@ import (
 
 const (
 	managedLabel = "next-hephaestus.io/managed-by"
-	managedValue = "next-hephaestus"
+	managedValue = "hephaestus"
 	kindLabel    = "next-hephaestus.io/kind"
 	devPodLabel  = "next-hephaestus.io/devpod"
 	lastActive   = "next-hephaestus.io/last-active"

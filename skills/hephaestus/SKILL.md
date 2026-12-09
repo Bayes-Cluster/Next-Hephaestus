@@ -1,9 +1,9 @@
 ---
-name: next-hephaestus
-description: Use Next-Hephaestus via MCP to run jobs and distributed PyTorch training, manage interactive DevPods, submit Argo pipelines, inspect tenant usage, and diagnose logs.
+name: hephaestus
+description: Use Hephaestus via MCP to run jobs and distributed PyTorch training, manage interactive DevPods, submit Argo pipelines, inspect tenant usage, and diagnose logs.
 ---
 
-# Next-Hephaestus Compute Platform Skill
+# Hephaestus Compute Platform Skill
 
 When a user asks to run local code, experiments, or model training on the remote Kubernetes cluster, use the `heph` MCP tools rather than asking the user for a `kubeconfig`.
 
@@ -15,7 +15,7 @@ Use local stdio `heph mcp` for jobs that need Git checkout inspection or local p
 
 Sync defaults to `/workspace` and accepts a subdirectory with `--dest`. It respects `.gitignore` and skips `.git`. Watch mode uploads new and modified files and preserves remote copies by default. Run `heph sync <devpod> [local_dir] --watch --delete` to remove previously uploaded paths when they are deleted locally. The DevPod image needs a shell, tar, and standard Linux file utilities.
 
-The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Add it to Claude Code with `claude mcp add --transport http next-hephaestus https://<server>/mcp`. The server advertises its OAuth issuer through protected resource metadata when configured. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
+The server exposes Streamable HTTP MCP at `/mcp` for compute, volumes, data, secret metadata, and billing. Add it to Claude Code with `claude mcp add --transport http hephaestus https://<server>/mcp`. The server advertises its OAuth issuer through protected resource metadata when configured. Send an OAuth Bearer JWT for `auth.mcp_audience` when configured, or `auth.audience` by default. Browser session cookies cannot authenticate MCP calls. Remote `submit_job` takes a `git` object with `repo_url`, `commit_sha`, and an optional `patch` prepared by the client.
 
 ## Standard Workflow
 

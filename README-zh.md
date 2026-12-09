@@ -8,17 +8,17 @@
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/Bayes-Cluster/Next-Hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/Bayes-Cluster/Next-Hephaestus/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Bayes-Cluster/Next-Hephaestus?include_prereleases&label=release)](https://github.com/Bayes-Cluster/Next-Hephaestus/releases)
+[![CI](https://github.com/heph-ie/hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/heph-ie/hephaestus/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/heph-ie/hephaestus?include_prereleases&label=release)](https://github.com/heph-ie/hephaestus/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)](go.mod)
-[![Container Image](https://img.shields.io/badge/GHCR-hephaestus--server-2496ED?logo=docker&logoColor=white)](https://github.com/Bayes-Cluster/Next-Hephaestus/pkgs/container/hephaestus-server)
+[![Container Image](https://img.shields.io/badge/GHCR-hephaestus--server-2496ED?logo=docker&logoColor=white)](https://github.com/heph-ie/hephaestus/pkgs/container/hephaestus-server)
 [![MCP Ready](https://img.shields.io/badge/MCP-stdio%20%26%20Streamable%20HTTP-7C3AED)](#agent-原生-cli-与-mcp)
 
 </div>
 
 ---
 
-Next-Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式开发环境、单机/分布式训练任务以及 DAG 工作流——无需向用户分发 `kubeconfig`，也无需在每次修改代码后重新构建业务镜像。
+Hephaestus 让工程师和 AI Agent 直接从本地代码库提交交互式开发环境、单机/分布式训练任务以及 DAG 工作流——无需向用户分发 `kubeconfig`，也无需在每次修改代码后重新构建业务镜像。
 
 > [!NOTE]
 > 本仓库正在快速迭代中，可能存在破坏性变更（breaking changes）。
@@ -58,7 +58,7 @@ Secret 与本发布；GPU 服务器加 `--gpu` 自动安装 HAMi 并建分片 GP
 幂等收敛，不覆盖已有配置：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install-k3s.sh | sudo bash -s --
 # GPU 服务器加 --gpu；自有域名加 --domain heph.example.com
 ```
 
@@ -67,20 +67,20 @@ Kubernetes 的手动路径。
 
 ### 1. 部署控制面（Helm）
 
-`charts/next-hephaestus` Helm Chart 将部署收敛为每场景一份 `values.yaml`：
+`charts/hephaestus` Helm Chart 将部署收敛为每场景一份 `values.yaml`：
 
 | 场景配置 | 适用环境 | 部署文档 |
 | --- | --- | --- |
-| `values-dev-cpu.yaml` | 开发/测试 CPU 集群（SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
-| `values-dev-gpu.yaml` | 单节点 k3s GPU 服务器（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
-| `values-prod-hami.yaml` | 生产 GPU 集群（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/next-hephaestus/README.md) |
+| `values-dev-cpu.yaml` | 开发/测试 CPU 集群（SQLite 持久卷） | [Chart 说明](charts/hephaestus/README.md) |
+| `values-dev-gpu.yaml` | 单节点 k3s GPU 服务器（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/hephaestus/README.md) |
+| `values-prod-hami.yaml` | 生产 GPU 集群（HAMi 调度，SQLite 持久卷） | [Chart 说明](charts/hephaestus/README.md) |
 | `values-prod-gpu.yaml` | 生产 GPU 集群（PostgreSQL + TLS + 可选外部对象存储） | [生产运维手册](docs/operations.md) |
 
 ```bash
 # 先创建带外 Secret，再按场景 values 安装
-helm upgrade --install heph charts/next-hephaestus \
+helm upgrade --install heph charts/hephaestus \
   -n hephaestus-system --create-namespace \
-  -f charts/next-hephaestus/values-dev-cpu.yaml
+  -f charts/hephaestus/values-dev-cpu.yaml
 ```
 
 ### 2. 安装 `heph` CLI
@@ -88,11 +88,11 @@ helm upgrade --install heph charts/next-hephaestus \
 三个发布渠道：**edge**（每次合入 `master` 后构建）、**nightly**（每天 02:00 UTC 构建，服务端镜像同时提供 `nightly-<YYYYMMDD>` 和 `nightly` 两个 tag）和 **stable**（tag 发布的正式版，默认安装）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh
 # 安装最新 master 构建：
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --edge
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh -s -- --edge
 # 安装最新 nightly 构建：
-curl -fsSL https://raw.githubusercontent.com/Bayes-Cluster/Next-Hephaestus/master/scripts/install.sh | sh -s -- --nightly
+curl -fsSL https://raw.githubusercontent.com/heph-ie/hephaestus/master/scripts/install.sh | sh -s -- --nightly
 ```
 
 或从源码构建：
@@ -124,7 +124,7 @@ heph config set default_flavor=cpu-small default_image=pytorch-cpu
 
 登录后，选择一个[线性回归样例](examples/)，从仓库根目录提交。
 Hephaestus 会从 `origin` 克隆当前提交。提交任务前，请将本地提交推送到集群可访问的
-HTTPS 远端，例如 `https://git.example.com/team/next-hephaestus.git`。
+HTTPS 远端，例如 `https://git.example.com/team/hephaestus.git`。
 
 ```bash
 framework=jax  # 可选 jax、pytorch 或 sklearn
@@ -188,7 +188,7 @@ heph skills install
 heph mcp
 
 # 方式二：远程 Streamable HTTP MCP（无需本地代理）
-claude mcp add --transport http next-hephaestus 'https://heph.example.com/mcp'
+claude mcp add --transport http hephaestus 'https://heph.example.com/mcp'
 ```
 
 ---
@@ -212,7 +212,7 @@ npm --prefix web test
 - [生产运维指南](docs/operations.md)
 - [工程路线与任务清单](docs/tasks.md)
 - [服务端配置示例](configs/server.example.yaml)
-- [Agent Skill 参考说明](skills/next-hephaestus/SKILL.md)
+- [Agent Skill 参考说明](skills/hephaestus/SKILL.md)
 
 ## 许可证
 

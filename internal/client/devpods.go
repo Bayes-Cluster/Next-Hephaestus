@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (c *Client) StopDevPod(ctx context.Context, name string) (out api.DevPodInfo, err error) {

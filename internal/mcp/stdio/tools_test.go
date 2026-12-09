@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
+	"github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/mcp"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

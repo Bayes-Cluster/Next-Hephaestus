@@ -5,7 +5,7 @@ metadata:
   name: gitea-data
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "next-hephaestus.labels" . | indent 4 }}
+{{ include "hephaestus.labels" . | indent 4 }}
 spec:
   {{- with .Values.gitea.persistence.storageClass }}
   storageClassName: {{ . }}

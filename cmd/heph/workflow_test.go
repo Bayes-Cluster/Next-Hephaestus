@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	heph "github.com/heph-ie/hephaestus/internal/client"
 	"golang.org/x/oauth2"
 )
 

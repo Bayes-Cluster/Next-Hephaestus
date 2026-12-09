@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/metrics"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/metrics"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
 	apie "k8s.io/apimachinery/pkg/api/errors"

@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
 	"github.com/google/uuid"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 const apiTokenColumns = `id,tenant_id,name,scope_json,expires_at,created_at`

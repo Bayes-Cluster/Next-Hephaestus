@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	hephmcp "github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	hephmcp "github.com/heph-ie/hephaestus/internal/mcp"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -63,7 +63,7 @@ func (s server) registerRemoteMCP(mux *routes) {
 				return
 			}
 		}
-		challenge := `Bearer realm="next-hephaestus-mcp"`
+		challenge := `Bearer realm="hephaestus-mcp"`
 		if origin := s.mcpOrigin(r); origin != "" {
 			challenge += ", resource_metadata=" + strconv.Quote(origin+protectedResourcePath+"/mcp")
 		}

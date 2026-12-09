@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/auth"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo"
-	heph "github.com/Bayes-Cluster/Next-Hephaestus/internal/client"
-	"github.com/Bayes-Cluster/Next-Hephaestus/internal/mcp/stdio"
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/internal/auth"
+	"github.com/heph-ie/hephaestus/internal/buildinfo"
+	heph "github.com/heph-ie/hephaestus/internal/client"
+	"github.com/heph-ie/hephaestus/internal/mcp/stdio"
+	"github.com/heph-ie/hephaestus/pkg/api"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/semaphore"
@@ -85,7 +85,7 @@ func submissionGitContext(cmd *cobra.Command, dir, repo string) context.Context 
 }
 
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "heph", Short: "Submit and manage Next-Hephaestus workloads", Version: buildinfo.Version, SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "heph", Short: "Submit and manage Hephaestus workloads", Version: buildinfo.Version, SilenceUsage: true, SilenceErrors: true}
 	// Sub-commands with their own persistent pre-run hook keep the root's progress hook too.
 	cobra.EnableTraverseRunHooks = true
 	root.SetVersionTemplate("{{.Version}}\n")
@@ -102,7 +102,7 @@ func newRoot() *cobra.Command {
 		},
 	})
 	root.PersistentFlags().Bool("json", false, "output JSON instead of formatted tables/cards")
-	server := root.PersistentFlags().String("server", "", "Next-Hephaestus server URL (or HEPH_SERVER)")
+	server := root.PersistentFlags().String("server", "", "Hephaestus server URL (or HEPH_SERVER)")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		cmd.SetContext(withProgress(cmd))
 	}
@@ -395,7 +395,7 @@ func newRoot() *cobra.Command {
 	}}
 	cancelJob.Flags().StringVar(&cancelUID, "uid", "", "require this live job UID")
 	root.AddCommand(cancelJob)
-	root.AddCommand(&cobra.Command{Use: "mcp", Short: "Serve Next-Hephaestus tools over stdio MCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	root.AddCommand(&cobra.Command{Use: "mcp", Short: "Serve Hephaestus tools over stdio MCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, err := client()
 		if err != nil {
 			return err

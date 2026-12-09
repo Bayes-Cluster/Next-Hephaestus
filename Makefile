@@ -2,7 +2,7 @@
 
 BIN_DIR := bin
 VERSION ?=
-VERSION_LDFLAGS = $(if $(VERSION),-X github.com/Bayes-Cluster/Next-Hephaestus/internal/buildinfo.Version=$(VERSION))
+VERSION_LDFLAGS = $(if $(VERSION),-X github.com/heph-ie/hephaestus/internal/buildinfo.Version=$(VERSION))
 
 build: build-server build-heph
 

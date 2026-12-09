@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/Bayes-Cluster/Next-Hephaestus/pkg/api"
+	"github.com/heph-ie/hephaestus/pkg/api"
 )
 
 func (c *Client) CreateAPIToken(ctx context.Context, req api.CreateAPITokenRequest) (out api.CreatedAPIToken, err error) {

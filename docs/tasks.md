@@ -1,4 +1,4 @@
-# Next-Hephaestus Engineering Tasks (TODO)
+# Hephaestus Engineering Tasks (TODO)
 
 All implementation follows [architecture.md](architecture.md) as the single source of truth. Keep implementations minimal, idiomatic, strongly typed, and backed by unit tests (fake K8s clients + `httptest`).
 
@@ -21,7 +21,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Implement OIDC Bearer JWT verification (`github.com/coreos/go-oidc/v3`) with JWKS refresh and `iss`/`aud`/`exp` validation, plus opt-in `dev_static_tokens` for local tests.
   - Implement strict RFC 1123 `SanitizeUsername`.
   - Expose unauthenticated `/healthz` and `/api/v1/auth/config`.
-  - Implement local PKCE credentials store (`~/.config/next-hephaestus/credentials.json`, mode `0600`).
+  - Implement local PKCE credentials store (`~/.config/hephaestus/credentials.json`, mode `0600`).
 
 ### T3. Idempotent Tenant Onboarding
 - **Status**: `[x]`
@@ -73,7 +73,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Status**: `[x]`
 - **Scope**:
   - Control plane `/api/v1/workflows` submit, list, DAG node status, per-node logs, and terminate/delete with automatic tenant namespace, Kueue queue, JuiceFS mounts, and Git init injection.
-  - `heph workflow` subcommands, MCP tools, and Argo DAG guidance in `skills/next-hephaestus/SKILL.md`.
+  - `heph workflow` subcommands, MCP tools, and Argo DAG guidance in `skills/hephaestus/SKILL.md`.
 
 ---
 
@@ -82,7 +82,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 ### T10. Codeg Thin Client Integration (in `codeg` fork)
 - **Status**: `[x]` *(Queued on Codeg To-do Board: Task #4 in `codeg`)*
 - **Scope**:
-  - OAuth2 PKCE login via `codeg://` callback, automatic injection of `heph mcp` and `next-hephaestus` skill, and a minimalist Compute status panel (quotas, jobs/pipelines/devpods, one-click logs/terminal/TensorBoard).
+  - OAuth2 PKCE login via `codeg://` callback, automatic injection of `heph mcp` and `hephaestus` skill, and a minimalist Compute status panel (quotas, jobs/pipelines/devpods, one-click logs/terminal/TensorBoard).
 
 ### T11. External Multi-Tenant Security Hardening
 - **Status**: `[x]`
@@ -127,7 +127,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
   - Scaffold `web/` with Vite + React 19 + TypeScript (strict) + Tailwind CSS v4 + **shadcn/ui** (`https://ui.shadcn.com/`, Radix UI + `lucide-react`) + `@xterm/xterm` (`xterm.js`).
   - Build clean minimalist User views (Overview, Jobs + SSE logs, DevPods + embedded `xterm.js` terminal + one-click proxy links, Argo Workflows DAG + node logs, Personal Billing + CSV export) and Admin views (Users & External SSO Tenants + Gitea Auth Sources link, Cluster Nodes / HAMi vGPU / Kueue Queues, Rate Card & Credit Grants, Global Billing + Audit Log).
   - Embed `web/dist/` into `hephaestus-server` via `internal/webui/` (`//go:embed`) with SPA history fallback.
-  - Update `Dockerfile` (multi-stage Node + Go build), `Makefile`, `configs/server.example.yaml`, `deploy/` (control-plane PVC for SQLite + updated RBAC for node listing), and `skills/next-hephaestus/SKILL.md`.
+  - Update `Dockerfile` (multi-stage Node + Go build), `Makefile`, `configs/server.example.yaml`, `deploy/` (control-plane PVC for SQLite + updated RBAC for node listing), and `skills/hephaestus/SKILL.md`.
 ---
 
 ## Phase 5: Storage Framework, Self-Service Volumes & Secrets Vault
@@ -182,11 +182,11 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 
 ### T21. Metrics-Aware Safe Idle Reaper, `heph sync`, Profiles & Remote `/mcp`
 - **Status**: `[x]`
-- **Packages**: `internal/metrics/`, `internal/k8s/`, `internal/mcp/`, `internal/auth/`, `internal/server/`, `cmd/heph/`, `skills/next-hephaestus/`
+- **Packages**: `internal/metrics/`, `internal/k8s/`, `internal/mcp/`, `internal/auth/`, `internal/server/`, `cmd/heph/`, `skills/hephaestus/`
 - **Scope**:
   - Add workload telemetry collection (Prometheus / metrics-server CPU & RAM, plus DCGM/HAMi GPU utilization when available) and update the DevPod idle reaper to mark inactive pods `idle` only on confirmed below-threshold samples (missing/errored scrapes never reap).
   - Add `.gitignore`-aware incremental workspace sync (`heph sync <devpod> [dir] [--watch]`) keeping local Git diff extraction strictly client-side, plus `heph.yaml` / named launch profiles for reusable flavor/image/mount/secret presets.
-  - Expose remote Streamable HTTP `/mcp` on `hephaestus-server` protected by resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`, and update `skills/next-hephaestus/SKILL.md`.
+  - Expose remote Streamable HTTP `/mcp` on `hephaestus-server` protected by resource-scoped OAuth Bearer tokens alongside local stdio `heph mcp`, and update `skills/hephaestus/SKILL.md`.
 
 ### T22. Versioned Dynamic Catalog/Pricing & Deduplicated Platform Event Stream
 - **Status**: `[x]`
@@ -206,16 +206,16 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Scope**:
   - Review latest upstream `spacering-net/codeg` changes, then replace the bottom-left SRN account entry with **Hephaestus Account** (cluster/login/balance/quotas/profiles) via isolated modules and thin UI mount points to keep upstream merges clean.
   - Unify `$XDG_CONFIG_HOME` credential paths and OAuth refresh token handling between `codeg` and `heph`; scope Codeg Web-mode Hephaestus login explicitly to single-owner self-hosted deployments.
-  - Add `HephaestusEventBridge` subscribing to Next-Hephaestus `/api/v1/events/stream` (persisted cursor) and forwarding workload/billing alerts through Codeg's existing desktop notifications and `chat_channel` backends (`weixin`, `lark`, `telegram`).
+  - Add `HephaestusEventBridge` subscribing to Hephaestus `/api/v1/events/stream` (persisted cursor) and forwarding workload/billing alerts through Codeg's existing desktop notifications and `chat_channel` backends (`weixin`, `lark`, `telegram`).
   - Extend the minimalist Compute panel with Volumes, metadata-only Secrets, DevPod stop/start/resize, and one-click app proxy launch.
 
 ### T24. Stock Mobile App Protocol Compatibility, Fork Updater & Dual-Repo CI/CD
 - **Status**: `[x]`
-- **Paths**: `codeg` (`src-tauri/tauri.conf.json`, `src-tauri/src/web/router.rs`, `.github/workflows/`), `Next-Hephaestus` (`.github/workflows/`, `Makefile`)
+- **Paths**: `codeg` (`src-tauri/tauri.conf.json`, `src-tauri/src/web/router.rs`, `.github/workflows/`), `Hephaestus` (`.github/workflows/`, `Makefile`)
 - **Scope**:
   - Protect `src-tauri/src/web/router.rs` HTTP/WebSocket contracts with regression tests ensuring stock `codeg-ios` and `codeg-android` clients remain fully compatible with customized desktop and `codeg-server` deployments.
-  - Repoint `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `Bayes-Cluster/codeg` releases (or disable auto-update until fork signing keys are provisioned).
-  - Add GitHub Actions CI/CD workflows for `Next-Hephaestus` (`go test`, lint, web build, multi-arch server image & `heph` release binaries) and `codeg` (frontend lint/test/build + Rust desktop & `codeg-server` checks).
+  - Repoint `src-tauri/tauri.conf.json` updater away from `spacering-net/codeg` to `heph-ie/codeg` releases (or disable auto-update until fork signing keys are provisioned).
+  - Add GitHub Actions CI/CD workflows for `Hephaestus` (`go test`, lint, web build, multi-arch server image & `heph` release binaries) and `codeg` (frontend lint/test/build + Rust desktop & `codeg-server` checks).
 
 ### T25. Production GPU Cluster Overlay & End-to-End Verification Script
 - **Status**: `[x]`
@@ -230,7 +230,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 
 ### T26. Replace `PyTorchJob` with Kubernetes SIG `JobSet` (Zero Kubeflow)
 - **Status**: `[x]`
-- **Packages**: `pkg/api/`, `internal/k8s/`, `internal/server/`, `internal/proxy/`, `internal/mcp/`, `cmd/heph/`, `deploy/`, `configs/`, `scripts/verify-prod-gpu.sh`, `skills/next-hephaestus/`, `docs/`
+- **Packages**: `pkg/api/`, `internal/k8s/`, `internal/server/`, `internal/proxy/`, `internal/mcp/`, `cmd/heph/`, `deploy/`, `configs/`, `scripts/verify-prod-gpu.sh`, `skills/hephaestus/`, `docs/`
 - **Scope**:
   - Remove `KindPyTorch`, `--workers`, `kubeflow.org/pytorchjobs` RBAC, and all Kubeflow `training-operator` dependencies; replace with `KindJobSet = "jobset"` (`jobset.x-k8s.io/v1alpha2`) and `--replicas N` (CLI alias `heph jobset`).
   - Generate Kueue-managed (`spec.suspend: true`) Indexed `JobSet` workloads with headless DNS (`enableDNSHostnames`, `publishNotReadyAddresses`), `coordinator: worker-0-0`, main container name `workload`, and framework-agnostic distributed env vars (`WORLD_SIZE`, `NNODES`, `RANK`, `NODE_RANK`, `MASTER_ADDR`, `COORDINATOR_ADDR`, `MASTER_PORT`, `COORDINATOR_PORT`).
@@ -261,7 +261,7 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Packages**: `cmd/heph/`, `internal/auth/`, `docs/`
 - **Scope**:
   - Upgrade `heph login [url]` to accept an optional positional URL, interactively prompt in TTY mode (showing any saved server URL as default and normalizing bare hostnames to `https://`), fail fast in non-TTY without a URL, print an identity summary card on success, and add `heph logout`.
-  - Add `heph config get / set / unset` persisting user defaults (`server`, `default_flavor`, `default_image`) under `$XDG_CONFIG_HOME/next-hephaestus/config.yaml` with precedence `CLI flags > heph.yaml profile > user config > server defaults`.
+  - Add `heph config get / set / unset` persisting user defaults (`server`, `default_flavor`, `default_image`) under `$XDG_CONFIG_HOME/hephaestus/config.yaml` with precedence `CLI flags > heph.yaml profile > user config > server defaults`.
   - Group root `heph --help` subcommands by workflow domain (`cobra.Group`) with examples; polish `cmd/heph/render.go` with thin box-framed tables, `~$/month` pricing on `heph flavors`, `--` empty placeholders, actionable empty-state hints, and strictly TTY-only progress spinners.
 
 ### T30. Per-DevPod Idle Auto-Stop Policy, Live Update & `heph dev get`
@@ -276,9 +276,9 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Status**: `[x]`
 - **Packages**: `skills/`, `cmd/heph/`, `internal/server/`, `internal/auth/`, `README.md`, `docs/`
 - **Scope**:
-  - Export embedded `skills/next-hephaestus/SKILL.md` via `go:embed` and add `heph skills install` / `heph skills uninstall` (`-a/--agent claude-code,codex,gemini` or auto-detection of installed local agents) writing/removing the skill in the user's workstation agent directories.
+  - Export embedded `skills/hephaestus/SKILL.md` via `go:embed` and add `heph skills install` / `heph skills uninstall` (`-a/--agent claude-code,codex,gemini` or auto-detection of installed local agents) writing/removing the skill in the user's workstation agent directories.
   - Add RFC 9728 OAuth 2.0 Protected Resource Metadata endpoints (`GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp`) and advertise `resource_metadata="..."` in `/mcp`'s `401 WWW-Authenticate` header for zero-install Streamable HTTP MCP discovery.
-  - Update `skills/next-hephaestus/SKILL.md` and `README.md` to document `heph login [url]`, `heph config`, `heph dev get/update --on-idle`, `heph skills install`, and remote HTTP `/mcp` onboarding.
+  - Update `skills/hephaestus/SKILL.md` and `README.md` to document `heph login [url]`, `heph config`, `heph dev get/update --on-idle`, `heph skills install`, and remote HTTP `/mcp` onboarding.
 
 ---
 
@@ -341,6 +341,6 @@ All implementation follows [architecture.md](architecture.md) as the single sour
 - **Packages**: `cmd/heph/`, `internal/mcp/`, `web/`, `skills/`
 - **Scope**:
   - Add `heph artifact create|ls|import|publish|delete` (`--type dataset|model`) and `--bind` support on `heph run`, `heph dev create`, and `heph workflow submit`.
-  - Expose corresponding MCP tools (`list_artifacts`, `create_artifact`, `publish_artifact`, `delete_artifact`) and update `skills/next-hephaestus/SKILL.md`.
+  - Expose corresponding MCP tools (`list_artifacts`, `create_artifact`, `publish_artifact`, `delete_artifact`) and update `skills/hephaestus/SKILL.md`.
   - Add Admin Console public artifact approval panel + global `require_public_approval` toggle, and user portal Artifact listing (`Dataset` / `Model` filter).
   - Verify full Go + Web test suites and end-to-end live testing on `terenceliu@100.88.135.20`.
