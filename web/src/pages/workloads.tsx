@@ -108,9 +108,14 @@ export function Workloads({ group, scope }: PageProps) {
   const tabs = useRef<HTMLDivElement>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [removedJobs, setRemovedJobs] = useState<ReadonlySet<string>>(() => new Set())
+  // The URL's last named workload keeps the closing sheet's content mounted until Radix
+  // removes it, so closing slides the detail out instead of vanishing.
+  const shownDetail = useRef<{ kind: string; name: string; uid?: string } | undefined>(undefined)
   const collection = collections.find((item) => item.kind === (kind ?? "jobs"))
   // Workload names are Kubernetes resource names.
   if (!collection || (name && !/^[a-z0-9][a-z0-9.-]*$/.test(name))) return <Navigate replace to="/workloads" />
+  if (name && !staleDetail) shownDetail.current = { kind: collection.kind, name, uid }
+  const shown = shownDetail.current
 
   const { Detail } = collection
   const listPath = `/workloads/${collection.kind}`
@@ -169,8 +174,8 @@ export function Workloads({ group, scope }: PageProps) {
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
-      {name && !staleDetail && <DetailSheet title={name}
-        wide={collection.kind !== "devpods"}
+      {shown && <DetailSheet title={shown.name}
+        wide={shown.kind !== "devpods"}
         className="w-full min-w-0 gap-0"
         aria-describedby={undefined}
         onInteractOutside={(event) => {
@@ -179,14 +184,14 @@ export function Workloads({ group, scope }: PageProps) {
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           const panel = tabs.current?.querySelector<HTMLDivElement>('[role="tabpanel"][data-state="active"]')
-          const detailPath = `${listPath}/${encodeURIComponent(name)}`
+          const detailPath = `${listPath}/${encodeURIComponent(shown.name)}`
           const rowLink = Array.from(panel?.querySelectorAll<HTMLAnchorElement>("a") ?? [])
-            .find((link) => link.pathname === detailPath && (!uid || new URL(link.href).searchParams.get("uid") === uid))
+            .find((link) => link.pathname === detailPath && (!shown.uid || new URL(link.href).searchParams.get("uid") === shown.uid))
           const focusTarget = rowLink ?? panel
           focusTarget?.focus()
         }}
       >
-          <Detail key={`${collection.kind}/${name}/${uid ?? ""}`} path={resource(collection.kind, name)} expectedUID={uid} group={group}
+          <Detail key={`${shown.kind}/${shown.name}/${shown.uid ?? ""}`} path={resource(shown.kind, shown.name)} expectedUID={shown.uid} group={group}
             pending={scope.pending} memberships={scope.memberships} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
       </DetailSheet>}

@@ -243,6 +243,11 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
   const [params, setParams] = useSearchParams()
   const detailOpener = useRef<HTMLButtonElement | null>(null)
   const selected = entries.find((item) => params.get("selected") === `${label}:${item.name}`)
+  // The last selected entry keeps the closing sheet's content mounted until Radix removes it,
+  // so closing slides the details out instead of vanishing.
+  const lastSelected = useRef<T | undefined>(undefined)
+  if (selected) lastSelected.current = selected
+  const shown = lastSelected.current
   function select(item?: T) {
     setParams((current) => {
       const next = new URLSearchParams(current)
@@ -275,11 +280,11 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
         </DropdownMenu>
       </div> }} />
     <Sheet modal={false} open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
-      {selected && <DetailSheet title={selected.name} description={selected.description} onCloseAutoFocus={(event) => {
+      {shown && <DetailSheet title={shown.name} description={shown.description} onCloseAutoFocus={(event) => {
         if (!detailOpener.current?.isConnected) return
         event.preventDefault()
         detailOpener.current.focus()
-      }}>{details(selected)}</DetailSheet>}
+      }}>{details(shown)}</DetailSheet>}
     </Sheet>
     {editor?.remove ? <ConfirmDialog title={`Delete ${entry?.name}?`} description="Remove this entry from the catalog." submit="Delete" onClose={close}
       onConfirm={async () => { await mutate(path, "DELETE"); refresh() }} />

@@ -251,6 +251,7 @@ afterEach(() => {
   // Toasts outlive the dashboard that raised them.
   toast.dismiss()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   history.replaceState({}, "", "/")
 })
 
@@ -4113,6 +4114,47 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   expect(dialog.getByRole("combobox", { name: "Memory unit" })).toHaveTextContent("GiB")
   expect(dialog.getByLabelText("Hourly rate (USD/h)")).toHaveAttribute("placeholder", "Use unit rates")
   expect(dialog.queryByLabelText(/JSON/)).toBeNull()
+})
+
+test("a flavor's detail sheet survives its row menu and slides out on Escape", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [gpuFlavor] },
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+  })
+  // Radix keeps a closing sheet mounted while its exit animation runs; jsdom computes no
+  // animations, so lend the sheet one that switches with data-state (Radix unmounts at once
+  // when the closing animation equals the one it saw at mount) and end it by hand.
+  const realStyle = window.getComputedStyle.bind(window)
+  const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const declaration = realStyle(element, pseudo)
+    if (element instanceof Element && element.hasAttribute("data-detail")) {
+      Object.defineProperty(declaration, "animationName", {
+        configurable: true,
+        get: () => element.getAttribute("data-state") === "closed" ? "slide-out-to-right" : "slide-in-from-right",
+      })
+    }
+    return declaration
+  })
+  render(<App />)
+  const row = within(await screen.findByRole("row", { name: /vgpu-8g-25c/ }))
+  const actions = row.getByRole("button", { name: `Actions for ${gpuFlavor.name}` })
+  fireEvent.keyDown(actions, { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View details" }))
+  const sheet = await screen.findByRole("dialog", { name: gpuFlavor.name })
+  expect(new URLSearchParams(location.search).get("selected")).toBe(`flavor:${gpuFlavor.name}`)
+  // The row menu's focus-return to its trigger must not dismiss the sheet it just opened.
+  await waitFor(() => expect(document.activeElement).toBe(actions))
+  expect(sheet).toBeVisible()
+  // Closing keeps the details on screen for the slide-out and only then removes them.
+  fireEvent.keyDown(sheet, { key: "Escape" })
+  expect(new URLSearchParams(location.search).get("selected")).toBeNull()
+  expect(screen.getByRole("dialog", { name: gpuFlavor.name })).toBeVisible()
+  screen.getByRole("dialog", { name: gpuFlavor.name })
+    .dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: gpuFlavor.name })).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(actions))
+  styles.mockRestore()
 })
 
 const gpuFlavor = {

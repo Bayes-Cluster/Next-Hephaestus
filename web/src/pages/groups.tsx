@@ -109,8 +109,8 @@ function EditGroup({ group, onClose, refresh }: { group: Group; onClose: () => v
   </FormDialog>
 }
 
-function Members({ group, onClose, refresh, opener, platform }: { group: Group; onClose: () => void; refresh: () => void; opener: HTMLButtonElement | null; platform: boolean }) {
-  const users = useQuery<AdminTenants>("/api/v1/admin/tenants", undefined, { enabled: platform })
+function Members({ group, open, onClose, refresh, opener, platform }: { group: Group; open: boolean; onClose: () => void; refresh: () => void; opener: HTMLButtonElement | null; platform: boolean }) {
+  const users = useQuery<AdminTenants>("/api/v1/admin/tenants", undefined, { enabled: platform && open })
   const members = group.members ?? []
   const [user, setUser] = useState("")
   const [role, setRole] = useState("member")
@@ -155,7 +155,7 @@ function Members({ group, onClose, refresh, opener, platform }: { group: Group; 
     return match[0].id
   }
 
-  return <Sheet modal={false} open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
+  return <Sheet modal={false} open={open} onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
     <DetailSheet title={`Members of ${group.display_name}`} description={groupDescription(group.id)} onCloseAutoFocus={(event) => {
       if (!opener?.isConnected) return
       event.preventDefault()
@@ -219,6 +219,13 @@ function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: ()
   const opener = useRef<HTMLButtonElement>(null)
   const [id, setId] = useState("")
   const roster = useQuery<Group>(id ? resource("groups", id) : "/api/v1/groups", undefined, { enabled: Boolean(id) })
+  // The last opened roster keeps the closing sheet's content mounted until Radix removes it,
+  // so closing slides the members out instead of vanishing. While the URL names another group
+  // whose roster is still loading, the held one stays closed and the query shows its spinner.
+  const heldRoster = useRef<{ id: string; group: Group } | undefined>(undefined)
+  if (id && roster.data?.id === id) heldRoster.current = { id, group: roster.data }
+  const openGroup = id && roster.data?.id === id ? roster.data : undefined
+  const shownGroup = openGroup ?? heldRoster.current?.group
   const membershipColumn = dataTableColumns<GroupMembership>()
   const columns = membershipColumn.columns([
     membershipColumn.accessor("display_name", { header: "Group", meta: { className: "font-medium" } }),
@@ -233,8 +240,8 @@ function AdministeredGroups({ scope, refresh }: { scope: GroupScope; refresh: ()
           setId(membership.id)
         }}>Members</Button>
       </div> }} />
-    {id && <QueryState query={roster}>{roster.data &&
-      <Members key={id} group={roster.data} platform={false} onClose={() => setId("")} refresh={refresh} opener={opener.current} />}
+    {shownGroup && <QueryState query={roster}>{shownGroup &&
+      <Members key={shownGroup.id} group={shownGroup} open={Boolean(openGroup)} platform={false} onClose={() => setId("")} refresh={refresh} opener={opener.current} />}
     </QueryState>}
   </>
 }
@@ -248,6 +255,11 @@ export function Groups({ refresh, me, scope }: PageProps) {
   const membersOpener = useRef<HTMLButtonElement>(null)
   const [params, setParams] = useSearchParams()
   const members = query.data?.find((group) => group.id === params.get("selected"))
+  // The last selected group keeps the closing sheet's content mounted until Radix removes it,
+  // so closing slides the members out instead of vanishing.
+  const heldMembers = useRef<Group | undefined>(undefined)
+  if (members) heldMembers.current = members
+  const shownMembers = members ?? heldMembers.current
   function select(id?: string) {
     const next = new URLSearchParams(params)
     if (id) next.set("selected", id)
@@ -314,6 +326,6 @@ export function Groups({ refresh, me, scope }: PageProps) {
         if (members?.id === dialog.group.id) select()
         refresh()
       }} />}
-    {members && <Members key={members.id} group={members} platform onClose={() => select()} refresh={refresh} opener={membersOpener.current} />}
+    {shownMembers && <Members key={shownMembers.id} group={shownMembers} open={Boolean(members)} platform onClose={() => select()} refresh={refresh} opener={membersOpener.current} />}
   </>
 }
