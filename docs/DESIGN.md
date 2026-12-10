@@ -124,7 +124,7 @@ At a 16 px root, the scale is 24 px for metric values, 22 px for page titles, 16
 
 Use a 232 px desktop navigation rail, a centered canvas up to 96 rem wide, and 24 px canvas padding and major gaps. Keep toolbars within two rows. Place related filters together and make one primary action easy to find.
 
-Keep detail sheets on the right, with 520 px for standard inspection and 672 px for wider views such as run comparisons. Place the sheet alongside the list where the viewport has room. Follow the template's narrow-screen layout. [Workload list and detail](template/workload-list-detail.html)
+Keep detail sheets on the right, with 520 px for standard inspection and 672 px for wider views such as run comparisons. A standard sheet docks beside the list from 1400 px, a wide one from 1640 px; below its docking width a sheet overlays the canvas and keeps its shadow. A docked sheet never covers the canvas, and the canvas never moves or resizes: it gives up only the room the sheet would cover. Follow the template's narrow-screen layout. [Workload list and detail](template/workload-list-detail.html)
 
 ## Elevation & Depth
 

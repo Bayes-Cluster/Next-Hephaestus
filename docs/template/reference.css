@@ -543,13 +543,16 @@ table.plain tbody tr:hover { background: none; }
 /* A tabbed page keeps its sheet and its primary action with the active tab. */
 .shell[data-tab="users"] [data-only="groups"], .shell[data-tab="groups"] [data-only="users"] { display: none; }
 
+/* A docked sheet takes only the canvas room it would cover; the canvas box itself never
+   moves or resizes. Standard sheets dock from 1400px, wide ones from 1640px; anywhere a
+   sheet is not docked it floats above the canvas and keeps its shadow. */
 @media (min-width: 1400px) {
-  .shell.has-sheet .main { margin-right: 520px; }
+  .shell.has-sheet:not(.wide) .canvas { padding-right: calc(24px + max(0px, 520px - max(0px, (100% - 96rem) / 2))); }
   .shell.has-sheet:not(.wide) .sheet { box-shadow: none; }
 }
 
 @media (min-width: 1640px) {
-  .shell.has-sheet.wide .main { margin-right: 672px; }
+  .shell.has-sheet.wide .canvas { padding-right: calc(24px + max(0px, 672px - max(0px, (100% - 96rem) / 2))); }
   .shell.has-sheet.wide .sheet { box-shadow: none; }
 }
 
