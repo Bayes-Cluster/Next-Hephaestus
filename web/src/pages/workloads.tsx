@@ -116,8 +116,11 @@ export function Workloads({ group, scope }: PageProps) {
   if (!collection || (name && !/^[a-z0-9][a-z0-9.-]*$/.test(name))) return <Navigate replace to="/workloads" />
   if (name && !staleDetail) shownDetail.current = { kind: collection.kind, name, uid }
   const shown = shownDetail.current
-
-  const { Detail } = collection
+  // The closing sheet keeps the detail component of the kind it was opened for and its own
+  // path: switching tabs or kinds changes the route's collection while the held sheet is
+  // still sliding out, and must not swap the content of a sheet on its way out.
+  const shownCollection = shown ? collections.find((item) => item.kind === shown.kind) : undefined
+  const ShownDetail = shownCollection?.Detail ?? collection.Detail
   const listPath = `/workloads/${collection.kind}`
   // This render still carries a cursor that does not apply: one of the previous group, or one
   // whose group the URL does not name.
@@ -174,7 +177,7 @@ export function Workloads({ group, scope }: PageProps) {
       </TabsContent>)}
     </Tabs>
     <Sheet modal={false} open={Boolean(name) && !staleDetail} onOpenChange={(open) => { if (!open) closeDetail() }}>
-      {shown && <DetailSheet title={shown.name}
+      {shown && shownCollection && <DetailSheet title={shown.name}
         wide={shown.kind !== "devpods"}
         className="w-full min-w-0 gap-0"
         aria-describedby={undefined}
@@ -191,7 +194,7 @@ export function Workloads({ group, scope }: PageProps) {
           focusTarget?.focus()
         }}
       >
-          <Detail key={`${shown.kind}/${shown.name}/${shown.uid ?? ""}`} path={resource(shown.kind, shown.name)} expectedUID={shown.uid} group={group}
+          <ShownDetail key={`${shown.kind}/${shown.name}/${shown.uid ?? ""}`} path={resource(shown.kind, shown.name)} expectedUID={shown.uid} group={group}
             pending={scope.pending} memberships={scope.memberships} onCreated={openCreated}
             onDeleted={closeDetail} onJobRemoved={{ acknowledge: acknowledgeJobRemoval, close: closeAfterJobRemoval }} />
       </DetailSheet>}

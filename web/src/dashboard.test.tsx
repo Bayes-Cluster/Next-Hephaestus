@@ -5300,23 +5300,61 @@ test("a members sheet slides out with its content and reopens with fresh state",
   styles.mockRestore()
 })
 
-test("a group administrator's members sheet reopens without the typed username", async () => {
+test("switching tabs keeps the closing job sheet's detail until animation end", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  mockAPI(member, {
+    "/api/v1/jobs?history=true": [liveTrain],
+    "/api/v1/jobs/train": liveTrain,
+    "/api/v1/devpods?limit=51": [],
+  })
+  const styles = stubSheetAnimation()
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  const sheet = await screen.findByRole("dialog", { name: "train" })
+  expect(await within(sheet).findByText("Job")).toBeVisible()
+  // Leaving the jobs kind while the sheet is open starts the slide-out; the departing
+  // sheet must keep showing the job detail, never a DevPod detail.
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: "DevPods" }), { button: 0 })
+  expect(screen.getByRole("dialog", { name: "train" })).toBeVisible()
+  const departing = screen.getByRole("dialog", { name: "train" })
+  expect(within(departing).getByText("Job")).toBeVisible()
+  expect(within(departing).queryByText("Idle policy")).toBeNull()
+  departing.dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "train" })).toBeNull())
+  styles.mockRestore()
+})
+
+test("a group administrator's members sheet reopens without the typed username or its suggestions", async () => {
   history.replaceState({}, "", "/admin/groups")
   mockAPI(labAdmin, {
     "/api/v1/groups": labAdminMemberships,
     "/api/v1/groups/lab": () => Response.json(labRoster()),
+    "/api/v1/groups/lab/member-lookup?q=someone": [{ id: "t-ash", username: "ash" }],
   })
   const styles = stubSheetAnimation()
   render(<App />)
   const dialog = await openGroupAction("Lab", "Members")
+  // The lookup debounce settles while the sheet is open and its suggestion renders.
+  vi.useFakeTimers()
   fireEvent.change(dialog.getByLabelText("Add member by username"), { target: { value: "someone" } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(dialog.getByRole("button", { name: "ash" })).toBeVisible()
+  // Closing with a new, still pending debounce must carry neither the text nor the
+  // suggestion into the next opening.
+  fireEvent.change(dialog.getByLabelText("Add member by username"), { target: { value: "someone else" } })
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Members of Lab" }), { key: "Escape" })
   expect(screen.getByRole("dialog", { name: "Members of Lab" })).toBeVisible()
-  screen.getByRole("dialog", { name: "Members of Lab" })
-    .dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Members of Lab" })).toBeNull())
+  // Under fake timers React's own scheduler is faked too: flush the unmount through act.
+  act(() => {
+    screen.getByRole("dialog", { name: "Members of Lab" })
+      .dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
+  })
+  expect(screen.queryByRole("dialog", { name: "Members of Lab" })).toBeNull()
+  vi.useRealTimers()
   const reopened = await openGroupAction("Lab", "Members")
   expect(reopened.getByLabelText("Add member by username")).toHaveValue("")
+  expect(reopened.queryByRole("listbox", { name: "Matching users" })).toBeNull()
   styles.mockRestore()
 })
 
