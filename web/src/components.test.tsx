@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { Combobox, copyWithToast, QueryState, Status } from "./components/dashboard"
+import { Dialog, DialogContent } from "./components/ui/dialog"
 import { Progress } from "./components/ui/progress"
+import { Sheet, SheetContent } from "./components/ui/sheet"
 import { Toaster } from "./components/ui/sonner"
 import { usageTone } from "./lib/utils"
 
@@ -124,4 +126,23 @@ test("copying confirms with a toast, and a refused clipboard reaches the caller"
   fireEvent.click(screen.getByRole("button", { name: "Copy" }))
   await waitFor(() => expect(copied).toBe(false))
   expect(screen.getAllByText("Copied")).toHaveLength(1)
+})
+
+// A dialog stacked on a sheet must dim the sheet: the scrim orders above the sheet layer and
+// the dialog content above its scrim, so the covered sheet never looks interactive.
+test("a dialog scrim layers above an open sheet", () => {
+  render(<>
+    <Sheet open><SheetContent><span>sheet</span></SheetContent></Sheet>
+    <Dialog open><DialogContent><span>dialog</span></DialogContent></Dialog>
+  </>)
+  const layerOf = (slot: string) => {
+    const z = document.querySelector(`[data-slot=${slot}]`)?.className.match(/\bz-(\d+)\b/)?.[1]
+    return z ? Number(z) : -1
+  }
+  const sheet = layerOf("sheet-content")
+  const scrim = layerOf("dialog-overlay")
+  const dialog = layerOf("dialog-content")
+  expect(sheet).toBeGreaterThan(0)
+  expect(scrim).toBeGreaterThan(sheet)
+  expect(dialog).toBeGreaterThan(scrim)
 })

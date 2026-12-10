@@ -169,7 +169,7 @@ function MetricCell({ label, value, subtitle, to }: Metric) {
   const cell = <div role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId} className="h-full min-w-0 border-l border-line p-3.5 max-[1100px]:odd:border-l-0 max-[1100px]:[&:nth-child(n+3)]:border-t first:border-l-0">
     <div id={labelId} className="text-xs text-ink-2">{label}</div>
     <div className="mt-1.5 flex items-end justify-between gap-3">
-      <div className="font-mono text-2xl leading-[1.1] font-medium tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</div>
+      <div className="min-w-0 truncate font-mono text-2xl leading-[1.1] font-medium tracking-tight tabular-nums">{value}</div>
       {to && <ArrowUpRight className="mb-1 ml-auto size-4 shrink-0 text-ink-2" />}
     </div>
     {subtitle && <p className="mt-1.5 text-xs text-ink-2">{subtitle}</p>}
