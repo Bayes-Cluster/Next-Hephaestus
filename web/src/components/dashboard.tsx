@@ -57,18 +57,17 @@ export async function copyWithToast(value: string, message = "Copied", container
 }
 
 const statusStyles = {
-  positive: "border-status-positive/25 bg-status-positive/10 text-status-positive",
-  warning: "border-status-warning/25 bg-status-warning/10 text-status-warning",
-  danger: "border-status-danger/25 bg-status-danger/10 text-status-danger",
-  info: "border-status-info/25 bg-status-info/10 text-status-info",
-  neutral: "border-status-neutral/25 bg-status-neutral/10 text-status-neutral",
+  positive: "border-positive/25 bg-positive/10 text-positive",
+  warning: "border-warning/25 bg-warning/10 text-warning",
+  danger: "border-danger/25 bg-danger/10 text-danger",
+  neutral: "border-neutral/25 bg-neutral/10 text-neutral",
 }
 
 const statusColors: Record<string, keyof typeof statusStyles> = {
   active: "positive", running: "positive", ready: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive", bound: "positive",
   warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning", copying: "warning", importing: "warning", stopping: "warning",
   recovery_paused: "warning", terminating: "warning",
-  admitted: "info",
+  admitted: "neutral",
   stopped: "neutral", deleted: "neutral", terminated: "neutral", off: "neutral", awaiting_upload: "neutral",
   suspended: "danger", failed: "danger", error: "danger", not_ready: "danger", rejected: "danger", lost: "danger", oom_killed: "danger",
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",

@@ -76,7 +76,7 @@ function Files({ endpoint, group }: { endpoint: string; group?: string }) {
               ? <p className="text-sm text-muted-foreground">No files</p>
               : <ul className="divide-y rounded-md border">
                 {listing.data.entries.map((entry) => <li key={entry.name} data-selected={selected?.name === entry.name}
-                  className="flex min-w-0 items-center gap-2 pr-3 data-[selected=true]:bg-accent">
+                  className="flex min-w-0 items-center gap-2 pr-3 data-[selected=true]:bg-sunken">
                   <Button variant="ghost" className="h-auto min-w-0 flex-1 justify-start whitespace-normal text-left"
                     aria-pressed={entry.directory ? undefined : selected?.name === entry.name}
                     onClick={() => entry.directory ? navigate(join(entry.name)) : setSelected(entry)}>

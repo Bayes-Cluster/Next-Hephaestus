@@ -83,7 +83,7 @@ export function AppSidebar({ groups, me, scope, onLogout }: UserMenuProps & {
         <SidebarGroupLabel>{label}</SidebarGroupLabel>
         <SidebarMenu>
           {items.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
-            <SidebarMenuButton asChild tooltip={title} className="aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-accent-brand">
+            <SidebarMenuButton asChild tooltip={title} className="aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-accent-ink">
               <NavLink to={path} onClick={(event) => {
                 if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setMobileOpen(false)
               }}>

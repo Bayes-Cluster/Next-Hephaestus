@@ -88,7 +88,7 @@ export function PlatformSettings({ refresh }: { refresh: () => void }) {
             return <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">{label}
-                  {override !== null && <Badge variant="outline" className="border-status-info/25 bg-status-info/10 text-status-info">Overridden</Badge>}
+                  {override !== null && <Badge variant="outline" className="border-transparent bg-accent-wash text-accent-ink">Overridden</Badge>}
                 </div>
                 <code className="text-xs text-muted-foreground wrap-anywhere">{key}</code>
               </div>
