@@ -1,143 +1,192 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Billing &amp; Usage — Hephaestus Design System Reference</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    :root {
-      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
-      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
-      --primary: #18181b; --primary-fg: #fafafa; --chart-1: #2563eb; --chart-2: #0d9488;
-      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
-      --neu-bg: #f4f4f5; --neu-fg: #52525b; --neu-bd: #e4e4e7;
-    }
-    .dark {
-      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
-      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
-      --primary: #f4f4f5; --primary-fg: #18181b; --chart-1: #60a5fa; --chart-2: #2dd4bf;
-      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
-      --neu-bg: rgba(161,161,170,0.12); --neu-fg: #d4d4d8; --neu-bd: rgba(255,255,255,0.12);
-    }
-    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
-    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
-    .surface { background: var(--card); border: 1px solid var(--border); }
-    .b-border { border-color: var(--border); }
-    .muted { color: var(--muted); }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
-    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
-    .pill-neu { background: var(--neu-bg); color: var(--neu-fg); border-color: var(--neu-bd); }
-  </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Billing · Hephaestus design reference</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="reference.css">
+  <script>
+    try { if (localStorage.getItem("heph-theme") === "dark") document.documentElement.classList.add("dark") } catch {}
+  </script>
 </head>
-<body class="min-h-screen flex antialiased text-[13px]">
-  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
-    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
-      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
-      <span>Hephaestus</span>
-    </div>
-    <nav class="flex-1 p-2 space-y-1 text-xs">
-      <a href="overview-dashboard.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Overview</a>
-      <a href="billing-usage.html" class="flex items-center px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Billing</a>
-      <a href="admin-users-groups.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Users &amp; Groups</a>
-      <a href="settings-tokens.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Settings</a>
-    </nav>
-  </aside>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+  </svg>
 
-  <div class="flex-1 flex flex-col min-w-0">
-    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
-      <div class="flex items-center gap-2 text-sm font-semibold">
-        <span>Billing</span>
-        <span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Normal</span>
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top">
+        <a class="brand" href="overview-dashboard.html">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </a>
+        <button class="rail-control" type="button"><svg class="icon"><use href="#i-search"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+        <button class="rail-control" type="button" aria-label="Switch group"><svg class="icon"><use href="#i-users"/></svg><span class="current">Vision Lab</span><svg class="icon"><use href="#i-chevrons"/></svg></button>
       </div>
-      <div class="flex items-center gap-2">
-        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Export CSV</button>
-        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
+      <nav class="nav" aria-label="Main">
+        <div class="nav-group">
+          <p class="nav-label">Workspace</p>
+          <a class="nav-item" href="overview-dashboard.html"><svg class="icon"><use href="#i-dashboard"/></svg>Overview</a>
+          <a class="nav-item" href="workload-list-detail.html"><svg class="icon"><use href="#i-layers"/></svg>Workloads</a>
+          <a class="nav-item" href="storage-browser.html"><svg class="icon"><use href="#i-drive"/></svg>Storage</a>
+          <a class="nav-item" href="#artifacts"><svg class="icon"><use href="#i-package"/></svg>Artifacts</a>
+          <a class="nav-item" href="billing-usage.html" aria-current="page"><svg class="icon"><use href="#i-wallet"/></svg>Billing</a>
+        </div>
+        <div class="nav-group">
+          <p class="nav-label">Admin</p>
+          <a class="nav-item" href="cluster-gpu-fleet.html"><svg class="icon"><use href="#i-server"/></svg>Cluster</a>
+          <a class="nav-item" href="#people"><svg class="icon"><use href="#i-users"/></svg>People</a>
+          <a class="nav-item" href="#governance"><svg class="icon"><use href="#i-sliders"/></svg>Governance</a>
+          <a class="nav-item" href="billing-admin.html"><svg class="icon"><use href="#i-coins"/></svg>Finance</a>
+          <a class="nav-item" href="#audit"><svg class="icon"><use href="#i-scroll"/></svg>Audit</a>
+        </div>
+      </nav>
+      <div class="rail-foot">
+        <div class="rail-tools">
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Refresh" title="Refresh"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Toggle theme" title="Toggle theme" data-theme>
+            <svg class="icon theme-light"><use href="#i-moon"/></svg><svg class="icon theme-dark"><use href="#i-sun"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="CLI &amp; MCP" title="CLI &amp; MCP"><svg class="icon"><use href="#i-terminal"/></svg></button>
+        </div>
+        <div class="account">
+          <span class="avatar">T</span>
+          <span><span class="account-name">terenceliu</span><span class="account-role">Admin</span></span>
+        </div>
       </div>
-    </header>
+    </aside>
 
-    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
-      <!-- 4 Compact KPI Cards (Replaces Alert banner for billing mode) -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Group Balance</div>
-          <div class="text-2xl font-semibold mono">$428.50</div>
-          <div class="text-xs muted">Vision Lab</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Monthly Spend</div>
-          <div class="text-2xl font-semibold mono">$71.50</div>
-          <div class="text-xs muted mono">Dec 1 – Dec 4</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">GPU Hours</div>
-          <div class="text-2xl font-semibold mono">34.2 h</div>
-          <div class="text-xs muted mono">Avg $2.09 / GPU-h</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Billing Mode</div>
-          <div class="text-2xl font-semibold">Prepaid</div>
-          <div class="text-xs muted">Auto-hold on $0.00</div>
-        </div>
-      </div>
+    <div class="main">
+      <header class="mobile-bar">
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-panel"/></svg></button>
+        <span class="brand">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </span>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+      </header>
 
-      <!-- Daily Spend & GPU-h Chart -->
-      <div class="surface rounded-lg p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="text-sm font-semibold">Daily Usage</div>
-          <div class="inline-flex p-0.5 rounded-md border b-border text-xs" style="background: var(--muted-bg)">
-            <button class="h-6 px-2.5 rounded font-medium" style="background: var(--card)">Spend ($)</button>
-            <button class="h-6 px-2.5 rounded muted">GPU-h</button>
+      <main class="canvas">
+        <header class="page-head">
+          <div>
+            <h1 class="page-title">Billing</h1>
+            <p class="page-context">Vision Lab · Prepaid</p>
           </div>
-        </div>
-        <div class="grid grid-cols-7 gap-2 items-end h-32 pt-4">
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:36px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 28</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:54px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 29</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:28px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Nov 30</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:72px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 01</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:88px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 02</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:62px;background:var(--chart-1)"></div><span class="text-[11px] mono muted">Dec 03</span></div>
-          <div class="flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:44px;background:var(--chart-2)"></div><span class="text-[11px] mono muted">Dec 04</span></div>
-        </div>
-      </div>
+          <button class="btn btn-outline" type="button"><svg class="icon"><use href="#i-download"/></svg>Export CSV</button>
+        </header>
 
-      <!-- Ledger Table (Shows username, NOT raw tenant_id) -->
-      <section class="space-y-2.5">
-        <h2 class="text-sm font-semibold tracking-tight">Ledger</h2>
-        <div class="surface rounded-lg overflow-hidden">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b b-border text-xs muted" style="background: var(--muted-bg)">
-                <th class="py-2.5 pl-4 pr-2 font-medium">Time</th>
-                <th class="py-2.5 px-2 font-medium">Type</th>
-                <th class="py-2.5 px-2 font-medium">Member</th>
-                <th class="py-2.5 px-2 font-medium">Note</th>
-                <th class="py-2.5 px-2 font-medium text-right">Amount</th>
-                <th class="py-2.5 pl-2 pr-4 font-medium text-right">Balance</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y b-border">
-              <tr>
-                <td class="py-2.5 pl-4 pr-2 mono muted">Dec 4, 18:00</td>
-                <td class="py-2.5 px-2"><span class="pill pill-neu">Usage</span></td>
-                <td class="py-2.5 px-2 font-medium">terenceliu</td>
-                <td class="py-2.5 px-2 muted mono">Job · resnet50-cifar10-run4</td>
-                <td class="py-2.5 px-2 text-right mono">-$2.40</td>
-                <td class="py-2.5 pl-2 pr-4 text-right mono">$428.50</td>
-              </tr>
-              <tr>
-                <td class="py-2.5 pl-4 pr-2 mono muted">Dec 1, 09:15</td>
-                <td class="py-2.5 px-2"><span class="pill pill-pos">Credit</span></td>
-                <td class="py-2.5 px-2 font-medium">admin</td>
-                <td class="py-2.5 px-2 muted">Monthly lab allocation</td>
-                <td class="py-2.5 px-2 text-right mono text-emerald-600">+$500.00</td>
-                <td class="py-2.5 pl-2 pr-4 text-right mono">$500.00</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </main>
+        <section class="metrics" aria-label="Group billing summary">
+          <div class="metric">
+            <p class="metric-label">Group balance</p>
+            <div class="metric-value-row"><span class="metric-value">$428.50</span></div>
+            <p class="metric-note"><span class="status" data-tone="positive">Normal</span></p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Month spend</p>
+            <div class="metric-value-row"><span class="metric-value">$71.50</span></div>
+            <p class="metric-note">Dec 1 to Dec 10</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">GPU hours</p>
+            <div class="metric-value-row"><span class="metric-value">35.8 h</span></div>
+            <p class="metric-note">This month</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Total spend</p>
+            <div class="metric-value-row"><span class="metric-value">$1,284.00</span></div>
+            <p class="metric-note">Since the group was created</p>
+          </div>
+        </section>
+
+        <section class="panel chart-panel">
+          <div class="section-head">
+            <h2 class="section-title">Daily usage this month (UTC)</h2>
+            <nav class="segmented" aria-label="Usage metric">
+              <a href="#spend" aria-current="true">Spend</a>
+              <a href="#gpu-hours">GPU-h</a>
+            </nav>
+          </div>
+          <div class="chart">
+            <div class="chart-y" aria-hidden="true">
+              <span style="--p:100">$14.00</span><span style="--p:75">$10.50</span><span style="--p:50">$7.00</span><span style="--p:25">$3.50</span><span style="--p:0">$0.00</span>
+            </div>
+            <div class="chart-plot" role="img" aria-label="Daily spend from December 1 to December 14, between $3.10 and $12.60">
+              <div class="chart-bars" style="--max:14" aria-hidden="true">
+                <div style="--v:4.2"></div><div style="--v:6.8"></div><div style="--v:3.1"></div><div style="--v:9.4"></div><div style="--v:12.6"></div><div style="--v:7.3"></div><div style="--v:5.9"></div>
+                <div style="--v:8.1"></div><div style="--v:10.2"></div><div style="--v:3.9"></div><div style="--v:6.4"></div><div style="--v:11.1"></div><div style="--v:8.7"></div><div style="--v:5.2"></div>
+              </div>
+            </div>
+            <div class="chart-x" aria-hidden="true">
+              <span>Dec 1</span><span></span><span class="minor">Dec 3</span><span></span><span>Dec 5</span><span></span><span class="minor">Dec 7</span>
+              <span></span><span>Dec 9</span><span></span><span class="minor">Dec 11</span><span></span><span>Dec 13</span><span></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2 class="section-title">Usage breakdown</h2></div>
+          <div class="table-wrap">
+            <table class="plain">
+              <thead>
+                <tr><th>Flavor</th><th>Kind</th><th class="num">CPU core-hours</th><th class="num">Memory GiB-hours</th><th class="num">GPU-hours</th><th class="num">Cost</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">gpu-1x</td><td>Job</td><td class="num">120.5</td><td class="num">480</td><td class="num">34.2</td><td class="num">$51.30</td></tr>
+                <tr><td class="mono">vgpu-24g</td><td>DevPod</td><td class="num">40</td><td class="num">160</td><td class="num">12.8</td><td class="num">$20.20</td></tr>
+                <tr><td class="mono">cpu-8x</td><td>Workflow</td><td class="num">18.2</td><td class="num">64</td><td class="num">0</td><td class="num">$1.40</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2 class="section-title">Ledger</h2></div>
+          <div class="table-wrap">
+            <table class="plain">
+              <thead>
+                <tr><th>Date</th><th>Type</th><th>Member</th><th class="num">Amount</th><th class="num">Balance after</th><th>Note</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">Dec 10, 00:12</td><td>Usage</td><td>terenceliu</td><td class="num">-$1.24</td><td class="num">$428.50</td><td>—</td></tr>
+                <tr><td class="mono">Dec 9, 21:40</td><td>Usage</td><td>riley</td><td class="num">-$3.80</td><td class="num">$429.74</td><td>—</td></tr>
+                <tr><td class="mono">Dec 9, 09:05</td><td>Top up</td><td>terenceliu</td><td class="num">$200.00</td><td class="num">$433.54</td><td>Monthly top-up</td></tr>
+                <tr><td class="mono">Dec 8, 18:22</td><td>Usage</td><td>casey</td><td class="num">-$0.32</td><td class="num">$233.54</td><td>—</td></tr>
+                <tr><td class="mono">Dec 8, 02:17</td><td>Grant</td><td>terenceliu</td><td class="num">$50.00</td><td class="num">$233.86</td><td>Research grant</td></tr>
+                <tr><td class="mono">Dec 7, 14:50</td><td>Adjustment</td><td>terenceliu</td><td class="num">-$0.32</td><td class="num">$183.86</td><td>Correction for a stopped job</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
   </div>
+
+  <script>
+    document.querySelector("[data-theme]").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark")
+      try { localStorage.setItem("heph-theme", dark ? "dark" : "light") } catch {}
+    })
+  </script>
 </body>
 </html>

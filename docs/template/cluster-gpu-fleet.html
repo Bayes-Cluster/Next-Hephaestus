@@ -1,161 +1,260 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cluster &amp; GPUs — Hephaestus Design System Reference</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    :root {
-      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
-      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
-      --primary: #18181b; --primary-fg: #fafafa;
-      --pos: #10b981; --warn: #f59e0b; --danger: #ef4444;
-      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
-      --warn-bg: #fffbeb; --warn-fg: #b45309; --warn-bd: #fde68a;
-    }
-    .dark {
-      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
-      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
-      --primary: #f4f4f5; --primary-fg: #18181b;
-      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
-      --warn-bg: rgba(245,158,11,0.14); --warn-fg: #fcd34d; --warn-bd: rgba(245,158,11,0.28);
-    }
-    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
-    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
-    .surface { background: var(--card); border: 1px solid var(--border); }
-    .b-border { border-color: var(--border); }
-    .muted { color: var(--muted); }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
-    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
-    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
-  </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cluster · Hephaestus design reference</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="reference.css">
+  <script>
+    try { if (localStorage.getItem("heph-theme") === "dark") document.documentElement.classList.add("dark") } catch {}
+  </script>
 </head>
-<body class="min-h-screen flex antialiased text-[13px]">
-  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
-    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
-      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
-      <span>Hephaestus</span>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top">
+        <a class="brand" href="overview-dashboard.html">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </a>
+        <button class="rail-control" type="button"><svg class="icon"><use href="#i-search"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+        <button class="rail-control" type="button" aria-label="Switch group"><svg class="icon"><use href="#i-users"/></svg><span class="current">Vision Lab</span><svg class="icon"><use href="#i-chevrons"/></svg></button>
+      </div>
+      <nav class="nav" aria-label="Main">
+        <div class="nav-group">
+          <p class="nav-label">Workspace</p>
+          <a class="nav-item" href="overview-dashboard.html"><svg class="icon"><use href="#i-dashboard"/></svg>Overview</a>
+          <a class="nav-item" href="workload-list-detail.html"><svg class="icon"><use href="#i-layers"/></svg>Workloads</a>
+          <a class="nav-item" href="storage-browser.html"><svg class="icon"><use href="#i-drive"/></svg>Storage</a>
+          <a class="nav-item" href="#artifacts"><svg class="icon"><use href="#i-package"/></svg>Artifacts</a>
+          <a class="nav-item" href="billing-usage.html"><svg class="icon"><use href="#i-wallet"/></svg>Billing</a>
+        </div>
+        <div class="nav-group">
+          <p class="nav-label">Admin</p>
+          <a class="nav-item" href="cluster-gpu-fleet.html" aria-current="page"><svg class="icon"><use href="#i-server"/></svg>Cluster</a>
+          <a class="nav-item" href="#people"><svg class="icon"><use href="#i-users"/></svg>People</a>
+          <a class="nav-item" href="#governance"><svg class="icon"><use href="#i-sliders"/></svg>Governance</a>
+          <a class="nav-item" href="billing-admin.html"><svg class="icon"><use href="#i-coins"/></svg>Finance</a>
+          <a class="nav-item" href="#audit"><svg class="icon"><use href="#i-scroll"/></svg>Audit</a>
+        </div>
+      </nav>
+      <div class="rail-foot">
+        <div class="rail-tools">
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Refresh" title="Refresh"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Toggle theme" title="Toggle theme" data-theme>
+            <svg class="icon theme-light"><use href="#i-moon"/></svg><svg class="icon theme-dark"><use href="#i-sun"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="CLI &amp; MCP" title="CLI &amp; MCP"><svg class="icon"><use href="#i-terminal"/></svg></button>
+        </div>
+        <div class="account">
+          <span class="avatar">T</span>
+          <span><span class="account-name">terenceliu</span><span class="account-role">Admin</span></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="mobile-bar">
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-panel"/></svg></button>
+        <span class="brand">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </span>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+      </header>
+
+      <main class="canvas">
+        <header class="page-head">
+          <div>
+            <h1 class="page-title">Cluster</h1>
+            <p class="page-context">gpu-cluster · 5 nodes · 32 GPUs · HAMi telemetry live</p>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <nav class="segmented" aria-label="Cluster sections">
+            <a href="#fleet" aria-current="true">Fleet</a>
+            <a href="#queues">Queues</a>
+            <a href="#flavors">Flavors</a>
+            <a href="#images">Images</a>
+          </nav>
+        </div>
+
+        <section class="metrics" aria-label="Cluster summary">
+          <div class="metric">
+            <p class="metric-label">Ready nodes</p>
+            <div class="metric-value-row"><span class="metric-value">4 / 5</span></div>
+            <p class="metric-note">1 not ready</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Free GPUs</p>
+            <div class="metric-value-row"><span class="metric-value">12 / 32</span></div>
+            <p class="metric-note">12 allocated · 8 unknown · 1,452 GiB free</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Queue workloads</p>
+            <div class="metric-value-row"><span class="metric-value">16</span></div>
+            <p class="metric-note">3 pending</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Active tenants</p>
+            <div class="metric-value-row"><span class="metric-value">3</span></div>
+            <p class="metric-note">1 pending approval</p>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2 class="section-title">GPU fleet</h2></div>
+          <div class="fleet">
+            <article class="panel node">
+              <header class="node-head">
+                <div>
+                  <h3 class="node-name">gpu-node-01</h3>
+                  <p class="sub">worker · 63.5 cores · 251.6 GiB RAM</p>
+                </div>
+                <span class="status" data-tone="positive">Ready</span>
+              </header>
+              <div class="node-line"><span>8 × NVIDIA A100-SXM4-80GB</span><span class="mono">4 of 8 free</span></div>
+              <div class="slots">
+                <div class="slot" style="--u:2" title="GPU-010-a100 · 2% utilization · free"><span class="slot-id">G0</span><span class="slot-use">2</span></div>
+                <div class="slot" style="--u:34" title="GPU-011-a100 · 34% utilization · 24 / 80 GiB used"><span class="slot-id">G1</span><span class="slot-use">34</span></div>
+                <div class="slot" style="--u:97" data-tone="danger" title="GPU-012-a100 · 97% utilization · 80 / 80 GiB used"><span class="slot-id">G2</span><span class="slot-use">97</span></div>
+                <div class="slot" style="--u:48" title="GPU-013-a100 · 48% utilization · 40 / 80 GiB used"><span class="slot-id">G3</span><span class="slot-use">48</span></div>
+                <div class="slot" style="--u:2" title="GPU-014-a100 · 2% utilization · free"><span class="slot-id">G4</span><span class="slot-use">2</span></div>
+                <div class="slot" style="--u:91" title="GPU-015-a100 · 91% utilization · 12 / 80 GiB used"><span class="slot-id">G5</span><span class="slot-use">91</span></div>
+                <div class="slot" style="--u:2" title="GPU-016-a100 · 2% utilization · free"><span class="slot-id">G6</span><span class="slot-use">2</span></div>
+                <div class="slot" style="--u:2" title="GPU-017-a100 · 2% utilization · free"><span class="slot-id">G7</span><span class="slot-use">2</span></div>
+              </div>
+              <p class="sub">156 / 640 GiB reserved · Util 35%</p>
+              <p class="taints">Taints <code>nvidia.com/gpu=true:NoSchedule</code></p>
+            </article>
+
+            <article class="panel node">
+              <header class="node-head">
+                <div>
+                  <h3 class="node-name">gpu-node-02</h3>
+                  <p class="sub">worker · 63.5 cores · 251.6 GiB RAM</p>
+                </div>
+                <span class="status" data-tone="positive">Ready</span>
+              </header>
+              <div class="node-line"><span>8 × NVIDIA A100-SXM4-80GB</span><span class="mono">3 of 8 free</span></div>
+              <div class="slots">
+                <div class="slot" style="--u:88" title="GPU-020-a100 · 88% utilization · 80 / 80 GiB used"><span class="slot-id">G0</span><span class="slot-use">88</span></div>
+                <div class="slot" style="--u:76" title="GPU-021-a100 · 76% utilization · 40 / 80 GiB used"><span class="slot-id">G1</span><span class="slot-use">76</span></div>
+                <div class="slot" style="--u:12" title="GPU-022-a100 · 12% utilization · 24 / 80 GiB used"><span class="slot-id">G2</span><span class="slot-use">12</span></div>
+                <div class="slot" style="--u:5" title="GPU-023-a100 · 5% utilization · free"><span class="slot-id">G3</span><span class="slot-use">5</span></div>
+                <div class="slot" style="--u:93" title="GPU-024-a100 · 93% utilization · 80 / 80 GiB used"><span class="slot-id">G4</span><span class="slot-use">93</span></div>
+                <div class="slot" style="--u:41" title="GPU-025-a100 · 41% utilization · 40 / 80 GiB used"><span class="slot-id">G5</span><span class="slot-use">41</span></div>
+                <div class="slot" style="--u:67" title="GPU-026-a100 · 67% utilization · 40 / 80 GiB used"><span class="slot-id">G6</span><span class="slot-use">67</span></div>
+                <div class="slot" style="--u:3" title="GPU-027-a100 · 3% utilization · free"><span class="slot-id">G7</span><span class="slot-use">3</span></div>
+              </div>
+              <p class="sub">412 / 640 GiB reserved · Util 48%</p>
+            </article>
+
+            <article class="panel node">
+              <header class="node-head">
+                <div>
+                  <h3 class="node-name">gpu-node-03</h3>
+                  <p class="sub">worker · 63.5 cores · 251.6 GiB RAM</p>
+                </div>
+                <span class="status" data-tone="positive">Ready</span>
+              </header>
+              <div class="node-line"><span>8 × NVIDIA A100-SXM4-80GB</span><span class="mono">2 of 8 free</span></div>
+              <div class="slots">
+                <div class="slot" style="--u:15" title="GPU-030-a100 · 15% utilization · 12 / 80 GiB used"><span class="slot-id">G0</span><span class="slot-use">15</span></div>
+                <div class="slot" style="--u:55" title="GPU-031-a100 · 55% utilization · 40 / 80 GiB used"><span class="slot-id">G1</span><span class="slot-use">55</span></div>
+                <div class="slot" style="--u:73" title="GPU-032-a100 · 73% utilization · 80 / 80 GiB used"><span class="slot-id">G2</span><span class="slot-use">73</span></div>
+                <div class="slot" style="--u:22" title="GPU-033-a100 · 22% utilization · 24 / 80 GiB used"><span class="slot-id">G3</span><span class="slot-use">22</span></div>
+                <div class="slot" style="--u:8" title="GPU-034-a100 · 8% utilization · free"><span class="slot-id">G4</span><span class="slot-use">8</span></div>
+                <div class="slot" style="--u:96" data-tone="danger" title="GPU-035-a100 · 96% utilization · 80 / 80 GiB used"><span class="slot-id">G5</span><span class="slot-use">96</span></div>
+                <div class="slot" style="--u:31" title="GPU-036-a100 · 31% utilization · 24 / 80 GiB used"><span class="slot-id">G6</span><span class="slot-use">31</span></div>
+                <div class="slot" style="--u:44" title="GPU-037-a100 · 44% utilization · 40 / 80 GiB used"><span class="slot-id">G7</span><span class="slot-use">44</span></div>
+              </div>
+              <p class="sub">528 / 640 GiB reserved · Util 43%</p>
+            </article>
+
+            <article class="panel node">
+              <header class="node-head">
+                <div>
+                  <h3 class="node-name">gpu-node-04</h3>
+                  <p class="sub">worker · 63.5 cores · 251.6 GiB RAM</p>
+                </div>
+                <span class="status" data-tone="danger">Not ready</span>
+              </header>
+              <div class="node-line"><span>8 × NVIDIA A100-SXM4-80GB</span><span class="mono">0 of 8 free · 8 unknown</span></div>
+              <div class="slots">
+                <div class="slot" data-state="unknown" title="GPU-040-a100 · allocation unavailable"><span class="slot-id">G0</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-041-a100 · allocation unavailable"><span class="slot-id">G1</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-042-a100 · allocation unavailable"><span class="slot-id">G2</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-043-a100 · allocation unavailable"><span class="slot-id">G3</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-044-a100 · allocation unavailable"><span class="slot-id">G4</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-045-a100 · allocation unavailable"><span class="slot-id">G5</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-046-a100 · allocation unavailable"><span class="slot-id">G6</span><span class="slot-use">?</span></div>
+                <div class="slot" data-state="unknown" title="GPU-047-a100 · allocation unavailable"><span class="slot-id">G7</span><span class="slot-use">?</span></div>
+              </div>
+              <p class="sub">Telemetry unavailable</p>
+              <p class="taints">Taints <code>node.kubernetes.io/unreachable:NoExecute</code></p>
+            </article>
+
+            <article class="panel node">
+              <header class="node-head">
+                <div>
+                  <h3 class="node-name">cpu-node-01</h3>
+                  <p class="sub">worker · 32 cores · 128 GiB RAM</p>
+                </div>
+                <span class="status" data-tone="positive">Ready</span>
+              </header>
+              <p class="sub">CPU only</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2 class="section-title">Kueue cluster queues</h2></div>
+          <div class="table-wrap">
+            <table class="plain">
+              <thead>
+                <tr><th>Queue</th><th>Cohort</th><th class="num">Pending</th><th class="num">Reserving</th><th class="num">Admitted</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">gpu-cluster</td><td>research</td><td class="num">3</td><td class="num">1</td><td class="num">9</td></tr>
+                <tr><td class="mono">cpu-cluster</td><td>—</td><td class="num">0</td><td class="num">0</td><td class="num">4</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
     </div>
-    <nav class="flex-1 p-2 space-y-4 text-xs">
-      <div>
-        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Admin</div>
-        <a href="cluster-gpu-fleet.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Cluster &amp; GPUs</a>
-        <a href="artifacts-sheet.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md muted">Artifacts</a>
-        <a href="workload-inspector.html" class="flex items-center gap-2 px-2.5 py-1.5 rounded-md muted">Workloads</a>
-      </div>
-    </nav>
-  </aside>
-
-  <div class="flex-1 flex flex-col min-w-0">
-    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
-      <div class="text-sm font-semibold">Cluster &amp; GPUs</div>
-      <div class="flex items-center gap-2">
-        <button class="h-8 w-52 px-2.5 rounded-md border b-border flex items-center justify-between text-xs muted" style="background: var(--bg)">
-          <span>Search…</span><kbd class="mono text-[11px] px-1 rounded border b-border">⌘K</kbd>
-        </button>
-        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
-      </div>
-    </header>
-
-    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
-      <!-- KPI Strip -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Nodes Ready</div>
-          <div class="text-2xl font-semibold mono">4 / 4</div>
-          <div class="text-xs muted mono">254 cores · 1.0 TiB RAM</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">GPUs Allocated</div>
-          <div class="text-2xl font-semibold mono">11 / 16</div>
-          <div class="text-xs muted mono">68.8% fleet utilization</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Active Workloads</div>
-          <div class="text-2xl font-semibold mono">9</div>
-          <div class="text-xs muted mono">2 queued</div>
-        </div>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">VRAM Allocated</div>
-          <div class="text-2xl font-semibold mono">840 GiB</div>
-          <div class="text-xs muted mono">of 1.25 TiB total</div>
-        </div>
-      </div>
-
-      <!-- GPU Fleet Cards: Formatted CPU/Memory (NO raw Ki / m strings!) -->
-      <section class="space-y-2.5">
-        <div class="text-sm font-semibold tracking-tight">GPU Fleet</div>
-        <div class="grid md:grid-cols-2 gap-3">
-          <div class="surface rounded-lg p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="font-medium mono">gpu-node-01</div>
-                <div class="text-xs muted mono">63.5 cores · 251.6 GiB RAM · 8× A100 80 GiB</div>
-              </div>
-              <span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Ready</span>
-            </div>
-            <!-- Compact 8-slot GPU Tracker -->
-            <div class="grid grid-cols-8 gap-1.5">
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)" title="GPU 0 · 78 / 80 GiB (98%)">
-                <div class="text-[10px] muted mono">G0</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:98%;background:var(--danger)"></div></div>
-                <div class="mt-1 text-[10px] mono">98%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G1</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:86%;background:var(--warn)"></div></div>
-                <div class="mt-1 text-[10px] mono">86%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G2</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:60%;background:var(--pos)"></div></div>
-                <div class="mt-1 text-[10px] mono">60%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G3</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:45%;background:var(--pos)"></div></div>
-                <div class="mt-1 text-[10px] mono">45%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G4</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:0%"></div></div>
-                <div class="mt-1 text-[10px] mono muted">0%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G5</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:0%"></div></div>
-                <div class="mt-1 text-[10px] mono muted">0%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G6</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:72%;background:var(--pos)"></div></div>
-                <div class="mt-1 text-[10px] mono">72%</div>
-              </div>
-              <div class="rounded-md p-2 border b-border text-center" style="background: var(--muted-bg)">
-                <div class="text-[10px] muted mono">G7</div>
-                <div class="mt-1 h-1.5 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:90%;background:var(--warn)"></div></div>
-                <div class="mt-1 text-[10px] mono">90%</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="surface rounded-lg p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="font-medium mono">gpu-node-02</div>
-                <div class="text-xs muted mono">63.5 cores · 251.6 GiB RAM · 8× A100 80 GiB</div>
-              </div>
-              <span class="pill pill-warn"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>High Load</span>
-            </div>
-            <div class="space-y-1.5 text-xs">
-              <div class="flex justify-between"><span class="muted">VRAM Allocated</span><span class="mono">560 / 640 GiB (87.5%)</span></div>
-              <div class="h-2 rounded-full overflow-hidden bg-zinc-300/40"><div class="h-full" style="width:87.5%;background:var(--warn)"></div></div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
   </div>
+
+  <script>
+    document.querySelector("[data-theme]").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark")
+      try { localStorage.setItem("heph-theme", dark ? "dark" : "light") } catch {}
+    })
+  </script>
 </body>
 </html>

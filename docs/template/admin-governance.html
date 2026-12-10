@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Governance · Hephaestus design reference</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="reference.css">
+  <script>
+    try { if (localStorage.getItem("heph-theme") === "dark") document.documentElement.classList.add("dark") } catch {}
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  </svg>
+
+  <div class="shell" data-tab="settings">
+    <aside class="rail">
+      <div class="rail-top">
+        <a class="brand" href="overview-dashboard.html">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </a>
+        <button class="rail-control" type="button"><svg class="icon"><use href="#i-search"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+        <button class="rail-control" type="button" aria-label="Switch group"><svg class="icon"><use href="#i-users"/></svg><span class="current">Vision Lab</span><svg class="icon"><use href="#i-chevrons"/></svg></button>
+      </div>
+      <nav class="nav" aria-label="Main">
+        <div class="nav-group">
+          <p class="nav-label">Workspace</p>
+          <a class="nav-item" href="overview-dashboard.html"><svg class="icon"><use href="#i-dashboard"/></svg>Overview</a>
+          <a class="nav-item" href="workload-list-detail.html"><svg class="icon"><use href="#i-layers"/></svg>Workloads</a>
+          <a class="nav-item" href="storage-browser.html"><svg class="icon"><use href="#i-drive"/></svg>Storage</a>
+          <a class="nav-item" href="artifacts-list-detail.html"><svg class="icon"><use href="#i-package"/></svg>Artifacts</a>
+          <a class="nav-item" href="billing-usage.html"><svg class="icon"><use href="#i-wallet"/></svg>Billing</a>
+        </div>
+        <div class="nav-group">
+          <p class="nav-label">Admin</p>
+          <a class="nav-item" href="cluster-gpu-fleet.html"><svg class="icon"><use href="#i-server"/></svg>Cluster</a>
+          <a class="nav-item" href="admin-people.html"><svg class="icon"><use href="#i-users"/></svg>People</a>
+          <a class="nav-item" href="admin-governance.html" aria-current="page"><svg class="icon"><use href="#i-sliders"/></svg>Governance</a>
+          <a class="nav-item" href="billing-admin.html"><svg class="icon"><use href="#i-coins"/></svg>Finance</a>
+          <a class="nav-item" href="#audit"><svg class="icon"><use href="#i-scroll"/></svg>Audit</a>
+        </div>
+      </nav>
+      <div class="rail-foot">
+        <div class="rail-tools">
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Refresh" title="Refresh"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Toggle theme" title="Toggle theme" data-theme>
+            <svg class="icon theme-light"><use href="#i-moon"/></svg><svg class="icon theme-dark"><use href="#i-sun"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="CLI &amp; MCP" title="CLI &amp; MCP"><svg class="icon"><use href="#i-terminal"/></svg></button>
+        </div>
+        <div class="account">
+          <span class="avatar">T</span>
+          <span><span class="account-name">terenceliu</span><span class="account-role">Admin</span></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="mobile-bar">
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-panel"/></svg></button>
+        <span class="brand">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </span>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+      </header>
+
+      <main class="canvas">
+        <header class="page-head">
+          <div>
+            <h1 class="page-title">Governance</h1>
+            <p class="page-context">12 platform settings · 2 pending approvals</p>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <nav class="segmented" aria-label="Governance sections">
+            <a href="#settings" data-tab="settings" aria-current="true">Settings</a>
+            <a href="#approvals" data-tab="approvals">Approvals</a>
+          </nav>
+        </div>
+
+        <div class="stack" data-panel="settings">
+          <section class="section">
+            <h2 class="section-title">Workloads &amp; limits</h2>
+            <div class="panel settings">
+              <div class="setting">
+                <div>
+                  <div class="setting-name">DevPod idle timeout<span class="mark">Overridden</span></div>
+                  <div class="setting-key">server.devpod_idle_timeout_minutes</div>
+                </div>
+                <div class="setting-value">1h 0m<span class="sub">Default 30m 0s</span></div>
+                <div class="setting-actions">
+                  <button class="btn btn-outline btn-sm" type="button">Edit</button>
+                  <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for DevPod idle timeout"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                </div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Maximum DevPod idle timeout</div>
+                  <div class="setting-key">server.devpod_max_idle_timeout_minutes</div>
+                </div>
+                <div class="setting-value">4h 0m</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">DevPod runtime</div>
+                  <div class="setting-key">server.devpod_max_runtime_minutes</div>
+                </div>
+                <div class="setting-value">8h 0m</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Maximum DevPod runtime</div>
+                  <div class="setting-key">server.devpod_max_runtime_limit_minutes</div>
+                </div>
+                <div class="setting-value">1d 0h</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Maximum shared memory<span class="mark">Overridden</span></div>
+                  <div class="setting-key">server.max_shm_size</div>
+                </div>
+                <div class="setting-value">8 GiB<span class="sub">Default 4 GiB</span></div>
+                <div class="setting-actions">
+                  <button class="btn btn-outline btn-sm" type="button">Edit</button>
+                  <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for Maximum shared memory"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                </div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Maximum scratch storage</div>
+                  <div class="setting-key">server.max_scratch_size</div>
+                </div>
+                <div class="setting-value">100 GiB</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Finished workload retention</div>
+                  <div class="setting-key">workload.finished_ttl_seconds</div>
+                </div>
+                <div class="setting-value">1d 0h</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="section">
+            <h2 class="section-title">Git policy</h2>
+            <div class="panel settings">
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Allowed Git hosts<span class="mark">Overridden</span></div>
+                  <div class="setting-key">git.allowed_hosts</div>
+                </div>
+                <div class="setting-value">github.com, gitlab.com<span class="sub">Default github.com</span></div>
+                <div class="setting-actions">
+                  <button class="btn btn-outline btn-sm" type="button">Edit</button>
+                  <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for Allowed Git hosts"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                </div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Git credential hosts<span class="mark">Overridden</span></div>
+                  <div class="setting-key">git.credential_hosts</div>
+                </div>
+                <div class="setting-value">github.com<span class="sub">Default No hosts</span></div>
+                <div class="setting-actions">
+                  <button class="btn btn-outline btn-sm" type="button">Edit</button>
+                  <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for Git credential hosts"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                </div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Maximum patch size</div>
+                  <div class="setting-key">server.max_patch_bytes</div>
+                </div>
+                <div class="setting-value">10 MiB</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="section">
+            <h2 class="section-title">Idle detection</h2>
+            <div class="panel settings">
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Idle CPU threshold<span class="mark">Overridden</span></div>
+                  <div class="setting-key">metrics.idle_cpu_threshold</div>
+                </div>
+                <div class="setting-value">0.2 cores<span class="sub">Default 0.1 cores</span></div>
+                <div class="setting-actions">
+                  <button class="btn btn-outline btn-sm" type="button">Edit</button>
+                  <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for Idle CPU threshold"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                </div>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="setting-name">Idle GPU threshold</div>
+                  <div class="setting-key">metrics.idle_gpu_threshold</div>
+                </div>
+                <div class="setting-value">5%</div>
+                <div class="setting-actions"><button class="btn btn-outline btn-sm" type="button">Edit</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack" data-panel="approvals" hidden>
+          <section class="section">
+            <div class="panel switch-panel">
+              <div class="switch-row">
+                <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Require approval for public publishing"></button>
+                <span>Require approval for public publishing</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="section">
+            <h2 class="section-title">Pending approval</h2>
+            <div class="table-wrap">
+              <table class="plain">
+                <thead>
+                  <tr><th>Artifact</th><th>Type</th><th>Version</th><th class="num">Size</th><th></th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><a class="row-link" href="#cifar100-augmented">cifar100-augmented</a><span class="cell-sub">riley</span></td>
+                    <td>Dataset</td><td class="mono">v2</td><td class="num">2.20 GiB</td>
+                    <td class="fit"><div class="row-actions">
+                      <button class="btn btn-outline btn-sm" type="button"><svg class="icon"><use href="#i-check"/></svg>Approve</button>
+                      <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for cifar100-augmented v2"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                    </div></td>
+                  </tr>
+                  <tr>
+                    <td><a class="row-link" href="#whisper-encoder-int8">whisper-encoder-int8</a><span class="cell-sub">morgan</span></td>
+                    <td>Model</td><td class="mono">v4</td><td class="num">466 MiB</td>
+                    <td class="fit"><div class="row-actions">
+                      <button class="btn btn-outline btn-sm" type="button"><svg class="icon"><use href="#i-check"/></svg>Approve</button>
+                      <button class="btn btn-ghost btn-icon" type="button" aria-label="Actions for whisper-encoder-int8 v4"><svg class="icon"><use href="#i-ellipsis"/></svg></button>
+                    </div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    document.querySelector("[data-theme]").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark")
+      try { localStorage.setItem("heph-theme", dark ? "dark" : "light") } catch {}
+    })
+    // The console keeps the tab in the URL; here the tabs only switch the panel.
+    for (const tab of document.querySelectorAll("[data-tab]")) tab.addEventListener("click", (event) => {
+      event.preventDefault()
+      for (const other of document.querySelectorAll("[data-tab]")) {
+        if (other === tab) other.setAttribute("aria-current", "true")
+        else other.removeAttribute("aria-current")
+      }
+      for (const panel of document.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== tab.dataset.tab
+    })
+  </script>
+</body>
+</html>

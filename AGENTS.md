@@ -21,7 +21,7 @@ Use `gofmt` for Go, including tab indentation, and run `make vet` for static che
 
 ## Web UI Design System
 
-All changes under `web/src/` **must** follow [`docs/design-system.md`](docs/design-system.md) and match the visual density, layout, and component conventions shown in [`docs/template/`](docs/template/README.md):
+All changes under `web/src/` **must** follow [`docs/DESIGN.md`](docs/DESIGN.md) and match the visual density, layout, and component conventions shown in [`docs/template/`](docs/template/README.md):
 
 - Use `web/src/lib/format.ts` for all bytes, memory, CPU, VRAM, durations, timestamps, and credits — never render raw Kubernetes quantities (`Ki`, `m`), raw byte counts, or `micros`.
 - Never use raw HTML `<select>`, `<input>`, `<textarea>`, `<button>`, `<progress>`, `<details>`, or `window.confirm()`; always use `components/ui/*` and shared primitives (`DataTable`, `DetailSheet`, `ConfirmDialog`, `ErrorAlert`).

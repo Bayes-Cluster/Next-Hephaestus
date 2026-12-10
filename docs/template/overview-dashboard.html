@@ -1,168 +1,224 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Overview — Hephaestus Design System Reference</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    :root {
-      --bg: #fafafa; --card: #ffffff; --sidebar: #f4f4f5; --fg: #18181b;
-      --muted: #71717a; --muted-bg: #f4f4f5; --border: #e4e4e7;
-      --primary: #18181b; --primary-fg: #fafafa; --brand: #2563eb;
-      --pos: #10b981; --warn: #f59e0b;
-      --pos-bg: #ecfdf5; --pos-fg: #047857; --pos-bd: #a7f3d0;
-      --warn-bg: #fffbeb; --warn-fg: #b45309; --warn-bd: #fde68a;
-      --neu-bg: #f4f4f5; --neu-fg: #52525b; --neu-bd: #e4e4e7;
-    }
-    .dark {
-      --bg: #0f1115; --card: #161920; --sidebar: #12151b; --fg: #f4f4f5;
-      --muted: #a1a1aa; --muted-bg: #20242e; --border: rgba(255,255,255,0.1);
-      --primary: #f4f4f5; --primary-fg: #18181b; --brand: #60a5fa;
-      --pos-bg: rgba(16,185,129,0.14); --pos-fg: #6ee7b7; --pos-bd: rgba(16,185,129,0.28);
-      --warn-bg: rgba(245,158,11,0.14); --warn-fg: #fcd34d; --warn-bd: rgba(245,158,11,0.28);
-      --neu-bg: rgba(161,161,170,0.12); --neu-fg: #d4d4d8; --neu-bd: rgba(255,255,255,0.12);
-    }
-    body { background: var(--bg); color: var(--fg); font-family: "Geist", -apple-system, BlinkMacSystemFont, sans-serif; }
-    .mono { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
-    .surface { background: var(--card); border: 1px solid var(--border); }
-    .b-border { border-color: var(--border); }
-    .muted { color: var(--muted); }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 500; border: 1px solid; }
-    .pill-pos { background: var(--pos-bg); color: var(--pos-fg); border-color: var(--pos-bd); }
-    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
-    .pill-neu { background: var(--neu-bg); color: var(--neu-fg); border-color: var(--neu-bd); }
-  </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Overview · Hephaestus design reference</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="reference.css">
+  <script>
+    try { if (localStorage.getItem("heph-theme") === "dark") document.documentElement.classList.add("dark") } catch {}
+  </script>
 </head>
-<body class="min-h-screen flex antialiased text-[13px]">
-  <aside class="w-56 shrink-0 border-r b-border flex flex-col" style="background: var(--sidebar)">
-    <div class="h-14 px-4 border-b b-border flex items-center gap-2 font-semibold text-sm">
-      <span class="w-6 h-6 rounded-md flex items-center justify-center text-xs" style="background: var(--primary); color: var(--primary-fg)">H</span>
-      <span>Hephaestus</span>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top">
+        <a class="brand" href="overview-dashboard.html">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </a>
+        <button class="rail-control" type="button"><svg class="icon"><use href="#i-search"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+        <button class="rail-control" type="button" aria-label="Switch group"><svg class="icon"><use href="#i-users"/></svg><span class="current">Vision Lab</span><svg class="icon"><use href="#i-chevrons"/></svg></button>
+      </div>
+      <nav class="nav" aria-label="Main">
+        <div class="nav-group">
+          <p class="nav-label">Workspace</p>
+          <a class="nav-item" href="overview-dashboard.html" aria-current="page"><svg class="icon"><use href="#i-dashboard"/></svg>Overview</a>
+          <a class="nav-item" href="workload-list-detail.html"><svg class="icon"><use href="#i-layers"/></svg>Workloads</a>
+          <a class="nav-item" href="storage-browser.html"><svg class="icon"><use href="#i-drive"/></svg>Storage</a>
+          <a class="nav-item" href="#artifacts"><svg class="icon"><use href="#i-package"/></svg>Artifacts</a>
+          <a class="nav-item" href="billing-usage.html"><svg class="icon"><use href="#i-wallet"/></svg>Billing</a>
+        </div>
+        <div class="nav-group">
+          <p class="nav-label">Admin</p>
+          <a class="nav-item" href="cluster-gpu-fleet.html"><svg class="icon"><use href="#i-server"/></svg>Cluster</a>
+          <a class="nav-item" href="#people"><svg class="icon"><use href="#i-users"/></svg>People</a>
+          <a class="nav-item" href="#governance"><svg class="icon"><use href="#i-sliders"/></svg>Governance</a>
+          <a class="nav-item" href="billing-admin.html"><svg class="icon"><use href="#i-coins"/></svg>Finance</a>
+          <a class="nav-item" href="#audit"><svg class="icon"><use href="#i-scroll"/></svg>Audit</a>
+        </div>
+      </nav>
+      <div class="rail-foot">
+        <div class="rail-tools">
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Refresh" title="Refresh"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Toggle theme" title="Toggle theme" data-theme>
+            <svg class="icon theme-light"><use href="#i-moon"/></svg><svg class="icon theme-dark"><use href="#i-sun"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="CLI &amp; MCP" title="CLI &amp; MCP"><svg class="icon"><use href="#i-terminal"/></svg></button>
+        </div>
+        <div class="account">
+          <span class="avatar">T</span>
+          <span><span class="account-name">terenceliu</span><span class="account-role">Admin</span></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="mobile-bar">
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-panel"/></svg></button>
+        <span class="brand">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h18v3h-3c0 2-1 3-3 4v3h4v3H8v-3h3v-3c-1-1-2-2-2-4H2z" fill="currentColor" stroke="none"/></svg>
+          Hephaestus
+        </span>
+        <button class="btn btn-ghost btn-icon" type="button" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+      </header>
+
+      <main class="canvas">
+        <header class="page-head">
+          <div>
+            <h1 class="page-title">Overview</h1>
+            <p class="page-context">Vision Lab · gpu-cluster</p>
+          </div>
+        </header>
+
+        <section class="metrics" aria-label="Group summary">
+          <div class="metric">
+            <p class="metric-label">Active workloads</p>
+            <div class="metric-value-row"><span class="metric-value">6</span></div>
+            <p class="metric-note">3 jobs · 2 devpods · 1 workflow</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Credit balance</p>
+            <div class="metric-value-row"><span class="metric-value">$428.50</span></div>
+            <p class="metric-note">Prepaid</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">Month spend</p>
+            <div class="metric-value-row">
+              <span class="metric-value">$71.50</span>
+              <svg class="spark" viewBox="0 0 72 20" role="img" aria-label="Daily spend over the last 10 days">
+                <polyline points="0,12.7 8,9.4 16,14.1 24,6.1 32,2 40,8.7 48,10.5 56,7.7 64,5.05 72,13.05"/>
+              </svg>
+            </div>
+            <p class="metric-note">35.8 GPU-h this month</p>
+          </div>
+          <div class="metric">
+            <p class="metric-label">GPU quota</p>
+            <div class="metric-value-row"><span class="metric-value">3 / 8</span></div>
+            <p class="metric-note">48.5 / 64 cores · 216 / 256 GiB</p>
+          </div>
+        </section>
+
+        <div class="overview-grid">
+          <section class="section">
+            <div class="section-head">
+              <h2 class="section-title">Running</h2>
+              <a class="section-link" href="workload-list-detail.html">View all</a>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Workload</th><th>Type</th><th>Flavor</th><th class="num">Elapsed</th><th class="num">GPU</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="status" data-tone="positive" data-live></span> <a class="row-link" href="workload-list-detail.html">resnet50-cifar10-run4</a></td>
+                    <td>Job</td><td class="mono">gpu-1x</td><td class="num">1h 32m</td>
+                    <td class="num"><span class="inline-meter"><span class="meter-track"><span class="meter-fill" style="width:87%"></span></span>87%</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="status" data-tone="positive" data-live></span> <a class="row-link" href="workload-list-detail.html">vision-studio</a></td>
+                    <td>DevPod</td><td class="mono">vgpu-24g</td><td class="num">3h 00m</td>
+                    <td class="num"><span class="inline-meter"><span class="meter-track"><span class="meter-fill" style="width:12%"></span></span>12%</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="status" data-tone="positive" data-live></span> <a class="row-link" href="workload-list-detail.html">sam2-segmentation</a></td>
+                    <td>Job</td><td class="mono">gpu-1x</td><td class="num">38m</td>
+                    <td class="num"><span class="inline-meter"><span class="meter-track"><span class="meter-fill" style="width:64%"></span></span>64%</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="status" data-tone="positive" data-live></span> <a class="row-link" href="workload-list-detail.html">nightly-eval-pipeline</a></td>
+                    <td>Workflow</td><td class="mono">gpu-2x</td><td class="num">1h 15m</td>
+                    <td class="num"><span class="inline-meter"><span class="meter-track"><span class="meter-fill" style="width:91%"></span></span>91%</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="status" data-tone="positive" data-live></span> <a class="row-link" href="workload-list-detail.html">tensorboard-viewer</a></td>
+                    <td>DevPod</td><td class="mono">vgpu-24g</td><td class="num">4h 58m</td>
+                    <td class="num"><span class="inline-meter"><span class="meter-track"><span class="meter-fill" style="width:3%"></span></span>3%</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="side">
+            <section class="section">
+              <div class="section-head"><h2 class="section-title">Needs attention</h2></div>
+              <ul class="panel attention">
+                <li>
+                  <div class="row"><span class="status" data-tone="warning"></span><a href="workload-list-detail.html">vit-large-pretrain</a><time datetime="2026-12-09T23:58">18m</time></div>
+                  <p>Queued · exceeds nominal quota for nvidia.com/gpu</p>
+                </li>
+                <li>
+                  <div class="row"><span class="status" data-tone="danger"></span><a href="workload-list-detail.html">llava-qlora-sweep</a><time datetime="2026-12-09T01:20">23h</time></div>
+                  <p>Failed · OOMKilled, exit code 137</p>
+                </li>
+                <li>
+                  <div class="row"><span class="status" data-tone="warning"></span><a href="workload-list-detail.html">whisper-large-v3-distill</a><time datetime="2026-12-10T00:10">6m</time></div>
+                  <p>Pending · waiting for a free GPU</p>
+                </li>
+              </ul>
+            </section>
+
+            <section class="section">
+              <div class="section-head"><h2 class="section-title">Quota</h2></div>
+              <div class="panel quota">
+                <div class="meter">
+                  <div class="meter-head"><span>GPUs</span><span>3 / 8</span></div>
+                  <div class="meter-track"><div class="meter-fill" style="width:37.5%"></div></div>
+                </div>
+                <div class="meter">
+                  <div class="meter-head"><span>CPU</span><span>48.5 / 64 cores</span></div>
+                  <div class="meter-track"><div class="meter-fill" style="width:75.8%"></div></div>
+                </div>
+                <div class="meter" data-tone="warning">
+                  <div class="meter-head"><span>Memory</span><span>216 / 256 GiB</span></div>
+                  <div class="meter-track"><div class="meter-fill" style="width:84.4%"></div></div>
+                </div>
+                <div class="meter">
+                  <div class="meter-head"><span>VRAM</span><span>240 / 640 GiB</span></div>
+                  <div class="meter-track"><div class="meter-fill" style="width:37.5%"></div></div>
+                </div>
+                <div class="meter">
+                  <div class="meter-head"><span>GPU cores</span><span>300 / 800</span></div>
+                  <div class="meter-track"><div class="meter-fill" style="width:37.5%"></div></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
     </div>
-    <div class="p-3 border-b b-border">
-      <button class="w-full h-8 px-2.5 rounded-md border b-border flex items-center justify-between text-xs font-medium" style="background: var(--card)">
-        <span class="truncate">Vision Lab</span><span class="muted">▾</span>
-      </button>
-    </div>
-    <nav class="flex-1 p-2 space-y-4 text-xs">
-      <div>
-        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Workspace</div>
-        <a href="overview-dashboard.html" class="flex items-center px-2.5 py-1.5 rounded-md font-medium" style="background: var(--card); border: 1px solid var(--border)">Overview</a>
-        <a href="workload-inspector.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Workloads</a>
-        <a href="artifacts-sheet.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Artifacts</a>
-        <a href="billing-usage.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Billing</a>
-      </div>
-      <div>
-        <div class="px-2 py-1 font-medium muted uppercase tracking-wider text-[11px]">Admin</div>
-        <a href="cluster-gpu-fleet.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Cluster &amp; GPUs</a>
-        <a href="admin-users-groups.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Users &amp; Groups</a>
-        <a href="settings-tokens.html" class="flex items-center px-2.5 py-1.5 rounded-md muted">Settings</a>
-      </div>
-    </nav>
-    <div class="p-3 border-t b-border text-xs"><div class="font-medium">terenceliu</div><div class="muted text-[11px]">Admin</div></div>
-  </aside>
-
-  <div class="flex-1 flex flex-col min-w-0">
-    <header class="h-14 px-6 border-b b-border flex items-center justify-between sticky top-0 z-10" style="background: var(--card)">
-      <div class="text-sm font-semibold">Overview</div>
-      <div class="flex items-center gap-2">
-        <button class="h-8 w-52 px-2.5 rounded-md border b-border flex items-center justify-between text-xs muted" style="background: var(--bg)">
-          <span>Search…</span><kbd class="mono text-[11px] px-1 rounded border b-border">⌘K</kbd>
-        </button>
-        <button class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">CLI &amp; MCP</button>
-        <button onclick="document.documentElement.classList.toggle('dark')" class="h-8 px-2.5 rounded-md border b-border text-xs font-medium">Theme</button>
-      </div>
-    </header>
-
-    <main class="mx-auto w-full max-w-7xl px-6 py-5 space-y-5">
-      <!-- Actionable KPI Cards (NO raw Namespace card; all cards link to their pages) -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <a href="workload-inspector.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
-          <div class="text-xs muted font-medium">Active Workloads</div>
-          <div class="text-2xl font-semibold mono">4</div>
-          <div class="text-xs muted mono">2 jobs · 2 devpods · 1 queued</div>
-        </a>
-        <a href="billing-usage.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
-          <div class="text-xs muted font-medium">Group Balance</div>
-          <div class="text-2xl font-semibold mono">$428.50</div>
-          <div class="text-xs muted">Vision Lab · Prepaid</div>
-        </a>
-        <a href="billing-usage.html" class="surface rounded-lg p-4 space-y-1 hover:border-zinc-400 transition-colors">
-          <div class="text-xs muted font-medium">Monthly Spend</div>
-          <div class="text-2xl font-semibold mono">$71.50</div>
-          <div class="text-xs muted mono">34.2 GPU-h this month</div>
-        </a>
-        <div class="surface rounded-lg p-4 space-y-1">
-          <div class="text-xs muted font-medium">Workspace Storage</div>
-          <div class="text-2xl font-semibold mono">18.4 GiB</div>
-          <div class="text-xs muted mono">of 50 GiB quota (36.8%)</div>
-        </div>
-      </div>
-
-      <!-- Active & Queued Workloads -->
-      <section class="space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold tracking-tight">Active Workloads</h2>
-          <a href="workload-inspector.html" class="text-xs font-medium" style="color: var(--brand)">View all →</a>
-        </div>
-        <div class="surface rounded-lg overflow-hidden">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b b-border text-xs muted" style="background: var(--muted-bg)">
-                <th class="py-2.5 pl-4 pr-2 font-medium">Workload</th>
-                <th class="py-2.5 px-2 font-medium">Type</th>
-                <th class="py-2.5 px-2 font-medium">Status</th>
-                <th class="py-2.5 px-2 font-medium">Flavor</th>
-                <th class="py-2.5 pl-2 pr-4 font-medium text-right">Elapsed</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y b-border">
-              <tr>
-                <td class="py-2.5 pl-4 pr-2 font-medium mono">resnet50-cifar10-run4</td>
-                <td class="py-2.5 px-2"><span class="pill pill-neu">Job</span></td>
-                <td class="py-2.5 px-2"><span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>Running</span></td>
-                <td class="py-2.5 px-2 mono muted">gpu-1x · 80 GiB</td>
-                <td class="py-2.5 pl-2 pr-4 text-right mono muted">14m 32s</td>
-              </tr>
-              <tr>
-                <td class="py-2.5 pl-4 pr-2 font-medium mono">vision-studio</td>
-                <td class="py-2.5 px-2"><span class="pill pill-neu">DevPod</span></td>
-                <td class="py-2.5 px-2"><span class="pill pill-pos"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Ready</span></td>
-                <td class="py-2.5 px-2 mono muted">vgpu-24g · 24 GiB</td>
-                <td class="py-2.5 pl-2 pr-4 text-right mono muted">1h 12m</td>
-              </tr>
-              <tr>
-                <td class="py-2.5 pl-4 pr-2 font-medium mono">vit-large-pretrain</td>
-                <td class="py-2.5 px-2"><span class="pill pill-neu">JobSet</span></td>
-                <td class="py-2.5 px-2"><span class="pill pill-warn"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Queued</span></td>
-                <td class="py-2.5 px-2 mono muted">gpu-4x · 320 GiB</td>
-                <td class="py-2.5 pl-2 pr-4 text-right mono muted">2m 10s</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Formatted Quota Bars (NO raw nvidia.com/gpu or Ki strings) -->
-      <section class="space-y-2.5">
-        <h2 class="text-sm font-semibold tracking-tight">Group Quota · Vision Lab</h2>
-        <div class="grid md:grid-cols-3 gap-3">
-          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
-            <div class="flex justify-between"><span class="font-medium">GPUs</span><span class="mono muted">3 / 8 GPUs</span></div>
-            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:37.5%;background:var(--pos)"></div></div>
-          </div>
-          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
-            <div class="flex justify-between"><span class="font-medium">CPU</span><span class="mono muted">48 / 64 cores</span></div>
-            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:75%;background:var(--pos)"></div></div>
-          </div>
-          <div class="surface rounded-lg p-3.5 space-y-2 text-xs">
-            <div class="flex justify-between"><span class="font-medium">Memory</span><span class="mono muted">216 / 256 GiB</span></div>
-            <div class="h-1.5 rounded-full bg-zinc-300/40 overflow-hidden"><div class="h-full" style="width:84%;background:var(--warn)"></div></div>
-          </div>
-        </div>
-      </section>
-    </main>
   </div>
+
+  <script>
+    document.querySelector("[data-theme]").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark")
+      try { localStorage.setItem("heph-theme", dark ? "dark" : "light") } catch {}
+    })
+  </script>
 </body>
 </html>
