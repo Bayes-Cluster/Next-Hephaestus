@@ -4116,17 +4116,12 @@ test("catalog shows hourly and monthly prices and defaults to supported workload
   expect(dialog.queryByLabelText(/JSON/)).toBeNull()
 })
 
-test("a flavor's detail sheet survives its row menu and slides out on Escape", async () => {
-  history.replaceState({}, "", "/admin/catalog")
-  mockAPI(admin, {
-    "/api/v1/admin/catalog": { flavors: [gpuFlavor] },
-    "/api/v1/admin/billing/summary": { currency: "USD" },
-  })
-  // Radix keeps a closing sheet mounted while its exit animation runs; jsdom computes no
-  // animations, so lend the sheet one that switches with data-state (Radix unmounts at once
-  // when the closing animation equals the one it saw at mount) and end it by hand.
+// Radix keeps a closing sheet mounted while its exit animation runs; jsdom computes no
+// animations, so lend detail sheets one that switches with data-state (Radix unmounts at
+// once when the closing animation equals the one it saw at mount) and end it by hand.
+function stubSheetAnimation() {
   const realStyle = window.getComputedStyle.bind(window)
-  const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+  return vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
     const declaration = realStyle(element, pseudo)
     if (element instanceof Element && element.hasAttribute("data-detail")) {
       Object.defineProperty(declaration, "animationName", {
@@ -4136,6 +4131,15 @@ test("a flavor's detail sheet survives its row menu and slides out on Escape", a
     }
     return declaration
   })
+}
+
+test("a flavor's detail sheet survives its row menu and slides out on Escape", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [gpuFlavor] },
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+  })
+  const styles = stubSheetAnimation()
   render(<App />)
   const row = within(await screen.findByRole("row", { name: /vgpu-8g-25c/ }))
   const actions = row.getByRole("button", { name: `Actions for ${gpuFlavor.name}` })
@@ -5260,6 +5264,29 @@ test("internal legacy group IDs stay out of the edit dialog and the member sheet
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   const members = await openGroupAction("Legacy Lab", "Members")
   expect(members.queryByText("legacy-0f1e2d3c")).not.toBeInTheDocument()
+})
+
+test("a members sheet slides out with its content and reopens with fresh state", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  mockGroups()
+  const styles = stubSheetAnimation()
+  render(<App />)
+  const dialog = await openGroupAction("Lab", "Members")
+  // Leave the form mid-session: the admin role picked for the next member.
+  fireEvent.keyDown(dialog.getByRole("combobox", { name: "Role" }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("option", { name: "Admin" }))
+  expect(dialog.getByRole("combobox", { name: "Role" })).toHaveTextContent("Admin")
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Members of Lab" }), { key: "Escape" })
+  // The closing sheet keeps its content for the slide-out.
+  expect(screen.getByRole("dialog", { name: "Members of Lab" })).toBeVisible()
+  screen.getByRole("dialog", { name: "Members of Lab" })
+    .dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Members of Lab" })).toBeNull())
+  // Reopening starts from the initial state, never from the last session's.
+  const reopened = await openGroupAction("Lab", "Members")
+  expect(reopened.getByRole("combobox", { name: "Role" })).toHaveTextContent("Member")
+  expect(reopened.queryByRole("alert")).toBeNull()
+  styles.mockRestore()
 })
 
 const labAdmin = { username: "riley", namespace: "riley", groups: ["lab"], role: "member" }

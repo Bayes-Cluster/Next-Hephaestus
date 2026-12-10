@@ -117,6 +117,17 @@ function Members({ group, open, onClose, refresh, opener, platform }: { group: G
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [remove, setRemove] = useState<Member>()
+  // The sheet stays mounted while it slides out, so state survives the close; every
+  // opening must start from the initial form state, never from the last session's.
+  useEffect(() => {
+    if (open) {
+      setUser("")
+      setRole("member")
+      setBusy(false)
+      setError("")
+      setRemove(undefined)
+    }
+  }, [open])
   // A group administrator has no tenant list: typing searches the group's member lookup,
   // which answers active tenants only, and picking a suggestion adds by its tenant ID.
   const [query, setQuery] = useState("")
