@@ -166,7 +166,8 @@ interface Metric {
 // One metric of the strip: a hairline-divided cell, its value in mono numerals.
 function MetricCell({ label, value, subtitle, to }: Metric) {
   const labelId = useId()
-  const cell = <div role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId} className="h-full min-w-0 border-l border-line p-3.5 max-[1100px]:odd:border-l-0 max-[1100px]:[&:nth-child(n+3)]:border-t first:border-l-0">
+  const cell = <div role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId}
+    className="h-full min-w-0 border-t border-line p-3.5 first:border-t-0 sm:max-[1100px]:[&:nth-child(even)]:border-l sm:max-[1100px]:[&:nth-child(n+3)]:border-t min-[1101px]:border-l min-[1101px]:border-t-0 first:min-[1101px]:border-l-0">
     <div id={labelId} className="text-xs text-ink-2">{label}</div>
     <div className="mt-1.5 flex items-end justify-between gap-3">
       <div className="min-w-0 truncate font-mono text-2xl leading-[1.1] font-medium tracking-tight tabular-nums">{value}</div>
@@ -180,13 +181,12 @@ function MetricCell({ label, value, subtitle, to }: Metric) {
   </Link> : cell
 }
 
-// The metric strip: one divided panel, not a row of cards.
+// The metric strip: one divided panel, not a row of cards. It reflows the way the reference
+// does — one row on wide screens, two columns down to the phone, where tiles stack so every
+// value renders in full.
 export function MetricStrip({ metrics }: { metrics: Metric[] }) {
-  return <div className="@container min-w-0">
-    <div className={cn("grid overflow-hidden rounded-lg border bg-surface",
-      "max-[1100px]:grid-cols-2",
-      metrics.length > 1 && "@4xl:auto-cols-fr @4xl:grid-flow-col @4xl:max-[1100px]:grid-cols-2",
-      metrics.length > 4 && "@4xl:auto-cols-fr")}>
+  return <div className="min-w-0">
+    <div className="grid grid-cols-1 overflow-hidden rounded-lg border bg-surface sm:max-[1100px]:grid-cols-2 min-[1101px]:grid-flow-col min-[1101px]:auto-cols-fr">
       {metrics.map((metric) => <MetricCell key={metric.label} {...metric} />)}
     </div>
   </div>

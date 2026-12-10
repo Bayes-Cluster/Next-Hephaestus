@@ -231,11 +231,11 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
   const detail = useQuery<{ versions: SavedVersion[] }>(artifactPath(saved?.artifact_id ?? ""), get, {
     enabled: Boolean(saved),
     refetchInterval: (query) => {
-      const status = query.state.data?.versions.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
+      const status = query.state.data?.versions?.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
       return isImportTransferring(status ?? "") ? 2000 : false
     },
   })
-  const version = detail.data?.versions.find((version) => version.id === saved?.id) ?? saved
+  const version = detail.data?.versions?.find((version) => version.id === saved?.id) ?? saved
 
   return <div className="space-y-2">
     <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Save />Save as artifact</Button>
