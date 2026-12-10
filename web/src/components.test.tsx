@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { Combobox, copyWithToast, QueryState, Status } from "./components/dashboard"
+import { Combobox, copyWithToast, DetailSheet, QueryState, Status } from "./components/dashboard"
 import { Dialog, DialogContent } from "./components/ui/dialog"
 import { Progress } from "./components/ui/progress"
 import { Sheet, SheetContent } from "./components/ui/sheet"
@@ -145,4 +145,30 @@ test("a dialog scrim layers above an open sheet", () => {
   expect(sheet).toBeGreaterThan(0)
   expect(scrim).toBeGreaterThan(sheet)
   expect(dialog).toBeGreaterThan(scrim)
+})
+
+// A non-modal detail sheet stays open when focus merely moves outside it — a row menu that
+// returns focus to its trigger must not dismiss the sheet it just opened — while a
+// pointer-down outside or Escape still closes it.
+test("a non-modal detail sheet ignores outside focus but closes on outside click and Escape", async () => {
+  const onOpenChange = vi.fn()
+  render(<>
+    <button type="button">Outside</button>
+    <Sheet modal={false} open onOpenChange={onOpenChange}>
+      <DetailSheet title="Members of Lab"><button type="button">Inside</button></DetailSheet>
+    </Sheet>
+  </>)
+  // Radix attaches its pointer-down listener one macrotask after mount.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const inside = screen.getByRole("button", { name: "Inside" })
+  inside.focus()
+  screen.getByRole("button", { name: "Outside" }).focus()
+  expect(onOpenChange).not.toHaveBeenCalled()
+  const outside = screen.getByRole("button", { name: "Outside" })
+  fireEvent.pointerDown(outside)
+  fireEvent.click(outside)
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  onOpenChange.mockClear()
+  fireEvent.keyDown(inside, { key: "Escape" })
+  expect(onOpenChange).toHaveBeenCalledWith(false)
 })

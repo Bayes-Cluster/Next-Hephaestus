@@ -112,9 +112,16 @@ export function DetailSheet({ title, description, wide, children, className, onI
   title: ReactNode; description?: string; wide?: boolean
   onInteractOutside?: React.ComponentProps<typeof SheetContent>["onInteractOutside"]
 }) {
-  // Stacked dialogs and menus portal above the sheet; working in them is not an outside
-  // interaction, so it must not close the sheet underneath.
+  // A non-modal detail sheet must not close when focus merely moves outside it: a row menu
+  // returning focus to its trigger, or a Tab away, would otherwise dismiss the sheet the
+  // moment it opens. Pointer-down outside, Esc and the close button still close it, and
+  // stacked dialogs and menus portal above the sheet, so working in them is not an outside
+  // interaction either.
   const guardOutside: NonNullable<React.ComponentProps<typeof SheetContent>["onInteractOutside"]> = (event) => {
+    if (event.type === "dismissableLayer.focusOutside") {
+      event.preventDefault()
+      return
+    }
     const target = event.target instanceof Element ? event.target : undefined
     if (target?.closest("[role=dialog], [data-radix-popper-content-wrapper]")) event.preventDefault()
     onInteractOutside?.(event)
