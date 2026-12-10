@@ -11,7 +11,7 @@ import { WorkloadLogs } from "@/components/workload-logs"
 import { FileBrowser } from "@/components/file-browser"
 import { get, invalidateWorkloadCounts, mutate, resource, useQuery, withGroup } from "@/lib/api"
 import { groupLabel } from "@/lib/groups"
-import { jobMetricsRefreshInterval } from "@/lib/intervals"
+import { convergencePollMs, jobMetricsRefreshInterval, workloadPollMs } from "@/lib/intervals"
 import { isImportTransferring, isLiveStatus, isWorkflowTerminal } from "@/lib/status"
 import { date, formatCPU, formatMemory, number } from "@/lib/format"
 import { workloadTypes, type GroupMembership, type JobInfo, type JobRecord, type WorkflowInfo, type WorkloadMetrics } from "@/lib/types"
@@ -99,7 +99,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
   }, { enabled: !pending && (gone || finished && attempts < discoveryAttempts && !found &&
         (!expectedUID || liveJob?.uid === expectedUID)),
       refetchInterval: (query) => !gone && finished && !query.state.data?.terminal &&
-        (discoveryBudgets.get(discoveryKey) ?? 0) < discoveryAttempts ? 2000 : false })
+        (discoveryBudgets.get(discoveryKey) ?? 0) < discoveryAttempts ? workloadPollMs : false })
   // A spent budget can leave a refused fetch in flight on this key when the live object is
   // cleaned up. Re-enabling onto it would join the refusal, so the gone transition cancels it and
   // starts the gone read explicitly, the way job-metrics re-reads its scalars on the same
@@ -232,7 +232,7 @@ function SaveJobArtifact({ job, memberships }: { job: JobRecord; memberships?: G
     enabled: Boolean(saved),
     refetchInterval: (query) => {
       const status = query.state.data?.versions?.find((version) => version.id === saved?.id)?.import?.status ?? saved?.import?.status
-      return isImportTransferring(status ?? "") ? 2000 : false
+      return isImportTransferring(status ?? "") ? workloadPollMs : false
     },
   })
   const version = detail.data?.versions?.find((version) => version.id === saved?.id) ?? saved
@@ -297,7 +297,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
   // otherwise leaves the refreshes to the event stream.
   const [converging, setConverging] = useState(false)
   const query = useQuery<WorkflowInfo | null>(path, get, {
-    refetchInterval: ({ state }) => converging && state.data && !isWorkflowTerminal(state.data.status) ? 3000 : false,
+    refetchInterval: ({ state }) => converging && state.data && !isWorkflowTerminal(state.data.status) ? convergencePollMs : false,
   })
   const client = useQueryClient()
   const [action, setAction] = useState<WorkflowAction>()

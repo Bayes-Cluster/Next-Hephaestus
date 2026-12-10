@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ApiError, messageOf, mutate, resource, useQuery } from "@/lib/api"
 import { formatBytes, formatMemory, quantity } from "@/lib/format"
+import { convergencePollMs } from "@/lib/intervals"
 import type { StorageClass } from "@/lib/types"
 import { PatchSecretDialog, readSecrets, SetSecretDialog, type SecretMetadata } from "./secrets"
 
@@ -228,7 +229,7 @@ export function Storage() {
   // A resizing or pending volume changes on the cluster's own schedule, so the tab polls
   // until every volume is settled.
   const volumes = useQuery<Volume[]>(volumesPath, undefined, { enabled: showVolumes, refetchInterval: (query) =>
-    query.state.data?.some((volume) => volume.phase === "Pending" || volume.resize_status !== "none") ? 3000 : false })
+    query.state.data?.some((volume) => volume.phase === "Pending" || volume.resize_status !== "none") ? convergencePollMs : false })
   const secrets = useQuery("/api/v1/secrets", readSecrets, { enabled: tab === "secrets" || tab === "sources" || tab === "git" })
   const classes = useQuery<StorageClass[]>("/api/v1/storage-classes", undefined, { enabled: showVolumes })
   // One recursive listing is the page the tenant objects live behind; prefixes flatten into it.

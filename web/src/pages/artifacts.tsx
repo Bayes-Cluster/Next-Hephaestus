@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Ellipsis, Plus } from "lucide-react"
 import { toast } from "sonner"
+import { convergencePollMs } from "@/lib/intervals"
 import { ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, Pagination, pageSize, QueryState, Status, TextField } from "@/components/dashboard"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
@@ -202,7 +203,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
   const selected = params.get("selected")
   const detail = useGroupQuery<Artifact>(resource("artifacts", selected ?? ""), group, get, {
     enabled: Boolean(selected),
-    refetchInterval: (query) => query.state.data?.versions.some((v) => isImportTransferring(v.import?.status ?? "")) ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.versions.some((v) => isImportTransferring(v.import?.status ?? "")) ? convergencePollMs : false,
   })
   function select(id?: string) {
     const next = new URLSearchParams(params)
@@ -230,7 +231,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
   if (search.trim()) query.set("q", search.trim())
   if (tag.trim()) query.set("tag", tag.trim())
   const items = useGroupQuery<{ artifacts: Artifact[]; total: number }>(`/api/v1/artifacts?${query}`, group, undefined, {
-    refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => isImportTransferring(v.import?.status ?? ""))) ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.artifacts.some((a) => a.versions.some((v) => isImportTransferring(v.import?.status ?? ""))) ? convergencePollMs : false,
   })
 
   async function save(path: string, method: "POST" | "DELETE" | "PATCH", message: string, data?: object) {

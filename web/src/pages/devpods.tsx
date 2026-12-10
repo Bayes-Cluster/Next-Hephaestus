@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { invalidateWorkloadCounts, mutate, get, useQuery } from "@/lib/api"
 import { useMinuteClock } from "@/lib/clock"
+import { workloadPollMs } from "@/lib/intervals"
 import { devPodsPath, updateDevPodInventory } from "@/lib/devpod-inventory"
 import { defaultPolicy, describePolicy, idleCountdown, minutes, policyOf, runtimeCountdown, runtimeLimitValue, type DevPodPolicy } from "@/lib/devpod-policy"
 import { isDevPodSettled, isDevPodStopped } from "@/lib/status"
@@ -150,7 +151,7 @@ export function DevPodDetail({ path, group, onCreated }: { path: string; group?:
   // Start, stop and resize converge on their own; the drawer polls until the pod settles, and
   // otherwise leaves the refreshes to the event stream.
   const query = useQuery<DevPodInfo>(path, get, {
-    refetchInterval: ({ state }) => state.data && !isDevPodSettled(state.data) ? 2000 : false,
+    refetchInterval: ({ state }) => state.data && !isDevPodSettled(state.data) ? workloadPollMs : false,
   })
   const now = useMinuteClock()
   if (deleted) return <Navigate replace to="/workloads/devpods" />

@@ -17,6 +17,14 @@ import { clearDiscoveryBudgets } from "./pages/workload-details"
 import { Workloads } from "./pages/workloads"
 import type { GroupMembership, MeResponse } from "./lib/types"
 
+// The drawers poll on real intervals; tests drive time instead of waiting seconds for the
+// discovery budget, import transfers and convergence polls to run their course.
+vi.mock("./lib/intervals", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/intervals")>()),
+  workloadPollMs: 20,
+  convergencePollMs: 30,
+}))
+
 // Radix scrolls the focused option into view when a select opens.
 Element.prototype.scrollIntoView ??= () => {}
 
@@ -1143,12 +1151,12 @@ test("the devpod drawer polls after stopping until the pod settles", async () =>
   fireEvent.click(form.getByRole("button", { name: "Stop" }))
 
   // The action's own response leaves the pod unsettled, so the drawer polls until Stopped.
-  await waitFor(() => expect(drawer.getByText("Stopped")).toBeVisible(), { timeout: 10000 })
+  await waitFor(() => expect(drawer.getByText("Stopped")).toBeVisible(), { timeout: 5000 })
   expect(polls).toBeGreaterThan(0)
   // Settled: the polling stops. waitFor resolves on its first pass, so wait real time longer
-  // than the 2 s interval before comparing.
+  // than the test interval before comparing.
   const readsAtSettle = polls
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2600)) })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
   expect(polls).toBe(readsAtSettle)
 }, 15000)
 
@@ -1931,9 +1939,9 @@ test("the workflow drawer polls after termination until the phase is terminal", 
   // drained state lands (the status and three node phases), so the wait matches all of them.
   await drawer.findByText("Terminating")
   const readsBefore = fetch.mock.calls.filter(([path]) => path === workflowPath).length
-  // The drawer polls every 3 s and the mock answers Failed on the second poll, so the wait
-  // needs more than its 1 s default.
-  await waitFor(() => expect(drawer.getAllByText("Failed").length).toBeGreaterThan(0), { timeout: 10000 })
+  // The drawer polls and the mock answers Failed on the second poll, so the wait needs more
+  // than its 1 s default.
+  await waitFor(() => expect(drawer.getAllByText("Failed").length).toBeGreaterThan(0), { timeout: 5000 })
   expect(fetch.mock.calls.filter(([path]) => path === workflowPath).length).toBeGreaterThan(readsBefore)
   expect(polls).toBeGreaterThan(0)
 }, 15000)
@@ -2579,7 +2587,7 @@ test("a live terminal job retries the history read until the record turns termin
   expect(await drawer.findByRole("button", { name: "Save as artifact" }, { timeout: 4000 })).toBeVisible()
   expect(reads).toBe(2)
   // The record is terminal, so the polling has stopped.
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(2)
   expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/job-history/bake-uid?group=lab")
 })
@@ -2595,8 +2603,8 @@ test("a live terminal job stops polling after the history read keeps failing", a
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
   expect(await drawer.findByText("No pods")).toBeVisible()
   // The initial read and every poll spend one shared budget of ten attempts.
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(10)
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
@@ -2630,13 +2638,13 @@ test("a spent discovery budget does not fetch again when the drawer reopens", as
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   // Reopening the drawer with the failed read cached must not spend an eleventh request.
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
   expect(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 })).toBeVisible()
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(10)
 }, 30000)
 
@@ -2674,8 +2682,8 @@ test("gone reads do not spend the live discovery budget", async () => {
   fireEvent.click(within(await screen.findByRole("row", { name: /train.*Succeeded/ }, { timeout: 4000 })).getByRole("link", { name: "train" }))
   const drawer = within(await screen.findByRole("dialog", { name: "train" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(liveReads).toBe(10), { timeout: 21000 })
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await waitFor(() => expect(liveReads).toBe(10), { timeout: 5000 })
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(liveReads).toBe(10)
   expect(goneReads).toBe(2)
 }, 30000)
@@ -2692,13 +2700,13 @@ test("a spent discovery budget stays spent after the group scope resolves", asyn
   })
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   // A refresh marks every query stale, and the group scope flipping between unresolved and
   // resolved re-enables the query: a spent budget issues no request through either.
   client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "api" })
   rerenderPending(true)
   rerenderPending(false)
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(10)
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
@@ -2740,13 +2748,13 @@ test("a spent budget issues no request even when the query itself is refetched",
   })
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   // A direct fetch of the history query bypasses `enabled`; the spent budget must still hold.
   // Wait for the query to be idle first, so in-flight deduplication cannot mask a regression.
   const query = historyQuery(client)
   await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
   query.fetch().catch(() => {})
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(10)
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
@@ -2764,7 +2772,7 @@ test("a spent budget survives garbage collection when the drawer reopens", async
   })
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   // The garbage collector removes the history entry itself.
@@ -2775,7 +2783,7 @@ test("a spent budget survives garbage collection when the drawer reopens", async
   fireEvent.click(within(await screen.findByRole("row", { name: /bake/ }, { timeout: 4000 })).getByRole("link", { name: "bake" }))
   const reopened = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await reopened.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(10)
   expect(reopened.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 }, 30000)
@@ -2792,7 +2800,7 @@ test("a refused read never becomes data under the history key", async () => {
   })
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   const query = historyQuery(client)
   await waitFor(() => expect(query.state.fetchStatus).toBe("idle"), { timeout: 4000 })
   query.fetch().catch(() => {})
@@ -2824,7 +2832,7 @@ test("a refused read never blocks or stands in for the gone read", async () => {
   }, "/workloads/jobs/bake?uid=bake-uid")
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }, { timeout: 4000 }))
   expect(await drawer.findByText("No pods", {}, { timeout: 4000 })).toBeVisible()
-  await waitFor(() => expect(reads).toBe(10), { timeout: 21000 })
+  await waitFor(() => expect(reads).toBe(10), { timeout: 5000 })
   // An explicit refetch is refused; cleanup turns the pinned job gone in the same breath, before
   // the refusal has been replaced by anything.
   const query = historyQuery(client)
@@ -2853,7 +2861,7 @@ test("a live terminal job without a retained run directory offers no save and st
   render(<App />)
   const drawer = within(await screen.findByRole("dialog", { name: "bake" }))
   expect(await drawer.findByText("No pods")).toBeVisible()
-  await new Promise((resolve) => setTimeout(resolve, 2300))
+  await new Promise((resolve) => setTimeout(resolve, 100))
   expect(reads).toBe(1)
   expect(drawer.queryByRole("button", { name: "Save as artifact" })).toBeNull()
 })
