@@ -5268,14 +5268,25 @@ test("internal legacy group IDs stay out of the edit dialog and the member sheet
 
 test("a members sheet slides out with its content and reopens with fresh state", async () => {
   history.replaceState({}, "", "/admin/groups")
-  mockGroups()
+  // Plain mockAPI: mockGroups' built-in membership handler would answer the PUT with 204.
+  mockAPI(admin, {
+    "/api/v1/admin/groups": [{
+      id: "lab", display_name: "Lab", description: "", cluster_queue: "", cohort: "", allowed_datasets: [], datasets_overridden: false,
+      billing_state: "normal", balance_micros: 0,
+      members: [{ tenant_id: "local", username: "riley", role: "admin" }, { tenant_id: "external", username: "lee", role: "member" }],
+    }],
+    "PUT /api/v1/groups/lab/members/external": () => Response.json({ error: { message: "Not allowed" } }, { status: 403 }),
+  })
   const styles = stubSheetAnimation()
   render(<App />)
   const dialog = await openGroupAction("Lab", "Members")
-  // Leave the form mid-session: the admin role picked for the next member.
+  // Leave the form mid-session: the admin role picked for the next member and a failed
+  // mutation's error on screen.
   fireEvent.keyDown(dialog.getByRole("combobox", { name: "Role" }), { key: "Enter" })
   fireEvent.click(await screen.findByRole("option", { name: "Admin" }))
   expect(dialog.getByRole("combobox", { name: "Role" })).toHaveTextContent("Admin")
+  fireEvent.click(dialog.getByRole("button", { name: "Make admin" }))
+  expect(await dialog.findByRole("alert")).toBeVisible()
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Members of Lab" }), { key: "Escape" })
   // The closing sheet keeps its content for the slide-out.
   expect(screen.getByRole("dialog", { name: "Members of Lab" })).toBeVisible()
@@ -5286,6 +5297,26 @@ test("a members sheet slides out with its content and reopens with fresh state",
   const reopened = await openGroupAction("Lab", "Members")
   expect(reopened.getByRole("combobox", { name: "Role" })).toHaveTextContent("Member")
   expect(reopened.queryByRole("alert")).toBeNull()
+  styles.mockRestore()
+})
+
+test("a group administrator's members sheet reopens without the typed username", async () => {
+  history.replaceState({}, "", "/admin/groups")
+  mockAPI(labAdmin, {
+    "/api/v1/groups": labAdminMemberships,
+    "/api/v1/groups/lab": () => Response.json(labRoster()),
+  })
+  const styles = stubSheetAnimation()
+  render(<App />)
+  const dialog = await openGroupAction("Lab", "Members")
+  fireEvent.change(dialog.getByLabelText("Add member by username"), { target: { value: "someone" } })
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Members of Lab" }), { key: "Escape" })
+  expect(screen.getByRole("dialog", { name: "Members of Lab" })).toBeVisible()
+  screen.getByRole("dialog", { name: "Members of Lab" })
+    .dispatchEvent(Object.assign(new Event("animationend"), { animationName: "slide-out-to-right" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Members of Lab" })).toBeNull())
+  const reopened = await openGroupAction("Lab", "Members")
+  expect(reopened.getByLabelText("Add member by username")).toHaveValue("")
   styles.mockRestore()
 })
 

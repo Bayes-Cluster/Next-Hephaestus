@@ -119,9 +119,12 @@ function Members({ group, open, onClose, refresh, opener, platform }: { group: G
   const [remove, setRemove] = useState<Member>()
   // The sheet stays mounted while it slides out, so state survives the close; every
   // opening must start from the initial form state, never from the last session's.
+  // query feeds search through a debounce, so both are reset together.
   useEffect(() => {
     if (open) {
       setUser("")
+      setQuery("")
+      setSearch("")
       setRole("member")
       setBusy(false)
       setError("")
