@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +100,88 @@ func (t oidcFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	w := httptest.NewRecorder()
 	t.handler.ServeHTTP(w, r)
 	return w.Result(), nil
+}
+
+func TestNewVerifierScopesFollowDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		offlineAccess   bool
+		scopesSupported bool
+	}{
+		{"advertises offline_access", true, true},
+		{"lists scopes without offline_access", false, true},
+		{"no scopes_supported", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const issuer = "https://issuer.example"
+			doc := map[string]any{"issuer": issuer}
+			if tc.scopesSupported {
+				supported := []string{"openid", "profile", "email", "groups"}
+				if tc.offlineAccess {
+					supported = append(supported, "offline_access")
+				}
+				doc["scopes_supported"] = supported
+			}
+			provider := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(doc)
+			})
+			ctx := oidc.ClientContext(t.Context(), &http.Client{Transport: oidcFixtureTransport{provider}})
+			v, err := NewVerifier(ctx, config.Auth{IssuerURL: issuer, Audience: "heph", UsernameClaim: "preferred_username", GroupsClaim: "groups"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append([]string(nil), DefaultOAuthScopes...)
+			if tc.offlineAccess {
+				want = append(want, "offline_access")
+			}
+			if !slices.Equal(v.scopes, want) {
+				t.Fatalf("scopes = %q, want %q", v.scopes, want)
+			}
+		})
+	}
+}
+
+// TestBrowserLoginAuthorizeScopeFollowsDiscovery drives the browser Login path
+// and checks the /authorize scope parameter, guarding the invariant that CLI
+// and browser flows request identical scopes.
+func TestBrowserLoginAuthorizeScopeFollowsDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		offlineAccess bool
+	}{
+		{"advertises offline_access", true},
+		{"without offline_access", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const issuer = "https://issuer.example"
+			doc := map[string]any{"issuer": issuer}
+			if tc.offlineAccess {
+				doc["scopes_supported"] = []string{"openid", "profile", "email", "groups", "offline_access"}
+			}
+			provider := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(doc)
+			})
+			ctx := oidc.ClientContext(t.Context(), &http.Client{Transport: oidcFixtureTransport{provider}})
+			v, err := NewVerifier(ctx, config.Auth{IssuerURL: issuer, ClientID: "browser", Audience: "heph", UsernameClaim: "preferred_username", GroupsClaim: "groups"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, authorizeURL, err := v.Login("https://console.example.com", "/workloads")
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(authorizeURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope := u.Query().Get("scope")
+			if strings.Contains(scope, "offline_access") != tc.offlineAccess {
+				t.Fatalf("authorize scope = %q, offline_access present = %v, want %v", scope, strings.Contains(scope, "offline_access"), tc.offlineAccess)
+			}
+		})
+	}
 }
 
 func TestCredentialsPathXDG(t *testing.T) {

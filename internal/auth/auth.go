@@ -17,8 +17,27 @@ import (
 // such as Gitea do not reject a second flow for the same client with different scopes.
 var DefaultOAuthScopes = []string{oidc.ScopeOpenID, "profile", "email", "groups"}
 
+// oauthScopes extends DefaultOAuthScopes with offline_access when the provider
+// discovery advertises it, so providers such as Authentik issue refresh tokens
+// the CLI can renew credentials with. Providers that do not advertise it keep
+// the default set unchanged. Both flows must request the same scopes.
+func oauthScopes(provider *oidc.Provider) []string {
+	var meta struct {
+		ScopesSupported []string `json:"scopes_supported"`
+	}
+	if provider != nil && provider.Claims(&meta) == nil {
+		for _, scope := range meta.ScopesSupported {
+			if scope == "offline_access" {
+				return append(append([]string(nil), DefaultOAuthScopes...), "offline_access")
+			}
+		}
+	}
+	return append([]string(nil), DefaultOAuthScopes...)
+}
+
 type Verifier struct {
 	cfg      config.Auth
+	scopes   []string
 	oidc     *oidc.IDTokenVerifier
 	browser  *oidc.IDTokenVerifier
 	mcp      *oidc.IDTokenVerifier
@@ -30,7 +49,7 @@ func NewVerifier(ctx context.Context, cfg config.Auth) (*Verifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &Verifier{cfg: cfg, oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
+	v := &Verifier{cfg: cfg, scopes: oauthScopes(provider), oidc: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
 		browser: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}), endpoint: provider.Endpoint()}
 	v.mcp = v.oidc
 	if cfg.MCPAudience != "" && cfg.MCPAudience != cfg.Audience {
@@ -44,7 +63,7 @@ func NewStaticVerifier(cfg config.Auth) (*Verifier, error) {
 	if len(cfg.DevStaticTokens) == 0 {
 		return nil, errors.New("offline mode requires configured dev_static_tokens")
 	}
-	return &Verifier{cfg: cfg}, nil
+	return &Verifier{cfg: cfg, scopes: append([]string(nil), DefaultOAuthScopes...)}, nil
 }
 
 func SanitizeUsername(raw string) (string, error) {

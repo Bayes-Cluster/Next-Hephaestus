@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,20 @@ func oauthConfig(ctx context.Context, issuer, clientID string) (*oidc.Provider, 
 	}
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
-	return provider, &oauth2.Config{ClientID: clientID, Endpoint: endpoint, Scopes: append([]string(nil), DefaultOAuthScopes...)}, nil
+	return provider, &oauth2.Config{ClientID: clientID, Endpoint: endpoint, Scopes: oauthScopes(provider)}, nil
+}
+
+// authorizeError reports an authorization the provider rejected. It carries the
+// OAuth error and error_description parameters so the user sees why.
+type authorizeError struct {
+	reason, description string
+}
+
+func (e *authorizeError) Error() string {
+	if e.description == "" {
+		return e.reason
+	}
+	return e.reason + ": " + e.description
 }
 
 func Login(ctx context.Context, serverURL, issuer, clientID string, openURL func(string)) (*Credentials, error) {
@@ -98,6 +112,28 @@ func Login(ctx context.Context, serverURL, issuer, clientID string, openURL func
 	if err != nil {
 		return nil, err
 	}
+	token, err := authorize(ctx, cfg, openURL)
+	var rejected *authorizeError
+	if errors.As(err, &rejected) && rejected.reason == "invalid_scope" && slices.Contains(cfg.Scopes, "offline_access") {
+		// Providers may advertise offline_access yet reject it for a specific
+		// client; redo the flow once without it so login still succeeds.
+		retry := *cfg
+		retry.Scopes = slices.DeleteFunc(slices.Clone(cfg.Scopes), func(scope string) bool { return scope == "offline_access" })
+		token, err = authorize(ctx, &retry, openURL)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := &Credentials{Server: strings.TrimRight(serverURL, "/"), Issuer: issuer, ClientID: clientID}
+	if err := c.updateToken(ctx, provider, token); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// authorize runs one PKCE authorization flow against cfg and returns the token
+// from the code exchange, opening the browser via openURL.
+func authorize(ctx context.Context, cfg *oauth2.Config, openURL func(string)) (*oauth2.Token, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -123,7 +159,10 @@ func Login(ctx context.Context, serverURL, issuer, clientID string, openURL func
 			return
 		}
 		out := callback{code: q.Get("code")}
-		if out.code == "" || q.Get("error") != "" {
+		switch {
+		case q.Get("error") != "":
+			out.err = &authorizeError{reason: q.Get("error"), description: q.Get("error_description")}
+		case out.code == "":
 			out.err = errors.New("OAuth authorization was denied")
 		}
 		select {
@@ -146,25 +185,20 @@ func Login(ctx context.Context, serverURL, issuer, clientID string, openURL func
 		if out.err != nil {
 			return nil, out.err
 		}
-		token, err := cfg.Exchange(ctx, out.code, oauth2.VerifierOption(verifier))
-		if err != nil {
-			return nil, err
-		}
-		c := &Credentials{Server: strings.TrimRight(serverURL, "/"), Issuer: issuer, ClientID: clientID}
-		if err := c.updateToken(ctx, provider, token); err != nil {
-			return nil, err
-		}
-		return c, nil
+		return cfg.Exchange(ctx, out.code, oauth2.VerifierOption(verifier))
 	}
 }
 
 func (c *Credentials) Refresh(ctx context.Context) (bool, error) {
-	refreshAfter := time.Now().Add(30 * time.Second)
+	refreshAfter := time.Now().Add(5 * time.Minute)
 	if c.Token.Valid() && (c.Token.Expiry.IsZero() || c.Token.Expiry.After(refreshAfter)) && c.IDExpiry.After(refreshAfter) {
 		return false, nil
 	}
 	if c.Token.RefreshToken == "" && c.Token.Valid() && c.IDExpiry.After(time.Now()) {
 		return false, nil
+	}
+	if c.Token.RefreshToken == "" {
+		return false, errors.New("credentials cannot be renewed: the provider did not issue a refresh token, run heph login again")
 	}
 	provider, cfg, err := oauthConfig(ctx, c.Issuer, c.ClientID)
 	if err != nil {
@@ -174,6 +208,11 @@ func (c *Credentials) Refresh(ctx context.Context) (bool, error) {
 	expired.Expiry = time.Now().Add(-time.Hour)
 	token, err := cfg.TokenSource(ctx, &expired).Token()
 	if err != nil {
+		// Another heph process may have refreshed first and rotated the refresh
+		// token; if the stored credentials are still usable, keep them.
+		if c.Token.Valid() && c.IDExpiry.After(time.Now()) {
+			return false, nil
+		}
 		return false, err
 	}
 	if err := c.updateToken(ctx, provider, token); err != nil {
