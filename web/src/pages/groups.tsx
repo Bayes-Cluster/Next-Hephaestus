@@ -155,7 +155,7 @@ function Members({ group, onClose, refresh, opener, platform }: { group: Group; 
     return match[0].id
   }
 
-  return <Sheet open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
+  return <Sheet modal={false} open onOpenChange={(open) => { if (!open && !busy && !remove) onClose() }}>
     <DetailSheet title={`Members of ${group.display_name}`} description={groupDescription(group.id)} onCloseAutoFocus={(event) => {
       if (!opener?.isConnected) return
       event.preventDefault()

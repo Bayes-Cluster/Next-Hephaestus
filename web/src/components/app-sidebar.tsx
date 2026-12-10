@@ -1,10 +1,12 @@
-import { Check, ChevronsUpDown, LogOut, Settings, UsersRound, type LucideIcon } from "lucide-react"
-import { useState } from "react"
-import { PersonalSettings } from "@/components/personal-settings"
-import { NavLink } from "react-router"
+import { Check, ChevronsUpDown, LogOut, RefreshCw, Search, Settings, UsersRound, type LucideIcon } from "lucide-react"
+import { useState, type MouseEvent } from "react"
 import { Brand } from "@/components/brand"
 import { GroupName } from "@/components/dashboard"
+import { PersonalSettings } from "@/components/personal-settings"
+import { ThemeSwitcher } from "@/components/theme-switcher"
+import { NavLink } from "react-router"
 import { UserAvatar } from "@/components/user-avatar"
+import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
 import type { GroupScope } from "@/lib/groups"
@@ -21,10 +23,10 @@ function GroupSwitcher({ scope }: { scope: GroupScope }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton type="button" data-group-switcher aria-label={label} title={label} disabled={!scope.memberships.length}
-          className="h-10 data-[state=open]:bg-sidebar-accent">
+          className="data-[state=open]:bg-sunken">
           <UsersRound />
-          <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{active?.display_name ?? label}</span>
-          <ChevronsUpDown className="text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
+          <span className="flex-1 truncate">{active?.display_name ?? label}</span>
+          <ChevronsUpDown className="text-ink-2" />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent data-group-switcher side={mobile ? "bottom" : "right"} align="start" sideOffset={8} className="min-w-48">
@@ -33,7 +35,7 @@ function GroupSwitcher({ scope }: { scope: GroupScope }) {
           <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             {membership.status === "archived" && "archived"}
             {membership.default && "default"}
-            {membership.id === active?.id && <Check className="text-foreground" />}
+            {membership.id === active?.id && <Check className="text-ink" />}
           </span>
         </DropdownMenuItem>)}
       </DropdownMenuContent>
@@ -47,10 +49,10 @@ function NavUser({ me, onLogout }: UserMenuProps) {
   const { mobile } = useSidebar()
   return <><DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <SidebarMenuButton type="button" aria-label={label} title={label} className="h-10 data-[state=open]:bg-sidebar-accent">
+      <SidebarMenuButton type="button" aria-label={label} title={label} className="data-[state=open]:bg-sunken">
         <UserAvatar account={me} className="size-6 shrink-0" />
-        <span className="flex-1 truncate group-data-[state=collapsed]/sidebar:sr-only">{me.username}</span>
-        <ChevronsUpDown className="ml-auto text-muted-foreground group-data-[state=collapsed]/sidebar:hidden" />
+        <span className="flex-1 truncate font-medium">{me.username}</span>
+        <ChevronsUpDown className="text-ink-2" />
       </SidebarMenuButton>
     </DropdownMenuTrigger>
     <DropdownMenuContent side={mobile ? "top" : "right"} align="end" sideOffset={8} className="min-w-40">
@@ -69,31 +71,55 @@ function NavUser({ me, onLogout }: UserMenuProps) {
 
 type NavItem = { path: string; title: string; icon: LucideIcon }
 
-export function AppSidebar({ groups, me, scope, onLogout }: UserMenuProps & {
+export function AppSidebar({ groups, me, scope, onLogout, onRefresh, dark, onTheme, onSearch }: UserMenuProps & {
   groups: { label: string; items: NavItem[] }[]
   // A scope is given when the account may act under a group.
   scope?: GroupScope
+  onRefresh: () => void
+  dark: boolean
+  onTheme: () => void
+  onSearch: () => void
 }) {
   const { setMobileOpen } = useSidebar()
-  return <Sidebar collapsible="icon">
-    <SidebarHeader className="flex h-14 shrink-0 justify-center border-b px-4 group-data-[state=collapsed]/sidebar:px-3.5"><Brand compact /></SidebarHeader>
+  // Plain left clicks navigate; the mobile sheet closes so the page shows.
+  const close = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setMobileOpen(false)
+  }
+  return <Sidebar>
+    <SidebarHeader className="grid gap-1">
+      <SidebarMenu><SidebarMenuItem>
+        <SidebarMenuButton asChild className="px-1.5">
+          <NavLink to="/overview" onClick={close} className="hover:bg-sunken"><Brand /></NavLink>
+        </SidebarMenuButton>
+      </SidebarMenuItem></SidebarMenu>
+      <SidebarMenu><SidebarMenuItem>
+        <SidebarMenuButton type="button" onClick={onSearch} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" title="Search">
+          <Search /><span className="flex-1">Search</span>
+          <kbd className="rounded-xs border border-line bg-surface px-1 py-0.5 font-mono text-xs font-medium text-ink-2">⌘K</kbd>
+        </SidebarMenuButton>
+      </SidebarMenuItem></SidebarMenu>
+      {scope && <GroupSwitcher scope={scope} />}
+    </SidebarHeader>
     <SidebarContent>
-      {scope && <div className="px-2"><GroupSwitcher scope={scope} /></div>}
       {groups.map(({ label, items }) => <SidebarGroup key={label} as="nav" aria-label={label}>
         <SidebarGroupLabel>{label}</SidebarGroupLabel>
         <SidebarMenu>
           {items.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
-            <SidebarMenuButton asChild tooltip={title} className="aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-accent-ink">
-              <NavLink to={path} onClick={(event) => {
-                if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setMobileOpen(false)
-              }}>
-                <Icon /><span className="truncate group-data-[state=collapsed]/sidebar:sr-only">{title}</span>
+            <SidebarMenuButton asChild>
+              <NavLink to={path} onClick={close}>
+                <Icon /><span className="truncate">{title}</span>
               </NavLink>
             </SidebarMenuButton>
           </SidebarMenuItem>)}
         </SidebarMenu>
       </SidebarGroup>)}
     </SidebarContent>
-    <SidebarFooter><SidebarMenu><SidebarMenuItem><NavUser me={me} onLogout={onLogout} /></SidebarMenuItem></SidebarMenu></SidebarFooter>
+    <SidebarFooter className="grid gap-1">
+      <div className="flex items-center gap-0.5">
+        <Button type="button" size="icon" variant="ghost" aria-label="Refresh" title="Refresh" onClick={onRefresh}><RefreshCw /></Button>
+        <ThemeSwitcher dark={dark} onTheme={onTheme} />
+      </div>
+      <SidebarMenu><SidebarMenuItem><NavUser me={me} onLogout={onLogout} /></SidebarMenuItem></SidebarMenu>
+    </SidebarFooter>
   </Sidebar>
 }

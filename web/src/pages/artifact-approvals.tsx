@@ -50,7 +50,7 @@ export function ArtifactApprovals({ refresh }: { refresh: () => void }) {
         Require approval for public publishing
       </label>}
     </QueryState>
-    <h2 className="text-base font-semibold">Pending approval</h2>
+    <h2 className="text-heading font-semibold">Pending approval</h2>
     <QueryState query={pending}>
       <DataTable columns={approvalColumns} data={pending.data} rowId={(v) => v.id}
         pageSize={pageSize} empty="No pending requests" actions={{ render: (v) =>

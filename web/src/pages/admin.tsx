@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Cpu, Ellipsis, ExternalLink, ListTodo, Plus, Server, UsersRound } from "lucide-react"
-import { Choice, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, MetricCards, numeric, PageToolbar, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Ellipsis, ExternalLink, Plus } from "lucide-react"
+import { Choice, ConfirmDialog, DetailSheet, ErrorAlert, FormDialog, formText, MetricStrip, numeric, PageToolbar, pageSize, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
@@ -202,7 +202,7 @@ const queueColumn = dataTableColumns<QueueInfo>()
 const queueColumns = queueColumn.columns([
   queueColumn.accessor("name", { header: "Queue", meta: { className: "font-medium" }, cell: ({ row: { original: queue } }) =>
     Object.values(queue.nominal_quota ?? {}).some((resources) => Object.keys(resources).length > 0)
-      ? <Sheet>
+      ? <Sheet modal={false}>
         <SheetTrigger asChild><Button variant="link" className="h-auto whitespace-normal p-0 text-left wrap-anywhere">{queue.name}</Button></SheetTrigger>
         <DetailSheet title={queue.name}><QueueBars queue={queue} /></DetailSheet>
       </Sheet>
@@ -225,11 +225,11 @@ export function Cluster() {
   const pending = queues.reduce((total, queue) => total + queue.pending_workloads, 0)
   const queued = queues.reduce((total, queue) => total + Math.max(queue.reserving_workloads ?? 0, queue.admitted_workloads), pending)
   return <QueryState query={query}>{fleet && <>
-    <MetricCards metrics={[
-      { label: "Ready Nodes", value: `${nodes.filter((node) => node.ready).length} / ${nodes.length}`, icon: <Server /> },
-      { ...gpuMetric(fleet), icon: <Cpu /> },
-      { label: "Queue Workloads", value: number(queued), icon: <ListTodo />, subtitle: `${pending} pending` },
-      { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—", icon: <UsersRound /> },
+    <MetricStrip metrics={[
+      { label: "Ready Nodes", value: `${nodes.filter((node) => node.ready).length} / ${nodes.length}` },
+      gpuMetric(fleet),
+      { label: "Queue Workloads", value: number(queued), subtitle: `${pending} pending` },
+      { label: "Active Tenants", value: tenants.data ? (tenants.data.tenants ?? []).filter((tenant) => tenant.id && tenant.status === "active").length : "—" },
     ]} />
     <Section title="GPU Fleet"><GpuFleet fleet={fleet} /></Section>
     <Section title="Kueue ClusterQueues">
@@ -255,7 +255,7 @@ const auditColumns = auditColumn.columns([
   auditColumn.accessor("target", { header: "Target", meta: { className: numeric } }),
   auditColumn.display({ id: "detail", header: "Detail", cell: ({ row: { original: entry } }) => {
     const detail = auditDetail(entry)
-    return detail ? <Sheet>
+    return detail ? <Sheet modal={false}>
       <SheetTrigger asChild><Button size="sm" variant="outline">View details</Button></SheetTrigger>
       <DetailSheet title="Audit details" description={`${entry.actor} · ${entry.action} · ${entry.target}`}>
         <pre className="rounded-md border bg-muted/50 p-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere">{detail}</pre>

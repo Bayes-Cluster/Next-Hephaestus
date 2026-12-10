@@ -63,7 +63,7 @@ export function PersonalSettings({ onClose }: { onClose: () => void }) {
   // must not discard it: only the Done button does.
   const keepSecret = (open: boolean) => { if (!open && !secret) onClose() }
   return <Dialog open onOpenChange={keepSecret}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+    <DialogContent className="max-h-[90dvh] overflow-y-auto"
       onInteractOutside={(event) => { if (secret) event.preventDefault() }}
       onEscapeKeyDown={(event) => { if (secret) event.preventDefault() }}>
       <DialogHeader>

@@ -166,7 +166,7 @@ export function DevPodDetail({ path, group, onCreated }: { path: string; group?:
         {pod.ports.map((port) => <li key={port}>{(pod.status === "Running" || pod.stop_reason === "idle") ? <a
           href={`/auth/app-redirect?${new URLSearchParams({ devpod: pod.name, port: String(port) })}`}
           target="_blank" rel="noopener noreferrer" aria-label={`Open port ${port}`}
-          className="inline-flex items-center gap-1 underline underline-offset-4">
+          className="inline-flex items-center gap-1 hover:underline underline-offset-4">
           {port}<ArrowUpRight className="size-3" aria-hidden="true" />
         </a> : port}</li>)}
       </ul> : "None"}</DetailField>
@@ -303,7 +303,7 @@ function DevPodMetrics({ path }: { path: string }) {
   const pod = query.data?.pods?.[0]
   const sample = pod?.sample
   return <section className="space-y-2 border-t pt-3">
-    <h3 className="text-sm font-semibold">Metrics</h3>
+    <h3 className="text-heading font-semibold">Metrics</h3>
     <QueryState query={query}>
       {sample ? <>
         <dl className="grid grid-cols-3 gap-3">

@@ -307,7 +307,7 @@ export function Artifacts({ refresh, me, group, scope }: PageProps) {
         </QueryState>}
       </TabsContent>)}
     </Tabs>
-    <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
+    <Sheet modal={false} open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
       <DetailSheet title={a?.name ?? "Artifact details"} description={a?.owner}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

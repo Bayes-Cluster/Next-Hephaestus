@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { Activity, ChevronDown, Coins, Copy, Terminal, Wallet } from "lucide-react"
+import { ChevronDown, Copy, Terminal } from "lucide-react"
 import { Link } from "react-router"
-import { copyWithToast, ErrorAlert, GroupName, MetricCards, numeric, QueryState, Section, Status } from "@/components/dashboard"
+import { copyWithToast, ErrorAlert, GroupName, MetricStrip, numeric, QueryState, Section, Status } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -29,7 +29,7 @@ export interface PageProps {
 export function QueueBars({ queue }: { queue: QueueInfo }) {
   const entries = Object.entries(queue.nominal_quota ?? {}).flatMap(([flavor, resources]) =>
     Object.entries(resources).map(([name, limit]) => ({ flavor, name, limit, used: queue.usage?.[flavor]?.[name] })))
-  return <Card className="gap-4 rounded-lg p-4 shadow-xs">
+  return <Card className="gap-4 rounded-lg p-4">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <span className="min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]">{queue.name}</span>
       <span className="text-xs text-muted-foreground"><span className={numeric}>{queue.admitted_workloads}</span> admitted{queue.reserving_workloads != null && <> · <span className={numeric}>{queue.reserving_workloads}</span> reserving</>} · <span className={numeric}>{queue.pending_workloads}</span> pending</span>
@@ -85,7 +85,7 @@ function Connect() {
 
   return <Collapsible className="rounded-lg border bg-card">
     <CollapsibleTrigger asChild>
-      <Button variant="ghost" className="group h-10 w-full justify-start px-3">
+      <Button variant="ghost" className="group h-8 w-full justify-start px-3">
         <Terminal className="text-muted-foreground" />Connect<ChevronDown className="ml-auto text-muted-foreground group-data-[state=open]:rotate-180" />
       </Button>
     </CollapsibleTrigger>
@@ -169,7 +169,7 @@ function activeWorkloads(jobs: JobInfo[], devPods: DevPodRow[], workflows: Workf
 const workloadColumn = dataTableColumns<ActiveWorkload>()
 const runningColumns = [
   workloadColumn.display({ id: "name", header: "Name", meta: { className: "w-64 font-medium" },
-    cell: ({ row: { original } }) => <Link className="underline underline-offset-4" to={original.to} state={{ fromWorkloadList: true }}>{original.name}</Link> }),
+    cell: ({ row: { original } }) => <Link className="font-medium hover:underline underline-offset-4" to={original.to} state={{ fromWorkloadList: true }}>{original.name}</Link> }),
   workloadColumn.display({ id: "type", header: "Type", meta: { className: "w-44" },
     cell: ({ row: { original } }) => workloadTypes[original.kind] ?? original.kind }),
   workloadColumn.display({ id: "status", header: "Status", meta: { className: "w-56" },
@@ -204,10 +204,10 @@ export function Overview({ group, scope }: PageProps) {
     ? activeWorkloads(jobs.data ?? [], devPods.data ?? [], workflows.data ?? [], group) : undefined
 
   return <>
-    <MetricCards metrics={[
-      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency, { compact: true }), icon: <Wallet />, to: group ? "/billing" : undefined },
-      { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency, { compact: true }), icon: <Coins />, to: group ? "/billing" : undefined },
-      { label: "Active Workloads", value: active, icon: <Activity />, to: "/workloads" },
+    <MetricStrip metrics={[
+      { label: "Credit Balance", value: formatCredits(billing.data?.balance_micros, billing.data?.currency, { compact: true }), to: group ? "/billing" : undefined },
+      { label: "Monthly Spend", value: formatCredits(billing.data?.month_spend_micros, billing.data?.currency, { compact: true }), to: group ? "/billing" : undefined },
+      { label: "Active Workloads", value: active, to: "/workloads" },
     ]} />
     {([["Billing", billing], ["Usage", usage]] as const).map(([label, query]) =>
       query.error && <QueryState key={label} query={{ ...query, error: `${label}: ${query.error}` }}>{null}</QueryState>)}

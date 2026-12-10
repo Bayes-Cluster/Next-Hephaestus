@@ -23,11 +23,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test("a status badge repeats its tone as a dot that assistive technology skips", () => {
+test("a status repeats its tone as a dot that assistive technology skips", () => {
   render(<Status value="Running" />)
-  const badge = screen.getByText("Running")
-  expect(badge.textContent).toBe("Running")
-  expect(badge.querySelector("span[aria-hidden=true]")).toHaveClass("bg-current")
+  const status = screen.getByText("Running")
+  expect(status.textContent).toBe("Running")
+  expect(status.parentElement?.querySelector("span[aria-hidden=true]")).toHaveClass("bg-positive")
 })
 
 test("the first load shows a skeleton in place of the content", () => {

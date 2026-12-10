@@ -167,7 +167,7 @@ export function JobDetail({ path, onJobRemoved, expectedUID, group, pending, mem
       {job.admission?.cluster_queue && <DetailField label="Cluster queue">{job.admission.cluster_queue}</DetailField>}
     </dl>
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">Pods</h3>
+      <h3 className="text-heading font-semibold">Pods</h3>
       {job.pods?.length ? <ul className="divide-y rounded-md border">
         {job.pods.map((pod) => <li key={pod.uid || pod.name} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -202,7 +202,7 @@ function JobTabs({ job, group, children, actions, live = false, onMetricsOpen }:
     onMetricsOpen?.(value === "metrics")
   }}>
     <div className="flex items-center justify-between gap-2">
-      <TabsList aria-label="Job details" className="group-data-[orientation=horizontal]/tabs:h-8">
+      <TabsList aria-label="Job details" variant="line">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="metrics" disabled={!job.uid || !group}>Metrics</TabsTrigger>
       </TabsList>
@@ -347,7 +347,7 @@ export function WorkflowDetail({ path, onDeleted }: DetailProps & { onDeleted: (
         </DropdownMenuContent>
       </DropdownMenu>
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold">Nodes</h3>
+        <h3 className="text-heading font-semibold">Nodes</h3>
         {nodes?.length ? <ul className="divide-y rounded-md border">
           {nodes.map((node) => <li key={node.id} className="space-y-1 px-3 py-2 text-sm wrap-anywhere">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -381,7 +381,7 @@ function PodMetrics({ path }: DetailProps) {
   const query = useQuery<WorkloadMetrics>(path)
   const pods = query.data?.pods
   return <section aria-labelledby="job-metrics" className="space-y-2">
-    <h3 id="job-metrics" className="text-sm font-semibold">Pod resource usage</h3>
+    <h3 id="job-metrics" className="text-heading font-semibold">Pod resource usage</h3>
     <QueryState query={query} loadingText="Loading metrics…">
       {pods?.length ? <ul className="divide-y rounded-md border">
         {pods.map(({ pod, sample, status }) => <li key={pod} className="space-y-2 px-3 py-2 text-sm wrap-anywhere">

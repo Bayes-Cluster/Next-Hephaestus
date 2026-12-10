@@ -319,7 +319,7 @@ test.each([{ namespace: "other" }, { id: "new-id" }])("dashboard replaces the st
   const me = { ...member, id: "old-id" }
   const fetch = mockAPI(me)
   render(<App />)
-  const refresh = await screen.findByRole("button", { name: "Refresh" })
+  const refresh = (await screen.findAllByRole("button", { name: "Refresh" }))[0]
   const [original] = streams
   expect(original).toBeDefined()
 
@@ -605,7 +605,7 @@ test.each([
   expect(await row.findByText("2 GiB")).toBeVisible()
 
   volumes = [{ ...volumes[0], mounted_by: [] }]
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement())
   fireEvent.click(await openStorageActions("cache"))
   const confirm = within(screen.getByRole("dialog", { name: "Delete cache?" }))
@@ -630,7 +630,7 @@ test("volumes show list errors and a delete conflict after a workload mounts the
   expect(await screen.findByRole("alert")).toHaveTextContent("Storage is unavailable")
   expect(screen.queryByText("No volumes")).toBeNull()
   unavailable = false
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   fireEvent.click(await openStorageActions("cache"))
   const dialog = within(screen.getByRole("dialog", { name: "Delete cache?" }))
   fireEvent.click(dialog.getByRole("button", { name: "Delete volume" }))
@@ -714,7 +714,7 @@ test("a volume size is sent as the number and unit that were typed, and a failed
 
   // Without the classes the form still opens and says so.
   unavailable = true
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   fireEvent.click(screen.getByRole("button", { name: "Create volume" }))
   const failed = within(screen.getByRole("dialog", { name: "Create volume" }))
   expect(await failed.findByRole("alert")).toHaveTextContent("Storage classes unavailable")
@@ -822,7 +822,7 @@ test("secrets keep failures free of values and cancel without changing the list"
   const panel = within(await openSecrets())
   expect(await panel.findByRole("alert")).toHaveTextContent("Could not load secrets.")
   unavailable = false
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   expect(await panel.findByText("OLD_KEY")).toBeVisible()
 
   const setButton = screen.getByRole("button", { name: "Set secret" })
@@ -912,7 +912,7 @@ test("billing trends request daily usage and display GPU-hours from the API", as
     expect(await within(gpu).findByText("Apr 3, 2026 (UTC)")).toBeVisible()
     const usageRequests = () => fetch.mock.calls.map(([path]) => path).filter((path) => String(path).startsWith("/api/v1/billing/usage"))
     expect(usageRequests()).toEqual([dailyPath])
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
     await waitFor(() => expect(usageRequests()).toEqual([dailyPath, dailyPath]))
   } finally {
     width.mockRestore()
@@ -1030,7 +1030,7 @@ test.each([false, true])("DevPod creation reconciles a stale inventory (external
   }
   informerReady = true
   pods[0] = { ...pods[0], status: "Running" }
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   expect(await within(row).findByText("Running")).toBeVisible()
 })
 
@@ -1086,7 +1086,7 @@ test.each([
     expect(await screen.findByText("No devpods")).toBeVisible()
     expect(location.pathname).toBe("/workloads/devpods")
     replacement = { ...studioPod, uid: "studio-new", status: "Queued" }
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
     const row = (await screen.findByRole("link", { name: "studio" })).closest("tr")!
     expect(within(row).getByText("Queued")).toBeVisible()
   } else {
@@ -1327,7 +1327,7 @@ test("DevPod creation drops an image that left the catalog instead of submitting
   // A refresh brings back the catalog without the chosen image.
   routes["/api/v1/images"] = [{ name: "alpine", image: "alpine:3" }]
   // The open dialog hides the page behind it from assistive technology.
-  fireEvent.click(screen.getByRole("button", { name: "Refresh", hidden: true }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh", hidden: true })[0])
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Image" })).toHaveTextContent("Select image"))
   fireEvent.click(screen.getByRole("button", { name: "Create DevPod" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("Select an image and flavor.")
@@ -1546,7 +1546,7 @@ test.each([undefined, "2026-12-03T00:00:00Z"])("cancelling a Job hides only the 
   expect(screen.queryByRole("link", { name: "train" })).toBeNull()
   expect(location.pathname).toBe("/workloads")
   jobs = [{ ...job, uid: "train-new" }]
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(`${base}/train?uid=train-old`, expect.objectContaining({ method: "DELETE" }))
 })
@@ -1678,7 +1678,7 @@ test("a Job confirmation cannot submit during detail revalidation", async () => 
   })
   render(<App />)
   const link = await screen.findByRole("link", { name: "train" })
-  const refresh = screen.getByRole("button", { name: "Refresh" })
+  const refresh = screen.getAllByRole("button", { name: "Refresh" })[0]
   fireEvent.click(link)
   await chooseJobAction("Cancel job")
   const confirmation = within(await screen.findByRole("dialog", { name: "Cancel job?" }))
@@ -2259,7 +2259,7 @@ test("Workloads closes old job logs and actions when switching groups", async ()
   expect(screen.queryByText("old group logs")).toBeNull()
   expect(screen.queryByRole("button", { name: "Job actions" })).toBeNull()
   fetch.mockClear()
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain(`${path}&group=research`))
   expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/v1/jobs/train?uid=old")
 })
@@ -2428,7 +2428,7 @@ test("saving a version refreshes the artifact detail warmed under another group"
   expect(await screen.findByText("riley/weights v3 · importing")).toBeVisible()
 
   // Back under research inside the freshness window: the save marked every detail variant stale.
-  fireEvent.click(screen.getByRole("button", { name: "Search" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Search" })[0])
   fireEvent.click(await screen.findByText("Research"))
   history.pushState({}, "", "/artifacts?selected=a1")
   window.dispatchEvent(new PopStateEvent("popstate"))
@@ -2665,7 +2665,7 @@ test("gone reads do not spend the live discovery budget", async () => {
   await waitFor(() => expect(goneReads).toBe(1), { timeout: 4000 })
   expect(await screen.findByText("job not found", {}, { timeout: 4000 })).toBeVisible()
   // A refresh rereads the record once and caches a non-terminal result.
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   await waitFor(() => expect(goneReads).toBe(2), { timeout: 4000 })
   // The live discovery for the same UID and group still owns a full budget.
   liveUp = true
@@ -3220,7 +3220,7 @@ test("a group the viewer loses is left like a group chosen in the switcher", asy
   render(<App />)
   expect(await within(await screen.findByRole("dialog", { name: "train" })).findByText("OOMKilled")).toBeVisible()
   groups = [{ id: "research", display_name: "Research", role: "member", default: true }]
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   // The drawer and the cursor belonged to the group that just left, and no navigation announced it.
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(location.pathname).toBe("/workloads/jobs")
@@ -3339,7 +3339,7 @@ test.each([
   render(<App />)
   const label = "Account menu for riley"
   if (narrow) {
-    const toggle = await screen.findByRole("button", { name: "Toggle Sidebar" })
+    const toggle = await screen.findByRole("button", { name: "Open navigation" })
     expect(screen.queryByRole("button", { name: label })).toBeNull()
     fireEvent.click(toggle)
     expect(within(await screen.findByRole("dialog", { name: "Navigation" })).getByRole("button", { name: label })).toBeVisible()
@@ -3614,7 +3614,7 @@ test("Artifacts dialogs support cancellation, retries, and list refresh", async 
   await waitFor(() => expect(screen.getByRole("button", { name: "Create dataset" })).toHaveFocus())
 
   items.splice(0)
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   expect(await screen.findByText("No datasets")).toBeVisible()
 })
 
@@ -3971,7 +3971,7 @@ test("Overview without active workloads says so in both lists", async () => {
   expect(within(screen.getByRole("region", { name: "Blocked" })).getByText("No blocked workloads")).toBeVisible()
 })
 
-test("admins land on Cluster & GPUs and can collapse and navigate the inset sidebar", async () => {
+test("admins land on Cluster & GPUs and navigate the sidebar", async () => {
   mockAPI(admin, {
     "/api/v1/admin/cluster": {
       nodes: [{ name: "worker", ready: true, gpu_allocatable: "4" }],
@@ -3993,9 +3993,6 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   const quota = within(await screen.findByRole("dialog", { name: "default" }))
   expect(quota.getByText("0.5 cores / 4 cores")).toBeVisible()
   fireEvent.click(quota.getByRole("button", { name: "Close" }))
-  const toggle = screen.getByRole("button", { name: "Toggle Sidebar" })
-  fireEvent.click(toggle)
-  expect(toggle).toHaveAttribute("aria-expanded", "false")
   expect(screen.getByRole("navigation", { name: "Admin" })).toBeVisible()
   const navigation = screen.getByRole("navigation", { name: "Workspace" })
   fireEvent.click(within(navigation).getByRole("link", { name: "Overview" }))
@@ -4003,7 +4000,7 @@ test("admins land on Cluster & GPUs and can collapse and navigate the inset side
   expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeVisible()
   cleanup()
   render(<App />)
-  expect(await screen.findByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "false")
+  expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeVisible()
 })
 
 test("tenant search and the account status filter list matching users", async () => {
@@ -4618,7 +4615,7 @@ test("tenant public approval exemption persists on reload and rolls back on fail
   const app = render(<App />)
   await screen.findByRole("button", { name: "Actions for lee" })
   holdList = true
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0])
   await waitFor(() => expect(listSignal?.aborted).toBe(false))
   const enabled = await openEditor()
   expect(enabled).toBeChecked()

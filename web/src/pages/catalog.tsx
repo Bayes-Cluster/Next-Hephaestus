@@ -274,7 +274,7 @@ function Entries<T extends CatalogEntry>({ collection, title, label, entries, de
           </DropdownMenuContent>
         </DropdownMenu>
       </div> }} />
-    <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
+    <Sheet modal={false} open={Boolean(selected)} onOpenChange={(open) => { if (!open) select() }}>
       {selected && <DetailSheet title={selected.name} description={selected.description} onCloseAutoFocus={(event) => {
         if (!detailOpener.current?.isConnected) return
         event.preventDefault()

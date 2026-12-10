@@ -1,6 +1,6 @@
 import { useState } from "react"
-import { CircleDollarSign, Coins, Gauge, Pencil, Wallet } from "lucide-react"
-import { Choice, FormDialog, formText, GroupName, MetricCards, numeric, QueryState, Section, Status, TextField } from "@/components/dashboard"
+import { Coins, Pencil } from "lucide-react"
+import { Choice, FormDialog, formText, GroupName, MetricStrip, numeric, QueryState, Section, Status, TextField } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { mutate, useQuery } from "@/lib/api"
@@ -131,11 +131,11 @@ export function BillingAdmin({ refresh }: PageProps) {
         <Button size="sm" disabled={!options.length} onClick={() => setSelected("")}><Coins />Grant / Top Up Credits</Button>
     </div>
     <QueryState query={summary}>
-      <MetricCards metrics={[
-        { label: "Total balance", value: formatCredits(data?.total_balance_micros, data?.currency, { compact: true }), icon: <Wallet /> },
-        { label: "Monthly spend", value: formatCredits(data?.month_spend_micros, data?.currency, { compact: true }), icon: <Coins /> },
-        { label: "Total spend", value: formatCredits(data?.total_spend_micros, data?.currency, { compact: true }), icon: <CircleDollarSign /> },
-        { label: "Mode", value: data?.mode ? humanize(data.mode) : "—", icon: <Gauge /> },
+      <MetricStrip metrics={[
+        { label: "Total balance", value: formatCredits(data?.total_balance_micros, data?.currency, { compact: true }) },
+        { label: "Monthly spend", value: formatCredits(data?.month_spend_micros, data?.currency, { compact: true }) },
+        { label: "Total spend", value: formatCredits(data?.total_spend_micros, data?.currency, { compact: true }) },
+        { label: "Mode", value: data?.mode ? humanize(data.mode) : "—" },
       ]} />
       <Section title={rateCard?.version ? `Rate card · Version ${rateCard.version}` : "Rate card"}
         actions={rateCard && <Button size="sm" variant="outline" onClick={() => setEditingRates(true)}><Pencil />Edit rates</Button>}>

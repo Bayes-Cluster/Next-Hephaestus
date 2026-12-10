@@ -36,7 +36,7 @@ type WorkloadRow = WorkloadItem & {
 type WorkloadColumns = React.ComponentProps<typeof DataTable<WorkloadRow>>["columns"]
 const workloadColumns: WorkloadColumns = [
   { accessorKey: "name", header: "Name", meta: { className: "whitespace-normal wrap-anywhere" }, cell: ({ row: { original: item } }) => <div>
-    <Link aria-current={item.active ? "true" : undefined} className="font-medium underline underline-offset-4"
+    <Link aria-current={item.active ? "true" : undefined} className="font-medium hover:underline underline-offset-4"
       to={item.href} state={{ fromWorkloadList: true, workloadGroup: item.workloadGroup }}>{item.name}</Link>
     <div className="text-xs text-muted-foreground">{item.groupLabel}</div>
   </div> },

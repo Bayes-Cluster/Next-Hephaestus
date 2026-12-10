@@ -22,13 +22,13 @@ export function SignIn({ dark, onTheme }: { dark: boolean; onTheme: () => void }
     <div className="absolute top-4 right-4 z-20 sm:top-6 sm:right-6">
       <ThemeSwitcher dark={dark} onTheme={onTheme} />
     </div>
-    <Card className="z-10 w-full max-w-md shadow-md">
+    <Card className="z-10 w-full max-w-sm">
       <CardHeader className="gap-5">
         <Brand />
-        <h1 className="text-2xl font-semibold">Sign in to Hephaestus</h1>
+        <h1 className="text-title leading-tight font-semibold tracking-tight">Sign in to Hephaestus</h1>
       </CardHeader>
       <CardContent>
-        <Button asChild size="lg" className="w-full">
+        <Button asChild className="w-full">
           <a href={`/auth/login?next=${encodeURIComponent(next)}`}>Sign in with OAuth2 <ArrowRight /></a>
         </Button>
       </CardContent>

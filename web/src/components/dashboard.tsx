@@ -3,7 +3,6 @@ import { toast } from "sonner"
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
@@ -56,14 +55,14 @@ export async function copyWithToast(value: string, message = "Copied", container
   }
 }
 
-const statusStyles = {
-  positive: "border-positive/25 bg-positive/10 text-positive",
-  warning: "border-warning/25 bg-warning/10 text-warning",
-  danger: "border-danger/25 bg-danger/10 text-danger",
-  neutral: "border-neutral/25 bg-neutral/10 text-neutral",
+const toneClasses = {
+  positive: "bg-positive",
+  warning: "bg-warning",
+  danger: "bg-danger",
+  neutral: "bg-neutral",
 }
 
-const statusColors: Record<string, keyof typeof statusStyles> = {
+const statusTones: Record<string, keyof typeof toneClasses> = {
   active: "positive", running: "positive", ready: "positive", succeeded: "positive", completed: "positive", normal: "positive", approved: "positive", bound: "positive",
   warning: "warning", pending: "warning", pending_approval: "warning", queued: "warning", waiting: "warning", copying: "warning", importing: "warning", stopping: "warning",
   recovery_paused: "warning", terminating: "warning",
@@ -73,13 +72,13 @@ const statusColors: Record<string, keyof typeof statusStyles> = {
   billing_hold: "danger", max_runtime: "warning", manual: "neutral", idle: "neutral",
 }
 
-// The dot repeats the tone for a scan across rows; the label alone carries the meaning.
+// The dot carries the tone for a scan across rows; the label alone carries the meaning.
 export function Status({ value, title }: { value?: string; title?: string }) {
   const key = value?.trim().toLowerCase().replace(/[ -]/g, "_") ?? ""
-  return key && value ? <Badge title={title} variant="outline" className={cn("rounded-full", statusStyles[statusColors[key] ?? "neutral"])}>
-    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full bg-current",
+  return key && value ? <span title={title} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", toneClasses[statusTones[key] ?? "neutral"],
       ["running", "copying", "importing", "terminating"].includes(key) && "motion-safe:animate-pulse")} />{humanize(value)}
-  </Badge> : <span className="text-muted-foreground">—</span>
+  </span> : <span className="text-muted-foreground">—</span>
 }
 
 export function EmptyState({ title, action, onClearFilters }: { title: string; action?: ReactNode; onClearFilters?: () => void }) {
@@ -98,16 +97,27 @@ export function PageToolbar({ primary, actions, filters }: { primary?: ReactNode
   </div>
 }
 
+// The page title lives in the canvas: one line of context and at most one primary action.
+export function PageHead({ title, context, actions }: { title: ReactNode; context?: ReactNode; actions?: ReactNode }) {
+  return <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+    <div className="min-w-0">
+      <h1 className="text-title leading-tight font-semibold tracking-tight">{title}</h1>
+      {context && <p className="mt-1 text-sm text-ink-2">{context}</p>}
+    </div>
+    {actions && <div className="flex flex-none flex-wrap items-center gap-2">{actions}</div>}
+  </div>
+}
+
 export function DetailSheet({ title, description, wide, children, className, ...props }: Omit<React.ComponentProps<typeof SheetContent>, "side" | "title"> & {
   title: ReactNode; description?: string; wide?: boolean
 }) {
-  return <SheetContent side="right" className={cn("w-full min-w-0 gap-0 bg-card", wide ? "sm:max-w-2xl" : "sm:max-w-xl", className)}
+  return <SheetContent side="right" className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
     {...(!description && { "aria-describedby": undefined })} {...props}>
-    <SheetHeader className="shrink-0 border-b pr-12">
-      <SheetTitle className="wrap-anywhere">{title}</SheetTitle>
-      {description && <SheetDescription>{description}</SheetDescription>}
+    <SheetHeader className="shrink-0 gap-2 border-b pr-12">
+      <SheetTitle className="wrap-anywhere font-mono text-base font-medium">{title}</SheetTitle>
+      {description && <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-0.5">{description}</SheetDescription>}
     </SheetHeader>
-    <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
   </SheetContent>
 }
 
@@ -120,7 +130,7 @@ export function DetailField({ label, children }: { label: ReactNode; children?: 
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   const id = useId()
-  return <section aria-labelledby={id} className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 id={id} className="text-base font-semibold">{title}</h2>{actions}</div>{children}</section>
+  return <section aria-labelledby={id} className="min-w-0 space-y-3"><div className="flex min-h-8 flex-wrap items-center justify-between gap-2"><h2 id={id} className="text-heading font-semibold">{title}</h2>{actions}</div>{children}</section>
 }
 
 // GroupName shows a group under its display name and the ID that addresses it. Groups minted by
@@ -136,32 +146,35 @@ export function GroupName({ name, id, className }: { name: string; id: string; c
 interface Metric {
   label: string
   value: ReactNode
-  icon: ReactNode
-  subtitle?: string
+  subtitle?: ReactNode
   to?: string
 }
 
-function MetricCard({ label, value, icon, subtitle, to }: Metric) {
+// One metric of the strip: a hairline-divided cell, its value in mono numerals.
+function MetricCell({ label, value, subtitle, to }: Metric) {
   const labelId = useId()
-  const card = <Card role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId} className="h-full min-w-0 gap-3 bg-linear-to-t from-primary/5 to-card py-4 shadow-xs dark:bg-card dark:bg-none">
-    <CardHeader className="flex items-center gap-2 px-4">
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg border bg-background text-muted-foreground [&>svg]:size-4">{icon}</span>
-      <CardTitle id={labelId} className="text-sm leading-tight font-medium text-muted-foreground">{label}</CardTitle>
-      {to && <ArrowUpRight className="ml-auto size-4 shrink-0 text-muted-foreground" />}
-    </CardHeader>
-    <CardContent className="min-w-0 space-y-2 px-4">
-      <div className="text-3xl leading-none font-medium tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</div>
-      {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
-    </CardContent>
-  </Card>
-  return to ? <Link to={to} aria-labelledby={labelId} className="min-w-0 rounded-xl outline-none hover:ring-1 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring">{card}</Link> : card
+  const cell = <div role={to ? undefined : "group"} aria-labelledby={to ? undefined : labelId} className="h-full min-w-0 border-l border-line p-3.5 max-[1100px]:odd:border-l-0 max-[1100px]:[&:nth-child(n+3)]:border-t first:border-l-0">
+    <div id={labelId} className="text-xs text-ink-2">{label}</div>
+    <div className="mt-1.5 flex items-end justify-between gap-3">
+      <div className="font-mono text-2xl leading-[1.1] font-medium tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</div>
+      {to && <ArrowUpRight className="mb-1 ml-auto size-4 shrink-0 text-ink-2" />}
+    </div>
+    {subtitle && <p className="mt-1.5 text-xs text-ink-2">{subtitle}</p>}
+  </div>
+  return to ? <Link to={to} aria-labelledby={labelId}
+    className="min-w-0 rounded-lg outline-none hover:bg-sunken focus-visible:ring-2 focus-visible:ring-ring">
+    {cell}
+  </Link> : cell
 }
 
-export function MetricCards({ metrics }: { metrics: Metric[] }) {
-  return <div className="@container">
-    <div className={cn("grid min-w-0 gap-3 @sm:grid-cols-2", metrics.length === 3 && "@4xl:grid-cols-3",
-      metrics.length > 3 && "@4xl:grid-cols-4")}>
-      {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
+// The metric strip: one divided panel, not a row of cards.
+export function MetricStrip({ metrics }: { metrics: Metric[] }) {
+  return <div className="@container min-w-0">
+    <div className={cn("grid overflow-hidden rounded-lg border bg-surface",
+      "max-[1100px]:grid-cols-2",
+      metrics.length > 1 && "@4xl:auto-cols-fr @4xl:grid-flow-col @4xl:max-[1100px]:grid-cols-2",
+      metrics.length > 4 && "@4xl:auto-cols-fr")}>
+      {metrics.map((metric) => <MetricCell key={metric.label} {...metric} />)}
     </div>
   </div>
 }

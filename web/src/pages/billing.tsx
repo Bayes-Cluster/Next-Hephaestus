@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react"
 import { Download } from "lucide-react"
-import { numeric, pageSize, QueryState, Section, Status } from "@/components/dashboard"
+import { MetricStrip, numeric, pageSize, QueryState, Section, Status } from "@/components/dashboard"
 import { DataTable, dataTableColumns } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -64,24 +64,16 @@ export function Billing({ group }: PageProps) {
   const spend = metric === "costMicros"
   return <>
     <QueryState query={summary}>
-      <div className="@container">
-        <dl className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
-          {[
-            { label: "Group Balance", value: compactCredits(data?.balance_micros), detail: data?.display_name },
-            { label: "Monthly Spend", value: compactCredits(data?.month_spend_micros) },
-            { label: "GPU Hours", value: gpuHours === undefined ? "—" : `${number(gpuHours)} h` },
-            { label: "Billing Mode", value: data?.mode ? humanize(data.mode) : "—", detail: <Status value={data?.billing_state} /> },
-          ].map(({ label, value, detail }) => <div key={label} className="min-w-0 space-y-1 rounded-lg border bg-card p-4">
-            <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-            <dd className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
-            {detail && <dd className="break-words text-xs text-muted-foreground">{detail}</dd>}
-          </div>)}
-        </dl>
-      </div>
+      <MetricStrip metrics={[
+        { label: "Group Balance", value: compactCredits(data?.balance_micros), subtitle: data?.display_name },
+        { label: "Monthly Spend", value: compactCredits(data?.month_spend_micros) },
+        { label: "GPU Hours", value: gpuHours === undefined ? "—" : `${number(gpuHours)} h` },
+        { label: "Billing Mode", value: data?.mode ? humanize(data.mode) : "—", subtitle: <Status value={data?.billing_state} /> },
+      ]} />
     </QueryState>
     <Tabs value={metric} onValueChange={setMetric} className="min-w-0 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Daily Usage This Month (UTC)</h2>
+        <h2 className="text-heading font-semibold">Daily Usage This Month (UTC)</h2>
         <TabsList aria-label="Usage metric">
           <TabsTrigger value="costMicros">Spend</TabsTrigger>
           <TabsTrigger value="gpuHours">GPU-h</TabsTrigger>

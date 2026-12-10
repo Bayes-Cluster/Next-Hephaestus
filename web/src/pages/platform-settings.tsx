@@ -80,7 +80,7 @@ export function PlatformSettings({ refresh }: { refresh: () => void }) {
       })
       if (!rows.length) return null
       return <section key={group} className="space-y-2.5">
-        <h2 className="text-sm font-semibold">{group}</h2>
+        <h2 className="text-heading font-semibold">{group}</h2>
         <Card className="divide-y gap-0 py-0">
           {rows.map((setting) => {
             const { key, effective, override } = setting

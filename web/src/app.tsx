@@ -3,13 +3,12 @@ import { Component, lazy, Suspense, useEffect, useState, type ComponentType, typ
 import { BrowserRouter, Navigate, useNavigate, useRoutes, useSearchParams } from "react-router"
 import { BookOpen, CircleAlert, ClipboardList, Coins, HardDrive, Layers, LayoutDashboard, Network, Package, RefreshCw, ScrollText, Search, Server, Settings, UsersRound, Wallet, type LucideIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
-import { ErrorAlert, QueryState, Status } from "@/components/dashboard"
+import { ErrorAlert, PageHead, QueryState, Status } from "@/components/dashboard"
 import { SignIn } from "@/components/sign-in"
 import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
-import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { messageOf, mutate, onUnauthorized, useGroupQuery, useQuery } from "@/lib/api"
@@ -191,31 +190,32 @@ function DashboardPage({ me: session, dark, onTheme, onLogout, onRefresh, page, 
 
   return <SidebarProvider>
     <AppSidebar groups={groups} me={me} scope={blockedAccount ? undefined : scope}
-      onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }} />
-    <SidebarInset className="md:m-0 md:rounded-none md:border-0 md:shadow-none">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur-md">
-        <SidebarTrigger /><Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{heading}</h1>
-        {!blockedAccount && <Button size="sm" variant="outline" aria-label="Search" aria-keyshortcuts="Control+K Meta+K"
-          className="size-8 px-0 text-muted-foreground sm:w-52 sm:justify-start sm:px-2" onClick={() => setPaletteOpen(true)}>
-          <Search /><span className="hidden sm:inline">Search</span><kbd className="ml-auto hidden rounded border px-1 font-mono text-xs sm:inline">⌘K</kbd>
-        </Button>}
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>
+      onLogout={() => { onLogout().catch((err) => setError(messageOf(err))) }}
+      onRefresh={() => { refresh(); onRefresh() }} dark={dark} onTheme={onTheme} onSearch={() => setPaletteOpen(true)} />
+    <SidebarInset>
+      <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1 border-b bg-surface px-3 md:hidden">
+        <SidebarTrigger />
+        <span className="min-w-0 flex-1" />
+        {!blockedAccount && <Button size="icon" variant="ghost" aria-label="Search" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPaletteOpen(true)}><Search /></Button>}
+        {!blockedAccount && <Button size="icon" variant="ghost" aria-label="Refresh" title="Refresh" onClick={() => { refresh(); onRefresh() }}><RefreshCw /></Button>}
         <ThemeSwitcher dark={dark} onTheme={onTheme} />
       </header>
-      <main className="mx-auto grid w-full min-w-0 max-w-7xl content-start gap-5 px-4 py-5 sm:px-6">
+      <main className="mx-auto grid w-full min-w-0 max-w-[96rem] flex-1 content-start gap-6 px-4 py-5 sm:px-6 sm:py-6">
         {error && <ErrorAlert>{error}</ErrorAlert>}
         {blockedAccount ? <Alert><CircleAlert /><AlertTitle>{me.status === "pending_approval" ? "Pending approval" : "Account suspended"}</AlertTitle></Alert>
           : groupPage && !group && scope.pending ? <QueryState query={{ loading: true }}>{null}</QueryState> : <>
             {missingGroup && <Alert><CircleAlert /><AlertTitle>{scope.error ?? (scope.memberships.length ? "Select a group" : "No group")}</AlertTitle></Alert>}
             {page.path !== "/billing" && (billing.data?.billing_state === "warning" || billing.data?.billing_state === "suspended") && <Alert><CircleAlert /><AlertTitle className="flex items-center gap-2">Billing <Status value={billing.data.billing_state} /></AlertTitle></Alert>}
-            {(page.path === "/overview" || !missingGroup) && <div key={page.path === "/billing" ? group : page.path} className="grid min-w-0 content-start gap-4">
-              <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
-                <PageBoundary>
-                  <Page me={me} refresh={refresh} group={group} scope={scope} />
-                </PageBoundary>
-              </Suspense>
-            </div>}
+            {(page.path === "/overview" || !missingGroup) && <>
+              <PageHead title={heading} context={!groupPage ? undefined : scope.memberships.find((membership) => membership.id === group)?.display_name} />
+              <div key={page.path === "/billing" ? group : page.path} className="grid min-w-0 content-start gap-5">
+                <Suspense fallback={<QueryState query={{ loading: true }}>{null}</QueryState>}>
+                  <PageBoundary>
+                    <Page me={me} refresh={refresh} group={group} scope={scope} />
+                  </PageBoundary>
+                </Suspense>
+              </div>
+            </>}
           </>}
       </main>
     </SidebarInset>
