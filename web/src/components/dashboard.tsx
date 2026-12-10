@@ -108,15 +108,23 @@ export function PageHead({ title, context, actions }: { title: ReactNode; contex
   </div>
 }
 
-export function DetailSheet({ title, description, wide, children, className, ...props }: Omit<React.ComponentProps<typeof SheetContent>, "side" | "title"> & {
+export function DetailSheet({ title, description, wide, children, className, onInteractOutside, ...props }: Omit<React.ComponentProps<typeof SheetContent>, "side" | "title"> & {
   title: ReactNode; description?: string; wide?: boolean
+  onInteractOutside?: React.ComponentProps<typeof SheetContent>["onInteractOutside"]
 }) {
   // The shell reads the open sheet from the root element and gives the canvas room beside it.
   useEffect(() => {
     document.documentElement.dataset.sheetOpen = wide ? "wide" : "standard"
     return () => { delete document.documentElement.dataset.sheetOpen }
   }, [wide])
-  return <SheetContent side="right" className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
+  // Stacked dialogs and menus portal above the sheet; working in them is not an outside
+  // interaction, so it must not close the sheet underneath.
+  const guardOutside: NonNullable<React.ComponentProps<typeof SheetContent>["onInteractOutside"]> = (event) => {
+    const target = event.target instanceof Element ? event.target : undefined
+    if (target?.closest("[role=dialog], [data-radix-popper-content-wrapper]")) event.preventDefault()
+    onInteractOutside?.(event)
+  }
+  return <SheetContent side="right" onInteractOutside={guardOutside} className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
     {...(!description && { "aria-describedby": undefined })} {...props}>
     <SheetHeader className="shrink-0 gap-2 border-b pr-12">
       <SheetTitle className="wrap-anywhere font-mono text-base font-medium">{title}</SheetTitle>
