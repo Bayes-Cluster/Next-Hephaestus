@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react"
+import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
@@ -112,11 +112,6 @@ export function DetailSheet({ title, description, wide, children, className, onI
   title: ReactNode; description?: string; wide?: boolean
   onInteractOutside?: React.ComponentProps<typeof SheetContent>["onInteractOutside"]
 }) {
-  // The shell reads the open sheet from the root element and gives the canvas room beside it.
-  useEffect(() => {
-    document.documentElement.dataset.sheetOpen = wide ? "wide" : "standard"
-    return () => { delete document.documentElement.dataset.sheetOpen }
-  }, [wide])
   // Stacked dialogs and menus portal above the sheet; working in them is not an outside
   // interaction, so it must not close the sheet underneath.
   const guardOutside: NonNullable<React.ComponentProps<typeof SheetContent>["onInteractOutside"]> = (event) => {
@@ -124,7 +119,10 @@ export function DetailSheet({ title, description, wide, children, className, onI
     if (target?.closest("[role=dialog], [data-radix-popper-content-wrapper]")) event.preventDefault()
     onInteractOutside?.(event)
   }
-  return <SheetContent side="right" onInteractOutside={guardOutside} className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
+  // The shell reserves canvas room for the open sheet through CSS on this element: the
+  // [data-detail] mark keeps the phone navigation, also a sheet, out of that rule, and
+  // [data-wide] picks the docking width.
+  return <SheetContent side="right" data-detail="" data-wide={wide ? "" : undefined} onInteractOutside={guardOutside} className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
     {...(!description && { "aria-describedby": undefined })} {...props}>
     <SheetHeader className="shrink-0 gap-2 border-b pr-12">
       <SheetTitle className="wrap-anywhere font-mono text-base font-medium">{title}</SheetTitle>
