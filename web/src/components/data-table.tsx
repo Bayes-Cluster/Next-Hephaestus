@@ -73,9 +73,9 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
         onChange={(event) => table.setGlobalFilter(event.target.value)} className="h-8 w-full sm:w-60" />}
       {toolbar?.(table)}
     </>} />}
-    <Card className="min-w-0 overflow-hidden rounded-lg py-0 shadow-xs">
+    <Card className="min-w-0 overflow-hidden rounded-lg py-0">
       <Table>
-        <TableHeader className="bg-muted/45"><TableRow>
+        <TableHeader className="bg-sunken"><TableRow>
           {table.getFlatHeaders().map((header) => {
             const { column } = header
             const sorted = column.getIsSorted()
@@ -85,10 +85,10 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
             const sortable = typeof label === "string" && column.getCanSort()
             return <TableHead key={header.id}
               aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
-              className={cn("text-xs text-muted-foreground", align === "right" && "text-right",
-                sortable ? "p-0 first:[&>button]:pl-4 last:[&>button]:pr-4" : "first:pl-4 last:pr-4")}>
+              className={cn("text-ink-2", align === "right" && "text-right",
+                sortable ? "p-0 first:[&>button]:pl-3 last:[&>button]:pr-3" : "first:pl-3 last:pr-3")}>
               {sortable ? <Button type="button" variant="ghost" onClick={column.getToggleSortingHandler()}
-                className={cn("h-10 w-full justify-start gap-1.5 rounded-none px-2 text-xs has-[>svg]:px-2 font-medium hover:bg-muted/70", align === "right" && "justify-end")}>
+                className={cn("h-8 w-full justify-start gap-1.5 rounded-none px-3 text-xs has-[>svg]:px-3 font-medium hover:bg-sunken/70", align === "right" && "justify-end")}>
                 {label}
                 {sorted === "asc" ? <ArrowUp /> : sorted === "desc" ? <ArrowDown /> : <ChevronsUpDown className="text-muted-foreground/50" />}
               </Button>
@@ -99,7 +99,7 @@ export function DataTable<T extends RowData>({ columns, data, rowId, empty, empt
         <TableBody>
           {rows.length ? rows.map((row) => <TableRow key={row.id}>
             {row.getAllCells().map((cell) => <TableCell key={cell.id}
-              className={cn("py-2.5 text-[13px] first:pl-4 last:pr-4", cell.column.columnDef.meta?.align === "right" && "text-right", cell.column.columnDef.meta?.className)}>
+              className={cn("h-9 first:pl-3 last:pr-3", cell.column.columnDef.meta?.align === "right" && "text-right", cell.column.columnDef.meta?.className)}>
               {cell.column.id === "actions" && actions ? actions.render(row.original) : <FlexRender cell={cell} />}
             </TableCell>)}
           </TableRow>) : <TableRow><TableCell colSpan={table.getFlatHeaders().length} className="h-48">
