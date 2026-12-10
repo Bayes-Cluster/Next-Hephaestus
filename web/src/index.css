@@ -158,3 +158,13 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* An open detail sheet takes the right side of the canvas where the viewport has room. */
+@media (min-width: 1400px) {
+  [data-sheet-open] [data-slot="sidebar-inset"] main { margin-right: 520px; }
+  [data-sheet-open] [data-slot="sheet-content"] { box-shadow: none; }
+}
+
+@media (min-width: 1640px) {
+  [data-sheet-open="wide"] [data-slot="sidebar-inset"] main { margin-right: 672px; }
+}

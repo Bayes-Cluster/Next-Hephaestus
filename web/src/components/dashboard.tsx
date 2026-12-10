@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
@@ -111,6 +111,11 @@ export function PageHead({ title, context, actions }: { title: ReactNode; contex
 export function DetailSheet({ title, description, wide, children, className, ...props }: Omit<React.ComponentProps<typeof SheetContent>, "side" | "title"> & {
   title: ReactNode; description?: string; wide?: boolean
 }) {
+  // The shell reads the open sheet from the root element and gives the canvas room beside it.
+  useEffect(() => {
+    document.documentElement.dataset.sheetOpen = wide ? "wide" : "standard"
+    return () => { delete document.documentElement.dataset.sheetOpen }
+  }, [wide])
   return <SheetContent side="right" className={cn("w-full min-w-0 gap-0 bg-surface", wide ? "sm:max-w-[672px]" : "sm:max-w-[520px]", className)}
     {...(!description && { "aria-describedby": undefined })} {...props}>
     <SheetHeader className="shrink-0 gap-2 border-b pr-12">
