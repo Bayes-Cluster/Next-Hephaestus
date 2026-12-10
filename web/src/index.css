@@ -147,6 +147,10 @@
 
 @layer base {
   * { @apply border-line outline-ring/50; }
+  /* Reserve the scrollbar gutter on every page: with classic scrollbars, a canvas that
+     narrows when a sheet docks can otherwise grow taller, and the scrollbar appearing
+     would shift the centered canvas sideways mid-transition. */
+  html { scrollbar-gutter: stable; }
   body { @apply bg-canvas font-sans text-ink antialiased; font-size: 0.8125rem; }
   button:not(:disabled) { cursor: pointer; }
 }
