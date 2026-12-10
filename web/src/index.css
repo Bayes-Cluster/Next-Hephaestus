@@ -166,17 +166,19 @@
 /* A docked detail sheet takes only the canvas room it would cover, and the canvas box itself
    never moves or resizes: main gives up the space through padding, driven by the open sheet
    element itself. Standard sheets dock from 1400px, wide ones from 1640px; anywhere a sheet
-   is not docked it floats above the canvas and keeps its shadow. */
+   is not docked it floats above the canvas and keeps its shadow. The shadow rules carry no
+   data-state on purpose: a closed portal renders no sheet element, so an element matching
+   here is open or sliding out, and a docked sheet stays shadowless through its whole exit. */
 @media (min-width: 1400px) {
   body:has([data-slot="sheet-content"][data-detail]:not([data-wide])[data-state="open"]) [data-slot="sidebar-inset"] main {
     padding-right: calc(1.5rem + max(0px, 520px - max(0px, (100% - 96rem) / 2)));
   }
-  body:has([data-slot="sheet-content"][data-detail]:not([data-wide])[data-state="open"]) [data-slot="sheet-content"] { box-shadow: none; }
+  body:has([data-slot="sheet-content"][data-detail]:not([data-wide])) [data-slot="sheet-content"] { box-shadow: none; }
 }
 
 @media (min-width: 1640px) {
   body:has([data-slot="sheet-content"][data-detail][data-wide][data-state="open"]) [data-slot="sidebar-inset"] main {
     padding-right: calc(1.5rem + max(0px, 672px - max(0px, (100% - 96rem) / 2)));
   }
-  body:has([data-slot="sheet-content"][data-detail][data-wide][data-state="open"]) [data-slot="sheet-content"] { box-shadow: none; }
+  body:has([data-slot="sheet-content"][data-detail][data-wide]) [data-slot="sheet-content"] { box-shadow: none; }
 }
