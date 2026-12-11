@@ -1252,8 +1252,9 @@ test("DevPod detail copies the sync and exec command for the selected DevPod", a
   fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync studio --"))
   fireEvent.click(detail.getByRole("button", { name: "Close" }))
-  // The close hands history back with a traversal that jsdom splits over several timers; let
-  // it land before clicking the next row.
+  // This drain exists only for jsdom, which splits a close's back-step traversal over several
+  // timers: a real browser completes it before the next click, jsdom's stale popstate would
+  // yank the router back mid-test.
   await waitFor(() => {
     expect(location.pathname).toBe("/workloads/devpods")
     expect(screen.queryByRole("dialog")).toBeNull()
@@ -1303,6 +1304,7 @@ test("DevPod metrics preserve zero GPU utilization and port links follow the sel
   expect(await detail.findByText("0.5 cores")).toBeVisible()
   expect(detail.getByText("Not sampled")).toBeVisible()
   fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  // jsdom-only drain, as in the command-copy test above.
   await waitFor(() => {
     expect(location.pathname).toBe("/workloads/devpods")
     expect(screen.queryByRole("dialog")).toBeNull()
@@ -2487,6 +2489,8 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   expect(within(screen.getByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" })).toHaveAttribute("aria-current", "true")
 
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  // jsdom-only drain, as in the DevPod command-copy test: the back-step traversal must land
+  // before the next row click.
   await waitFor(() => {
     expect(location.pathname).toBe("/workloads/jobs")
     expect(screen.queryByRole("dialog")).toBeNull()

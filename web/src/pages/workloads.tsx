@@ -95,12 +95,6 @@ export function Workloads({ group, scope }: PageProps) {
     (entry.current.at === at && entry.current.group !== undefined && entry.current.group !== group)
   const staleDetail = Boolean(name && (switched ||
     (state?.workloadGroup && group !== undefined && state.workloadGroup !== group)))
-  // A close hands the history back with a back-step whose traversal lands a tick later; while
-  // it is pending, row links must push again instead of replacing the entry it is about to
-  // leave, or the landing traversal would strand the click on the list. The mark lifts as soon
-  // as the URL names a detail again.
-  const [sheetClosing, setSheetClosing] = useState(false)
-  if (name && !staleDetail && sheetClosing) setSheetClosing(false)
   // A cursor names rows of one group, so it only counts while the URL names the group it was
   // issued for. Under another group, or without one, it is dropped and the page starts over.
   const strayCursor = !scope.pending && params.get("group") !== group
@@ -140,7 +134,6 @@ export function Workloads({ group, scope }: PageProps) {
     navigate({ pathname, search: search(without(params, "binding")) }, { replace: true })
   }
   function closeDetail() {
-    setSheetClosing(true)
     if (state?.fromWorkloadList) navigate(-1)
     else navigate({ pathname: listPath, search: search(without(params, "uid")) }, { replace: true })
   }
@@ -178,7 +171,7 @@ export function Workloads({ group, scope }: PageProps) {
       {collections.map(({ kind, label }) => <TabsContent key={kind} value={kind}>
         {kind === collection.kind && (kind !== "jobs" || !scope.pending) &&
           <WorkloadList key={kind === "jobs" ? group : kind} toolbar={toolbar} params={listParams} group={group} groupName={scope.name} kind={kind} label={label}
-            selected={name} sheetClosing={sheetClosing} removed={kind === "jobs" ? removedJobs : undefined}
+            selected={name} removed={kind === "jobs" ? removedJobs : undefined}
             createDevPod={kind === "devpods" ? <CreateDevPod group={group} binding={binding} onBindingClose={clearBinding} onCreated={openCreated} /> : undefined}
             createJob={kind === "jobs" ? (renderTrigger) => <CreateJob group={group} binding={binding} onBindingClose={clearBinding}
               onCreated={openCreated} renderTrigger={renderTrigger} /> : undefined}
@@ -213,9 +206,9 @@ export function Workloads({ group, scope }: PageProps) {
   </>
 }
 
-function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, sheetClosing, removed, createDevPod, createJob, submitWorkflow }: {
+function WorkloadList({ toolbar, params, kind, group, groupName, label, selected, removed, createDevPod, createJob, submitWorkflow }: {
   toolbar: HTMLDivElement | null
-  params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string; sheetClosing?: boolean
+  params: URLSearchParams; kind: string; group?: string; groupName: (id: string) => string; label: string; selected?: string
   removed?: ReadonlySet<string>
   createDevPod?: React.ReactNode
   createJob?: (renderTrigger: (trigger: React.ReactNode) => React.ReactNode) => React.ReactNode
@@ -243,7 +236,7 @@ function WorkloadList({ toolbar, params, kind, group, groupName, label, selected
   const rows = items?.map((item): WorkloadRow => ({
     ...item,
     href: workloadLink(kind, item.name, jobs ? item : {}, params),
-    detailOpen: Boolean(selected) && !sheetClosing,
+    detailOpen: Boolean(selected),
     workloadGroup: group,
     active: jobs && uid ? item.uid === uid : !item.historical && selected === item.name,
     groupLabel: item.group ? groupName(item.group) : item.flavor,
