@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronsUpDown, Inbox, LoaderCircle, SearchX } from "lucide-react"
 import { Link } from "react-router"
@@ -117,9 +117,24 @@ export function DetailSheet({ title, description, wide, children, className, onI
   // moment it opens. Pointer-down outside, Esc and the close button still close it, and
   // stacked dialogs and menus portal above the sheet, so working in them is not an outside
   // interaction either.
+  // Radix defers a pointer-down-outside dismissal to the click, which runs after the clicked
+  // control's own navigation, so closing there would override the link. A pointer-down whose
+  // click already moved the URL therefore does not dismiss: the URL is the page state, and the
+  // sheet follows it. The capture-phase listener records the URL every pointer starts from.
+  const downHref = useRef("")
+  useEffect(() => {
+    const record = () => { downHref.current = window.location.href }
+    document.addEventListener("pointerdown", record, true)
+    return () => document.removeEventListener("pointerdown", record, true)
+  }, [])
   const guardOutside: NonNullable<React.ComponentProps<typeof SheetContent>["onInteractOutside"]> = (event) => {
     if (event.type === "dismissableLayer.focusOutside") {
       event.preventDefault()
+      return
+    }
+    if (event.type === "dismissableLayer.pointerDownOutside" && downHref.current && downHref.current !== window.location.href) {
+      event.preventDefault()
+      onInteractOutside?.(event)
       return
     }
     const target = event.target instanceof Element ? event.target : undefined

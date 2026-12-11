@@ -28,6 +28,12 @@ vi.mock("./lib/intervals", async (importOriginal) => ({
 // Radix scrolls the focused option into view when a select opens.
 Element.prototype.scrollIntoView ??= () => {}
 
+// jsdom has no PointerEvent, so pointer-down events fall back to plain Events whose `button`
+// is undefined — Radix then dismisses sheets immediately instead of deferring the dismissal
+// to the click, which is what real pointers do and what the sheet tests below rely on.
+class PointerEvent extends MouseEvent {}
+if (!("PointerEvent" in window)) (window as { PointerEvent?: unknown }).PointerEvent = PointerEvent
+
 const member = { username: "riley", namespace: "riley", groups: [], role: "member" }
 const admin = { ...member, role: "admin" }
 const tenants = [
@@ -5562,4 +5568,112 @@ test("a group administrator's /admin/groups survives the memberships loading", a
   fireEvent.click(await screen.findByRole("button", { name: "Members of Lab" }))
   expect(await screen.findByRole("dialog", { name: "Members of Lab" })).toBeVisible()
   expect(location.pathname).toBe("/admin/groups")
+})
+
+const evalJob = { name: "eval", uid: "old", kind: "job", status: "Running", group: "lab", pods: [] }
+
+// Radix defers a detail sheet's pointer-down-outside dismissal to the click, which runs after
+// the clicked control's own navigation. A pointer-down whose click already moved the URL must
+// not dismiss the sheet: closing would fire its own navigation and override the link's, so the
+// sheet follows the URL instead. A pointer-down alone dismisses nothing.
+const sheetJobs = (train = liveTrain) => ({
+  "/api/v1/jobs?history=true": [train, evalJob],
+  "/api/v1/jobs/train": train,
+  "/api/v1/jobs/eval": evalJob,
+  "/api/v1/devpods?limit=51": [],
+})
+
+async function openStorageLink(sheet: string) {
+  const storage = within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("link", { name: "Storage & Secrets" })
+  fireEvent.pointerDown(storage, { button: 0 })
+  // The deferred dismissal has not fired yet: the sheet is still open and the URL unchanged.
+  expect(screen.getByRole("dialog", { name: sheet })).toBeVisible()
+  fireEvent.click(storage)
+  return storage
+}
+
+test("a sidebar link navigates out of an open job sheet", async () => {
+  history.replaceState({}, "", "/workloads/jobs?status=Running")
+  const pushes = vi.spyOn(window.history, "pushState")
+  const replaces = vi.spyOn(window.history, "replaceState")
+  const go = vi.spyOn(window.history, "go")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  const [basePush, baseReplace] = [pushes.mock.calls.length, replaces.mock.calls.length]
+  await openStorageLink("train")
+  expect(location.pathname).toBe("/storage")
+  // Only the link's own navigation ran: no replacement or back-step from the closing sheet.
+  expect(pushes.mock.calls.length).toBe(basePush + 1)
+  expect(replaces.mock.calls.length).toBe(baseReplace)
+  expect(go).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+})
+
+test("a sidebar link navigates out of a deep-linked job sheet", async () => {
+  history.replaceState({}, "", "/workloads/jobs/train?uid=new&group=lab")
+  const pushes = vi.spyOn(window.history, "pushState")
+  const replaces = vi.spyOn(window.history, "replaceState")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  await screen.findByRole("dialog", { name: "train" })
+  const [basePush, baseReplace] = [pushes.mock.calls.length, replaces.mock.calls.length]
+  await openStorageLink("train")
+  expect(location.pathname).toBe("/storage")
+  // The deep-linked sheet's replace-to-list close must not swallow the link's push either.
+  expect(pushes.mock.calls.length).toBe(basePush + 1)
+  expect(replaces.mock.calls.length).toBe(baseReplace)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+})
+
+test("clicking another job row switches an open sheet", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  // The dismissal must not answer the row click with a back-step; its call is recorded
+  // synchronously, so the spy needs no traversal to land.
+  const go = vi.spyOn(window.history, "go")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  const evalLink = screen.getByRole("link", { name: "eval" })
+  fireEvent.pointerDown(evalLink, { button: 0 })
+  expect(screen.getByRole("dialog", { name: "train" })).toBeVisible()
+  fireEvent.click(evalLink)
+  expect(go).not.toHaveBeenCalled()
+  expect(location.pathname).toBe("/workloads/jobs/eval")
+  expect(await screen.findByRole("dialog", { name: "eval" })).toBeVisible()
+  expect(screen.queryByRole("dialog", { name: "train" })).toBeNull()
+})
+
+test("a pointer-down outside that does not navigate still closes the sheet", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  const go = vi.spyOn(window.history, "go")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  const heading = screen.getByRole("heading", { name: "Workloads" })
+  fireEvent.pointerDown(heading, { button: 0 })
+  fireEvent.click(heading)
+  // Without a navigation the dismissal closes the sheet with a back-step to its entry.
+  expect(go).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(location.pathname).toBe("/workloads/jobs"))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+})
+
+test("a sidebar link navigates out of an open catalog sheet", async () => {
+  history.replaceState({}, "", "/admin/catalog")
+  mockAPI(admin, {
+    "/api/v1/admin/catalog": { flavors: [gpuFlavor] },
+    "/api/v1/admin/billing/summary": { currency: "USD" },
+  })
+  render(<App />)
+  const row = within(await screen.findByRole("row", { name: /vgpu-8g-25c/ }))
+  fireEvent.keyDown(row.getByRole("button", { name: `Actions for ${gpuFlavor.name}` }), { key: "Enter" })
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View details" }))
+  await screen.findByRole("dialog", { name: gpuFlavor.name })
+  await openStorageLink(gpuFlavor.name)
+  expect(location.pathname).toBe("/storage")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
