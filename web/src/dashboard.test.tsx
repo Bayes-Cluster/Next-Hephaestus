@@ -5759,3 +5759,25 @@ test("closing a sheet opened from the list returns to that list entry", async ()
   expect(window.history.state?.idx).toBe(0)
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
+
+test("the DevPod sheet keeps Clone, Start, the actions menu and refresh on one row", async () => {
+  history.replaceState({}, "", "/workloads/devpods/studio")
+  mockAPI(member, {
+    [devPods]: [{ ...studioPod, status: "Stopped" }], [studio]: { ...studioPod, status: "Stopped" },
+    [`${studio}/metrics`]: { name: "studio", pods: [] },
+  })
+  render(<App />)
+  const sheet = within(await screen.findByRole("dialog", { name: "studio" }))
+  const clone = await sheet.findByRole("button", { name: "Clone" })
+  const start = sheet.getByRole("button", { name: "Start" })
+  const menu = sheet.getByRole("button", { name: "More DevPod actions" })
+  const refresh = sheet.getByRole("button", { name: "Refresh DevPod" })
+  const row = clone.parentElement!
+  expect(row).toBe(start.parentElement)
+  expect(row).toBe(menu.parentElement)
+  expect(row).toBe(refresh.parentElement)
+  const following = Node.DOCUMENT_POSITION_FOLLOWING
+  expect(clone.compareDocumentPosition(start) & following).toBeTruthy()
+  expect(start.compareDocumentPosition(menu) & following).toBeTruthy()
+  expect(menu.compareDocumentPosition(refresh) & following).toBeTruthy()
+})

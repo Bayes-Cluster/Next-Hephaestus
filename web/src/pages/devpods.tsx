@@ -158,8 +158,10 @@ export function DevPodDetail({ path, group, onCreated }: { path: string; group?:
 
   return <WorkloadDetail<DevPodInfo> path={path} query={query}
     statusDetail={query.data?.stop_reason ? <Status value={query.data.stop_reason} /> : undefined}>{(pod) => <>
-    <CreateDevPod group={group} initial={pod} onCreated={onCreated} />
-    <DevPodActions key={pod.uid} pod={pod} path={path} onDeleted={() => setDeleted(true)} />
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="DevPod actions">
+      <CreateDevPod group={group} initial={pod} onCreated={onCreated} />
+      <DevPodActions key={pod.uid} pod={pod} path={path} onDeleted={() => setDeleted(true)} />
+    </div>
     <dl className="grid gap-3 sm:grid-cols-2">
       <DetailField label="Image">{pod.image}</DetailField>
       <DetailField label="Flavor">{pod.flavor}</DetailField>
@@ -213,7 +215,8 @@ function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string
   const stopped = isDevPodStopped(pod)
   // The server refuses to start a billing-held DevPod, so it gets no Start button at all.
   const startable = pod.stop_reason !== "billing_hold"
-  return <div className="flex flex-wrap gap-2" role="group" aria-label="DevPod actions">
+  // The action row itself lives in DevPodDetail, which adds the Clone button to it.
+  return <>
     {(!stopped || startable) && <Button size="sm" onClick={(event) => {
       trigger.current = event.currentTarget
       setAction(stopped ? "Start" : "Stop")
@@ -234,7 +237,7 @@ function DevPodActions({ pod, path, onDeleted }: { pod: DevPodInfo; path: string
         event.preventDefault()
         if (trigger.current?.isConnected) trigger.current.focus()
       }} />}
-  </div>
+  </>
 }
 
 function DevPodActionDialog({ action, pod, path, onClose, onCloseAutoFocus, onDeleted }: {
