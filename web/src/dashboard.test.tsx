@@ -1252,6 +1252,12 @@ test("DevPod detail copies the sync and exec command for the selected DevPod", a
   fireEvent.click(commands.getByRole("button", { name: "Copy sync command" }))
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("heph dev exec --sync studio --"))
   fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  // The close hands history back with a traversal that jsdom splits over several timers; let
+  // it land before clicking the next row.
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/devpods")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
   fireEvent.click(await screen.findByRole("link", { name: "lab" }))
   const next = within(await screen.findByRole("dialog", { name: "lab" }))
   const nextCommands = within(await next.findByRole("group", { name: "DevPod commands" }))
@@ -1297,6 +1303,10 @@ test("DevPod metrics preserve zero GPU utilization and port links follow the sel
   expect(await detail.findByText("0.5 cores")).toBeVisible()
   expect(detail.getByText("Not sampled")).toBeVisible()
   fireEvent.click(detail.getByRole("button", { name: "Close" }))
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/devpods")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
   fireEvent.click(await screen.findByRole("link", { name: "lab" }))
   const next = within(await screen.findByRole("dialog", { name: "lab" }))
   expect(await next.findByText("Metrics collection disabled")).toBeVisible()
@@ -2477,6 +2487,10 @@ test("a cleaned-up job and a live job with the same name each open their own ins
   expect(within(screen.getByRole("row", { name: /train.*Failed/ })).getByRole("link", { name: "train" })).toHaveAttribute("aria-current", "true")
 
   fireEvent.click(drawer.getByRole("button", { name: "Close" }))
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/jobs")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
   fireEvent.click(within(await screen.findByRole("row", { name: /train.*Running/ })).getByRole("link", { name: "train" }))
   drawer = within(await screen.findByRole("dialog", { name: "train" }))
   expect(await drawer.findByRole("button", { name: "Job actions" })).toBeEnabled()
@@ -5675,5 +5689,73 @@ test("a sidebar link navigates out of an open catalog sheet", async () => {
   await screen.findByRole("dialog", { name: gpuFlavor.name })
   await openStorageLink(gpuFlavor.name)
   expect(location.pathname).toBe("/storage")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+})
+
+// Switching rows must not stack a history entry per viewed row: the switch replaces the open
+// sheet's entry and claims no open-from-the-list state, so closing always lands on the list.
+async function switchToEval() {
+  const evalLink = await screen.findByRole("link", { name: "eval" })
+  fireEvent.pointerDown(evalLink, { button: 0 })
+  fireEvent.click(evalLink)
+  return screen.findByRole("dialog", { name: "eval" })
+}
+
+test("closing a switched sheet returns to the list, not the previous row", async () => {
+  history.replaceState({}, "", "/workloads/jobs?status=Running")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  await switchToEval()
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "eval" }), { key: "Escape" })
+  // The list keeps its filters, plus the group the rows are read under.
+  expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running&group=lab")
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "eval" })).toBeNull())
+  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+})
+
+test("after switching rows, Back from the sheet lands on the list", async () => {
+  history.replaceState({}, "", "/workloads/jobs")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  const length = window.history.length
+  await switchToEval()
+  // The switch replaced train's entry: viewing rows adds no history.
+  expect(window.history.length).toBe(length)
+  history.back()
+  await waitFor(() => {
+    expect(location.pathname).toBe("/workloads/jobs")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+  expect(await screen.findByRole("link", { name: "train" })).toBeVisible()
+})
+
+test("a switched sheet opened from a deep link closes to the list", async () => {
+  history.replaceState({}, "", "/workloads/jobs/train?uid=new&group=lab")
+  const go = vi.spyOn(window.history, "go")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  await screen.findByRole("dialog", { name: "train" })
+  await switchToEval()
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "eval" }), { key: "Escape" })
+  // Closing must stay inside the app: no back-step across the deep link's entry.
+  expect(go).not.toHaveBeenCalled()
+  expect(location.pathname + location.search).toBe("/workloads/jobs?group=lab")
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "eval" })).toBeNull())
+})
+
+test("closing a sheet opened from the list returns to that list entry", async () => {
+  history.replaceState({}, "", "/workloads/jobs?status=Running")
+  mockAPI(member, sheetJobs())
+  render(<App />)
+  fireEvent.click(await screen.findByRole("link", { name: "train" }))
+  await screen.findByRole("dialog", { name: "train" })
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "train" }), { key: "Escape" })
+  // One back-step to the very entry the sheet was opened from: same URL, same history index.
+  await waitFor(() => expect(location.pathname + location.search).toBe("/workloads/jobs?status=Running"))
+  expect(window.history.state?.idx).toBe(0)
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
